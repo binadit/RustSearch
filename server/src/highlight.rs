@@ -1,6 +1,6 @@
 //! Whole-value HTML highlights for a single explicit text match.
 use super::{ApiError, Index, Result, Value, invalid, query};
-use rustsearch_core::{Error, FieldType, analyze::Analyzer, visit_values};
+use rustsearch_core::{Error, analyze::Analyzer, visit_values};
 use std::collections::HashSet;
 
 pub(super) struct Highlight {
@@ -22,7 +22,7 @@ pub(super) fn take(index: &Index, body: &mut Value) -> Result<Option<Highlight>>
     query::object(settings, &[])?;
     query::object(&body["query"], &["match"])?;
     let (name, text) = query::single(&body["query"]["match"])?;
-    if name != field || index.schema().get(field) != Some(&FieldType::Text) {
+    if name != field || !index.schema().get(field).is_some_and(|kind| kind.is_text()) {
         return Err(invalid("highlight requires match on the same text field"));
     }
     let text = query::string(text)?.trim();
@@ -142,7 +142,11 @@ mod tests {
     #[test]
     fn cancellation_interrupts_nonmatching_values() {
         let dir = tempfile::tempdir().unwrap();
-        let index = Index::create(dir.path(), [("name".into(), FieldType::Text)].into()).unwrap();
+        let index = Index::create(
+            dir.path(),
+            [("name".into(), rustsearch_core::FieldType::Text)].into(),
+        )
+        .unwrap();
         let mut body = json!({"query":{"match":{"name":"blue"}},"highlight":{"fields":{"name":{}},"encoder":"html","number_of_fragments":0}});
         let highlight = take(&index, &mut body).ok().flatten().unwrap();
         let mut response = json!({"hits":{"hits":[{"_source":{"name":["red","green","blue"]}}]}});

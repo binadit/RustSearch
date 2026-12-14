@@ -100,7 +100,7 @@ impl Index {
     ) -> Result<Box<dyn Query>> {
         spec.validate()?;
         let (field, kind) = self.field(name)?;
-        if !matches!(kind, FieldType::Text | FieldType::Keyword) {
+        if !kind.is_text() && kind != FieldType::Keyword {
             return Err(Error::Invalid(
                 "fuzzy requires a text or keyword field".into(),
             ));

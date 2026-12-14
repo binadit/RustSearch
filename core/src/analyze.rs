@@ -2,12 +2,39 @@
 use super::{Error, FieldType, Index, Result, mapping::MAX_KEYWORD_BYTES};
 use serde::Serialize;
 use std::sync::LazyLock;
-use tantivy::tokenizer::TokenizerManager;
+use tantivy::schema::{IndexRecordOption, TextFieldIndexing, TextOptions};
+use tantivy::tokenizer::{
+    AsciiFoldingFilter, LowerCaser, RemoveLongFilter, SimpleTokenizer, TextAnalyzer,
+    TokenizerManager,
+};
+
+pub const FOLD_NAME: &str = "rs_fold_v1";
+pub(super) const MARKER: &str = "_rs_fold_v1";
+
+pub(super) fn fold_options() -> TextOptions {
+    TextOptions::default().set_indexing_options(
+        TextFieldIndexing::default()
+            .set_tokenizer(FOLD_NAME)
+            .set_index_option(IndexRecordOption::WithFreqsAndPositions),
+    )
+}
+
+pub(super) fn register(manager: &TokenizerManager) {
+    manager.register(
+        FOLD_NAME,
+        TextAnalyzer::builder(SimpleTokenizer::default())
+            .filter(RemoveLongFilter::limit(40))
+            .filter(LowerCaser)
+            .filter(AsciiFoldingFilter)
+            .build(),
+    );
+}
 
 #[derive(Debug, Clone, Copy)]
 pub enum Analyzer<'a> {
     Field(&'a str),
     Standard,
+    FoldV1,
     Keyword,
 }
 
@@ -48,16 +75,16 @@ impl Analyzer<'_> {
                 let index =
                     index.ok_or_else(|| Error::Invalid("field requires an index".into()))?;
                 let (field, kind) = index.field(name)?;
-                if !matches!(kind, FieldType::Text | FieldType::Keyword) {
+                if !kind.is_text() && kind != FieldType::Keyword {
                     return Err(Error::Invalid(
                         "analysis requires a text or keyword field".into(),
                     ));
                 }
                 // The virtual keyword is omitted for large text values during indexing.
                 if text.len() > MAX_KEYWORD_BYTES
-                    && name
-                        .strip_suffix(".keyword")
-                        .is_some_and(|parent| index.types.get(parent) == Some(&FieldType::Text))
+                    && name.strip_suffix(".keyword").is_some_and(|parent| {
+                        index.types.get(parent).is_some_and(|kind| kind.is_text())
+                    })
                 {
                     return Ok(Analysis { tokens: Vec::new() });
                 }
@@ -66,16 +93,21 @@ impl Analyzer<'_> {
                     kind == FieldType::Keyword,
                 )
             }
-            Analyzer::Standard | Analyzer::Keyword => {
-                static DEFAULTS: LazyLock<TokenizerManager> =
-                    LazyLock::new(TokenizerManager::default);
-                let manager = match index {
-                    Some(index) => index.engine.tokenizers(),
-                    None => &DEFAULTS,
-                };
+            Analyzer::Standard | Analyzer::Keyword | Analyzer::FoldV1 => {
+                static DEFAULTS: LazyLock<TokenizerManager> = LazyLock::new(|| {
+                    let manager = TokenizerManager::default();
+                    register(&manager);
+                    manager
+                });
                 let keyword = matches!(self, Analyzer::Keyword);
-                let name = if keyword { "raw" } else { "default" };
-                (manager.get(name).ok_or(Error::Corrupt)?, keyword)
+                let name = if keyword {
+                    "raw"
+                } else if matches!(self, Analyzer::FoldV1) {
+                    FOLD_NAME
+                } else {
+                    "default"
+                };
+                (DEFAULTS.get(name).ok_or(Error::Corrupt)?, keyword)
             }
         };
         if keyword && text.len() > MAX_KEYWORD_BYTES {

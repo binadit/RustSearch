@@ -5367,8 +5367,8 @@
                 "$ref": "#/components/schemas/GlobalAnalyzeRequest"
               },
               "example": {
-                "text": "Printer OFFLINE",
-                "analyzer": "standard"
+                "text": "Prínter OFFLÍNE",
+                "analyzer": "rs_fold_v1"
               }
             }
           }
@@ -7721,6 +7721,10 @@
                 "required": [
                   "keyword"
                 ]
+              },
+              "analyzer": {
+                "const": "rs_fold_v1",
+                "description": "Opt-in ASCII folding for a new text field. Upgrade all readers and restore tools before enabling."
               }
             },
             "additionalProperties": false,
@@ -9666,7 +9670,8 @@
             "enum": [
               "default",
               "standard",
-              "keyword"
+              "keyword",
+              "rs_fold_v1"
             ]
           }
         },
@@ -11182,7 +11187,8 @@
             "enum": [
               "default",
               "standard",
-              "keyword"
+              "keyword",
+              "rs_fold_v1"
             ]
           }
         },

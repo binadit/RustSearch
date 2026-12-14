@@ -56,9 +56,7 @@ pub fn validate_mapping(types: &BTreeMap<String, FieldType>) -> Result<()> {
         }
         for (i, _) in name.match_indices('.') {
             if let Some(parent) = types.get(&name[..i])
-                && !(*parent == FieldType::Text
-                    && &name[i..] == ".keyword"
-                    && *kind == FieldType::Keyword)
+                && !(parent.is_text() && &name[i..] == ".keyword" && *kind == FieldType::Keyword)
             {
                 return Err(Error::Invalid(
                     "a scalar field cannot also be an object".into(),
@@ -146,12 +144,12 @@ impl Index {
             }
             if name
                 .strip_suffix(".keyword")
-                .is_some_and(|parent| self.types.get(parent) == Some(&FieldType::Text))
+                .is_some_and(|parent| self.types.get(parent).is_some_and(|kind| kind.is_text()))
             {
                 return Err(Error::Invalid("cannot assign a virtual keyword".into()));
             }
             f(name, value, multi)?;
-            if *kind == FieldType::Text
+            if kind.is_text()
                 && value.as_str().is_some_and(|s| s.len() <= MAX_KEYWORD_BYTES)
                 && let Some((keyword, _)) = self.types.get_key_value(&format!("{path}.keyword"))
             {

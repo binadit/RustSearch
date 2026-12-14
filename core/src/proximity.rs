@@ -1,6 +1,6 @@
 //! Verify two-token proximity within individual source values. Tantivy 0.26
 //! can reuse one position twice and allows a one-position gap between values.
-use super::{Error, FieldType, Index, Result, cancel::Cancellation};
+use super::{Error, Index, Result, cancel::Cancellation};
 use tantivy::{
     Searcher, Term,
     collector::{Count, DocSetCollector},
@@ -22,7 +22,7 @@ impl Index {
         let [(first, a), (second, b)] = terms else {
             return Err(invalid());
         };
-        if !(1..=8).contains(&slop) || kind != FieldType::Text || *second != first + 1 {
+        if !(1..=8).contains(&slop) || !kind.is_text() || *second != first + 1 {
             return Err(invalid());
         }
         let query = |term: &Term| -> Box<dyn Query> {

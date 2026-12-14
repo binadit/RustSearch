@@ -57,6 +57,7 @@ async fn run(
             (None, Some(name)) => match query::string(name)? {
                 "default" | "standard" => Analyzer::Standard,
                 "keyword" => Analyzer::Keyword,
+                rustsearch_core::analyze::FOLD_NAME => Analyzer::FoldV1,
                 _ => return Err(invalid("unsupported analyzer")),
             },
             _ => return Err(invalid("choose field or analyzer")),

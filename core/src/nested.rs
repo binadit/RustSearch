@@ -41,7 +41,7 @@ pub(super) fn add_slots(builder: &mut SchemaBuilder, types: &Mapping) -> Result<
     Ok(())
 }
 
-pub(super) fn slots(schema: &Schema, types: &Mapping) -> Result<Fields> {
+pub(super) fn slots(schema: &Schema, types: &Mapping, metadata_fields: usize) -> Result<Fields> {
     let mut fields = Fields::new();
     for name in types.keys().filter(|name| child(types, name)) {
         let mut slots = Vec::with_capacity(SLOTS);
@@ -59,7 +59,7 @@ pub(super) fn slots(schema: &Schema, types: &Mapping) -> Result<Fields> {
         }
         fields.insert(name.clone(), slots);
     }
-    if schema.num_fields() != 2 + types.len() + fields.len() * SLOTS {
+    if schema.num_fields() != metadata_fields + types.len() + fields.len() * SLOTS {
         return Err(Error::Corrupt);
     }
     Ok(fields)

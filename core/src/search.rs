@@ -28,7 +28,7 @@ fn exact(field: Field, kind: FieldType, value: &Value) -> Result<Term> {
         FieldType::Double => Term::from_field_f64(field, value.as_f64().ok_or_else(bad)?),
         FieldType::Boolean => Term::from_field_bool(field, value.as_bool().ok_or_else(bad)?),
         FieldType::Date => Term::from_field_date(field, date(value).ok_or_else(bad)?),
-        FieldType::Vector(_) | FieldType::Nested | FieldType::Text => {
+        FieldType::Vector(_) | FieldType::Nested | FieldType::Text | FieldType::FoldedText => {
             return Err(Error::Invalid(
                 "exact filters require a keyword or scalar field".into(),
             ));
@@ -125,7 +125,7 @@ impl Index {
         };
         for (name, weight) in selected {
             let (field, kind) = self.field(name)?;
-            if minimum.is_some() && kind != FieldType::Text {
+            if minimum.is_some() && !kind.is_text() {
                 return Err(Error::Invalid("match minimum requires a text field".into()));
             }
             match kind {
@@ -134,7 +134,7 @@ impl Index {
                     IndexRecordOption::Basic,
                     weight,
                 )),
-                FieldType::Text => text_fields.push((field, weight)),
+                FieldType::Text | FieldType::FoldedText => text_fields.push((field, weight, kind)),
                 _ if fields.is_empty() => (),
                 _ => return Err(Error::Invalid(format!("cannot search {name} as text"))),
             }
@@ -145,7 +145,15 @@ impl Index {
             }
             return Ok(Box::new(AllQuery));
         }
-        if let Some(&(first, _)) = text_fields.first() {
+        if let Some(&(first, _, first_kind)) = text_fields.first() {
+            // Both profiles split and drop tokens identically. Analyze once
+            // per profile and keep AND/minimum semantics across field types.
+            let mut other = text_fields
+                .iter()
+                .find(|(_, _, kind)| *kind != first_kind)
+                .map(|(field, _, _)| self.engine.tokenizer_for_field(*field))
+                .transpose()?;
+            let mut alternate = other.as_mut().map(|analyzer| analyzer.token_stream(q));
             let mut analyzer = self.engine.tokenizer_for_field(first)?;
             let mut stream = analyzer.token_stream(q);
             let mut words = Vec::new();
@@ -153,10 +161,20 @@ impl Index {
                 if words.len() >= 64 {
                     return Err(Error::Invalid("too many query terms".into()));
                 }
+                let token = stream.token();
+                let second = if let Some(extra) = &mut alternate {
+                    if !extra.advance() || extra.token().position != token.position {
+                        return Err(Error::Corrupt);
+                    }
+                    extra.token()
+                } else {
+                    token
+                };
                 let terms = text_fields
                     .iter()
-                    .map(|&(field, weight)| {
-                        let term = Term::from_field_text(field, &stream.token().text);
+                    .map(|&(field, weight, kind)| {
+                        let value = if kind == first_kind { token } else { second };
+                        let term = Term::from_field_text(field, &value.text);
                         (
                             Occur::Should,
                             crate::boost::term(term, IndexRecordOption::WithFreqs, weight),
@@ -164,6 +182,9 @@ impl Index {
                     })
                     .collect();
                 words.push(Box::new(BooleanQuery::new(terms)) as Box<dyn Query>);
+            }
+            if alternate.as_mut().is_some_and(|stream| stream.advance()) {
+                return Err(Error::Corrupt);
             }
             if !all || minimum.is_some() {
                 // A minimum only counts optional tokens. With AND there are
@@ -252,7 +273,7 @@ impl Index {
                 let (field, kind) = self.field(name)?;
                 if text.is_empty()
                     || text.len() > 4096
-                    || !matches!(kind, FieldType::Text | FieldType::Keyword)
+                    || (!kind.is_text() && kind != FieldType::Keyword)
                 {
                     return Err(Error::Invalid(
                         "phrase requires text or keyword and 1 to 4096 bytes".into(),
@@ -283,7 +304,7 @@ impl Index {
             Clause::Prefix(name, pattern) | Clause::Wildcard(name, pattern) => {
                 let (field, kind) = self.field(name)?;
                 let wildcard = matches!(clause, Clause::Wildcard(..));
-                if !matches!(kind, FieldType::Text | FieldType::Keyword)
+                if (!kind.is_text() && kind != FieldType::Keyword)
                     || pattern.is_empty()
                     || pattern.len() > 128
                 {
@@ -539,7 +560,7 @@ impl Index {
             }
         }
         for name in request.facets.iter().chain(&request.distinct_by) {
-            if self.field(name)?.1 == FieldType::Text {
+            if self.field(name)?.1.is_text() {
                 return Err(Error::Invalid(format!(
                     "use a keyword field to aggregate {name}"
                 )));

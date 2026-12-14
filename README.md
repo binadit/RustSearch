@@ -159,7 +159,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | Documents | PUT, GET and DELETE `/_doc/{id}`, POST `/_update/{id}` | PUT replaces a document. Update requires an existing document. |
 | Create only | POST `/_doc` for a generated ID, PUT or POST `/_create/{id}` for a known ID | A create-only collision returns HTTP 409. Save the generated `_id` for later retrieval. |
 | [Explain a score](docs/explain.md) (main) | GET or POST `/_explain/{id}` | Supply one query. Check `matched` even if the score is zero. |
-| [Global analysis](docs/analyze.md) (main) | GET or POST `/_analyze` | Admin only. One text string with the local default, standard or keyword analyzer. |
+| [Global analysis](docs/analyze.md) (main) | GET or POST `/_analyze` | Admin only. One text string with the local default, standard, keyword or [rs_fold_v1](docs/fold.md) analyzer. |
 | Index analysis (main) | GET or POST `/{index}/_analyze` | Read grant. Use one text string with either a text or keyword field or a supported analyzer. Offsets are UTF-16 code units. |
 | Refresh (main) | GET or POST `/_refresh` | Write permission. Reopen the committed local reader. Writes already refresh synchronously. A follower stays on its current snapshot. |
 | Retrieval | GET or HEAD `/_source/{id}`, GET or POST `/_mget` | Up to 256 IDs and 16 MiB per multi-get response. [Global multi-get](docs/global-mget.md) on main requires admin access and one target per ID. |

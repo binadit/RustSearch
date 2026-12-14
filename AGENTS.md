@@ -42,6 +42,7 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 | Summarize numbers (main only) | Top-level stats, min, max, avg, sum or value_count in /{index}/_search | Only long and double fields. Count every non-null value including array duplicates. An empty average is null. |
 | Match a code or named entity | term or terms filter | Inspect mapping first. Use a keyword field or its virtual .keyword subfield. Preserve case and leading zeros. |
 | Filter numeric or time values | range filter with gt, gte, lt or lte | Use numeric values for numbers and mapped dates for dates. Store money in minor units. |
+| Find Café using cafe (main only) | [rs_fold_v1](docs/fold.md) | Opt in at mapping creation. Check reader and restore tool compatibility first. Keep exact identifiers as keywords. |
 | Inspect built-in analysis on main | [POST /_analyze](docs/analyze.md) | Admin only. Prefer the index route for the actual field and a scoped token. |
 | Check token boundaries on main | POST /{index}/_analyze with `{"field":"subject","text":"Printer OFFLINE"}` | Use a read grant. Only text or keyword fields. UTF-16 offsets. |
 | Count matches | POST /{index}/_count with a query | Use the returned count, not the length of a search page. |

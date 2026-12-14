@@ -62,6 +62,8 @@ type Result<T> = std::result::Result<T, Error>;
 #[serde(rename_all = "lowercase")]
 pub enum FieldType {
     Text,
+    #[serde(rename = "rs_fold_v1")]
+    FoldedText,
     Keyword,
     Long,
     Double,
@@ -69,6 +71,12 @@ pub enum FieldType {
     Date,
     Nested,
     Vector(u16),
+}
+
+impl FieldType {
+    pub fn is_text(self) -> bool {
+        matches!(self, Self::Text | Self::FoldedText)
+    }
 }
 
 /// A bounded, single level of Boolean composition. Filters never contribute score.
@@ -303,11 +311,13 @@ impl Index {
         builder.add_text_field("_id", STRING | STORED | FAST);
         builder.add_bytes_field("_source", STORED);
         nested::add_slots(&mut builder, &types)?;
+        let folded = types.values().any(|kind| *kind == FieldType::FoldedText);
         for (name, kind) in types {
             match kind {
                 FieldType::Vector(n) => builder.add_bytes_field(&vectors::column(&name, n), FAST),
                 FieldType::Nested => builder.add_bytes_field(&name, INDEXED),
                 FieldType::Text => builder.add_text_field(&name, TEXT),
+                FieldType::FoldedText => builder.add_text_field(&name, analyze::fold_options()),
                 FieldType::Keyword => builder.add_text_field(&name, STRING | FAST),
                 FieldType::Long => builder.add_i64_field(&name, INDEXED | FAST),
                 FieldType::Double => builder.add_f64_field(&name, INDEXED | FAST),
@@ -319,6 +329,11 @@ impl Index {
                         .set_precision(tantivy::schema::DateTimePrecision::Nanoseconds),
                 ),
             };
+        }
+        if folded {
+            // Old readers treat every non-fast string as ordinary text. They
+            // reject this schema-only marker instead of mislabelling snapshots.
+            builder.add_bytes_field(analyze::MARKER, tantivy::schema::BytesOptions::default());
         }
         std::fs::create_dir_all(&path)?;
         Self::attach(tantivy::Index::create_in_dir(path, builder.build())?, true)
@@ -335,13 +350,22 @@ impl Index {
         let id = schema.get_field("_id")?;
         let source = schema.get_field("_source")?;
         let mut types = BTreeMap::new();
+        let mut marker = false;
         for (field, entry) in schema.fields() {
             if field == id || field == source || entry.name().starts_with(nested::PREFIX) {
                 continue;
             }
             let kind = match entry.field_type() {
                 Kind::Str(_) if entry.is_fast() => FieldType::Keyword,
-                Kind::Str(_) => FieldType::Text,
+                Kind::Str(options) if options == &TEXT => FieldType::Text,
+                Kind::Str(options) if options == &analyze::fold_options() => FieldType::FoldedText,
+                Kind::Bytes(opts)
+                    if entry.name() == analyze::MARKER
+                        && opts == &tantivy::schema::BytesOptions::default() =>
+                {
+                    marker = true;
+                    continue;
+                }
                 Kind::I64(_) => FieldType::Long,
                 Kind::F64(_) => FieldType::Double,
                 Kind::Bool(_) => FieldType::Boolean,
@@ -364,7 +388,13 @@ impl Index {
             }
         }
         validate_mapping(&types)?;
-        let nested = nested::slots(&schema, &types)?;
+        if marker != types.values().any(|kind| *kind == FieldType::FoldedText) {
+            return Err(Error::Corrupt);
+        }
+        if marker {
+            analyze::register(engine.tokenizers());
+        }
+        let nested = nested::slots(&schema, &types, 2 + usize::from(marker))?;
         let writer = engine.writer_with_num_threads(1, 16_000_000)?;
         let (clock, deleted) = match engine.load_metas()?.payload {
             Some(data) => deletes::load(&data, deletes::now_ms()?)?,
@@ -627,7 +657,9 @@ impl Index {
         let invalid = || Error::Invalid(format!("invalid {kind:?} value for {name}"));
         match kind {
             FieldType::Vector(_) | FieldType::Nested => return Err(invalid()),
-            FieldType::Text => doc.add_text(field, value.as_str().ok_or_else(invalid)?),
+            FieldType::Text | FieldType::FoldedText => {
+                doc.add_text(field, value.as_str().ok_or_else(invalid)?)
+            }
             FieldType::Keyword => doc.add_text(
                 field,
                 value

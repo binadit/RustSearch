@@ -41,7 +41,7 @@ impl Index {
         cancel: Cancellation<'_>,
     ) -> Result<Box<dyn Query>> {
         let (field, kind) = self.field(name)?;
-        if !matches!(kind, FieldType::Text | FieldType::Keyword)
+        if (!kind.is_text() && kind != FieldType::Keyword)
             || text.len() > 256
             || text.trim().is_empty()
         {
@@ -51,7 +51,7 @@ impl Index {
         }
         // The default analyzer drops tokens of 40 bytes and above. Never
         // turn a previous token into the prefix or silently relax AND.
-        if kind == FieldType::Text
+        if kind.is_text()
             && text
                 .split(|c: char| !c.is_alphanumeric())
                 .any(|part| part.len() >= 40)

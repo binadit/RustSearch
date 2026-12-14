@@ -105,12 +105,21 @@ fn add_properties(schema: &mut Schema, prefix: &str, properties: &Value) -> Resu
             }
             add_properties(schema, &format!("{path}."), &spec["properties"])?;
         } else {
-            let item = object(spec, &["type", "fields"])?;
+            let item = object(spec, &["type", "fields", "analyzer"])?;
             string(&spec["type"])?;
-            let kind = serde_json::from_value(spec["type"].clone())
+            let kind: FieldType = serde_json::from_value(spec["type"].clone())
                 .map_err(|_| invalid("unsupported field type"))?;
+            let kind = match (kind, item.get("analyzer")) {
+                (FieldType::Text, Some(value)) if value == rustsearch_core::analyze::FOLD_NAME => {
+                    FieldType::FoldedText
+                }
+                (FieldType::FoldedText, _) | (_, Some(_)) => {
+                    return Err(invalid("expected rs_fold_v1 analyzer on text"));
+                }
+                (kind, None) => kind,
+            };
             if let Some(sub) = item.get("fields")
-                && (kind != FieldType::Text
+                && (!kind.is_text()
                     || sub != &json!({"keyword":{"type":"keyword"}})
                     || schema
                         .insert(format!("{path}.keyword"), FieldType::Keyword)
@@ -140,6 +149,9 @@ pub fn describe(schema: &Schema) -> Value {
             current = &mut current[branch][part];
             if path.peek().is_none() {
                 *current = match kind {
+                    FieldType::FoldedText => {
+                        json!({"type":"text","analyzer":rustsearch_core::analyze::FOLD_NAME})
+                    }
                     FieldType::Vector(n) => json!({"type":"knn_vector","dimension":n}),
                     _ => json!({"type":kind}),
                 };
