@@ -23,6 +23,8 @@ Use [snapshot comparison](docs/compare-exports.md) on authorized [exports](docs/
 
 Use [access comparison](docs/compare-access.md) on complete effective read/write decisions. Keep unknown grants unresolved. Never infer rights from matching document counts.
 
+Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze traffic changes when either reader is stale. Keep the old installation and replay post-cutover writes before rollback.
+
 ## Choose a request
 
 | Intent | Request | What to check |
