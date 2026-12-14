@@ -4,6 +4,8 @@
 
 Use a trusted machine, an immutable local input file and a private working directory. Allow space for both the new RustSearch index and a local SQLite database containing every document ID and the batch boundaries. Give this process exclusive use of the target and checkpoint for the entire job, including interruptions. Do not let other clients write, delete, rename or swap the index. The tool uses plain HTTP only on 127.0.0.1. On an authenticated CLI, inject the admin bearer token through `RUSTSEARCH_TOKEN`. Never pass a token as a command argument.
 
+Use the [CSV converter](csv.md) or a [PostgreSQL](postgresql.md) or [MySQL](mysql.md) export to prepare a fixed NDJSON input.
+
 ## Example
 
 With a disposable RustSearch CLI listening on port 19264, run these commands from the repository root. They use a fresh directory, a random index name and synthetic records.

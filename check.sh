@@ -42,6 +42,8 @@ node benchmarks/revisions.mjs "$port"
 node benchmarks/versions.mjs --full "$port"
 node benchmarks/compare.mjs --self-test
 node benchmarks/import.mjs
+node benchmarks/csv.mjs
+if [[ ${RUSTSEARCH_TEST_POSTGRESQL:-0} == 1 ]]; then bash benchmarks/postgresql.sh; fi
 node benchmarks/metrics.mjs "$port"
 node benchmarks/histogram.mjs "$port"
 node benchmarks/search-after.mjs "$port"

@@ -88,6 +88,8 @@ Upgrade snapshot readers before publishers. Current readers accept rs1 and rs2. 
 
 For [ordered changes](docs/versions.md), use strictly increasing source versions with stable IDs. Never switch to external_gte to bypass a conflict. Persist source ordering outside the index across retention expiry and snapshot restore.
 
+For [CSV](docs/csv.md), supply explicit column types and keep identifiers as keywords. For [PostgreSQL](docs/postgresql.md) and [MySQL](docs/mysql.md), review the projection and export from a read-only snapshot. Both paths use stable IDs. Later changes require separate reconciliation.
+
 For a resumable load, use the [import tool](docs/import.md) with an exclusive fresh index and a private checkpoint. Never invent or copy a `rustsearch_import_id` to bypass a mismatch. A 409 on an import header means the destination must be checked before any retry.
 
 Only with explicit admin authority on main, [simulate ingest](docs/ingest.md) before passing a pipeline on a single write. Inspect each document error. Processing changes the stored source.
