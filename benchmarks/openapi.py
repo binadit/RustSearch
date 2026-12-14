@@ -62,6 +62,8 @@ def local_server(binary):
 
 def call(port, method, url, body, media, token, compress):
     headers = {"Content-Type": media} if media else {}
+    if compress:
+        headers["Accept-Encoding"] = "gzip"
     if compress and body is not None:
         headers["Content-Encoding"] = "gzip"
         body = gzip.compress(body)
@@ -70,7 +72,13 @@ def call(port, method, url, body, media, token, compress):
     with closing(HTTPConnection("127.0.0.1", port, timeout=10)) as client:
         client.request(method, url, body, headers)
         response = client.getresponse()
-        return response.status, response.read()
+        data = response.read()
+        encoding = response.getheader("Content-Encoding", "identity")
+        if encoding == "gzip" and compress:
+            data = gzip.decompress(data)
+        elif encoding != "identity":
+            raise AssertionError(f"Unexpected response encoding: {encoding}")
+        return response.status, data
 
 
 def check_operation(spec, port, tokens, path, method, operation, compress):
@@ -182,7 +190,7 @@ def nested_examples(spec, port, tokens, compress):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Local RustSearch CLI executable")
-    parser.add_argument("--gzip", action="store_true", help="Compress request examples")
+    parser.add_argument("--gzip", action="store_true", help="Compress request examples and accept gzip replies")
     args = parser.parse_args()
     spec = json.loads(SPEC.read_text(encoding="utf-8"))
     validate(spec)

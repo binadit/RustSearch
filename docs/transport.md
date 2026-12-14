@@ -27,7 +27,7 @@ The Python probe is optional and separate from the default Rust checks. The [sta
 
 ## Request compression on main
 
-The CLI authenticates API requests before decoding. Send a single gzip member with `Content-Encoding: gzip`. Missing encoding and `identity` use the ordinary request path. Repeated headers, stacked encodings and unsupported encodings return HTTP 415. Truncated gzip, checksum failures, appended bytes and concatenated members return HTTP 400. Keep gzip disabled with the published `0.2.0-beta.1` binary. The server does not compress responses.
+The CLI authenticates API requests before decoding. Send a single gzip member with `Content-Encoding: gzip`. Missing encoding and `identity` use the ordinary request path. Repeated headers, stacked encodings and unsupported encodings return HTTP 415. Truncated gzip, checksum failures, appended bytes and concatenated members return HTTP 400. Keep gzip disabled with the published `0.2.0-beta.1` binary.
 
 Both the wire body and expanded payload must fit the route limit. Oversize requests return HTTP 413. The limits are 16 KiB for `/_reindex`, 64 KiB for index analysis, 128 KiB for `/_aliases` and named index templates, 1 KiB for `/_alias/{name}` and the template list, 1 MiB for multi-search and 8 MiB for ordinary document, bulk and search requests.
 
@@ -56,3 +56,13 @@ cargo test --locked -p rustsearch-core --test cancel
 ```
 
 The loopback test closes a real TCP connection after a test worker starts, waits for its cancellation signal and reuses the only slot. The core tests interrupt a single-segment scan and aggregation work, then compare uninterrupted results with the standard path. A proxy may keep the upstream request alive after a client disconnects. Scorer setup, individual reads, sorting, merging and JSON encoding can delay cancellation. There is no hard deadline or task cancellation endpoint.
+
+## Response compression
+
+On main, send `Accept-Encoding: gzip` to allow compressed JSON replies independently of request compression. Check `Content-Encoding` before decoding. Many HTTP clients already decode automatically. Responses eligible for compression include `Vary: Accept-Encoding`.
+
+- Four dedicated encoding slots serve successful JSON replies. With identity allowed, a reply stays plain below 1 KiB, above 16 MiB, when compression does not save bytes or when all slots are busy.
+- To require gzip on reads, send `Accept-Encoding: gzip, identity;q=0`. Small JSON results can then use gzip. Expect HTTP 429 on encoder saturation and 406 when encoding is not possible within the size limits. A write requiring gzip is rejected with 406 before execution. Allow identity on writes.
+- HEAD, dashboard, snapshot, replication and error responses bypass compression. The server does not implement Brotli or zstd.
+
+Run `node benchmarks/response-gzip.mjs RUST_PORT REFERENCE_PORT` on disposable local servers. Each server gets a temporary index and one document with repetitive Unicode text. The probe checks the original source after decoding both direct retrieval and search responses, with gzip, explicit identity and no encoding preference. Compression ratios depend on the data.

@@ -64,7 +64,7 @@ Return the index, ID and supporting fields for each selected hit. If there are n
 - 400: inspect the error and mapping. Unsupported syntax must not be silently approximated. Do not send arbitrary user text as Query DSL.
 - 401 or 403: stop and check scope or replica role. Do not request elevated rights automatically.
 - 404 or 409: distinguish absent and conflicting records. Never overwrite an existing ID on conflict without write intent.
-- On main, [gzip](docs/transport.md) accepts one member per JSON or NDJSON request. On 408 check write state before retrying. On 415 inspect the Content-Encoding header.
+- On main, [gzip](docs/transport.md) accepts one member per JSON or NDJSON request. On 408 check write state before retrying. On 415 inspect the Content-Encoding header. For replies allow gzip and identity. Check whether your client already decompresses responses.
 - 406: check the request Content-Type. Use application/json or application/x-ndjson. Never infer compatibility from an accepted version header.
 - 413: for multi-search on main, stay within 1 MiB of input and 16 MiB of output. For bulk, split large batches below 8 MiB and 10,000 actions. A single oversized document needs a different representation.
 - 429 or transient 5xx: retry reads at most three times with jittered exponential backoff and a total deadline. On a write timeout check the stored result before retrying. Never blindly replay a POST with an automatically generated ID.

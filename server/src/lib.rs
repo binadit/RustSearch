@@ -3,6 +3,7 @@ mod aliases;
 mod analyze;
 mod compression;
 mod dashboard;
+mod encode;
 mod explain;
 mod infer;
 mod mget;
@@ -440,7 +441,7 @@ fn open_catalog(
         .merge(dashboard::routes())
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .with_state(catalog);
-    Ok(compression::wrap(router))
+    Ok(compression::wrap(encode::wrap(router)))
 }
 
 // The HTTP future owns the receiver. A disconnect drops it, while the

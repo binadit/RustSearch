@@ -42,6 +42,7 @@ node benchmarks/compare.mjs --self-test
 node benchmarks/import.mjs
 node benchmarks/metrics.mjs "$port"
 node benchmarks/msearch.mjs "$port"
+node benchmarks/response-gzip.mjs "$port"
 node benchmarks/global-msearch.mjs --private "${CARGO_TARGET_DIR:-target}/debug/rustsearch" "$port"
 node benchmarks/global-mget.mjs "$port"
 node benchmarks/write.mjs "$port"
