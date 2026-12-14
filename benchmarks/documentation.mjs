@@ -14,7 +14,7 @@ function check(path,text) {
     throw new Error(path+' must describe RustSearch as an alternative to OpenSearch');
   }
 }
-const paths=['README.md','AGENTS.md',...guides('docs')];
+const paths=['README.md','AGENTS.md','SECURITY.md',...guides('docs')];
 for (const path of paths) check(path,readFileSync(path,'utf8'));
 const api=JSON.parse(readFileSync('docs/openapi.json','utf8'));
 check('OpenAPI info.description',api.info.description);
