@@ -6,9 +6,10 @@ binary="${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 [[ -x $binary ]] || { echo "Build rustsearch-server in the RustSearch workspace first." >&2; exit 1; }
 scratch=$(mktemp -d)
 control_pid=
+host_pid=
 trial_pid=
 cleanup() {
-  for child in "$trial_pid" "$control_pid"; do
+  for child in "$trial_pid" "$control_pid" "$host_pid"; do
     if [[ -n $child ]]; then
       kill -KILL "$child" 2>/dev/null || true
       wait "$child" 2>/dev/null || true
@@ -19,8 +20,52 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 
+# Pin the reusable module independently of workspace feature unification.
+fixture=benchmarks/embedded
+if command -v sha256sum >/dev/null; then
+  sha256sum -c "$fixture/facets.sha256"
+else
+  shasum -a 256 -c "$fixture/facets.sha256"
+fi
+cargo metadata --offline --locked --format-version 1 --no-deps | jq -e '
+  [.packages[] | {key:.name, value:([.dependencies[] | select(.kind==null) | .name] | sort)}] |
+  from_entries == {
+    "rustsearch-facets":[],
+    "rustsearch-core":["getrandom","rustsearch-facets","serde","serde_json","tantivy","thiserror","time"],
+    "rustsearch-server":["axum","crc32fast","flate2","getrandom","rustsearch-core","serde","serde_json","subtle","tempfile","tokio"]
+  }' >/dev/null
+# Keep the independent host and the broken replica outside the server build tree.
+copy_workspace() {
+  local root=$1
+  mkdir -p "$root/$fixture/src" "$root/facets/src"
+  cp facets/Cargo.toml "$root/facets/"
+  cp facets/src/lib.rs "$root/facets/src/"
+  cp "$fixture"/{Cargo.toml,Cargo.lock,passages.txt} "$root/$fixture/"
+  cp "$fixture/src/main.rs" "$root/$fixture/src/"
+}
+copy_workspace "$scratch/host"
+copy_workspace "$scratch/broken"
+manifest=$scratch/host/$fixture/Cargo.toml
+cargo metadata --offline --locked --format-version 1 --manifest-path "$manifest" |
+  jq -e '([.packages[].name]|sort) == ["passage-probe","rustsearch-facets"] and
+    (.resolve.nodes|length)==2 and all(.packages[]; .source==null)' >/dev/null
+cargo build --offline --locked --manifest-path "$manifest" --target-dir "$scratch/host-target"
+mkfifo "$scratch/requests" "$scratch/replies"
+"$scratch/host-target/debug/passage-probe" <"$scratch/requests" >"$scratch/replies" &
+host_pid=$!
+exec 3>"$scratch/requests" 4<"$scratch/replies"
+probe_host() {
+  local state micros
+  printf 'probe\n' >&3
+  read -r -t 5 state micros <&4
+  [[ $state == ready && $micros =~ ^[0-9]+$ ]]
+  printf 'Embedded host %s: OK (%s us)\n' "$1" "$micros"
+}
+probe_host baseline
+
 limited_server() {
   # Only the background subshell receives these limits.
+  exec 3>&- 4<&-
   ulimit -c 0
   ulimit -t 30
   ulimit -f "$2"
@@ -82,6 +127,7 @@ trial_exit=0
 wait "$trial_pid" 2>/dev/null || trial_exit=$?
 [[ $trial_exit == 137 ]]
 trial_pid=
+probe_host stopped
 verify "$control_pid" "$control" 00001
 
 # Reopen the killed process's own directory and check the acknowledged write.
@@ -91,6 +137,7 @@ trial_pid=$!
 trial=$(endpoint trial "$trial_pid")
 verify "$trial_pid" "$trial" 00002
 verify "$control_pid" "$control" 00001
+probe_host restarted
 kill -INT "$trial_pid"
 wait "$trial_pid"
 trial_pid=
@@ -118,11 +165,18 @@ status=$(curl -q --noproxy '*' -s --max-time 5 -o "$scratch/result" -w '%{http_c
   exit 1
 }
 verify "$control_pid" "$control" 00001
-# A deliberately broken local source must not touch the running process or the build tree.
-printf '%s\n' 'compile_error!("isolated build failure");' >"$scratch/fail.rs"
-if rustc --crate-type lib --out-dir "$scratch" "$scratch/fail.rs" 2>"$scratch/compiler.log"; then
+probe_host storage-failure
+# Require the intended compiler error in a separate Cargo workspace.
+printf '\ncompile_error!("isolated build failure");\n' >>"$scratch/broken/$fixture/src/main.rs"
+if cargo build --offline --locked --workspace --manifest-path "$scratch/broken/$fixture/Cargo.toml" \
+  --target-dir "$scratch/broken-target" >"$scratch/compiler.log" 2>&1; then
   exit 1
 fi
 grep -q '^error: isolated build failure' "$scratch/compiler.log"
 verify "$control_pid" "$control" 00001
-echo "Isolation OK: separate catalogs, control searches after SIGKILL and restart, file-size failure ($status) and failed compilation."
+probe_host failed-build
+exec 3>&-
+wait "$host_pid"
+host_pid=
+exec 4<&-
+echo "Isolation OK: control and embedded host after SIGKILL, restart, file limit ($status) and failed Cargo build."

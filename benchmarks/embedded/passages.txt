@@ -1,0 +1,10 @@
+A|1|demo|public|2020|2030|North|civil,civil|2020|A harbor is open.
+A|2|demo|public|2020|2030|North|civil,trade|2020|The harbor has two docks.
+A|3|demo|public|2020|2030|North|civil|2020|Boats enter the harbor daily.
+B|1|demo|public|2025|2030|North|civil|2020|The harbor closes at dusk.
+C|1|demo|public|2021|2030|South|trade|2021|A ferry leaves the harbor soon.
+A|4|other|public|2020|2030|Other|other|2022|Other harbor text.
+D|1|demo|restricted|2020|2030|Hidden|private|2022|Restricted harbor text.
+E|1|demo|public|2020|2025|Expired|old|2023|Expired harbor text.
+F|1|demo|public|2026|2030|Future|new|2024|Future harbor text.
+G|1|demo|public|2020|2030|Elsewhere|noise|2022|The dock is closed.

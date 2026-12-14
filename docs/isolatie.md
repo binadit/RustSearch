@@ -7,8 +7,8 @@ The [counter](../facets/Cargo.toml) counts a stable document ID once per field a
 | Component | Main dependencies | Boundary |
 | --- | --- | --- |
 | [rustsearch-facets](../facets/Cargo.toml) | Rust standard library | The caller supplies the authorized document set and stable IDs. A page of results produces page counts only. |
-| [rustsearch-core](../core/Cargo.toml) | Tantivy, rustsearch-facets, Serde, time, thiserror | Counts over the filtered set before pagination. The document or group ID determines the unit. |
-| [rustsearch-server](../server/Cargo.toml) | rustsearch-core, Axum, Tokio, serde_json, tempfile, subtle | Loopback HTTP process with a dedicated data directory. |
+| [rustsearch-core](../core/Cargo.toml) | Tantivy, rustsearch-facets, Serde, serde_json, time, thiserror, getrandom | Counts over the filtered set before pagination. The document or group ID determines the unit. |
+| [rustsearch-server](../server/Cargo.toml) | rustsearch-core, Axum, Tokio, Serde, serde_json, tempfile, subtle, flate2, crc32fast, getrandom | Loopback HTTP process with a dedicated data directory. |
 | Host application | Its own search, storage and authorization code | The host owns source adapters, permissions, validity filters, citations and domain ranking. |
 
 Inspect production dependencies from this workspace.
@@ -20,9 +20,40 @@ cargo tree --locked -p rustsearch-facets -e normal
 
 Check the host's dependency graph separately. A counter-only integration should pull in just the counter from this project. For shared indexing logic, compare token positions, scores, ordering and stable source references before switching. Embeddings, HNSW and hybrid ranking need separate experiments with a fixed model and known source filters.
 
+[Vector retrieval](../core/src/vectors.rs) is a bounded exact scan over
+caller-supplied float vectors. It uses Tantivy for storage and filtering.
+The application owns the embedding model, dimensions, source selection and
+domain policy. The standalone counter neither embeds text nor requires
+Tantivy, a model runtime, a database driver or a network server.
+
+### Synthetic embedded host
+
+The [passage probe](../benchmarks/embedded/src/main.rs) has an independent
+Cargo workspace, lockfile and exact path dependency on rustsearch-facets
+0.2.0-beta.1. The isolation script checks the direct normal dependencies of
+all three root crates. It then verifies that the resolved host graph contains
+only two local packages, the probe and the counter. The
+[SHA-256 file](../benchmarks/embedded/facets.sha256) pins the manifest and
+source bytes because a path dependency can change without a version bump.
+Review changes to the boundary before updating the graph or hashes.
+
+The fixture contains ten invented passages. The host chooses one tenant,
+public access, an effective year in a half-open interval and the word
+`harbor` before counting. Five passages remain, from three documents.
+The probe compares exact passage IDs, sections and wording. It checks
+independent expected totals for courts, areas and years, including a
+repeated area and a document crossing pages. Its `page` counts cover only
+the returned passages. Its `whole` counts cover all five authorized matches,
+including for zero-size and out-of-range pages. Adding page counts would
+double-count the first document.
+
+This is a synthetic integration with no account, HTTP or MCP interface.
+It supplies evidence for the counter boundary only. It cannot certify
+authorization, ranking, citations or whole-result counts in another host.
+
 ## RS-03 - Run the isolation test
 
-Run from the repository root with Bash, Cargo, rustc, curl, jq and ps.
+Run from the repository root with Bash, Cargo, rustc, curl, jq, ps, mkfifo and either sha256sum or shasum.
 
 ```sh
 cargo build --locked -p rustsearch-server
@@ -34,7 +65,15 @@ bash benchmarks/isolation.sh
 1. Within five seconds each catalog must return only its own document.
 2. The script sends SIGKILL to the trial process, checks the exit code and queries the control server. It then reopens the trial directory and checks both catalogs again.
 3. A third process tries to write an 80-field schema that succeeded under normal limits. With a tiny file size limit, the script expects an HTTP server error or a dropped connection with verified SIGXFSZ. The control query must still pass.
-4. The compiler receives a deliberately broken source file in the temporary directory. The script verifies the expected error and queries the control catalog again.
+4. A separate Cargo workspace receives a deliberate compiler error. The script requires the specific diagnostic from an offline, locked workspace build and queries the control catalog again.
+
+A single independent host process stays alive across these steps. It uses
+a compiled-in fixture and private named pipes. The script checks its answers
+before the faults, after termination, after restart, after the failed write
+and after the failed build. Each reply must arrive within five seconds.
+Reported microseconds cover the local assertions and searches only. Five
+samples cannot establish performance under load. The host, failed build
+and HTTP server use separate build destinations.
 
 Each server process gets 30 CPU seconds, two Tokio workers, two Rayon workers and a file size limit of 65,536 Bash blocks. The failed-write case uses one block. Linux also caps virtual address space at 2 GiB. Normal HTTP checks stop if the sampled resident set reaches 512 MiB. On macOS this sampling is the memory check. It can miss peaks between requests.
 
@@ -44,6 +83,6 @@ The control queries passed. The constrained write ended with SIGXFSZ and the scr
 
 ### Remaining work
 
-- Repeat on Linux. Test a real ENOSPC condition only on a small, quota-limited disposable volume. Include hard memory and CPU quotas, a failed Cargo workspace build and interruption during a transaction.
-- Repeat with a separate embedded host, fixture database and independently rebuilt index. Compare readiness, hits, source text, latency and error rates before, during and after each fault. The current control is another RustSearch instance.
+- Repeat on Linux. Test a real ENOSPC condition only on a small, quota-limited disposable volume. Include hard memory and CPU quotas and interruption during a transaction.
+- Repeat with an independently rebuilt index and a fixture database in a full host application. Compare readiness, hits, source text, latency and error rates before, during and after each fault. The current controls are another RustSearch instance and the counter-only passage probe.
 - Exercise power loss and process termination during schema expansion. The [HTTP tests](../server/tests/http.rs) cover concurrent additions, failed publication, stray staging directories and reopening. These simulated faults leave power-loss behavior to be measured separately.
