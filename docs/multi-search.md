@@ -60,7 +60,8 @@ or target failure aborts the whole operation. Readers stay pinned through
 fetch, but each index has its own commit boundary. Concurrent writes can
 produce different views across indexes or change later pages.
 
-Missing physical names, aliases and streams return HTTP 404. Wildcards,
+In a comma list, missing physical names, aliases and streams return HTTP 404.
+Use a [read-only group](multi-alias.md) as the sole URL target for scoped access. Wildcards,
 duplicate names, other queries, score sorting, URL options, aggregations,
 pipelines and `search_after` are unsupported. For independent queries, see
 `_msearch`.

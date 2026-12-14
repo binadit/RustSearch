@@ -2,7 +2,7 @@
 
 RustSearch is designed as an alternative to OpenSearch for local full-text search.
 
-On `main`, an administrator can use `POST /_msearch` or `GET /_msearch` to submit up to 32 independent searches. Each search targets exactly one index or read alias. Results remain separate and follow request order. The published `0.2.0-beta.1` binary lacks this route.
+On `main`, an administrator can use `POST /_msearch` or `GET /_msearch` to submit up to 32 independent searches. Each search targets exactly one index or single-target read alias. Results remain separate and follow request order. The published `0.2.0-beta.1` binary lacks this route.
 
 ## Format
 

@@ -107,7 +107,7 @@ fn run(
     let indexes = catalog.indices.read().map_err(|_| ApiError::internal())?;
     let aliases = catalog.aliases.read()?;
     for (name, target) in &mut targets {
-        *target = aliases.get(name).cloned();
+        *target = aliases.single(name)?.cloned();
     }
     drop(aliases);
     collect(searches, start, &cancelled, |(logical, (query, aggs))| {

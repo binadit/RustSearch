@@ -791,8 +791,32 @@ async fn handle(
                 }
             }
             None
+        } else if let Some(mut targets) = catalog.aliases.members(name, &indices)? {
+            if targets.len() > 1 {
+                if modifying || pipeline.is_some() || typed_keys.is_some() {
+                    return Err(invalid("unsupported multi-target alias request"));
+                }
+                if action == "_search" {
+                    let body = if bytes.is_empty() {
+                        json!({})
+                    } else {
+                        parse_json(&bytes)?
+                    };
+                    let (query, keys) = multi_search::parse(body)?;
+                    let entries = targets
+                        .into_iter()
+                        .map(|(name, entry)| (name.as_str(), entry))
+                        .collect();
+                    return Ok(Json(multi_search::page(
+                        entries, query, keys, start, false, cancelled,
+                    )?)
+                    .into_response());
+                }
+                return read_set(action, targets.into_iter(), &bytes, cancelled);
+            }
+            Some(targets.pop().ok_or_else(ApiError::internal)?.0.clone())
         } else {
-            catalog.aliases.resolve(name)?
+            None
         };
         if require_alias && pinned.is_none() {
             return Err(missing());
@@ -912,40 +936,8 @@ async fn handle(
                 .flat_map(|s| s.targets())
                 .chain(stream.is_none().then_some((name, entry)))
         };
-        if action.is_empty() || action == "_mapping" {
-            let mut mappings = serde_json::Map::new();
-            for (target, entry) in targets() {
-                let mut mapping = query::describe(entry.read()?.index.schema());
-                if let Some(id) = &entry.import_id {
-                    mapping["_meta"] = json!({"rustsearch_import_id":id});
-                }
-                mappings.insert(target.to_owned(), json!({"mappings":mapping}));
-            }
-            return Ok(Json(mappings).into_response());
-        }
-        if action == "_stats" {
-            if !bytes.is_empty() {
-                return Err(invalid("document stats does not accept a body"));
-            }
-            let mut rows = Vec::new();
-            for (target, entry) in targets() {
-                rows.push((target, entry.read()?.index.doc_stats()));
-            }
-            return Ok(Json(stats::report(rows)).into_response());
-        }
-        if action == "_count" {
-            let body = if bytes.is_empty() {
-                json!({})
-            } else {
-                parse_json(&bytes)?
-            };
-            let count = query::parse(&body, true)?.0;
-            return Ok(Json(multi_count::count(
-                targets().map(|(_, entry)| entry),
-                &count,
-                cancelled,
-            )?)
-            .into_response());
+        if matches!(action, "" | "_mapping" | "_stats" | "_count") {
+            return read_set(action, targets(), &bytes, cancelled);
         }
         let active = entry.read()?;
         let index = &active.index;
@@ -1037,6 +1029,50 @@ async fn handle(
         Ok(Json(result).into_response())
     })
     .await
+}
+
+fn read_set<'a>(
+    action: &str,
+    targets: impl Iterator<Item = (&'a String, &'a Entry)>,
+    bytes: &[u8],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Response> {
+    if action.is_empty() || action == "_mapping" {
+        let mut mappings = serde_json::Map::new();
+        for (target, entry) in targets {
+            let mut mapping = query::describe(entry.read()?.index.schema());
+            if let Some(id) = &entry.import_id {
+                mapping["_meta"] = json!({"rustsearch_import_id":id});
+            }
+            mappings.insert(target.to_owned(), json!({"mappings":mapping}));
+        }
+        return Ok(Json(mappings).into_response());
+    }
+    if action == "_stats" {
+        if !bytes.is_empty() {
+            return Err(invalid("document stats does not accept a body"));
+        }
+        let mut rows = Vec::new();
+        for (target, entry) in targets {
+            rows.push((target, entry.read()?.index.doc_stats()));
+        }
+        return Ok(Json(stats::report(rows)).into_response());
+    }
+    if action == "_count" {
+        let body = if bytes.is_empty() {
+            json!({})
+        } else {
+            parse_json(bytes)?
+        };
+        let count = query::parse(&body, true)?.0;
+        return Ok(Json(multi_count::count(
+            targets.map(|(_, entry)| entry),
+            &count,
+            cancelled,
+        )?)
+        .into_response());
+    }
+    Err(invalid("operation requires one alias target"))
 }
 
 fn parse_json(bytes: &[u8]) -> Result<Value> {

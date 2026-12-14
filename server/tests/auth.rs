@@ -34,7 +34,7 @@ fn cli_enforces_bearer_scopes() {
     fs::write(
         &file,
         format!(
-            "{reader} read:events read:catalog\n{writer} write:events write:catalog read:other write:other\n{admin} admin\n{physical} read:events\n"
+            "{reader} read:events read:catalog read:orders\n{writer} write:events write:catalog read:other write:other\n{admin} admin\n{physical} read:events\n"
         ),
     )
     .unwrap();
@@ -228,6 +228,36 @@ fn cli_enforces_bearer_scopes() {
     );
     send("GET", "/catalog/_doc/1", &writer, "", "", 403);
     send("GET", "/catalog/_doc/1", &reader, "", "", 200);
+    send(
+        "PUT",
+        "/peer",
+        &admin,
+        "",
+        r#"{"mappings":{"properties":{"name":{"type":"text"}}}}"#,
+        200,
+    );
+    send(
+        "POST",
+        "/_aliases",
+        &admin,
+        "",
+        r#"{"actions":[{"add":{"alias":"orders","indices":["catalog","peer"],"is_write_index":false}}]}"#,
+        200,
+    );
+    send("GET", "/peer/_count", &reader, "", "", 403);
+    send("GET", "/orders/_count", &reader, "", "", 200);
+    send("GET", "/orders/_count", &reader, guard, "", 403);
+    send("GET", "/orders/_count", &writer, "", "", 403);
+    send("PUT", "/orders/_doc/id", &admin, "", "{}", 400);
+    send(
+        "POST",
+        "/_aliases",
+        &admin,
+        "",
+        r#"{"actions":[{"remove":{"alias":"orders","indices":["catalog","peer"]}}]}"#,
+        200,
+    );
+    send("DELETE", "/peer", &admin, "", "", 200);
     send("GET", "/%6fther/_search", &reader, "", "", 403);
     send("GET", "/catalog%2Fother/_search", &reader, "", "", 403);
     send("POST", "/catalog/_bulk", &reader, "", "", 403);

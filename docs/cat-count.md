@@ -19,7 +19,7 @@ a JSON key. Use `ts=false` to hide both time columns.
 | count | dc, docs.count, docsCount | Live documents |
 
 The global count includes each physical index and each generation of
-every data stream once. An alias contributes no extra documents. A named
+every data stream once. An alias contributes no extra documents. A named [read-only group](multi-alias.md) sums all member counts. A named
 stream includes earlier generations even if IDs repeat. A deleted document
 is absent and an overwrite counts once. Readers are sampled independently,
 so concurrent writes can change the total during a request. Any failed reader

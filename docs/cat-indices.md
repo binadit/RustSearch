@@ -8,7 +8,7 @@ require admin privileges when CLI authentication is enabled. Send no
 request body. With no parameters the response remains a JSON array
 containing the four default columns.
 
-A read alias selects its current physical index. A logical stream selects
+A read alias selects all its current physical indexes. A logical stream selects
 each of its online backing generations, including sealed generations.
 The global table includes each ordinary index and online backing once.
 Aliases add no extra rows. Offline generations are excluded. Rows are

@@ -126,16 +126,16 @@ fn live_count(
         if let Some(stream) = catalog.streams.get(name)? {
             return stream.targets().map(|(_, entry)| entry).try_fold(0, add);
         }
-        let resolved = catalog.aliases.resolve(name)?;
-        let entry = entries
-            .get(resolved.as_deref().unwrap_or(name))
-            .ok_or_else(|| {
-                ApiError(
-                    StatusCode::NOT_FOUND,
-                    "index_not_found_exception",
-                    "unknown index".into(),
-                )
-            })?;
+        if let Some(members) = catalog.aliases.members(name, &entries)? {
+            return members.into_iter().map(|(_, entry)| entry).try_fold(0, add);
+        }
+        let entry = entries.get(name).ok_or_else(|| {
+            ApiError(
+                StatusCode::NOT_FOUND,
+                "index_not_found_exception",
+                "unknown index".into(),
+            )
+        })?;
         return add(0, entry);
     }
     let streams = catalog.streams.all()?;

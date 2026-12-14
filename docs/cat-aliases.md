@@ -29,7 +29,7 @@ the requested spelling as the JSON key.
 | routing.search | rs, routingSearch | `-` |
 | is_write_index | w, isWriteIndex | Explicit `true`, explicit `false` or `-` for unset |
 
-RustSearch supports one physical target per alias. Only explicit `true`
+A [read-only group](multi-alias.md) has one row per target in index-name order. Only explicit `true`
 enables admin writes through that alias. Filters and routing are unsupported.
 Missing or non-JSON format, extra or repeated parameters, unknown or repeated
 column spellings, request bodies, wildcards and lists of names return 400.

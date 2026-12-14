@@ -2,7 +2,7 @@
 
 RustSearch is designed as an alternative to OpenSearch for local full-text search.
 
-**The alias stops returning old documents after a switch.** RustSearch keeps the old physical index intact. OpenSearch 3.9.0 retains both read targets when rolling an explicit write alias. RustSearch has one read and write target. Use this operation only when that narrower read set is intended. Use the physical name for historical reads and review the associated grants.
+**The alias stops returning old documents after a switch.** RustSearch keeps the old physical index intact. OpenSearch 3.9.0 retains both read targets when rolling an explicit write alias. RustSearch write aliases have one read and write target. [Read-only groups](multi-alias.md) reject rollover. Use this operation only when that narrower read set is intended. Use the physical name for historical reads and review the associated grants.
 
 ## Preview
 

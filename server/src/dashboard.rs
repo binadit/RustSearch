@@ -153,14 +153,17 @@ async fn indices(
         let mut readers = Vec::new();
         if let Some(name) = target {
             if streams.is_empty() {
-                let physical = catalog.aliases.resolve(&name)?.unwrap_or(name);
-                readers.push(entries.get_key_value(&physical).ok_or_else(|| {
-                    ApiError(
-                        StatusCode::NOT_FOUND,
-                        "index_not_found_exception",
-                        "unknown index".into(),
-                    )
-                })?);
+                if let Some(group) = catalog.aliases.members(&name, &entries)? {
+                    readers.extend(group);
+                } else {
+                    readers.push(entries.get_key_value(&name).ok_or_else(|| {
+                        ApiError(
+                            StatusCode::NOT_FOUND,
+                            "index_not_found_exception",
+                            "unknown index".into(),
+                        )
+                    })?);
+                }
             }
         } else {
             readers.extend(entries.iter());

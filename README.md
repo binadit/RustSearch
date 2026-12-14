@@ -204,7 +204,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 
 **Rotate an index (main only).** Preview [rollover](docs/rollover.md) with an optional document threshold. Choose an exact target or increment a numeric suffix. Retrying can rotate twice. Execution requires explicit opt-in because reads through the alias move to the empty index too. The previous index remains accessible by name.
 
-**Switch reads (main only).** Use [read aliases](docs/aliases.md) to move a logical name to a replacement index and roll back. Alias grants follow the logical name. Scoped writes require a physical index. Administrators can enable a single write target with `is_write_index: true`. Use `require_alias=true` to guard against creating a physical index after removal.
+**Switch reads (main only).** Use [read aliases](docs/aliases.md) to move a logical name to a replacement index and roll back. Alias grants follow the logical name. [Multi-target aliases](docs/multi-alias.md) allow read-only access to 2 through 16 physical indexes. Scoped writes require a physical index. Administrators can enable a single write target with `is_write_index: true`. Use `require_alias=true` to guard against creating a physical index after removal.
 
 **Prevent lost changes (main only).** Read `GET /tickets/_doc/1` from the writer. Copy both returned integers into the query string of a PUT, DELETE or partial update. For example, if the response contains `"_seq_no":17` and `"_primary_term":4`, use `POST /tickets/_update/1?if_seq_no=17&if_primary_term=4` with `{"doc":{"open":false}}`. On HTTP 409 fetch again and reconcile the change. See the [agent guide](AGENTS.md) for missing tokens and retries.
 

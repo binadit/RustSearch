@@ -2,7 +2,7 @@
 
 RustSearch is designed as an alternative to OpenSearch for local full-text search.
 
-On main, an administrator can give clients a stable name while replacing the physical index. Each alias points to one existing local index. Aliases are read-only by default. Alias changes are local metadata and do not propagate to snapshot followers.
+On main, an administrator can give clients a stable name while replacing the physical index. This guide covers a single existing local index. Use a [read-only group](multi-alias.md) for 2 to 16 indexes. Aliases are read-only by default. Alias changes are local metadata and do not propagate to snapshot followers.
 
 ## Prepare a switch
 
@@ -69,14 +69,14 @@ Compare both named mutation routes, explicit flags and cutover with `node benchm
 ## Inspect bindings
 
 Administrators can list local bindings with GET `/_alias` or `/_aliases`.
-GET `/{index}/_alias` restricts the result to one physical target. Unbound
+GET `/{index}/_alias` restricts the result to a physical target or the current members of an alias. Unbound
 indexes have an empty aliases object. GET `/{index}/_alias/{name}` checks
 one binding and returns 404 for a different target. HEAD on these index
 routes checks the same status without a response body. Use exact names.
 Wildcard expansion, comma lists and query options are unsupported.
 
-## Supported scope
+## Supported single-target scope
 
 - Up to 256 aliases and 256 actions per request. The batch route `POST /_aliases` accepts up to 128 KiB.
 - Index and mapping reads, document and source reads, multi-get, search, multi-search, count, score explanation and analysis. A multi-search uses the alias named in its URL. An item cannot switch indexes.
-- No multiple targets, patterns, filters, routing, nested aliases or automatic replication of aliases. Reindexing requires physical names.
+- No patterns, filters, routing, nested aliases or automatic replication of aliases. Reindexing requires physical names.

@@ -144,14 +144,14 @@ fn run(
             .filter(|b| b.write == Some(true))
             .ok_or_else(|| invalid("expected an explicit write alias"))?;
         let source = indices
-            .get(&binding.index)
+            .get(binding.single()?)
             .filter(|entry| entry.import_id.is_none())
             .ok_or_else(|| invalid("expected a local source without import marker"))?;
         // Derive the target under the same lock as the alias lookup. Never
         // skip a collision, including a directory from an interrupted switch.
         let fresh = match requested {
             Some(name) => name,
-            None => increment_name(&binding.index)?,
+            None => increment_name(binding.single()?)?,
         };
         if c.is_stream(&fresh)? {
             return Err(occupied());
@@ -161,7 +161,7 @@ fn run(
             return Err(invalid("this server supports up to 32 open indexes"));
         }
         (
-            binding.index.clone(),
+            binding.single()?.clone(),
             fresh,
             source.read()?.index.num_docs(),
         )
@@ -239,7 +239,7 @@ fn check_free(
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
         Err(err) => return Err(err.into()),
     };
-    if on_disk || indices.contains_key(fresh) || aliases.get(fresh).is_some() {
+    if on_disk || indices.contains_key(fresh) || aliases.0.contains_key(fresh) {
         return Err(occupied());
     }
     Ok(())
@@ -258,7 +258,10 @@ fn publish(
 ) -> Result<()> {
     check_free(dir, fresh, indices, aliases)?;
     let mut next = aliases.clone();
-    next.0.get_mut(alias).ok_or_else(ApiError::internal)?.index = fresh.to_owned();
+    next.0
+        .get_mut(alias)
+        .ok_or_else(ApiError::internal)?
+        .indices = vec![fresh.to_owned()];
     let dest = dir.join(format!("index-{fresh}"));
     fs::rename(stage.path(), &dest)?;
     indices.insert(fresh.into(), Entry::open(&dest)?);
@@ -313,7 +316,7 @@ mod tests {
             old.0.insert(
                 "live".into(),
                 Binding {
-                    index: "blue".into(),
+                    indices: vec!["blue".into()],
                     write: Some(true),
                 },
             );
@@ -338,7 +341,7 @@ mod tests {
             assert!(result.is_err());
             assert!(indices.contains_key("green"));
             let expected = if failure == 1 { "blue" } else { "green" };
-            assert_eq!(aliases.get("live").unwrap(), expected);
+            assert_eq!(aliases.single("live").ok().flatten().unwrap(), expected);
             let disk: Value = serde_json::from_slice(&fs::read(dir.join(FILE)).unwrap()).unwrap();
             assert_eq!(disk["live"]["index"], expected);
         }

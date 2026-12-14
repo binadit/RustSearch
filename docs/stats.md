@@ -3,8 +3,8 @@
 RustSearch is designed as an alternative to OpenSearch for local full-text search.
 
 Use `GET /tickets/_stats/docs` to check a single index. With CLI authentication
-this requires a read grant for the requested name. A read alias returns its
-physical target name and that target's counts. Alias and physical grants are
+this requires a read grant for the requested name. A read alias returns each
+physical target name and its counts. Alias and physical grants are
 independent. An unknown index returns HTTP 404. Use `GET /_stats/docs` with
 admin access to inspect all physical indexes once each. Send no request
 body, query options, wildcards or comma-separated names.

@@ -2851,9 +2851,9 @@
     "/_aliases": {
       "post": {
         "operationId": "changeAliases",
-        "summary": "Manage single-target local aliases",
+        "summary": "Manage local aliases",
         "x-required-grant": "admin",
-        "description": "Admin only. Use remove then add in one request to switch between local physical indexes. Explicit is_write_index true permits selected admin writes. No filters, routing or index deletion. Up to 128 KiB per request.",
+        "description": "Admin only. Use remove then add in one request to switch between local physical indexes. Explicit is_write_index true permits selected admin writes. No filters, routing or index deletion. Up to 128 KiB per request. Multi-target reads require 2 to 16 distinct physical names in indices and explicit is_write_index false on add. Remove the entire expected set at once.",
         "responses": {
           "200": {
             "description": "Success",
@@ -10647,6 +10647,92 @@
                       "required": [
                         "index",
                         "alias"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "remove"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "add": {
+                      "type": "object",
+                      "properties": {
+                        "alias": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                          "description": "Lowercase index name, excluding healthz.",
+                          "not": {
+                            "const": "healthz"
+                          }
+                        },
+                        "is_write_index": {
+                          "const": false
+                        },
+                        "indices": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                            "description": "Lowercase index name, excluding healthz.",
+                            "not": {
+                              "const": "healthz"
+                            }
+                          },
+                          "minItems": 2,
+                          "maxItems": 16,
+                          "uniqueItems": true
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "alias",
+                        "is_write_index",
+                        "indices"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "add"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "remove": {
+                      "type": "object",
+                      "properties": {
+                        "alias": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                          "description": "Lowercase index name, excluding healthz.",
+                          "not": {
+                            "const": "healthz"
+                          }
+                        },
+                        "indices": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                            "description": "Lowercase index name, excluding healthz.",
+                            "not": {
+                              "const": "healthz"
+                            }
+                          },
+                          "minItems": 2,
+                          "maxItems": 16,
+                          "uniqueItems": true
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "alias",
+                        "indices"
                       ]
                     }
                   },

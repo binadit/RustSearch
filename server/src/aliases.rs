@@ -1,4 +1,4 @@
-//! Single-target aliases. Lock order: creation, indices, aliases.
+//! Single-target aliases and bounded read-only groups. Lock order: creation, indices, aliases.
 //! An alias grant follows the logical name across an administrative switch.
 pub(super) mod rollover;
 use super::{
@@ -27,29 +27,64 @@ pub struct ScopedGrant;
 
 #[derive(Clone)]
 struct Binding {
-    index: String,
+    indices: Vec<String>,
     write: Option<bool>,
 }
+impl Binding {
+    fn single(&self) -> Result<&String> {
+        match self.indices.as_slice() {
+            [name] => Ok(name),
+            _ => Err(invalid("operation requires a single alias target")),
+        }
+    }
+
+    fn group(names: &Value, indices: &HashMap<String, Entry>) -> Result<Vec<String>> {
+        let targets = names
+            .as_array()
+            .filter(|v| (2..=16).contains(&v.len()))
+            .ok_or_else(|| invalid("expected 2 to 16 alias targets"))?;
+        let mut names = Vec::with_capacity(targets.len());
+        for item in targets {
+            let target = query::string(item)?;
+            if !valid_name(target) || !indices.contains_key(target) {
+                return Err(invalid("expected existing physical alias targets"));
+            }
+            names.push(target.to_owned());
+        }
+        names.sort_unstable();
+        if names.windows(2).any(|w| w[0] == w[1]) {
+            return Err(invalid("duplicate alias target"));
+        }
+        Ok(names)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Map(BTreeMap<String, Binding>);
 impl Map {
-    pub(super) fn get(&self, name: &str) -> Option<&String> {
-        self.0.get(name).map(|binding| &binding.index)
+    pub(super) fn single(&self, name: &str) -> Result<Option<&String>> {
+        self.0.get(name).map(Binding::single).transpose()
     }
     fn persist(&self, file: &mut tempfile::NamedTempFile) -> Result<()> {
-        // Keep the original format for aliases without explicit write settings.
-        let values: BTreeMap<_, _> = self
-            .0
-            .iter()
-            .map(|(name, binding)| {
-                let value = match binding.write {
-                    None => json!(binding.index),
-                    Some(write) => json!({"index":binding.index,"is_write_index":write}),
-                };
-                (name, value)
-            })
-            .collect();
-        serde_json::to_writer(file, &values).map_err(|_| ApiError::internal())
+        // Preserve both legacy encodings. Old readers reject the plural form.
+        let mut values = BTreeMap::new();
+        for (name, binding) in &self.0 {
+            let value = match (binding.indices.as_slice(), binding.write) {
+                ([index], None) => json!(index),
+                ([index], Some(flag)) => json!({"index":index,"is_write_index":flag}),
+                (indices, Some(false)) if (2..=16).contains(&indices.len()) => {
+                    json!({"indices":indices,"is_write_index":false})
+                }
+                _ => return Err(ApiError::internal()),
+            };
+            values.insert(name, value);
+        }
+        let bytes = serde_json::to_vec(&values).map_err(|_| ApiError::internal())?;
+        if bytes.len() > 128 * 1024 {
+            return Err(invalid("alias table exceeds 128 KiB"));
+        }
+        std::io::Write::write_all(file, &bytes)?;
+        Ok(())
     }
 }
 pub(super) fn require_alias(options: &mut Vec<(String, String)>, allowed: bool) -> Result<bool> {
@@ -88,6 +123,26 @@ impl Aliases {
         }
         let mut aliases = Map::default();
         for (name, value) in stored {
+            if !valid_name(&name) || indices.contains_key(&name) {
+                return Err("invalid alias name".into());
+            }
+            if let Some(names) = value.get("indices") {
+                query::object(&value, &["indices", "is_write_index"])
+                    .map_err(|_| "invalid alias group")?;
+                if value["is_write_index"] != false {
+                    return Err("expected read-only alias group".into());
+                }
+                let members =
+                    Binding::group(names, indices).map_err(|_| "invalid alias targets")?;
+                aliases.0.insert(
+                    name,
+                    Binding {
+                        indices: members,
+                        write: Some(false),
+                    },
+                );
+                continue;
+            }
             let (index, write) = match value.as_str() {
                 Some(index) => (index, None),
                 None => {
@@ -101,16 +156,13 @@ impl Aliases {
                 }
             };
             let entry = indices.get(index).ok_or("missing alias target")?;
-            if !valid_name(&name)
-                || indices.contains_key(&name)
-                || (write == Some(true) && entry.import_id.is_some())
-            {
+            if write == Some(true) && entry.import_id.is_some() {
                 return Err("invalid alias or write target".into());
             }
             aliases.0.insert(
                 name,
                 Binding {
-                    index: index.to_owned(),
+                    indices: vec![index.to_owned()],
                     write,
                 },
             );
@@ -121,7 +173,25 @@ impl Aliases {
         self.0.read().map_err(|_| ApiError::internal())
     }
     pub fn resolve(&self, name: &str) -> Result<Option<String>> {
-        Ok(self.read()?.get(name).cloned())
+        Ok(self.read()?.single(name)?.cloned())
+    }
+    // Return only references tied to the caller's physical catalog guard.
+    // A concurrent alias switch cannot mix old and new targets in this request.
+    pub(super) fn members<'a>(
+        &self,
+        name: &str,
+        entries: &'a HashMap<String, Entry>,
+    ) -> Result<Option<Vec<(&'a String, &'a Entry)>>> {
+        let map = self.read()?;
+        let Some(binding) = map.0.get(name) else {
+            return Ok(None);
+        };
+        binding
+            .indices
+            .iter()
+            .map(|key| entries.get_key_value(key).ok_or_else(ApiError::internal))
+            .collect::<Result<Vec<_>>>()
+            .map(Some)
     }
     // Hold the alias read guard through the commit. A switch cannot return
     // while a previous-target write is pending. Never keep a guard on a miss:
@@ -148,11 +218,16 @@ impl Aliases {
                 "expected explicit write alias without import marker",
             ));
         }
-        Ok(Some((binding.index.clone(), aliases)))
+        Ok(Some((binding.single()?.clone(), aliases)))
     }
     pub fn check_delete(&self, name: &str) -> Result<()> {
         let aliases = self.0.read().map_err(|_| ApiError::internal())?;
-        if aliases.0.contains_key(name) || aliases.0.values().any(|target| target.index == name) {
+        if aliases.0.contains_key(name)
+            || aliases
+                .0
+                .values()
+                .any(|target| target.indices.iter().any(|key| key == name))
+        {
             return Err(invalid("remove the alias before deleting its target"));
         }
         Ok(())
@@ -185,22 +260,24 @@ pub(super) async fn cat_aliases(
             if name.as_ref().is_some_and(|n| n != alias) {
                 continue;
             }
-            let mut row = serde_json::Map::new();
-            for &(key, column) in &columns {
-                let value = match column {
-                    "alias" => alias.as_str(),
-                    "index" => binding.index.as_str(),
-                    "is_write_index" => match binding.write {
-                        Some(true) => "true",
-                        Some(false) => "false",
-                        None => "-",
-                    },
-                    // Filters and routing are not supported on creation.
-                    _ => "-",
-                };
-                row.insert(key.to_owned(), Value::String(value.to_owned()));
+            for physical in &binding.indices {
+                let mut row = serde_json::Map::new();
+                for &(key, column) in &columns {
+                    let value = match column {
+                        "alias" => alias.as_str(),
+                        "index" => physical.as_str(),
+                        "is_write_index" => match binding.write {
+                            Some(true) => "true",
+                            Some(false) => "false",
+                            None => "-",
+                        },
+                        // Filters and routing are not supported on creation.
+                        _ => "-",
+                    };
+                    row.insert(key.to_owned(), Value::String(value.to_owned()));
+                }
+                rows.push(Value::Object(row));
             }
-            rows.push(Value::Object(row));
         }
         Ok(Json(Value::Array(rows)))
     })
@@ -230,8 +307,14 @@ pub(super) async fn lookup(
         let indices = c.indices.read().map_err(|_| ApiError::internal())?;
         let aliases = c.aliases.read()?;
         let index = path.remove("index");
-        let target = index.as_ref().map(|name| aliases.get(name).unwrap_or(name));
-        if target.is_some_and(|key| !indices.contains_key(key)) {
+        let targets = index.as_ref().map(|key| {
+            aliases
+                .0
+                .get(key)
+                .map(|b| b.indices.as_slice())
+                .unwrap_or_else(|| std::slice::from_ref(key))
+        });
+        if targets.is_some_and(|targets| targets.iter().any(|k| !indices.contains_key(k))) {
             return Err(ApiError(
                 StatusCode::NOT_FOUND,
                 "index_not_found_exception",
@@ -245,23 +328,26 @@ pub(super) async fn lookup(
         if name.is_none() {
             for key in indices
                 .keys()
-                .filter(|key| target.is_none_or(|t| t == *key))
+                .filter(|key| targets.is_none_or(|t| t.contains(*key)))
             {
                 result.insert(key.clone(), json!({"aliases":{}}));
             }
         }
         for (alias, binding) in &aliases.0 {
-            if name.as_ref().is_some_and(|n| n != alias)
-                || target.is_some_and(|t| t != &binding.index)
-            {
+            if name.as_ref().is_some_and(|n| n != alias) {
                 continue;
             }
-            let entry = result
-                .entry(binding.index.clone())
-                .or_insert_with(|| json!({"aliases":{}}));
-            entry["aliases"][alias.as_str()] = binding
-                .write
-                .map_or_else(|| json!({}), |flag| json!({"is_write_index":flag}));
+            for physical in &binding.indices {
+                if targets.is_some_and(|t| !t.contains(physical)) {
+                    continue;
+                }
+                let entry = result
+                    .entry(physical.clone())
+                    .or_insert_with(|| json!({"aliases":{}}));
+                entry["aliases"][alias.as_str()] = binding
+                    .write
+                    .map_or_else(|| json!({}), |flag| json!({"is_write_index":flag}));
+            }
         }
         if name.is_some() && result.is_empty() {
             return Err(ApiError(
@@ -349,6 +435,43 @@ pub(super) async fn change(
         let mut next = current.clone();
         for action in actions {
             let (op, params) = query::single(action)?;
+            if !named && let Some(names) = params.get("indices") {
+                let keys: &[&str] = if op == "add" {
+                    &["indices", "alias", "is_write_index"]
+                } else {
+                    &["indices", "alias"]
+                };
+                query::object(params, keys)?;
+                let alias = query::string(&params["alias"])?;
+                if !valid_name(alias) || indices.contains_key(alias) || c.is_stream(alias)? {
+                    return Err(invalid("expected a free alias name"));
+                }
+                let members = Binding::group(names, &indices)?;
+                let matches = next.0.get(alias).is_some_and(|b| b.indices == members);
+                match op {
+                    "add"
+                        if params["is_write_index"] == false
+                            && (!next.0.contains_key(alias) || matches) =>
+                    {
+                        next.0.insert(
+                            alias.to_owned(),
+                            Binding {
+                                indices: members,
+                                write: Some(false),
+                            },
+                        );
+                    }
+                    "remove" if matches => {
+                        next.0.remove(alias);
+                    }
+                    _ => {
+                        return Err(invalid(
+                            "expected an explicit read-only group and exact target set",
+                        ));
+                    }
+                }
+                continue;
+            }
             let keys: &[&str] = if op == "add" {
                 &["index", "alias", "is_write_index"]
             } else {
@@ -371,7 +494,7 @@ pub(super) async fn change(
                 return Err(invalid("expected a free alias and existing local index"));
             }
             match op {
-                "add" if next.get(alias).is_none_or(|v| v == index) => {
+                "add" if next.single(alias)?.is_none_or(|v| v == index) => {
                     let write = fields
                         .get("is_write_index")
                         .map(|v| {
@@ -387,12 +510,12 @@ pub(super) async fn change(
                     next.0.insert(
                         alias.into(),
                         Binding {
-                            index: index.into(),
+                            indices: vec![index.into()],
                             write,
                         },
                     );
                 }
-                "remove" if next.get(alias).is_some_and(|v| v == index) => {
+                "remove" if next.single(alias)?.is_some_and(|v| v == index) => {
                     next.0.remove(alias);
                 }
                 "remove" if named => {
@@ -434,11 +557,29 @@ fn commit(
 mod tests {
     use super::*;
     #[test]
+    fn oversized_alias_table_never_replaces_the_current_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut current = Map::default();
+        let mut next = Map::default();
+        for n in 0..MAX {
+            next.0.insert(
+                format!("group-{n}"),
+                Binding {
+                    indices: (0..16).map(|id| format!("index-{id:080}")).collect(),
+                    write: Some(false),
+                },
+            );
+        }
+        assert!(commit(dir.path(), &mut current, next, sync_directory).is_err());
+        assert!(current.0.is_empty());
+        assert!(!dir.path().join(FILE).exists());
+    }
+    #[test]
     fn switch_waits_for_pinned_write_but_miss_never_holds_lock() {
         let aliases = Aliases(RwLock::new(Map(BTreeMap::from([(
             "live".into(),
             Binding {
-                index: "blue".into(),
+                indices: vec!["blue".into()],
                 write: Some(true),
             },
         )]))));
