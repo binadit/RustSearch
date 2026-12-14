@@ -234,7 +234,11 @@ async fn authorize(
             || (!key.admin
                 && req.uri().query().is_some()
                 && axum::extract::Query::<Vec<(String, String)>>::try_from_uri(req.uri())
-                    .is_ok_and(|pairs| pairs.iter().any(|(key, _)| key == "pipeline")))
+                    .is_ok_and(|pairs| {
+                        pairs
+                            .iter()
+                            .any(|(key, _)| matches!(key.as_str(), "pipeline" | "search_pipeline"))
+                    }))
         {
             return StatusCode::FORBIDDEN.into_response();
         }

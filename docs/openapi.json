@@ -1733,6 +1733,19 @@
           },
           {
             "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "search_pipeline",
+            "in": "query",
+            "description": "Admin only. Apply one named term filter to this search.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+              "description": "Lowercase index name, excluding healthz.",
+              "not": {
+                "const": "healthz"
+              }
+            }
           }
         ]
       },
@@ -1887,6 +1900,19 @@
           },
           {
             "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "search_pipeline",
+            "in": "query",
+            "description": "Admin only. Apply one named term filter to this search.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+              "description": "Lowercase index name, excluding healthz.",
+              "not": {
+                "const": "healthz"
+              }
+            }
           }
         ]
       }
@@ -4319,6 +4345,245 @@
           {
             "$ref": "#/components/parameters/ContentEncoding"
           },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_search/pipeline": {
+      "get": {
+        "operationId": "listSearchPipelines",
+        "summary": "GET local search pipeline definitions",
+        "x-required-grant": "admin",
+        "description": "Admin only. Explicit term filter on an index-scoped search. No access control is enforced by selecting a filter.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchPipelineList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_search/pipeline/{name}": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          }
+        }
+      ],
+      "put": {
+        "operationId": "putSearchPipeline",
+        "summary": "PUT local search pipeline definitions",
+        "x-required-grant": "admin",
+        "description": "Admin only. Explicit term filter on an index-scoped search. No access control is enforced by selecting a filter.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchPipeline"
+              },
+              "example": {
+                "request_processors": [
+                  {
+                    "filter_query": {
+                      "query": {
+                        "term": {
+                          "open": true
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "get": {
+        "operationId": "getSearchPipeline",
+        "summary": "GET local search pipeline definitions",
+        "x-required-grant": "admin",
+        "description": "Admin only. Explicit term filter on an index-scoped search. No access control is enforced by selecting a filter.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchPipelineList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteSearchPipeline",
+        "summary": "DELETE local search pipeline definitions",
+        "x-required-grant": "admin",
+        "description": "Admin only. Explicit term filter on an index-scoped search. No access control is enforced by selecting a filter.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
           {
             "$ref": "#/components/parameters/AcceptEncoding"
           }
@@ -7725,6 +7990,70 @@
         ],
         "additionalProperties": false,
         "description": "Exact squared L2, one field, optional term prefilter, size <= k. Maximum 100000 candidates and 8388608 coordinates."
+      },
+      "SearchPipeline": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "request_processors": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "filter_query": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "object",
+                      "properties": {
+                        "term": {
+                          "type": "object",
+                          "minProperties": 1,
+                          "maxProperties": 1,
+                          "additionalProperties": {
+                            "type": [
+                              "integer",
+                              "boolean",
+                              "string"
+                            ],
+                            "minimum": -9223372036854775808,
+                            "maximum": 9223372036854775807
+                          }
+                        }
+                      },
+                      "required": [
+                        "term"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "query"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "filter_query"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "request_processors"
+        ],
+        "additionalProperties": false
+      },
+      "SearchPipelineList": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/components/schemas/SearchPipeline"
+        }
       }
     }
   }

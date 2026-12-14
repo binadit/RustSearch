@@ -166,6 +166,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Exact vector search](docs/vectors.md) (main only) | knn on one mapped field | Squared L2 with one optional term filter. No approximate graph or embedding generation. |
 | [Typo tolerance](docs/fuzzy.md) (main only) | One explicit fuzzy clause | Up to two edits. Search responses mark approximate candidates. |
 | [Cursor pagination](docs/search-after.md) (main only) | search_after with a long and _id | No shared snapshot across pages. |
+| [Search pipelines](docs/search-pipeline.md) (main only) | Admin CRUD and explicit selection | One term filter applied before counting. |
 | Bulk | PUT or POST `/_bulk` | NDJSON, up to 10,000 actions. [Global bulk](docs/global-bulk.md) on main requires admin access and existing physical indexes. Use `index`, `create` or `delete` once per ID. Only delete always requires `_id`. |
 | Search and count | GET or POST `/_search` and `/_count` with JSON | `match_all`, `match`, `multi_match`, `match_phrase`, `prefix`, `wildcard`, `term`, `terms`, `ids`, `range` and `bool`. One sort key. |
 | Aggregations | `aggs` or `aggregations` in `/_search` | Terms buckets with optional distinct keyword counts. Numeric metrics require main. |

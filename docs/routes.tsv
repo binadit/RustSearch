@@ -55,7 +55,7 @@ DELETE /_plugins/_transform/{id}	transforms.delete.0	1.0	unverified	-
 DELETE /_plugins/geospatial/ip2geo/datasource/{name}	geospatial.delete_ip2geo_datasource.0	2.11	unverified	-
 DELETE /_rules/{feature_type}/{id}	rules.delete.0	3.1	unverified	-
 DELETE /_scripts/{id}	delete_script.0	1.0	unverified	-
-DELETE /_search/pipeline/{id}	search_pipeline.delete.0	2.9	unverified	-
+DELETE /_search/pipeline/{id}	search_pipeline.delete.0	2.9	partial	benchmarks/search-pipeline.mjs
 DELETE /_search/point_in_time	delete_pit.0	2.4	unverified	-
 DELETE /_search/point_in_time/_all	delete_all_pits.0	2.4	unverified	-
 DELETE /_search/scroll	clear_scroll.0	1.0	unverified	-
@@ -356,8 +356,8 @@ GET /_scripts/painless/_context	scripts_painless_context.0	1.0	unverified	-
 GET /_scripts/painless/_execute	scripts_painless_execute.0	1.0	unverified	-
 GET /_scripts/{id}	get_script.0	1.0	unverified	-
 GET /_search	search.0	1.0	unverified	-
-GET /_search/pipeline	search_pipeline.get.0	2.9	unverified	-
-GET /_search/pipeline/{id}	search_pipeline.get.1	2.9	unverified	-
+GET /_search/pipeline	search_pipeline.get.0	2.9	partial	benchmarks/search-pipeline.mjs
+GET /_search/pipeline/{id}	search_pipeline.get.1	2.9	partial	benchmarks/search-pipeline.mjs
 GET /_search/point_in_time/_all	get_all_pits.0	2.4	unverified	-
 GET /_search/scroll	scroll.0	1.0	unverified	-
 GET /_search/scroll/{scroll_id}	scroll.2	1.0	unverified	-
@@ -755,7 +755,7 @@ PUT /_rules/{feature_type}/	rules.create.0	3.1	unverified	-
 PUT /_rules/{feature_type}/{id}	rules.update.0	3.1	unverified	-
 PUT /_scripts/{id}	put_script.1	1.0	unverified	-
 PUT /_scripts/{id}/{context}	put_script.3	1.0	unverified	-
-PUT /_search/pipeline/{id}	search_pipeline.put.0	2.9	unverified	-
+PUT /_search/pipeline/{id}	search_pipeline.put.0	2.9	partial	benchmarks/search-pipeline.mjs
 PUT /_settings	indices.put_settings.0	1.0	unverified	-
 PUT /_snapshot/{repository}	snapshot.create_repository.1	1.0	unverified	-
 PUT /_snapshot/{repository}/{snapshot}	snapshot.create.1	1.0	unverified	-

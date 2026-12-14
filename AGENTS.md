@@ -92,6 +92,8 @@ For a resumable load, use the [import tool](docs/import.md) with an exclusive fr
 
 Only with explicit admin authority on main, [simulate ingest](docs/ingest.md) before passing a pipeline on a single write. Inspect each document error. Processing changes the stored source.
 
+A named [search pipeline](docs/search-pipeline.md) requires admin authority. It is optional and cannot enforce access control.
+
 Inspect [index templates](docs/templates.md) with an admin grant before a recurring import. A matching template applies a strict schema on first write. Do not change global patterns to bypass an import error.
 
 A [read alias](docs/aliases.md) can change physical targets. Authorize the logical name separately. Never issue writes to an alias. Confirm the current target before deciding whether to retry a switch.

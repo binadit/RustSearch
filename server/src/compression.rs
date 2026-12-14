@@ -38,6 +38,7 @@ fn unsupported() -> ApiError {
 fn limit(path: &str) -> usize {
     match path {
         "/_reindex" => 16 * 1024,
+        _ if path.starts_with("/_search/pipeline") => 16 * 1024,
         "/_msearch" => 1024 * 1024,
         _ if path.starts_with("/_ingest/") => 1024 * 1024,
         "/_aliases" => 128 * 1024,

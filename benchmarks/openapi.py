@@ -19,6 +19,7 @@ SPEC = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
 # Examples share the tickets index. Read after creating, before deleting.
 ORDER = """
 getServer ping health clusterHealth listIndices nodes localNode replicationStatus
+putSearchPipeline getSearchPipeline listSearchPipelines deleteSearchPipeline
 putPipeline getPipeline listPipelines getInlineSimulation postInlineSimulation getIngestSimulation postIngestSimulation deletePipeline
 putTemplate postTemplate templateExists getTemplate listTemplates deleteTemplate
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze indexDocument addDocument

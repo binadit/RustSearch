@@ -1,28 +1,22 @@
 //! Local ingest definitions. A single immutable definition is pinned per request.
 use super::{
-    ApiError, Catalog, Failure, Result, admission, invalid, parse_json, query, sync_directory,
-    valid_name, worker,
+    ApiError, Catalog, Result, admission, invalid, parse_json,
+    pipelines::{self, Definition},
+    query, worker,
 };
 use axum::{
     Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Path, RawQuery, State},
-    http::{HeaderMap, Method, StatusCode},
+    http::{HeaderMap, Method},
     response::{IntoResponse, Response},
     routing::get,
 };
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeMap,
-    fs,
-    sync::{Arc, RwLock},
-};
-
-const FILE: &str = ".ingest.json";
+use std::{collections::BTreeMap, sync::Arc};
 const MAX: usize = 1024 * 1024;
-type Map = BTreeMap<String, Arc<Pipeline>>;
-pub(super) struct Pipelines(RwLock<Map>);
-struct Pipeline {
+pub(super) type Pipelines = pipelines::Store<Pipeline>;
+pub(super) struct Pipeline {
     definition: Value,
     steps: Vec<Step>,
 }
@@ -52,19 +46,14 @@ fn field(v: &Value) -> Result<String> {
     }
     Ok(s.to_owned())
 }
-impl Pipeline {
+impl Definition for Pipeline {
+    const FILE: &'static str = ".ingest.json";
+    const KIND: &'static str = "ingest";
+    fn definition(&self) -> &Value {
+        &self.definition
+    }
     fn parse(definition: Value) -> Result<Self> {
-        let obj = query::object(&definition, &["processors", "description"])?;
-        if obj.get("description").is_some_and(|s| !s.is_string())
-            || serde_json::to_vec(&definition)
-                .map_err(|_| ApiError::internal())?
-                .len()
-                > 16384
-        {
-            return Err(invalid(
-                "expected a pipeline of at most 16 KiB with optional string description",
-            ));
-        }
+        pipelines::validate(&definition, "processors")?;
         let processors = definition["processors"]
             .as_array()
             .filter(|v| (1..=16).contains(&v.len()))
@@ -113,7 +102,8 @@ impl Pipeline {
         }
         Ok(Self { definition, steps })
     }
-
+}
+impl Pipeline {
     fn apply(&self, mut source: Value) -> Result<Value> {
         let doc = source
             .as_object_mut()
@@ -163,55 +153,12 @@ impl Pipeline {
     }
 }
 
-fn missing() -> ApiError {
-    ApiError(
-        StatusCode::NOT_FOUND,
-        "resource_not_found_exception",
-        "missing ingest pipeline".into(),
-    )
-}
 impl Pipelines {
-    pub fn load(dir: &std::path::Path) -> std::result::Result<Self, Failure> {
-        let path = dir.join(FILE);
-        let mut map = Map::new();
-        match path.symlink_metadata() {
-            Ok(m) if m.is_file() && m.len() <= MAX as u64 => {
-                let definitions: BTreeMap<String, Value> =
-                    serde_json::from_slice(&fs::read(path)?)?;
-                for (name, value) in definitions {
-                    if !valid_name(&name) || map.len() >= 64 {
-                        return Err("invalid ingest catalog".into());
-                    }
-                    map.insert(
-                        name,
-                        Arc::new(Pipeline::parse(value).map_err(|_| "invalid ingest pipeline")?),
-                    );
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            _ => return Err("invalid ingest catalog file".into()),
-        }
-        Ok(Self(RwLock::new(map)))
-    }
-    fn get(&self, id: &str) -> Result<Arc<Pipeline>> {
-        self.0
-            .read()
-            .map_err(|_| ApiError::internal())?
-            .get(id)
-            .cloned()
-            .ok_or_else(missing)
-    }
     pub fn transform(&self, id: &str, bytes: &[u8]) -> Result<Bytes> {
         if bytes.len() > MAX {
             return Err(invalid("pipeline input exceeds 1 MiB"));
         }
-        let pipeline = self.get(id).map_err(|e| {
-            if e.0 == StatusCode::NOT_FOUND {
-                invalid("unknown ingest pipeline")
-            } else {
-                e
-            }
-        })?;
+        let pipeline = self.resolve(id)?;
         let source = pipeline.apply(parse_json(bytes)?)?;
         let output = serde_json::to_vec(&source).map_err(|_| ApiError::internal())?;
         if output.len() > MAX {
@@ -219,50 +166,6 @@ impl Pipelines {
         }
         Ok(output.into())
     }
-}
-
-fn definitions(items: &Map) -> BTreeMap<&str, &Value> {
-    items
-        .iter()
-        .map(|(k, p)| (k.as_str(), &p.definition))
-        .collect()
-}
-
-fn manage(c: &Catalog, method: Method, name: Option<String>, body: Bytes) -> Result<Value> {
-    if method != Method::PUT && !body.is_empty() {
-        return Err(invalid("unexpected pipeline body"));
-    }
-    if matches!(method, Method::GET | Method::HEAD) {
-        if let Some(id) = name {
-            let pipeline = c.ingest.get(&id)?;
-            return Ok(json!({id:pipeline.definition}));
-        }
-        let items = c.ingest.0.read().map_err(|_| ApiError::internal())?;
-        return Ok(json!(definitions(&items)));
-    }
-    c.mirror.require_writer()?;
-    let id = name.ok_or_else(missing)?;
-    let _edit = c
-        .creating
-        .try_lock()
-        .map_err(|_| ApiError(StatusCode::TOO_MANY_REQUESTS, "busy", "catalog busy".into()))?;
-    let mut next = c.ingest.0.read().map_err(|_| ApiError::internal())?.clone();
-    if method == Method::PUT {
-        next.insert(id, Arc::new(Pipeline::parse(parse_json(&body)?)?));
-    } else {
-        next.remove(&id).ok_or_else(missing)?;
-    }
-    let mut tmp = tempfile::NamedTempFile::new_in(&c.dir)?;
-    serde_json::to_writer(&mut tmp, &definitions(&next)).map_err(|_| ApiError::internal())?;
-    if next.len() > 64 || tmp.as_file().metadata()?.len() > MAX as u64 {
-        return Err(invalid("ingest catalog full"));
-    }
-    tmp.as_file().sync_all()?;
-    let mut current = c.ingest.0.write().map_err(|_| ApiError::internal())?;
-    tmp.persist(c.dir.join(FILE)).map_err(|e| e.error)?;
-    *current = next;
-    sync_directory(&c.dir)?;
-    Ok(json!({"acknowledged":true}))
 }
 
 fn simulate(c: &Catalog, name: Option<String>, body: Bytes) -> Result<Value> {
@@ -310,19 +213,13 @@ async fn handle(
     uri: axum::http::Uri,
     body: Bytes,
 ) -> Result<Response> {
-    let name = params.get("id").cloned();
-    if headers.contains_key("origin")
-        || options.is_some()
-        || name.as_deref().is_some_and(|s| !valid_name(s))
-    {
-        return Err(invalid("unsupported ingest request"));
-    }
+    let name = pipelines::request_name(params, options, &headers)?;
     let slot = admission(&c.slots, &c.waiting, false).await?;
     worker(slot, move |_| {
         let value = if uri.path().ends_with("/_simulate") {
             simulate(&c, name, body)?
         } else {
-            manage(&c, method, name, body)?
+            c.ingest.manage(&c, method, name, body)?
         };
         Ok(Json(value).into_response())
     })

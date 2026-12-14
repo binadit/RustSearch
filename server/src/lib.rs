@@ -10,9 +10,11 @@ mod infer;
 mod ingest;
 mod mget;
 mod msearch;
+mod pipelines;
 mod query;
 mod reindex;
 mod replication;
+mod search_pipeline;
 mod templates;
 mod vectors;
 mod versions;
@@ -270,6 +272,7 @@ fn publish(staging: tempfile::TempDir) -> Result<PathBuf> {
 }
 struct Catalog {
     ingest: ingest::Pipelines,
+    search_pipelines: search_pipeline::Pipelines,
     templates: templates::Templates,
     aliases: aliases::Aliases,
     mirror: replication::Mirror,
@@ -367,6 +370,7 @@ fn open_catalog(
     let mirror = replication::Mirror::open(dir, publish, follow, !indices.is_empty())?;
     let catalog = Arc::new(Catalog {
         ingest: ingest::Pipelines::load(dir)?,
+        search_pipelines: search_pipeline::Pipelines::load(dir)?,
         templates: templates::Templates::load(dir)?,
         aliases: aliases::Aliases::load(dir, &indices)?,
         mirror,
@@ -446,6 +450,7 @@ fn open_catalog(
         .route("/{index}/_count", post(handle).get(handle))
         .merge(dashboard::routes())
         .merge(ingest::routes())
+        .merge(search_pipeline::routes())
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .with_state(catalog);
     Ok(compression::wrap(encode::wrap(router)))
@@ -515,6 +520,8 @@ async fn handle(
             } else {
                 (options, bytes)
             };
+        let mut options = options;
+        let pipeline = catalog.search_pipelines.select(action, &mut options)?;
         let typed_keys =
             if action == "_search" && options.len() == 1 && options[0].0 == "typed_keys" {
                 Some(
@@ -706,6 +713,9 @@ async fn handle(
                     parse_json(&bytes)?
                 };
                 if action == "_search" && body["query"].get("knn").is_some() {
+                    if pipeline.is_some() {
+                        return Err(invalid("search pipelines do not support knn"));
+                    }
                     let result = index.knn_checked(vectors::parse(&body)?, cancelled)?;
                     return Ok(Json(query::output(
                         &rustsearch_core::Search::default(),
@@ -717,6 +727,9 @@ async fn handle(
                     .into_response());
                 }
                 let (mut query, mut terms) = query::parse(&body, action == "_count")?;
+                if let Some(pipeline) = pipeline {
+                    pipeline.apply(&mut query, index.schema())?;
+                }
                 if typed_keys == Some(true) {
                     query::type_keys(&mut query, &mut terms, index.schema())?;
                 }
