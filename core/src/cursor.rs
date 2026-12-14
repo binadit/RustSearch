@@ -41,7 +41,8 @@ impl Index {
         if let Some((_, id)) = &cursor.after {
             validate_id(id)?;
         }
-        let (total, page) = Self::candidates(sort, cursor, request.size, searcher, query, cancel)?;
+        let (total, page) =
+            Self::candidates(sort, cursor, request.size, searcher, query, cancel, false)?;
         let mut remaining = 16 * 1024 * 1024;
         let mut hits = Vec::with_capacity(page.len());
         for (key, id, address) in page.into_sorted_vec() {
@@ -62,6 +63,32 @@ impl Index {
         size: usize,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(usize, Vec<(&'a str, Hit)>)> {
+        Self::merged(targets, sort, from, size, cancelled, false)
+    }
+
+    /// Match all generation readers with a mandatory, single UTC timestamp.
+    /// Sort keys are epoch milliseconds with ties broken by ID and backing.
+    pub fn stream_time_page<'a>(
+        targets: &[(&'a str, &Self)],
+        sort: &Sort,
+        from: usize,
+        size: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(usize, Vec<(&'a str, Hit)>)> {
+        if sort.field != "@timestamp" {
+            return Err(Error::Invalid("expected @timestamp".into()));
+        }
+        Self::merged(targets, sort, from, size, cancelled, true)
+    }
+
+    fn merged<'a>(
+        targets: &[(&'a str, &Self)],
+        sort: &Sort,
+        from: usize,
+        size: usize,
+        cancelled: &dyn Fn() -> bool,
+        timestamp: bool,
+    ) -> Result<(usize, Vec<(&'a str, Hit)>)> {
         let cancel = Cancellation(Some(cancelled));
         cancel.check()?;
         let limit = from.saturating_add(size);
@@ -73,10 +100,15 @@ impl Index {
         for (i, (name, index)) in targets.iter().enumerate() {
             if name.is_empty()
                 || targets[..i].iter().any(|(other, _)| other == name)
-                || index.field(&sort.field)?.1 != FieldType::Long
+                || index.field(&sort.field)?.1
+                    != if timestamp {
+                        FieldType::Date
+                    } else {
+                        FieldType::Long
+                    }
             {
                 return Err(Error::Invalid(
-                    "expected distinct indexes with the same long sort field".into(),
+                    "expected distinct indexes with the same sort field type".into(),
                 ));
             }
         }
@@ -91,8 +123,15 @@ impl Index {
         let k = if size == 0 { 0 } else { limit };
         for (i, reader) in readers.iter().enumerate() {
             cancel.check()?;
-            let (count, local) =
-                Self::candidates(sort, &Cursor::default(), k, reader, &AllQuery, cancel)?;
+            let (count, local) = Self::candidates(
+                sort,
+                &Cursor::default(),
+                k,
+                reader,
+                &AllQuery,
+                cancel,
+                timestamp,
+            )?;
             total = total.checked_add(count).ok_or(Error::Corrupt)?;
             for (key, id, addr) in local {
                 retain(&mut page, (key, id, targets[i].0, i, addr), k);
@@ -137,6 +176,7 @@ impl Index {
         searcher: &Searcher,
         query: &dyn Query,
         cancel: Cancellation<'_>,
+        timestamp: bool,
     ) -> Result<(usize, Page)> {
         let order = |value| ordered(sort, value);
         let weight = query.weight(EnableScoring::disabled_from_searcher(searcher))?;
@@ -151,7 +191,17 @@ impl Index {
             let mut scorer = weight.scorer(reader, 1.0)?;
             let alive = reader.alive_bitset();
             let ids = reader.fast_fields().str("_id")?.ok_or(Error::Corrupt)?;
-            let values = reader.fast_fields().column_opt::<i64>(&sort.field)?;
+            let (values, dates) = if timestamp {
+                let dates = reader.fast_fields().date("@timestamp")?;
+                if dates.get_cardinality() != tantivy::columnar::Cardinality::Full
+                    || dates.num_docs() != reader.num_docs()
+                {
+                    return Err(Error::Corrupt);
+                }
+                (None, Some(dates))
+            } else {
+                (reader.fast_fields().column_opt::<i64>(&sort.field)?, None)
+            };
             // Translate the exclusive ID boundary once per segment. The cursor
             // may come from another segment or an already deleted document.
             let boundary = if let Some((key, id)) = &cursor.after {
@@ -181,7 +231,15 @@ impl Index {
                         continue;
                     }
                     let mut key = i64::MAX;
-                    if let Some(column) = &values {
+                    if let Some(column) = &dates {
+                        key = order(
+                            column
+                                .first(doc)
+                                .ok_or(Error::Corrupt)?
+                                .into_timestamp_nanos()
+                                .div_euclid(1_000_000),
+                        );
+                    } else if let Some(column) = &values {
                         for (i, value) in column.values_for_doc(doc).enumerate() {
                             if i != 0 && i.is_multiple_of(256) {
                                 cancel.check()?;

@@ -418,7 +418,7 @@ fn load_catalog(
     if indices.len() + stream_paths.len() > 32 {
         return Err("too many indexes and streams".into());
     }
-    let streams = streams::Registry::load(standalone, stream_paths)?;
+    let streams = streams::Registry::load(standalone, stream_paths, 32 - indices.len())?;
     let templates = templates::Templates::load(dir)?;
     let aliases = aliases::Aliases::load(dir, &indices)?;
     for stream in streams.all().map_err(|_| "invalid data streams")? {
@@ -944,7 +944,14 @@ async fn handle(
                     parse_json(&bytes)?
                 };
                 if stream.as_ref().is_some_and(|s| {
-                    s.len() > 1 || body["sort"].as_array().is_some_and(|keys| keys.len() == 3)
+                    s.len() > 1
+                        || body["sort"].as_array().is_some_and(|keys| {
+                            keys.len() == 3
+                                || keys
+                                    .first()
+                                    .is_some_and(|field| field.get("@timestamp").is_some())
+                        })
+                        || body["sort"].get("@timestamp").is_some()
                 }) {
                     if typed_keys.is_some() || pipeline.is_some() {
                         return Err(invalid("backing index search does not support URL options"));
@@ -954,10 +961,10 @@ async fn handle(
                     let entries = targets()
                         .map(|(name, entry)| (name.as_str(), entry))
                         .collect();
-                    return Ok(
-                        Json(multi_search::page(entries, query, keys, start, cancelled)?)
-                            .into_response(),
-                    );
+                    return Ok(Json(multi_search::page(
+                        entries, query, keys, start, true, cancelled,
+                    )?)
+                    .into_response());
                 }
                 if body["query"].get("knn").is_some() {
                     if pipeline.is_some() {

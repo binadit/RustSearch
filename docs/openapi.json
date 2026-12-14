@@ -6641,7 +6641,7 @@
         "operationId": "createDataStream",
         "summary": "Create one local append-only data stream",
         "x-required-grant": "admin",
-        "description": "Standalone admin only. No options or body. Requires a matching stream template with explicit @timestamp date. One generation. No rollover, replication or downgrade in place.",
+        "description": "Standalone admin only. No options or body. Requires a matching stream template with explicit @timestamp date. Up to 16 generations. No replication or downgrade in place.",
         "responses": {
           "200": {
             "description": "Success",
@@ -6685,7 +6685,7 @@
         "operationId": "getDataStream",
         "summary": "Inspect one local data stream",
         "x-required-grant": "admin",
-        "description": "Standalone admin only. No options or body. Requires a matching stream template with explicit @timestamp date. One generation. No rollover, replication or downgrade in place.",
+        "description": "Standalone admin only. No options or body. Requires a matching stream template with explicit @timestamp date. Up to 16 generations. No replication or downgrade in place.",
         "responses": {
           "200": {
             "description": "Success",
@@ -6729,7 +6729,7 @@
         "operationId": "deleteDataStream",
         "summary": "Retire one named stream and retain its files offline",
         "x-required-grant": "admin",
-        "description": "Standalone admin only. No options or body. Confirm the stream UUID with GET before deletion. Send the quoted backing index_uuid in If-Match to reject stale retries. An unconditional request also succeeds for an absent stream and can retire a replacement. No automatic reclamation of disk space.",
+        "description": "Standalone admin only. No options or body. Send the quoted last index_uuid from the current stream metadata in If-Match. Required after rollover. Unconditional removal of a single generation can retire a replacement. No automatic reclamation of disk space.",
         "responses": {
           "200": {
             "description": "Success",
@@ -6813,7 +6813,7 @@
         "operationId": "listDataStreams",
         "summary": "List local data streams",
         "x-required-grant": "admin",
-        "description": "Standalone admin only. No options or body. Requires a matching stream template with explicit @timestamp date. One generation. No rollover, replication or downgrade in place.",
+        "description": "Standalone admin only. No options or body. Requires a matching stream template with explicit @timestamp date. Up to 16 generations. No replication or downgrade in place.",
         "responses": {
           "200": {
             "description": "Success",
@@ -6874,7 +6874,7 @@
         "operationId": "getStreamStats",
         "summary": "Measure one local stream",
         "x-required-grant": "admin",
-        "description": "Standalone admin only. No options or body. Reports logical committed segment bytes and maximum timestamp in milliseconds, zero when empty or before the epoch. At most 128 segments per stream.",
+        "description": "Standalone admin only. No options or body. Reports logical committed segment bytes and maximum timestamp in milliseconds, zero when empty or before the epoch. At most 128 segments per backing.",
         "responses": {
           "200": {
             "description": "Success",
@@ -6920,7 +6920,7 @@
         "operationId": "listStreamStats",
         "summary": "Measure all local streams",
         "x-required-grant": "admin",
-        "description": "Standalone admin only. No options or body. Reports logical committed segment bytes and maximum timestamp in milliseconds, zero when empty or before the epoch. At most 128 segments per stream.",
+        "description": "Standalone admin only. No options or body. Reports logical committed segment bytes and maximum timestamp in milliseconds, zero when empty or before the epoch. At most 128 segments per backing.",
         "responses": {
           "200": {
             "description": "Success",
@@ -6964,9 +6964,9 @@
     "/{alias}/_rollover": {
       "post": {
         "operationId": "autoRollover",
-        "summary": "Derive the next numbered index for a single write alias",
+        "summary": "Preview or roll a numbered alias or a standalone stream",
         "x-required-grant": "admin",
-        "description": "Local admin only. Preview with dry_run=true. Execution requires X-RustSearch-Single-Target: true. Reads leave the previous index, which remains intact. Use explicit mappings or a matching template. Never retry after an uncertain result without inspecting both names and the alias. Requires a final hyphen and decimal suffix below 2147483647 on the physical index. Increments once with a minimum width of six digits. Each successful retry can rotate again.",
+        "description": "Local admin only. Preview with dry_run=true. Execution requires X-RustSearch-Single-Target: true. Reads leave the previous index, which remains intact. Use explicit mappings or a matching template. Never retry after an uncertain result without inspecting both names and the alias. Requires a final hyphen and decimal suffix below 2147483647 on the physical index. Increments once with a minimum width of six digits. Each successful retry can rotate again. For a stream on Unix, supply no body or an empty object, without the alias opt-in. Non-preview requests require X-RustSearch-Stream-Rollover: true and the quoted last index_uuid in If-Match. Search after rollover requires sorted match_all. A duplicate ID can exist in different generations.",
         "responses": {
           "200": {
             "description": "Success",
@@ -7043,6 +7043,16 @@
           },
           "406": {
             "$ref": "#/components/responses/Error406"
+          },
+          "412": {
+            "description": "The supplied UUID does not identify a live stream with that name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -7125,6 +7135,22 @@
               "const": "true"
             },
             "description": "Required except for previews."
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[0-9a-fA-F]{32}\"$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-RustSearch-Stream-Rollover",
+            "schema": {
+              "const": "true"
+            },
+            "description": "Required for stream execution only."
           }
         ]
       }
@@ -11833,7 +11859,9 @@
                   "minLength": 1
                 },
                 "generation": {
-                  "const": 1
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
                 },
                 "timestamp_field": {
                   "type": "object",
@@ -11853,7 +11881,7 @@
                 "indices": {
                   "type": "array",
                   "minItems": 1,
-                  "maxItems": 1,
+                  "maxItems": 16,
                   "items": {
                     "type": "object",
                     "properties": {
@@ -11942,7 +11970,9 @@
                   "type": "string"
                 },
                 "backing_indices": {
-                  "const": 1
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
                 },
                 "store_size_bytes": {
                   "type": "integer",
@@ -12185,7 +12215,7 @@
           "sort"
         ],
         "additionalProperties": false,
-        "description": "For comma-separated targets or a stream with all three sort keys. Long field first. Sum of from and size at most 1000."
+        "description": "For explicit physical lists use a long sort. Streams also support @timestamp in Unix milliseconds. After rollover use match_all with an explicit sort. Sum of from and size at most 1000."
       },
       "BucketExtremum": {
         "type": "object",
@@ -12222,7 +12252,7 @@
           },
           {
             "type": "string",
-            "pattern": "^\\.ds-[a-z0-9][a-z0-9_.-]{0,127}-000001$",
+            "pattern": "^\\.ds-[a-z0-9][a-z0-9_.-]{0,127}-0000(?:0[1-9]|1[0-6])$",
             "description": "Backing name returned through the data stream. Never address it directly."
           }
         ]

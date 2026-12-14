@@ -63,8 +63,10 @@ def local_server(binary):
                     server.wait()
 
 
-def call(port, method, url, body, media, token, compress):
+def call(port, method, url, body, media, token, compress, extra=None):
     headers = {"Content-Type": media} if media else {}
+    if extra:
+        headers.update(extra)
     if compress:
         headers["Accept-Encoding"] = "gzip"
     if compress and body is not None:
@@ -159,7 +161,34 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         if status != expected or str(status) not in operation["responses"]:
             raise AssertionError(f"{name} with grant {grant}: expected {expected}, got {status}")
 
-    status, data = call(port, method, url, body, media, tokens[required], compress)
+    extra = None
+    if name == "deleteDataStream":
+        def backing_ids():
+            code, raw = call(port,"GET",url,None,None,tokens["admin"],compress)
+            meta=json.loads(raw)
+            check({"$ref":"#/components/schemas/Streams"},meta)
+            if code != 200:
+                raise AssertionError("Missing stream")
+            return [r["index_uuid"] for r in meta["data_streams"][0]["indices"]]
+        previous,=backing_ids()
+        opt={"If-Match":json.dumps(previous),"X-RustSearch-Stream-Rollover":"true"}
+        endpoint="/audit-events/_rollover"
+        code,raw=call(port,"POST",endpoint,None,None,tokens["admin"],compress,opt)
+        result=json.loads(raw)
+        check(spec["paths"]["/{alias}/_rollover"]["post"]["responses"]["200"]["content"]["application/json"]["schema"],result)
+        if code!=200 or not result["rolled_over"]:
+            raise AssertionError("Stream did not rotate")
+        if call(port,"POST",endpoint,None,None,tokens["admin"],compress,opt)[0]!=412:
+            raise AssertionError("Duplicate stream rollover")
+        first,last=backing_ids()
+        if first!=previous or first==last:
+            raise AssertionError("Invalid backing UUIDs")
+        code,raw=call(port,"GET",url+"/_stats",None,None,tokens["admin"],compress)
+        check({"$ref":"#/components/schemas/StreamStats"},json.loads(raw))
+        if code!=200 or json.loads(raw)["backing_indices"]!=2:
+            raise AssertionError("Expected two backing indexes")
+        extra={"If-Match":json.dumps(last)}
+    status, data = call(port, method, url, body, media, tokens[required], compress, extra)
     if status not in (200, 201) or str(status) not in operation["responses"]:
         raise AssertionError(f"{name} with {required}: unexpected HTTP {status}")
     if method == "HEAD":

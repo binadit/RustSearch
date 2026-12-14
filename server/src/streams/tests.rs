@@ -150,3 +150,117 @@ async fn all_routes_pin_the_complete_stream() {
         2
     );
 }
+
+fn crash_fixture(parent: &Dir) -> PathBuf {
+    let root = parent.join("index-.ds-events-000001");
+    fs::create_dir(&root).unwrap();
+    let m = Manifest {
+        format: 1,
+        name: "events".into(),
+        template: "feed".into(),
+        generation: 1,
+        backing: ".ds-events-000001".into(),
+        uuid: "a".repeat(32),
+        schema: BTreeMap::from([("@timestamp".to_owned(), FieldType::Date)]),
+        following: Vec::new(),
+    };
+    let index = Index::create(root.join(DATA), m.schema.clone()).unwrap();
+    index
+        .put("original", json!({"@timestamp":"2026-03-19T13:45:00Z"}))
+        .unwrap();
+    index.close().unwrap();
+    fs::write(root.join(FILE), serde_json::to_vec(&m).unwrap()).unwrap();
+    root
+}
+
+fn interrupt(root: &Dir, at: usize, exit: bool) {
+    let mut m = Manifest::read(root).ok().unwrap();
+    let stage = tempfile::tempdir_in(root.parent().unwrap()).unwrap();
+    Index::create(stage.path(), m.schema.clone())
+        .unwrap()
+        .close()
+        .unwrap();
+    let mut n = 0;
+    let result = rollover::publish(root, &mut m, stage, |path| {
+        n += 1;
+        if n == at {
+            if exit {
+                std::process::exit(86);
+            }
+            return Err(std::io::Error::other("sync failed"));
+        }
+        sync_directory(path)
+    });
+    assert!(result.is_err());
+    assert_eq!(n, at);
+}
+
+#[test]
+fn rollover_publication_boundaries() {
+    const PATH: &str = "RUSTSEARCH_TEST_CHILD_DIR";
+    const BARRIER: &str = "RUSTSEARCH_TEST_CHILD_BARRIER";
+    if let Some(path) = std::env::var_os(PATH) {
+        interrupt(
+            Dir::new(&path),
+            std::env::var(BARRIER).unwrap().parse().unwrap(),
+            true,
+        );
+        panic!("child failed to stop");
+    }
+    for at in 1..=4 {
+        for exit in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = crash_fixture(dir.path());
+            if exit {
+                let status = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "streams::tests::rollover_publication_boundaries"])
+                    .env(PATH, &root)
+                    .env(BARRIER, at.to_string())
+                    .status()
+                    .unwrap();
+                assert_eq!(status.code(), Some(86));
+            } else {
+                interrupt(&root, at, false);
+            }
+            // The first two barriers precede replacement of the manifest.
+            let expected = if at <= 2 { 1 } else { 2 };
+            for _ in 0..2 {
+                let stream = Stream::open(&root, 16).ok().unwrap();
+                assert_eq!(stream.len(), expected);
+                assert!(!root.join(PENDING).exists());
+                assert_eq!(
+                    stream
+                        .backings()
+                        .map(|b| b.entry.read().ok().unwrap().index.num_docs())
+                        .sum::<u64>(),
+                    1
+                );
+                for b in stream.sealed.into_iter().chain([stream.active]) {
+                    b.entry
+                        .generation
+                        .into_inner()
+                        .ok()
+                        .unwrap()
+                        .index
+                        .close()
+                        .unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn reject_torn_intent_and_missing_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crash_fixture(dir.path());
+    fs::write(root.join(PENDING), b"{").unwrap();
+    assert!(Stream::open(&root, 16).is_err());
+    fs::remove_file(root.join(PENDING)).unwrap();
+    interrupt(&root, 3, false);
+    let m = Manifest::read(&root).ok().unwrap();
+    assert_eq!(m.format, 2);
+    assert!(Stream::open(&root, 1).is_err());
+    fs::rename(root.join(data(2, m.current())), dir.path().join("detached")).unwrap();
+    assert!(Stream::open(&root, 16).is_err());
+}

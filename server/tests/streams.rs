@@ -480,3 +480,135 @@ async fn stream_search_can_return_physical_tie_breaker() {
     let page = call(&api, "POST", "/events/_search", query, 200).await;
     assert_eq!(page["hits"]["hits"][0]["sort"], json!([7, "a", BACKING]));
 }
+
+async fn roll(
+    api: &Router,
+    option: Option<&str>,
+    token: Option<&str>,
+    uri: &str,
+    body: &str,
+    status: u16,
+) -> Value {
+    let mut r = Request::post(uri).header("content-type", "application/json");
+    if let Some(flag) = option {
+        r = r.header("x-rustsearch-stream-rollover", flag);
+    }
+    if let Some(id) = token {
+        r = r.header("if-match", id);
+    }
+    let res = api
+        .clone()
+        .oneshot(r.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let code = res.status();
+    let value: Value =
+        serde_json::from_slice(&to_bytes(res.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(code, status, "{uri}: {value}");
+    value
+}
+const ROLL: &str = "/events/_rollover";
+
+#[tokio::test]
+async fn stream_rollover_requires_an_exact_uuid_and_preserves_every_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    install(&api).await;
+    call(&api, "PUT", STREAM, "", 200).await;
+    call(&api, "PUT", "/events/_create/a", DOC, 201).await;
+    let token =
+        call(&api, "GET", STREAM, "", 200).await["data_streams"][0]["indices"][0]["index_uuid"]
+            .to_string();
+    for (flag, id) in [
+        (None, None),
+        (None, Some(token.as_str())),
+        (Some("false"), Some(token.as_str())),
+        (Some("true"), None),
+    ] {
+        roll(&api, flag, id, ROLL, "{}", 400).await;
+    }
+    roll(
+        &api,
+        Some("true"),
+        Some(&token),
+        ROLL,
+        r#"{"conditions":{"max_docs":0}}"#,
+        400,
+    )
+    .await;
+    let dry = roll(&api, None, None, "/events/_rollover?dry_run=true", "", 200).await;
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["new_index"], ".ds-events-000002");
+    let switched = roll(&api, Some("true"), Some(&token), ROLL, "{}", 200).await;
+    assert_eq!(switched["rolled_over"], true);
+    roll(&api, Some("true"), Some(&token), ROLL, "{}", 412).await;
+    assert_eq!(conditional(&api, &token).await, 412);
+    call(&api, "DELETE", STREAM, "", 400).await;
+    let old = r#"{"@timestamp":"1969-12-31T23:59:59.999999Z","message":"earlier"}"#;
+    assert_eq!(
+        call(&api, "PUT", "/events/_create/a", old, 201).await["_index"],
+        ".ds-events-000002"
+    );
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    let streams = call(&api, "GET", STREAM, "", 200).await;
+    assert_eq!(streams["data_streams"][0]["generation"], 2);
+    let next = streams["data_streams"][0]["indices"][1]["index_uuid"].to_string();
+    let query = r#"{"sort":[{"@timestamp":"asc"},{"_id":"asc"},{"_index":"asc"}]}"#;
+    let page = call(&api, "POST", "/events/_search", query, 200).await;
+    assert_eq!(
+        page["hits"]["hits"][0]["sort"],
+        json!([-1, "a", ".ds-events-000002"])
+    );
+    assert_eq!(page["hits"]["hits"][1]["_index"], BACKING);
+    call(&api, "POST", "/events/_search", "{}", 400).await;
+    assert_eq!(
+        call(&api, "GET", "/events/_count", "", 200).await["count"],
+        2
+    );
+    roll(&api, Some("true"), Some(&next), ROLL, "", 200).await;
+    let last =
+        call(&api, "GET", STREAM, "", 200).await["data_streams"][0]["indices"][2]["index_uuid"]
+            .to_string();
+    assert_eq!(conditional(&api, &last).await, 200);
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    call(&api, "GET", STREAM, "", 404).await;
+    call(&api, "PUT", STREAM, "", 200).await;
+    assert_eq!(
+        call(&api, "GET", "/events/_count", "", 200).await["count"],
+        0
+    );
+}
+
+#[tokio::test]
+async fn changed_schema_prevents_rollover_and_competing_requests_cannot_skip_generations() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    install(&api).await;
+    call(&api, "PUT", STREAM, "", 200).await;
+    let token =
+        call(&api, "GET", STREAM, "", 200).await["data_streams"][0]["indices"][0]["index_uuid"]
+            .to_string();
+    let changed = json!({"index_patterns":["events*"],"data_stream":{},"template":{"mappings":{"properties":{"@timestamp":{"type":"date"},"rank":{"type":"long"}}}}});
+    call(&api, "PUT", TEMPLATE, &changed.to_string(), 200).await;
+    roll(&api, Some("true"), Some(&token), ROLL, "", 400).await;
+    install(&api).await;
+    let attempt = || {
+        api.clone().oneshot(
+            Request::post(ROLL)
+                .header("x-rustsearch-stream-rollover", "true")
+                .header("if-match", token.as_str())
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let (a, b) = tokio::join!(attempt(), attempt());
+    let mut codes = [a.unwrap().status().as_u16(), b.unwrap().status().as_u16()];
+    codes.sort();
+    assert_eq!(codes, [200, 412]);
+    assert_eq!(
+        call(&api, "GET", STREAM, "", 200).await["data_streams"][0]["generation"],
+        2
+    );
+}

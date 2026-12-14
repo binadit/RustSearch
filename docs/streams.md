@@ -3,7 +3,7 @@
 RustSearch is designed as an alternative to OpenSearch for local full-text search.
 
 This main-only feature is for a disposable standalone catalog. It supports
-one generation. There is no automatic retention, stream rollover,
+up to 16 generations per stream. There is no automatic retention,
 failover, replication or downgrade in place. Keep the original events
 outside RustSearch and use a separate data directory. To roll back, stop
 the test process and reconnect to the previous untouched catalog. Older
@@ -24,7 +24,7 @@ builds cannot open the new catalog.
    {"@timestamp":"2026-03-19T13:45:00+01:00","actor":"service"}
    ```
 
-3. With a read grant on the stream, send this query to
+3. Before rollover, with a read grant on the stream, send this query to
    `POST /audit-events-today/_search` or `POST /audit-events-today/_count`.
 
    ```json
@@ -41,7 +41,8 @@ builds cannot open the new catalog.
 Use one RFC3339 timestamp with a time zone within the date mapper's range.
 The server checks the transformed document after the selected ingest
 pipeline. Missing values, arrays and dates without a time are invalid.
-Use a stable event ID. A duplicate create returns HTTP 409. Reconcile
+Use a stable event ID. A duplicate create within the active generation returns HTTP 409.
+The same ID can occur again after rollover. Reconcile
 against your event log before retrying an ambiguous request. A POST to
 `/{stream}/_doc` generates an ID, so a retry can append a duplicate.
 
@@ -50,7 +51,58 @@ item, including when the overall HTTP status is 200. An invalid action
 can reject the entire batch. Global bulk, updates, version overrides,
 aliases and direct writes to the backing index are unsupported. The
 stream keeps its original mapping across template changes and restarts.
-Streams and ordinary indexes share the 32-index budget.
+Backing indexes and ordinary indexes share the 32-index budget.
+
+## Roll over a standalone stream
+
+Rollover changes which searches the stream accepts. Before the first
+switch, check all clients against the following contract. Keep a backup
+of the original catalog. Only a local Unix filesystem with durable
+directory sync and atomic rename is supported.
+
+- Use the logical name for every operation. Only the newest backing accepts
+  events. A write racing a switch can return 409 or 503. Drain producers
+  before switching. Reconcile ambiguous deliveries against the original
+  event log before retrying, including bulk items.
+- After rollover, search accepts only `match_all` with an explicit long or
+  `@timestamp` sort. Use a combined window of at most 1,000 for `from` and
+  `size`, with 16 MiB of source data across the page. Timestamp sort keys
+  are Unix milliseconds rounded down, including before 1970. ID and
+  backing index break ties in ascending order. For example, on
+  `POST /audit-events-today/_search` send
+
+  ```json
+  {"query":{"match_all":{}},"sort":[{"@timestamp":"desc"},{"_id":"asc"},{"_index":"asc"}]}
+  ```
+
+- Use `_count` for filtered counts over all generations. Mapping,
+  document counts, inventory and stream statistics include every
+  backing. A failed reader fails the request. Search pipelines, URL
+  options, aggregations and scored search are unavailable on a rolled
+  stream. Querying the latest backing alone is unsupported.
+
+To preview as administrator, send
+`POST /audit-events-today/_rollover?dry_run=true` without a body.
+Check the returned `old_index` and `new_index` and compare the old name
+with the final entry in `GET /_data_stream/audit-events-today`.
+Send `POST /audit-events-today/_rollover` with an empty body or `{}`,
+`X-RustSearch-Stream-Rollover: true` and `If-Match` set to the quoted
+`index_uuid` of that final entry. Conditions, custom destination names
+and changed template names or mappings are rejected. Reuse the original
+UUID on retries. HTTP 412 means the active identity has changed or the
+stream is gone. Inspect the inventory before issuing a new request.
+
+The first rollover switches the manifest from format 1 to 2. Older
+single-generation builds reject this directory. The physical root keeps
+its original name. During publication the stream is briefly unavailable.
+The server records a pending operation, syncs the new empty backing and
+then atomically replaces the manifest. A sync failure cannot acknowledge
+the switch and can leave the name unavailable until restart. Recovery
+uses the manifest as the commit point. It checks the pending operation
+and quarantines any matching unpublished empty backing under
+`.interrupted-stream-*/payload`. Unexpected files, missing generations
+or inconsistent metadata prevent startup. Preserve the full catalog,
+including pending operations, when restoring a stopped service.
 
 ## Inspect stream statistics
 
@@ -61,7 +113,7 @@ stream name. An unknown name returns HTTP 404. A stream read or write
 grant alone cannot access the statistics.
 
 - `data_stream_count`, `backing_indices` and `_shards` describe the local
-  readers included in the response. Each stream has one backing index.
+  readers included in the response. A stream can have several backing indexes.
 - Each `data_streams` entry contains `data_stream`, `backing_indices`,
   `store_size_bytes` and `maximum_timestamp`. The time is the highest
   indexed event time in Unix milliseconds. An older event arriving later
@@ -74,11 +126,11 @@ grant alone cannot access the statistics.
   `total_store_size_bytes` sums those per-stream values. The physical
   storage formats and byte counts differ from OpenSearch.
 
-The server samples one committed reader per stream. It obtains the date
+The server samples one committed reader per backing index. It obtains the date
 maximum from the fast field, without scanning event sources. A global
 request can observe different commit times across streams. The catalog
-holds at most 32 streams and indexes combined. The statistics request
-rejects more than 128 segments per stream. It checks for cancellation
+holds at most 32 backing and ordinary indexes combined. The statistics request
+rejects more than 128 segments per backing index. It checks for cancellation
 between segments and rejects deleted records or missing timestamp
 columns. A failed operation returns no partial totals.
 
@@ -91,8 +143,9 @@ HTTP 200 with `{"acknowledged":true}` even when the stream is already gone.
 This is idempotent while the name remains unused. A later unconditional
 retry can delete a replacement with the same name.
 
-For safe retries RustSearch accepts an optional `If-Match` header. Read
-`data_streams[0].indices[0].index_uuid` from the named GET and send that
+After rollover the `If-Match` header is required. It is optional before the
+first rollover. Read the final `index_uuid` in the named GET response’s
+`data_streams[0].indices` array and send that
 exact value as one quoted string, for example
 `If-Match: "7b2c746fa8234be29881c65a4eab31cf"`. Reuse the original token
 on every retry. A missing or replaced stream returns HTTP 412. Inspect
@@ -129,7 +182,7 @@ Run `node benchmarks/streams.mjs PORT [SECOND_PORT]` against disposable
 loopback servers only. The probe creates a unique template and stream,
 checks conflicts, timestamp rejection, bulk item errors, reads, mapping,
 statistics before and after out-of-order events and internal byte totals,
-deletion, repeated deletion and recreation. It removes its active stream
+deletion, repeated deletion, recreation, rollover and timestamp sorting. It removes its active stream
 and template on both engines. RustSearch retains the retired files.
 
 ## Show the backing index in sorted results
@@ -143,4 +196,4 @@ For a stream with a mapped long field called `rank`, try this body on
 
 The third sort value identifies the physical backing. Use the stream name
 for requests. This form follows the [sorted page limits](multi-search.md)
-and accepts no query parameters. Only one generation is available on disk.
+and accepts no query parameters.

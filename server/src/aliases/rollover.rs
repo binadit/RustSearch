@@ -52,7 +52,6 @@ pub(crate) async fn handle(
         || headers.contains_key("x-rustsearch-import-id")
         || flags.next().is_some()
         || opt.is_some_and(|v| v != "true")
-        || (!dry && opt.is_none())
     {
         return Err(invalid(
             "expected exact names and x-rustsearch-single-target: true for rollover",
@@ -61,6 +60,20 @@ pub(crate) async fn handle(
     let slot = admission(&c.slots, &c.waiting, false).await?;
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
+        if headers.contains_key("x-rustsearch-stream-rollover")
+            || headers.contains_key("if-match")
+            || (dry && c.is_stream(&alias)?)
+        {
+            if fresh.is_some() || headers.contains_key("x-rustsearch-single-target") {
+                return Err(invalid("stream rollover derives its own backing name"));
+            }
+            return crate::streams::rollover(&c, &alias, dry, &headers, &body);
+        }
+        if !dry && !headers.contains_key("x-rustsearch-single-target") {
+            return Err(invalid(
+                "expected x-rustsearch-single-target: true for rollover",
+            ));
+        }
         run(&c, alias, fresh, dry, &body)
     })
     .await

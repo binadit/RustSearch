@@ -56,6 +56,7 @@ pub(super) fn run(
             query,
             keys,
             start,
+            false,
             cancelled,
         );
     }

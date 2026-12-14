@@ -36,6 +36,7 @@ pub(super) fn page(
     request: Search,
     keys: usize,
     start: Instant,
+    stream: bool,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Value> {
     let sort = request.sort.as_ref().ok_or_else(ApiError::internal)?;
@@ -50,8 +51,11 @@ pub(super) fn page(
         .iter()
         .map(|(name, generation)| (*name, &generation.index))
         .collect::<Vec<_>>();
-    let (total, hits) =
-        Index::multi_match_all(&readers, sort, request.from, request.size, cancelled)?;
+    let (total, hits) = if stream && sort.field == "@timestamp" {
+        Index::stream_time_page(&readers, sort, request.from, request.size, cancelled)?
+    } else {
+        Index::multi_match_all(&readers, sort, request.from, request.size, cancelled)?
+    };
     let shards = readers.len();
     let mut rows = Vec::with_capacity(hits.len());
     for (name, hit) in hits {

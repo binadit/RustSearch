@@ -6,12 +6,12 @@ import {request} from 'node:http';
 async function run(port) {
   assert.match(port,/^[1-9][0-9]{0,4}$/);
   assert.ok(+port<=65535);
-  function call(method,path,body,status=200) {
+  function call(method,path,body,status=200,headers={}) {
     return new Promise((resolve,reject)=>{
       const bulk=typeof body==='string';
       const text=bulk?body:body===undefined?'':JSON.stringify(body);
       const req=request({hostname:'127.0.0.1',port,path,method,signal:AbortSignal.timeout(30000),
-        headers:{'content-type':bulk?'application/x-ndjson':'application/json','content-length':Buffer.byteLength(text)}},res=>{
+        headers:{...headers,'content-type':bulk?'application/x-ndjson':'application/json','content-length':Buffer.byteLength(text)}},res=>{
         const chunks=[];
         res.on('data',x=>chunks.push(x)).on('error',reject).on('end',()=>{
           try {
@@ -108,9 +108,32 @@ async function run(port) {
     assert.equal((await call('GET',path+'/_count')).count,0);
     await call('PUT',path+'/_create/two?refresh=true',event('login'),201);
     assert.equal((await call('GET',path+'/_count')).count,1);
-    console.log(port,'Single-generation stream deletion, recreation, stats, metadata, append, conflict, failed writes, mixed bulk, counts, search and mapping passed');
+    const guard=reference?{}:{'if-match':JSON.stringify(replacement.index_uuid),'x-rustsearch-stream-rollover':'true'};
+    const preview=await call('POST',path+'/_rollover?dry_run=true',{});
+    assert.equal(preview.dry_run,true);
+    const switched=await call('POST',path+'/_rollover',{},200,guard);
+    assert.equal(switched.rolled_over,true);
+    assert.equal(switched.old_index,replacement.index_name);
+    if(!reference) await call('POST',path+'/_rollover',{},412,guard);
+    const current=(await call('GET',stream)).data_streams[0];
+    assert.equal(current.generation,2);
+    assert.equal(current.indices[1].index_name,switched.new_index);
+    const early='2023-02-01T00:00:00.001Z';
+    const newer=await call('PUT',path+'/_create/two?refresh=true',{'@timestamp':early,kind:'logout'},201);
+    assert.equal(newer._index,switched.new_index);
+    assert.equal((await call('GET',path+'/_count')).count,2);
+    assert.equal((await call('POST',path+'/_count',{query})).count,1);
+    const merged=await call('POST',path+'/_search',{sort:[{'@timestamp':'asc'},{'_id':'asc'},{'_index':'asc'}]});
+    assert.deepEqual(merged.hits.hits.map(h=>h.sort),[[Date.parse(early),'two',switched.new_index],[Date.parse(at),'two',switched.old_index]]);
+    const totals=await call('GET',stream+'/_stats');
+    assert.equal(totals.backing_indices,2);
+    assert.equal(totals.data_streams[0].maximum_timestamp,Date.parse(at));
+    console.log(port,'Stream deletion, recreation, stats, metadata, append, conflict, failed writes, mixed bulk, counts, search, mapping, rollover and timestamp sorting passed');
   } finally {
-    if(created) await call('DELETE',stream);
+    if(created) {
+      const active=(await call('GET',stream)).data_streams[0].indices.at(-1);
+      await call('DELETE',stream,undefined,200,reference?{}:{'if-match':JSON.stringify(active.index_uuid)});
+    }
     await call('DELETE',template);
   }
 }

@@ -1,4 +1,4 @@
-//! Standalone streams. Only generation one can be opened from disk. The backing entry never enters the
+//! Standalone streams. The first rollover upgrades format 1 to 2. The backing entry never enters the
 //! public physical-index map. Lock order: creating, indices, aliases, streams.
 use super::{
     ApiError, Catalog, Entry, Failure, Result, admission, generate_id, invalid, query,
@@ -23,6 +23,7 @@ use std::{
     sync::{Arc, RwLock},
 };
 
+const PENDING: &str = "pending.json";
 const FILE: &str = "manifest.json";
 const DATA: &str = "backing-000001";
 
@@ -36,8 +37,21 @@ struct Manifest {
     uuid: String,
     template: String,
     schema: query::Schema,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    following: Vec<String>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Intent {
+    name: String,
+    previous: String,
+    next: String,
+    number: u64,
+}
+
+mod rollover;
+pub(super) use rollover::rollover;
 #[cfg(test)]
 mod tests;
 
@@ -62,58 +76,177 @@ impl Manifest {
         if !root.symlink_metadata()?.is_dir() {
             return Err(ApiError::internal());
         }
-        let path = root.join(FILE);
-        let info = path.symlink_metadata()?;
-        if !info.is_file()
-            || info.len() > 128 * 1024
-            || !root.join(DATA).symlink_metadata()?.is_dir()
-        {
-            return Err(ApiError::internal());
-        }
-        // Never open a future generation as a partial one-generation stream.
-        for child in fs::read_dir(root)? {
-            let name = child?.file_name();
-            if name != FILE && name != DATA {
-                return Err(ApiError::internal());
-            }
-        }
-        let m: Manifest =
-            serde_json::from_slice(&fs::read(path)?).map_err(|_| ApiError::internal())?;
-        if m.format != 1
-            || m.generation != 1
+        let m: Self = read_file(&root.join(FILE))?;
+        let n = m.following.len() + 1;
+        if n > 16
+            || m.generation != n as u64
+            || m.format != if n == 1 { 1 } else { 2 }
             || !valid_name(&m.name)
             || !valid_name(&m.template)
             || m.backing != format!(".ds-{}-000001", m.name)
             || root.file_name().and_then(|s| s.to_str())
                 != Some(format!("index-{}", m.backing).as_str())
-            || m.uuid.len() != 32
-            || !m.uuid.bytes().all(|b| b.is_ascii_hexdigit())
             || m.schema.get("@timestamp") != Some(&FieldType::Date)
         {
             return Err(ApiError::internal());
         }
+        let mut ids = std::collections::BTreeSet::new();
+        for (i, id) in m.ids().enumerate() {
+            if !valid_uuid(id)
+                || !ids.insert(id)
+                || !root.join(data(i + 1, id)).symlink_metadata()?.is_dir()
+            {
+                return Err(ApiError::internal());
+            }
+        }
         Ok(m)
+    }
+    fn ids(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.uuid.as_str()).chain(self.following.iter().map(String::as_str))
+    }
+    fn current(&self) -> &str {
+        self.following.last().unwrap_or(&self.uuid)
+    }
+    fn verify(&self, stream: &Stream) -> Result<()> {
+        if self.template != stream.template
+            || self.ids().ne(stream.backings().map(|b| b.uuid.as_str()))
+            || self.schema != *stream.active.entry.read()?.index.schema()
+        {
+            return Err(ApiError::internal());
+        }
+        Ok(())
+    }
+    // A pending operation may have published its directory, its manifest or
+    // neither. No directory outside the exact transaction is ever adopted.
+    fn inspect(&self, root: &Dir, recover: bool) -> Result<()> {
+        let path = root.join(PENDING);
+        let mut allowed: std::collections::BTreeSet<_> = self
+            .ids()
+            .enumerate()
+            .map(|(i, id)| data(i + 1, id))
+            .collect();
+        allowed.insert(FILE.to_owned());
+        let mut orphan = None;
+        let pending = match path.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e.into()),
+            Ok(_) if !recover => return Err(ApiError::internal()),
+            Ok(_) => {
+                let intent: Intent = read_file(&path)?;
+                if intent.name != self.name
+                    || !valid_uuid(&intent.next)
+                    || !(2..=16).contains(&intent.number)
+                {
+                    return Err(ApiError::internal());
+                }
+                if intent.number == self.generation + 1
+                    && intent.previous == self.current()
+                    && !self.ids().any(|id| id == intent.next)
+                {
+                    let name = data(intent.number as usize, &intent.next);
+                    allowed.insert(name.clone());
+                    let new = root.join(name);
+                    match new.symlink_metadata() {
+                        Ok(meta) if meta.is_dir() => orphan = Some(new),
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                        _ => return Err(ApiError::internal()),
+                    }
+                } else if intent.number != self.generation
+                    || self.current() != intent.next
+                    || self.ids().nth(self.generation as usize - 2)
+                        != Some(intent.previous.as_str())
+                {
+                    return Err(ApiError::internal());
+                }
+                allowed.insert(PENDING.to_owned());
+                true
+            }
+        };
+        for child in fs::read_dir(root)? {
+            if !allowed.contains(child?.file_name().to_str().ok_or_else(ApiError::internal)?) {
+                return Err(ApiError::internal());
+            }
+        }
+        if pending {
+            let parent = root.parent().ok_or_else(ApiError::internal)?;
+            if let Some(new) = orphan {
+                // Only an empty, uncommitted successor belongs to this intent.
+                // A populated directory may be a mismatched backup.
+                let index = Index::open(&new)?;
+                if index.schema() != &self.schema || index.doc_stats() != (0, 0) {
+                    return Err(ApiError::internal());
+                }
+                index.close()?;
+                let retired = tempfile::Builder::new()
+                    .prefix(".interrupted-stream-")
+                    .tempdir_in(parent)?
+                    .keep();
+                sync_directory(parent)?;
+                fs::rename(new, retired.join("payload"))?;
+                sync_directory(&retired)?;
+            }
+            sync_directory(root)?;
+            fs::remove_file(path)?;
+            sync_directory(root)?;
+        }
+        Ok(())
     }
 }
 
-impl Stream {
-    fn open(root: &Dir) -> Result<Self> {
-        let m = Manifest::read(root)?;
-        let index = Index::open(root.join(DATA))?;
+fn read_file<T: serde::de::DeserializeOwned>(path: &Dir) -> Result<T> {
+    let info = path.symlink_metadata()?;
+    if !info.is_file() || info.len() > 128 * 1024 {
+        return Err(ApiError::internal());
+    }
+    serde_json::from_slice(&fs::read(path)?).map_err(|_| ApiError::internal())
+}
+
+fn valid_uuid(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn data(i: usize, id: &str) -> String {
+    if i == 1 {
+        DATA.to_owned()
+    } else {
+        format!("backing-{i:06}-{id}")
+    }
+}
+
+impl Backing {
+    fn open(root: &Dir, m: &Manifest, i: usize, id: &str) -> Result<Self> {
+        let index = Index::open(root.join(data(i, id)))?;
         if index.schema() != &m.schema {
             return Err(ApiError::internal());
         }
         let mut entry = Entry::new(index, None);
         entry.stream = true;
         Ok(Self {
+            name: format!(".ds-{}-{i:06}", m.name),
+            entry,
+            uuid: id.into(),
+            number: i as u64,
+        })
+    }
+}
+
+impl Stream {
+    fn open(root: &Dir, remaining: usize) -> Result<Self> {
+        let m = Manifest::read(root)?;
+        if m.generation as usize > remaining {
+            return Err(ApiError::internal());
+        }
+        m.inspect(root, true)?;
+        let mut sealed = m
+            .ids()
+            .enumerate()
+            .map(|(i, id)| Backing::open(root, &m, i + 1, id))
+            .collect::<Result<Vec<_>>>()?;
+        let active = sealed.pop().ok_or_else(ApiError::internal)?;
+        Ok(Self {
             name: m.name,
-            sealed: Vec::new(),
-            active: Backing {
-                name: m.backing,
-                entry,
-                uuid: m.uuid,
-                number: m.generation,
-            },
+            sealed,
+            active,
             template: m.template,
         })
     }
@@ -161,10 +294,16 @@ fn reserved() -> ApiError {
 }
 
 impl Registry {
-    pub fn load(enabled: bool, paths: Vec<PathBuf>) -> std::result::Result<Self, Failure> {
+    pub fn load(
+        enabled: bool,
+        paths: Vec<PathBuf>,
+        mut remaining: usize,
+    ) -> std::result::Result<Self, Failure> {
         let mut entries = BTreeMap::new();
         for path in paths {
-            let stream = Stream::open(&path).map_err(|_| "invalid data stream directory")?;
+            let stream =
+                Stream::open(&path, remaining).map_err(|_| "invalid data stream directory")?;
+            remaining -= stream.len();
             if entries
                 .insert(stream.name.clone(), Some(Arc::new(stream)))
                 .is_some()
@@ -261,6 +400,7 @@ fn create(c: &Catalog, name: &str) -> Result<Json<Value>> {
         .tempdir_in(&c.dir)?;
     let manifest = Manifest {
         format: 1,
+        following: Vec::new(),
         name: name.into(),
         generation: 1,
         backing,
@@ -284,7 +424,7 @@ fn create(c: &Catalog, name: &str) -> Result<Json<Value>> {
     fs::rename(stage.path(), &dest)?;
     entries.insert(name.into(), None);
     sync_directory(&c.dir)?;
-    let stream = Stream::open(&dest)?;
+    let stream = Stream::open(&dest, 1)?;
     entries.insert(name.into(), Some(Arc::new(stream)));
     Ok(Json(json!({"acknowledged":true})))
 }
@@ -304,6 +444,18 @@ fn condition(headers: &HeaderMap) -> Result<Option<&str>> {
         })
         .ok_or_else(|| invalid("If-Match requires one quoted backing index UUID"))?;
     Ok(Some(id))
+}
+
+fn take(slot: &mut Option<Arc<Stream>>) -> Result<Stream> {
+    let owned = slot.take().ok_or_else(ApiError::internal)?;
+    Arc::try_unwrap(owned).map_err(|busy| {
+        *slot = Some(busy);
+        ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "busy",
+            "stream still in use".into(),
+        )
+    })
 }
 
 fn retire(c: &Catalog, name: &str, headers: &HeaderMap) -> Result<Json<Value>> {
@@ -340,31 +492,19 @@ fn retire(c: &Catalog, name: &str, headers: &HeaderMap) -> Result<Json<Value>> {
         let Some(slot) = slot else {
             return Ok(Json(json!({"acknowledged":true})));
         };
-        if slot.as_ref().is_some_and(|s| s.len() != 1) {
-            return Err(invalid("removal requires a single generation"));
+        if expected.is_none() && slot.as_ref().is_some_and(|s| s.len() != 1) {
+            return Err(invalid("multi-generation removal requires If-Match"));
         }
-        let owned = slot.take().ok_or_else(ApiError::internal)?;
-        Arc::try_unwrap(owned).map_err(|busy| {
-            *slot = Some(busy);
-            ApiError(
-                StatusCode::TOO_MANY_REQUESTS,
-                "busy",
-                "stream still in use".into(),
-            )
-        })?
+        take(slot)?
     };
-    let root = c.dir.join(format!("index-{}", stream.active.name));
+    let root = c.dir.join(format!("index-.ds-{name}-000001"));
     let retired = c
         .dir
         .join(format!(".retired-stream-{}", stream.active.uuid));
     let prepare = || -> Result<()> {
         let manifest = Manifest::read(&root)?;
-        if manifest.uuid != stream.active.uuid
-            || manifest.template != stream.template
-            || manifest.schema != *stream.active.entry.read()?.index.schema()
-        {
-            return Err(ApiError::internal());
-        }
+        manifest.inspect(&root, false)?;
+        manifest.verify(&stream)?;
         // Exclusive creation refuses pre-existing files, symlinks and directories.
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
@@ -385,14 +525,15 @@ fn retire(c: &Catalog, name: &str, headers: &HeaderMap) -> Result<Json<Value>> {
     }
     // Never delete files recursively. A failed drain keeps the name reserved
     // until restart rather than allowing a stale writer to touch its successor.
-    stream
-        .active
-        .entry
-        .generation
-        .into_inner()
-        .map_err(|_| ApiError::internal())?
-        .index
-        .close()?;
+    for backing in stream.sealed.into_iter().chain([stream.active]) {
+        backing
+            .entry
+            .generation
+            .into_inner()
+            .map_err(|_| ApiError::internal())?
+            .index
+            .close()?;
+    }
     let before_commit = || -> Result<()> {
         sync_directory(&c.dir)?;
         fs::rename(&root, retired.join("payload"))?;
@@ -400,7 +541,7 @@ fn retire(c: &Catalog, name: &str, headers: &HeaderMap) -> Result<Json<Value>> {
     };
     if let Err(error) = before_commit() {
         let _ = fs::remove_dir(&retired); // only our own empty directory
-        let reopened = Stream::open(&root)?;
+        let reopened = Stream::open(&root, 16)?;
         c.streams
             .entries
             .write()

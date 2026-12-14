@@ -103,6 +103,17 @@ fn cli_enforces_bearer_scopes() {
     send("POST", "/events,other/_search", &reader, "", sort, 403);
     send("POST", "/events,/_search", &admin, "", sort, 400);
     send("POST", "/.ds-events-000001/_search", &reader, "", sort, 403);
+    for key in [&reader, &writer] {
+        send("POST", "/events/_rollover?dry_run=true", key, "", "{}", 403);
+    }
+    send(
+        "POST",
+        "/events/_rollover?dry_run=true",
+        &admin,
+        "",
+        "{}",
+        200,
+    );
     send("DELETE", "/_data_stream/events", &admin, "", "", 200);
     send("GET", "/_stats/docs", &reader, "", "", 403);
     let preview = "/_index_template/_simulate_index/catalog";
