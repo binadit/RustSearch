@@ -3,7 +3,7 @@
 use super::{ApiError, Result, invalid};
 use axum::{
     Router,
-    body::{Body, to_bytes},
+    body::{Body, HttpBody, to_bytes},
     extract::{Request, State},
     http::{StatusCode, header},
     middleware::{Next, from_fn_with_state},
@@ -70,11 +70,48 @@ fn inflate(bytes: &[u8], max: usize) -> Result<Vec<u8>> {
     Ok(output)
 }
 
+// As with the reference JSON API, the media type selects the decoder.
+// Parameters such as compatible-with do not select a different wire contract.
+fn validate_media(request: &Request) -> Result<()> {
+    if request.body().is_end_stream() {
+        return Ok(());
+    }
+    let mut values = request.headers().get_all(header::CONTENT_TYPE).iter();
+    let Some(value) = values.next() else {
+        // Preserve existing headerless local callers.
+        return Ok(());
+    };
+    let kind = value
+        .to_str()
+        .ok()
+        .and_then(|s| s.split(';').next())
+        .unwrap_or_default()
+        .trim();
+    if values.next().is_some()
+        || ![
+            "application/json",
+            "application/x-ndjson",
+            "application/vnd.opensearch+json",
+            "application/vnd.opensearch+x-ndjson",
+        ]
+        .iter()
+        .any(|allowed| kind.eq_ignore_ascii_case(allowed))
+    {
+        return Err(ApiError(
+            StatusCode::NOT_ACCEPTABLE,
+            "content_type_exception",
+            "unsupported or repeated Content-Type".into(),
+        ));
+    }
+    Ok(())
+}
+
 async fn decode(
     State(slots): State<Arc<Semaphore>>,
     request: Request,
     next: Next,
 ) -> Result<Response> {
+    validate_media(&request)?;
     let mut headers = request.headers().get_all(header::CONTENT_ENCODING).iter();
     let Some(encoding) = headers.next() else {
         return Ok(next.run(request).await);

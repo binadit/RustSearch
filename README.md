@@ -165,6 +165,8 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | Aggregations | `aggs` or `aggregations` in `/_search` | Terms buckets with optional distinct keyword counts. Numeric metrics require main. |
 | Multi-search (main only) | GET or POST `/_msearch` | One index, 1 to 32 searches per NDJSON request. Inspect every result. |
 
+**Send the right media type (main only).** Specify `Content-Type: application/json` or `application/x-ndjson`. Unsupported declarations return 406. The [client tests](docs/clients.md) cover OpenSearch vendor headers and a [catalog switch with rollback](docs/workflow.md).
+
 **Compress uploads (main only).** Set `http_compress=True` in the Python client for [gzip requests](docs/transport.md). Both compressed and decoded bytes must fit the route limit. Responses remain uncompressed.
 
 **Check the tokenizer (main only).** Try `POST /tickets/_analyze` with `{"field":"subject","text":"Printer OFFLINE"}`. The two tokens are `printer` and `offline`. The standard analyzer uses the Tantivy index tokenizer. Punctuation and Unicode boundaries can differ from Lucene. Text tokens of 40 UTF-8 bytes or longer are skipped. The limits are 16 KiB of input text and 4,096 tokens.

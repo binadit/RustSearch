@@ -7,7 +7,7 @@
       "name": "Apache 2.0",
       "identifier": "Apache-2.0"
     },
-    "description": "Development contract for main. The published 0.2.0-beta.1 binary lacks _refresh, _msearch, top-level numeric metrics and conditional document writes. Loopback only. Authentication is optional at startup. When --auth-file is enabled every JSON request requires a bearer token. Admin includes all index grants. Replicas reject writes. Up to 32 indexes, 8 MiB per body and 16 active tasks. Up to 160 search, multi-search, explain or count requests of at most 64 KiB may wait for 250 ms. Other requests can receive immediate HTTP 429. Use POST when a client cannot send a JSON body with GET. Request examples show decoded bodies. On main, Content-Encoding gzip is optional for JSON and NDJSON. Responses are uncompressed."
+    "description": "Development contract for main. The published 0.2.0-beta.1 binary lacks _refresh, _msearch, top-level numeric metrics and conditional document writes. Loopback only. Authentication is optional at startup. When --auth-file is enabled every JSON request requires a bearer token. Admin includes all index grants. Replicas reject writes. Up to 32 indexes, 8 MiB per body and 16 active tasks. Up to 160 search, multi-search, explain or count requests of at most 64 KiB may wait for 250 ms. Other requests can receive immediate HTTP 429. Use POST when a client cannot send a JSON body with GET. Request examples show decoded bodies. On main, Content-Encoding gzip is optional for JSON and NDJSON. Responses are uncompressed. For request bodies declare application/json or application/x-ndjson. The corresponding application/vnd.opensearch+json and application/vnd.opensearch+x-ndjson headers use the same decoder. The compatible-with parameter does not select a different implementation."
   },
   "servers": [
     {
@@ -318,6 +318,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -794,6 +797,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "parameters": [
@@ -880,6 +886,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "parameters": [
@@ -960,6 +969,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "parameters": [
@@ -1047,6 +1059,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "parameters": [
@@ -1120,6 +1135,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "parameters": [
@@ -1200,6 +1218,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "parameters": [
@@ -1270,6 +1291,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "parameters": [
@@ -1344,6 +1368,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -1410,6 +1437,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -1491,6 +1521,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -1577,6 +1610,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -1700,6 +1736,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -1767,6 +1806,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -1840,6 +1882,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -1901,6 +1946,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -2073,6 +2121,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -2137,6 +2188,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -2203,6 +2257,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -2287,6 +2344,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -2479,6 +2539,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -2576,6 +2639,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -2725,6 +2791,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -2800,6 +2869,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "requestBody": {
@@ -3125,6 +3197,16 @@
       },
       "Error415": {
         "description": "Unsupported or repeated Content-Encoding.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Error406": {
+        "description": "Unsupported or repeated request Content-Type.",
         "content": {
           "application/json": {
             "schema": {

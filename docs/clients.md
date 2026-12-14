@@ -50,3 +50,19 @@ The client uses a ten-second request timeout and disables retries. These probes 
 See [the JavaScript comparison](../README.md#measure-it-yourself) for the official JavaScript client, synthetic catalog and document checks. The [numeric metrics probe](../benchmarks/metrics.mjs) checks 48 aggregation results across four queries, two numeric fields and six metrics. Run it against disposable RustSearch and OpenSearch ports with `node benchmarks/metrics.mjs 19264 19263`. These scripts expect both servers to be running already.
 
 See [the OpenAPI contract test](../README.md#validate-the-openapi-contract-main-only) for schema and grant verification independent of either client. Client compatibility work is tracked in [RS-16](plan.md).
+
+## Media types and version discovery on main
+
+The [JavaScript header probe](../benchmarks/negotiation.mjs) uses the official 3.10.0 client. Run it against two disposable loopback servers with the client installed outside the project.
+
+```sh
+deps=$(mktemp -d)
+npm install --prefix "$deps" --ignore-scripts @opensearch-project/opensearch@3.10.0
+NODE_PATH="$deps/node_modules" node benchmarks/negotiation.mjs --strict 19264 19263
+```
+
+- Inspect `version.number` from `GET /`. RustSearch reports its own version. The probe checks the response under several Accept headers. Search results are JSON.
+- Declare `application/json` or `application/x-ndjson` according to the request structure. The corresponding `application/vnd.opensearch+json` and `application/vnd.opensearch+x-ndjson` media types are accepted. Parameters do not change the decoder.
+- The reference accepted `compatible-with` values including 2, 3 and an unrecognized value. That header alone cannot establish compatibility. Verify each operation against the target release.
+- An unsupported Content-Type, including text/plain and the default curl form encoding, now returns HTTP 406 for a request with a body. Existing headerless callers remain supported. Set an explicit JSON header when using curl with `-d`. Missing Content-Type, alternate serialization formats and parameter validation can differ from OpenSearch.
+- The [single-client workflow](workflow.md) tests selective repair of a failed bulk item, a read alias cutover, a local restart and rollback. The [transport checks](transport.md) exercise gzip, cancellation and lost acknowledgements.

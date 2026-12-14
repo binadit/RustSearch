@@ -23,7 +23,7 @@ rustsearch --data reader --follow feed --bind 127.0.0.1:19265
 Use a dedicated empty reader directory. Configure `--auth-file` separately on each process if required. The follower rejects writes even from an admin. For each node query `GET /_rustsearch/replication`. The roles are primary, replica or standalone. For a publishing pair compare the generation IDs and check both error flags.
 
 ```sh
-curl -fsS -X PUT http://127.0.0.1:19264/books/_doc/1 -d '{"title":"An atlas"}'
+curl -fsS -X PUT -H 'Content-Type: application/json' http://127.0.0.1:19264/books/_doc/1 -d '{"title":"An atlas"}'
 curl -fsS http://127.0.0.1:19264/_rustsearch/replication
 curl -fsS http://127.0.0.1:19265/_rustsearch/replication
 curl -fsS http://127.0.0.1:19265/books/_source/1

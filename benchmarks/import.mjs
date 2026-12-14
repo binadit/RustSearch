@@ -37,7 +37,7 @@ async function stop() {
 }
 
 async function get(path,method='GET',body) {
-  const res=await fetch('http://127.0.0.1:'+port+path,{method,body:JSON.stringify(body),headers:{authorization:'Bearer '+token},
+  const res=await fetch('http://127.0.0.1:'+port+path,{method,body:JSON.stringify(body),headers:{'content-type':'application/json',authorization:'Bearer '+token},
     signal:AbortSignal.timeout(10000),redirect:'error'});
   return {status:res.status,...await res.json()};
 }
@@ -149,7 +149,7 @@ async function numericBootstrapTests() {
     await writeFile(source,pair(initial));
     await interruptBootstrap(index,'PUT /'+index+'/_create/a',async options=>{
       const response=await fetch('http://127.0.0.1:'+port+'/'+index+'/_doc/a',{
-        method:'PUT',body:'{"amount":'+changed+'}',headers:{authorization:'Bearer '+token},
+        method:'PUT',body:'{"amount":'+changed+'}',headers:{'content-type':'application/json',authorization:'Bearer '+token},
         signal:AbortSignal.timeout(10000),redirect:'error'
       });
       assert.equal(response.status,200);
