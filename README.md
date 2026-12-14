@@ -145,6 +145,13 @@ The first hit is `c`. The Acme bucket contains `doc_count: 3` and `models.value:
 
 RustSearch computes exact counts within its limits and rejects overly broad aggregations. OpenSearch can approximate cardinality. The RustSearch-specific `distinct_by` option counts a single required scalar group key per hit. Choose either `distinct_by` or a cardinality subaggregation.
 
+## Assess an OpenSearch migration
+
+On main, the [offline assessment](docs/assessment.md) reviews exported
+metadata for mappings, analyzers, settings, scripts and plugins. It works
+without a cluster connection. Review unknowns and test the actual data,
+permissions and application queries before switching clients.
+
 ## OpenSearch compatibility
 
 Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example requests, bearer grants and error responses. The contract describes RustSearch's own API subset.
