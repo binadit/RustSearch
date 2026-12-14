@@ -18,7 +18,10 @@ fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn validate_mapping(types: &BTreeMap<String, FieldType>) -> Result<()> {
+pub fn validate_mapping(types: &BTreeMap<String, FieldType>) -> Result<()> {
+    if types.is_empty() || types.len() > 256 {
+        return Err(Error::Invalid("expected 1–256 fields".into()));
+    }
     for (name, kind) in types {
         validate_name(name)?;
         for (i, _) in name.match_indices('.') {

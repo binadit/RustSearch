@@ -1,6 +1,8 @@
 //! Single-node, loopback-only subset of the OpenSearch HTTP API.
+mod dashboard;
 mod infer;
 mod query;
+mod replication;
 use axum::{
     Json, Router,
     body::Bytes,
@@ -9,11 +11,13 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
+pub use replication::restore_snapshot;
 use rustsearch_core::Index;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
+    io::Write,
     path::{Path as FsPath, PathBuf},
     sync::{Arc, Mutex, RwLock},
     time::Instant,
@@ -61,20 +65,133 @@ impl IntoResponse for ApiError {
     }
 }
 
-struct Entry {
+struct Generation {
     index: Index,
+    // Legacy and explicitly mapped indexes have no generation directory.
+    path: Option<PathBuf>,
+}
+
+struct Entry {
+    generation: RwLock<Generation>,
     // A read-modify-write must be serialized with bulk and replacement writes.
     writes: Mutex<()>,
 }
 impl Entry {
-    fn new(index: Index) -> Self {
+    fn new(index: Index, path: Option<PathBuf>) -> Self {
         Self {
-            index,
+            generation: RwLock::new(Generation { index, path }),
             writes: Mutex::new(()),
         }
     }
+
+    fn open(root: &FsPath) -> Result<Self> {
+        let marker = root.join("CURRENT");
+        if !marker.try_exists()? {
+            return Ok(Self::new(Index::open(root)?, None));
+        }
+        let info = marker.symlink_metadata()?;
+        if !info.is_file() || info.len() > 128 {
+            return Err(ApiError::internal());
+        }
+        let name = fs::read_to_string(marker)?;
+        if !name
+            .strip_prefix("generation-")
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+        {
+            return Err(ApiError::internal());
+        }
+        let path = root.join(name);
+        if !path.symlink_metadata()?.is_dir() {
+            return Err(ApiError::internal());
+        }
+        Ok(Self::new(Index::open(&path)?, Some(path)))
+    }
+
+    fn read(&self) -> Result<std::sync::RwLockReadGuard<'_, Generation>> {
+        self.generation.read().map_err(|_| ApiError::internal())
+    }
+
+    // Called with the per-index writes mutex held. Queries can read the
+    // previous generation throughout the rebuild, even if the new write fails.
+    fn apply(&self, changes: Changes, partial: bool) -> Result<Vec<Option<String>>> {
+        let current = self.read()?;
+        let write = |index: &Index, changes: Changes| -> Result<Vec<Option<String>>> {
+            if partial {
+                Ok(index.bulk_partial(changes)?)
+            } else {
+                index.bulk(changes)?;
+                Ok(Vec::new())
+            }
+        };
+        let Some(old) = current.path.as_ref() else {
+            return write(&current.index, changes);
+        };
+        let Some(schema) = infer::extension(current.index.schema(), &changes) else {
+            return write(&current.index, changes);
+        };
+        let root = old.parent().ok_or_else(ApiError::internal)?.to_owned();
+        let staging = new_generation(&root)?;
+        let index = current.index.rebuild(staging.path(), schema)?;
+        let result = write(&index, changes)?;
+        drop(current);
+        let mut active = self.generation.write().map_err(|_| ApiError::internal())?;
+        let path = publish(staging)?;
+        let old = std::mem::replace(
+            &mut *active,
+            Generation {
+                index,
+                path: Some(path),
+            },
+        );
+        drop(active);
+        drop(old.index);
+        if sync_directory(&root).is_err() {
+            eprintln!("generation directory sync failed, retaining previous generation");
+        } else if let Some(path) = old.path
+            && fs::remove_dir_all(path).is_err()
+        {
+            eprintln!("unable to reclaim superseded generation");
+        }
+        Ok(result)
+    }
+
+    fn put(&self, id: &str, value: Value) -> Result<()> {
+        self.apply(vec![(id.into(), Some(value))], false)?;
+        Ok(())
+    }
+}
+
+fn new_generation(root: &FsPath) -> Result<tempfile::TempDir> {
+    Ok(tempfile::Builder::new()
+        .prefix("generation-")
+        .tempdir_in(root)?)
+}
+
+fn sync_directory(path: &FsPath) -> std::io::Result<()> {
+    #[cfg(unix)]
+    File::open(path)?.sync_all()?;
+    Ok(())
+}
+
+// The sole commit point is renaming a synced file in the same directory.
+// Never return an error after this point or drop a published TempDir.
+fn publish(staging: tempfile::TempDir) -> Result<PathBuf> {
+    let path = staging.path();
+    let root = path.parent().ok_or_else(ApiError::internal)?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(ApiError::internal)?;
+    let mut marker = tempfile::NamedTempFile::new_in(root)?;
+    marker.write_all(name.as_bytes())?;
+    marker.as_file().sync_all()?;
+    sync_directory(path)?;
+    sync_directory(root)?;
+    marker.persist(root.join("CURRENT")).map_err(|e| e.error)?;
+    Ok(staging.keep())
 }
 struct Catalog {
+    mirror: replication::Mirror,
     dir: PathBuf,
     _lock: File,
     creating: Mutex<()>,
@@ -95,6 +212,14 @@ fn valid_name(name: &str) -> bool {
 }
 
 pub fn app(dir: &FsPath) -> std::result::Result<Router, Failure> {
+    replicated_app(dir, None, None)
+}
+
+pub fn replicated_app(
+    dir: &FsPath,
+    publish: Option<PathBuf>,
+    follow: Option<PathBuf>,
+) -> std::result::Result<Router, Failure> {
     fs::create_dir_all(dir)?;
     let lock = File::options()
         .create(true)
@@ -111,9 +236,14 @@ pub fn app(dir: &FsPath) -> std::result::Result<Router, Failure> {
         if !valid_name(name) || !entry.file_type()?.is_dir() {
             return Err("invalid index directory".into());
         }
-        indices.insert(name.to_owned(), Entry::new(Index::open(entry.path())?));
+        indices.insert(
+            name.to_owned(),
+            Entry::open(&entry.path()).map_err(|_| "failed to open index")?,
+        );
     }
+    let mirror = replication::Mirror::open(dir, publish, follow, !indices.is_empty())?;
     let catalog = Arc::new(Catalog {
+        mirror,
         dir: dir.to_owned(),
         _lock: lock,
         creating: Mutex::new(()),
@@ -121,7 +251,9 @@ pub fn app(dir: &FsPath) -> std::result::Result<Router, Failure> {
         slots: Arc::new(Semaphore::new(16)),
         waiting: Semaphore::new(160),
     });
+    replication::start(&catalog)?;
     Ok(Router::new()
+        .route("/_rustsearch/replication", get(replication::status))
         .route(
             "/",
             get(|| async {
@@ -133,11 +265,14 @@ pub fn app(dir: &FsPath) -> std::result::Result<Router, Failure> {
         .route("/{index}/_mapping", get(handle))
         .route("/{index}/_source/{id}", get(handle))
         .route("/{index}/_mget", post(handle).get(handle))
+        .route("/{index}/_doc", post(handle))
+        .route("/{index}/_create/{id}", post(handle).put(handle))
         .route("/{index}/_doc/{id}", put(handle).get(handle).delete(handle))
         .route("/{index}/_update/{id}", post(handle))
         .route("/{index}/_bulk", post(handle).put(handle))
         .route("/{index}/_search", post(handle).get(handle))
         .route("/{index}/_count", post(handle).get(handle))
+        .merge(dashboard::routes())
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .with_state(catalog))
 }
@@ -164,7 +299,10 @@ async fn handle(
             return Err(invalid("invalid index name"));
         }
         let action = uri.path().split('/').nth(2).unwrap_or("");
-        let writing = matches!(action, "_doc" | "_bulk" | "_update")
+        let modifying = !matches!(method, Method::GET | Method::HEAD)
+            && !matches!(action, "_search" | "_count" | "_mget");
+        let _mark = catalog.mirror.write_guard(modifying)?;
+        let writing = matches!(action, "_doc" | "_bulk" | "_update" | "_create")
             && !matches!(method, Method::GET | Method::HEAD);
         if !options.is_empty()
             && !(writing
@@ -203,11 +341,23 @@ async fn handle(
             }
             return Ok(Json(json!({"acknowledged":true})).into_response());
         }
+        let auto_id = action == "_doc" && method == Method::POST;
+        let generated = auto_id.then(generate_id).transpose()?;
+        let document_id = || {
+            generated
+                .as_ref()
+                .or_else(|| path.get("id"))
+                .map(String::as_str)
+                .ok_or_else(|| invalid("missing id"))
+        };
+        let create_only = action == "_create" || auto_id;
         let explicit = action.is_empty() && method == Method::PUT;
         let mut indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
         if explicit
             || (!indices.contains_key(name)
-                && ((action == "_doc" && method == Method::PUT) || action == "_bulk"))
+                && (create_only
+                    || (action == "_doc" && method == Method::PUT)
+                    || action == "_bulk"))
         {
             drop(indices);
             // Serialize creators only. Existing indexes remain searchable while
@@ -220,10 +370,10 @@ async fn handle(
                 }
                 drop(indices);
                 let initial = match action {
-                    "_doc" => Initial::Doc(&path["id"], parse_json(&bytes)?),
+                    "_doc" | "_create" => Initial::Doc(document_id()?, parse_json(&bytes)?),
                     "_bulk" => {
                         let changes = parse_bulk(name, &bytes)?;
-                        if changes.iter().all(|(_, v)| v.is_none()) {
+                        if changes.iter().all(|item| item.value.is_none()) {
                             return Err(missing());
                         }
                         Initial::Batch(changes)
@@ -241,12 +391,21 @@ async fn handle(
             }
         }
         let entry = indices.get(name).ok_or_else(missing)?;
-        let index = &entry.index;
         let _guard = if writing {
             Some(entry.writes.lock().map_err(|_| ApiError::internal())?)
         } else {
             None
         };
+        if matches!(action, "_doc" | "_update" | "_create") {
+            return document(entry, name, document_id()?, method, &bytes, create_only);
+        }
+        if action == "_bulk" {
+            return Ok(
+                Json(bulk(entry, name, parse_bulk(name, &bytes)?, start, false)?).into_response(),
+            );
+        }
+        let active = entry.read()?;
+        let index = &active.index;
         let result = match action {
             "" | "_mapping" => json!({name:{"mappings":query::describe(index.schema())}}),
             "_source" => index.get(&path["id"])?.ok_or_else(|| {
@@ -257,8 +416,6 @@ async fn handle(
                 )
             })?,
             "_mget" => return multi_get(index, name, &bytes),
-            "_doc" | "_update" => return document(index, name, &path["id"], method, &bytes),
-            "_bulk" => bulk(index, name, parse_bulk(name, &bytes)?, start, false)?,
             "_search" | "_count" => {
                 let body = if bytes.is_empty() {
                     json!({})
@@ -328,8 +485,31 @@ fn merge_document(current: &mut Value, patch: Value) {
     }
 }
 
-fn document(index: &Index, name: &str, id: &str, method: Method, bytes: &[u8]) -> Result<Response> {
-    let previous = index.get(id)?;
+fn generate_id() -> Result<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|_| ApiError::internal())?;
+    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
+}
+
+const CONFLICT: &str = "version_conflict_engine_exception";
+
+fn document(
+    entry: &Entry,
+    name: &str,
+    id: &str,
+    method: Method,
+    bytes: &[u8],
+    create_only: bool,
+) -> Result<Response> {
+    let previous = entry.read()?.index.get(id)?;
+    // The caller holds the per-index write lock from lookup through commit.
+    if create_only && previous.is_some() {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            CONFLICT,
+            "document already exists".into(),
+        ));
+    }
     let (status, result) = match method {
         Method::GET | Method::HEAD => {
             return Ok(match previous {
@@ -346,11 +526,11 @@ fn document(index: &Index, name: &str, id: &str, method: Method, bytes: &[u8]) -
             if previous.is_none() {
                 (StatusCode::NOT_FOUND, "not_found")
             } else {
-                index.delete(id)?;
+                entry.read()?.index.delete(id)?;
                 (StatusCode::OK, "deleted")
             }
         }
-        Method::POST => {
+        Method::POST if !create_only => {
             let mut value = previous.ok_or_else(|| {
                 ApiError(
                     StatusCode::NOT_FOUND,
@@ -364,11 +544,11 @@ fn document(index: &Index, name: &str, id: &str, method: Method, bytes: &[u8]) -
                 return Err(invalid("expected doc object"));
             }
             merge_document(&mut value, body["doc"].take());
-            index.put(id, value)?;
+            entry.put(id, value)?;
             (StatusCode::OK, "updated")
         }
-        Method::PUT => {
-            index.put(id, parse_json(bytes)?)?;
+        Method::PUT | Method::POST => {
+            entry.put(id, parse_json(bytes)?)?;
             if previous.is_some() {
                 (StatusCode::OK, "updated")
             } else {
@@ -386,10 +566,17 @@ fn document(index: &Index, name: &str, id: &str, method: Method, bytes: &[u8]) -
 
 type Changes = Vec<(String, Option<Value>)>;
 
+struct BulkItem {
+    id: String,
+    value: Option<Value>,
+    create_only: bool,
+    generated: bool,
+}
+
 enum Initial<'a> {
     Empty(query::Schema),
     Doc(&'a str, Value),
-    Batch(Changes),
+    Batch(Vec<BulkItem>),
 }
 
 // Only publish a complete first write. A failed initialization drops staging
@@ -406,7 +593,9 @@ fn create(catalog: &Catalog, name: &str, initial: Initial<'_>, start: Instant) -
         }
         Initial::Doc(id, source) => {
             let schema = infer::schema(std::iter::once(&source))?;
-            Index::create(staging.path(), schema)?.put(id, source)?;
+            let generation = new_generation(staging.path())?;
+            Index::create(generation.path(), schema)?.put(id, source)?;
+            publish(generation)?;
             (
                 StatusCode::CREATED,
                 Json(json!({"_index":name,"_id":id,"result":"created"})),
@@ -414,28 +603,36 @@ fn create(catalog: &Catalog, name: &str, initial: Initial<'_>, start: Instant) -
                 .into_response()
         }
         Initial::Batch(changes) => {
-            let schema = infer::schema(changes.iter().filter_map(|(_, value)| value.as_ref()))?;
-            let index = Index::create(staging.path(), schema)?;
-            Json(bulk(&index, name, changes, start, true)?).into_response()
+            let schema = infer::schema(changes.iter().filter_map(|item| item.value.as_ref()))?;
+            let generation = new_generation(staging.path())?;
+            let entry = Entry::new(Index::create(generation.path(), schema)?, None);
+            let result = bulk(&entry, name, changes, start, true)?;
+            drop(entry);
+            publish(generation)?;
+            Json(result).into_response()
         }
     };
+    sync_directory(staging.path())?;
     fs::rename(staging.path(), &dest)?;
-    let opened = match Index::open(&dest) {
+    if sync_directory(&catalog.dir).is_err() {
+        eprintln!("index directory sync failed after creation");
+    }
+    let opened = match Entry::open(&dest) {
         Ok(index) => index,
         Err(error) => {
             fs::rename(&dest, staging.path())?;
-            return Err(error.into());
+            return Err(error);
         }
     };
     catalog
         .indices
         .write()
         .map_err(|_| ApiError::internal())?
-        .insert(name.to_owned(), Entry::new(opened));
+        .insert(name.to_owned(), opened);
     Ok(response)
 }
 
-fn parse_bulk(name: &str, bytes: &[u8]) -> Result<Changes> {
+fn parse_bulk(name: &str, bytes: &[u8]) -> Result<Vec<BulkItem>> {
     let data = std::str::from_utf8(bytes).map_err(|_| invalid("expected UTF-8 NDJSON"))?;
     let mut lines = data.lines();
     let mut changes = Vec::new();
@@ -452,21 +649,30 @@ fn parse_bulk(name: &str, bytes: &[u8]) -> Result<Changes> {
         {
             return Err(invalid("different target index"));
         }
-        let id = query::string(info.get("_id").ok_or_else(|| invalid("missing _id"))?)?;
-        if !seen.insert(id.to_owned()) {
+        let id = match info.get("_id") {
+            Some(id) => query::string(id)?.to_owned(),
+            None if matches!(op, "index" | "create") => generate_id()?,
+            None => return Err(invalid("missing _id")),
+        };
+        if !seen.insert(id.clone()) {
             return Err(invalid("duplicate id in batch"));
         }
         let value = match op {
-            "index" => Some(parse_json(
+            "index" | "create" => Some(parse_json(
                 lines
                     .next()
                     .ok_or_else(|| invalid("missing source"))?
                     .as_bytes(),
             )?),
             "delete" => None,
-            _ => return Err(invalid("expected index or delete action")),
+            _ => return Err(invalid("expected index, create or delete action")),
         };
-        changes.push((id.to_owned(), value));
+        changes.push(BulkItem {
+            id,
+            value,
+            create_only: op == "create",
+            generated: !info.contains_key("_id"),
+        });
     }
     if changes.is_empty() {
         return Err(invalid("empty bulk request"));
@@ -475,29 +681,53 @@ fn parse_bulk(name: &str, bytes: &[u8]) -> Result<Changes> {
 }
 
 fn bulk(
-    index: &Index,
+    entry: &Entry,
     name: &str,
-    changes: Changes,
+    batch: Vec<BulkItem>,
     start: Instant,
     initial: bool,
 ) -> Result<Value> {
-    let mut items = Vec::with_capacity(changes.len());
-    for (id, value) in &changes {
-        let previous = !initial && index.get(id)?.is_some();
+    let active = entry.read()?;
+    let mut items = Vec::with_capacity(batch.len());
+    let mut changes = Vec::with_capacity(batch.len());
+    let mut positions = Vec::with_capacity(batch.len());
+    let mut errors = false;
+    for BulkItem {
+        id,
+        value,
+        create_only,
+        generated,
+    } in batch
+    {
+        let previous = !initial && active.index.get(&id)?.is_some();
+        if previous && (create_only || generated) {
+            errors = true;
+            let op = if create_only { "create" } else { "index" };
+            items.push(json!({op:{"_index":name,"_id":id,"status":409,
+                "error":{"type":CONFLICT,"reason":"document already exists"}}}));
+            continue;
+        }
         let (op, status, result) = match (value.is_some(), previous) {
             (true, true) => ("index", 200, "updated"),
+            (true, false) if create_only => ("create", 201, "created"),
             (true, false) => ("index", 201, "created"),
             (false, true) => ("delete", 200, "deleted"),
             (false, false) => ("delete", 404, "not_found"),
         };
+        positions.push(items.len());
         items.push(json!({op:{"_index":name,"_id":id,"status":status,"result":result}}));
+        changes.push((id, value));
     }
-    if initial {
-        index.bulk(changes)?;
-        return Ok(json!({"took":start.elapsed().as_millis(),"errors":false,"items":items}));
-    }
-    let mut errors = false;
-    for (item, error) in items.iter_mut().zip(index.bulk_partial(changes)?) {
+    drop(active);
+    // Exclude conflicting documents from both schema inference and indexing.
+    // Keep original positions for item failures returned by the storage layer.
+    let outcomes = if changes.is_empty() {
+        Vec::new()
+    } else {
+        entry.apply(changes, !initial)?
+    };
+    for (position, error) in positions.into_iter().zip(outcomes) {
+        let item = &mut items[position];
         if let Some(reason) = error {
             let action = item
                 .as_object_mut()

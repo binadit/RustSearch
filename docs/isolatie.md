@@ -1,77 +1,49 @@
-# Afhankelijkheden en procesisolatie
+# Dependencies and process isolation
 
-## RS-02 · Welke code delen de twee toepassingen?
+## RS-02 - Embedding RustSearch components
 
-De twee Cargo-workspaces hebben hun eigen lockfile. De Sedes-binary gebruikt
-`rustsearch-facets` als lokale bibliotheek. De bibliotheek telt per veld en waarde
-één keer per stabiele document-ID. De HTTP-server van RustSearch kan apart starten
-en stoppen. Beide zoekpaden gebruiken Tantivy, elk met een eigen indexformaat.
+The [counter](../facets/Cargo.toml) counts a stable document ID once per field and value. A host can link the crate without running the HTTP service. Pin the version or revision in the host manifest and lockfile, then run both test suites when that pin changes. A shared indexing library does not make different applications' data directories interchangeable.
 
-| Onderdeel | Belangrijkste directe koppelingen | Grens bij hergebruik |
-|---|---|---|
-| `sedes-index` | Tantivy, sedes-search, sedes-contracts, sedes-store, PostgreSQL, Rayon, Tokio | De zoekvelden, Lucene-scoreberekening, geldigheidsfilters en synchronisatie horen bij de bestaande Sedes-index. Vergelijk bij extractie ook woordposities, scores en volgorde. |
-| `sedes-search` | sedes-citation, sedes-contracts, sedes-store, PostgreSQL | Juridische verwijzingen, autoriteit, peildatum, opbouw van bronpassages en ontdubbeling blijven aan Sedes-zijde. |
-| `sedes-semantic` | sedes-search, sedes-contracts, sedes-store, PostgreSQL, Rayon, matrixmultiply | Embeddings, HNSW en hybride zoekvolgorde vereisen een aparte proef met vast model en gecontroleerde bronfilters. |
-| `Sedes-binary` | De bestaande zoekroute en rustsearch-facets | Alleen bij `include_case_facets: true` telt Sedes unieke actieve uitspraken in de directe paginatreffers op basis van de reeds opgehaalde metadata. |
-| [rustsearch-core](../core/Cargo.toml) | Tantivy, rustsearch-facets, Serde, time, thiserror | De catalogus telt over de gefilterde verzameling vóór paginering. Het gekozen document- of product-ID bepaalt de eenheid. |
-| [rustsearch-server](../server/Cargo.toml) | rustsearch-core, Axum, Tokio, serde_json, tempfile | Aparte loopback-API met eigen gegevensmap. De [gedeelde teller](../facets/Cargo.toml) heeft zelf geen externe afhankelijkheden. |
+| Component | Main dependencies | Boundary |
+| --- | --- | --- |
+| [rustsearch-facets](../facets/Cargo.toml) | Rust standard library | The caller supplies the authorized document set and stable IDs. A page of results produces page counts only. |
+| [rustsearch-core](../core/Cargo.toml) | Tantivy, rustsearch-facets, Serde, time, thiserror | Counts over the filtered set before pagination. The document or group ID determines the unit. |
+| [rustsearch-server](../server/Cargo.toml) | rustsearch-core, Axum, Tokio, serde_json, tempfile, subtle | Loopback HTTP process with a dedicated data directory. |
+| Host application | Its own search, storage and authorization code | The host owns source adapters, permissions, validity filters, citations and domain ranking. |
 
-Controleer de actuele productieafhankelijkheden vanuit de Sedes-repository met
-`cargo tree --locked -p sedes -e normal --prefix none | grep '^rustsearch-'`.
-Controleer in RustSearch `cargo tree --locked -p rustsearch-server -e normal`.
-De eerste boom mag alleen de teller uit RustSearch bevatten. De tweede moet
-zonder Sedes-crates bouwen. Een wijziging aan de gedeelde teller vereist beide
-testsuites. Sedes legt de externe Git-revisie vast in het manifest en de lockfile.
+Inspect production dependencies from this workspace.
 
-## RS-03 · Lokale proef
+```sh
+cargo tree --locked -p rustsearch-server -e normal
+cargo tree --locked -p rustsearch-facets -e normal
+```
 
-Draai vanuit de hoofdmap met Bash, Cargo, rustc, curl, jq en ps.
+Check the host's dependency graph separately. A counter-only integration should pull in just the counter from this project. For shared indexing logic, compare token positions, scores, ordering and stable source references before switching. Embeddings, HNSW and hybrid ranking need separate experiments with a fixed model and known source filters.
+
+## RS-03 - Run the isolation test
+
+Run from the repository root with Bash, Cargo, rustc, curl, jq and ps.
 
 ```sh
 cargo build --locked -p rustsearch-server
 bash benchmarks/isolation.sh
 ```
 
-[De proef](../benchmarks/isolation.sh) maakt onder een eigen tijdelijke map twee
-lokale catalogi met dezelfde indexnaam en dezelfde document-ID. De EAN verschilt.
-Het besturingssysteem kiest vrije loopbackpoorten. De proef accepteert geen
-bestaande serveradressen of gegevensmappen. Er is geen PostgreSQL-verbinding
-nodig. Bij afsluiten ruimt de proef de eigen processen en tijdelijke map op.
+[The test](../benchmarks/isolation.sh) creates two temporary local catalogs with the same index name and document ID but different EANs. The operating system chooses free loopback ports. The script accepts no existing server addresses or data directories. It needs no external database. Cleanup stops the test processes and removes their temporary files.
 
-1. De controlezoekactie moet binnen vijf seconden uitsluitend het controledocument
-   opleveren. Ook de tweede catalogus moet uitsluitend zijn eigen variant vinden.
-2. De proef beëindigt het tweede proces met SIGKILL en controleert de exitstatus
-   en het antwoord van de controleserver.
-3. Een schema van 80 velden dat eerder slaagde, wordt in een derde proces onder
-   een kleine bestandsgroottelimiet geschreven. De proef verwacht een serverfout
-   of een afgebroken verbinding met bevestigd SIGXFSZ. De controlezoekactie moet
-   vervolgens opnieuw slagen.
-4. De compiler krijgt een apart bronbestand met een verwachte compileerfout in
-   de tijdelijke map. De proef controleert de specifieke fout en zoekt opnieuw
-   in de controlecatalogus.
+1. Within five seconds each catalog must return only its own document.
+2. The script sends SIGKILL to the trial process, checks the exit code and queries the control server. It then reopens the trial directory and checks both catalogs again.
+3. A third process tries to write an 80-field schema that succeeded under normal limits. With a tiny file size limit, the script expects an HTTP server error or a dropped connection with verified SIGXFSZ. The control query must still pass.
+4. The compiler receives a deliberately broken source file in the temporary directory. The script verifies the expected error and queries the control catalog again.
 
-De limieten gelden alleen voor de gestarte serverprocessen. Elk krijgt 30 seconden
-CPU-tijd, twee Tokio- en twee Rayon-workers en een maximale bestandsgrootte
-van 65.536 Bash-blokken, bij de schrijfproef één blok. Linux begrenst daarnaast
-de virtuele adresruimte op 2 GiB. De reguliere HTTP-controles breken af bij
-een gemeten RSS van 512 MiB of meer. Op macOS is die steekproef de
-geheugencontrole. Ze detecteert geen pieken tussen de meetmomenten.
+Each server process gets 30 CPU seconds, two Tokio workers, two Rayon workers and a file size limit of 65,536 Bash blocks. The failed-write case uses one block. Linux also caps virtual address space at 2 GiB. Normal HTTP checks stop if the sampled resident set reaches 512 MiB. On macOS this sampling is the memory check. It can miss peaks between requests.
 
-**Gecontroleerd op macOS** — De controlezoekacties slaagden, de schrijfpoging
-eindigde met SIGXFSZ en de proef doorstond ShellCheck. De Linux-uitvoering is
-nog open.
+### Earlier macOS results
 
-**Nog te bewijzen** — De controleserver is een tweede RustSearch-instance.
-Voor het geïntegreerde Sedes-zoekpad bestaat de aparte PostgreSQL-test
-`search_on_the_embedded_engine_and_postgres`. Herhaal de storingen ook met
-een gelijktijdige lokale Sedes-installatie, een aparte fixture-database en een
-opnieuw opgebouwde juridische index. Vergelijk daarbij /readyz, treffers,
-brontekst, vertraging en foutpercentage voor, tijdens en na de storing.
-Beproef een echt vol volume (ENOSPC) uitsluitend op een klein begrensd
-testvolume in een wegwerpomgeving. Controleer daar ook harde geheugen- en
-CPU-quota, een falende Cargo-workspacebuild en herstel na procesuitval.
+The control queries passed. The constrained write ended with SIGXFSZ and the script passed ShellCheck. After SIGKILL, a new process reopened the trial directory and found the acknowledged EAN `00002`. The control server still returned only `00001`. The interruption happened after acknowledgement.
 
-**Herstart op macOS** — Na SIGKILL opent de proef dezelfde gegevensmap met een
-nieuw proces. De eerder bevestigde EAN 00002 bleef vindbaar en de controleserver
-gaf nog steeds uitsluitend 00001 terug. De onderbreking gebeurde na bevestiging.
-Uitval midden in een transactie vergt een aparte herstelproef.
+### Remaining work
+
+- Repeat on Linux. Test a real ENOSPC condition only on a small, quota-limited disposable volume. Include hard memory and CPU quotas, a failed Cargo workspace build and interruption during a transaction.
+- Repeat with a separate embedded host, fixture database and independently rebuilt index. Compare readiness, hits, source text, latency and error rates before, during and after each fault. The current control is another RustSearch instance.
+- Exercise power loss and process termination during schema expansion. The [HTTP tests](../server/tests/http.rs) cover concurrent additions, failed publication, stray staging directories and reopening. These simulated faults leave power-loss behavior to be measured separately.

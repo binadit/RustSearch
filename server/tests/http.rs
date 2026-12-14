@@ -290,7 +290,7 @@ async fn infer_first_document_with_virtual_keywords_and_nested_fields() {
         "PUT",
         "/catalog/_doc/b",
         json!({"offers":{"unknown":true}}),
-        400,
+        201,
     )
     .await;
     request(
@@ -306,13 +306,13 @@ async fn infer_first_document_with_virtual_keywords_and_nested_fields() {
         "PUT",
         "/catalog/_doc/b",
         json!({"offers.price":42.0}),
-        201,
+        200,
     )
     .await;
 }
 
 #[tokio::test]
-async fn infer_batch_union_promotes_numbers_and_keeps_schema_fixed() {
+async fn infer_batch_union_promotes_numbers_and_keeps_existing_types_fixed() {
     let dir = tempfile::tempdir().unwrap();
     let api = app(dir.path()).unwrap();
     let data = r#"{"index":{"_id":"a"}}
@@ -328,7 +328,7 @@ async fn infer_batch_union_promotes_numbers_and_keeps_schema_fixed() {
     assert_eq!(fields["tags"]["fields"]["keyword"]["type"], "keyword");
     assert_eq!(fields["extra"]["type"], "boolean");
     let bad = r#"{"index":{"_id":"c"}}
-{"new":1}
+{"price":"wrong","new":1}
 "#;
     assert_eq!(
         request(&api, "POST", "/catalog/_bulk", bad, 200).await["errors"],
@@ -454,4 +454,170 @@ async fn explicit_objects_and_keyword_fields_round_trip() {
         )
         .await;
     }
+}
+
+#[tokio::test]
+async fn dynamic_growth_preserves_only_live_rows_and_keeps_explicit_indexes_strict() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    request(&api, "PUT", "/shoes", mappings(), 200).await;
+    for id in ["a", "b", "gone"] {
+        request(
+            &api,
+            "PUT",
+            &format!("/items/_doc/{id}"),
+            json!({"n":1}),
+            201,
+        )
+        .await;
+    }
+    request(&api, "DELETE", "/items/_doc/gone", "", 200).await;
+    request(&api, "PUT", "/items/_doc/a", json!({"n":2}), 200).await;
+    request(
+        &api,
+        "POST",
+        "/items/_update/b",
+        json!({"doc":{"owner":{"city":"Breda"}}}),
+        200,
+    )
+    .await;
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    request(&api, "PUT", "/shoes/_doc/a", json!({"new":true}), 400).await;
+    let batch = r#"{"index":{"_id":"a"}}
+{"n":"conflict","poison":true}
+{"index":{"_id":"c"}}
+{"price":10,"new":true}
+{"index":{"_id":"d"}}
+{"price":20.5,"tags":["a","b"]}
+"#;
+    let result = request(&api, "POST", "/items/_bulk", batch, 200).await;
+    assert_eq!(result["items"][0]["index"]["status"], 400);
+    assert_eq!(result["items"][1]["index"]["status"], 201);
+    assert_eq!(result["items"][2]["index"]["status"], 201);
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    let mapping = request(&api, "GET", "/items/_mapping", "", 200).await;
+    let fields = &mapping["items"]["mappings"]["properties"];
+    assert_eq!(fields["price"]["type"], "double");
+    assert!(fields.get("poison").is_none());
+    assert_eq!(
+        request(&api, "GET", "/items/_source/a", "", 200).await,
+        json!({"n":2})
+    );
+    assert_eq!(
+        request(&api, "GET", "/items/_source/b", "", 200).await,
+        json!({"n":1,"owner":{"city":"Breda"}})
+    );
+    assert_eq!(
+        request(&api, "GET", "/items/_count", "", 200).await["count"],
+        4
+    );
+    for term in [
+        json!({"owner.city.keyword":"Breda"}),
+        json!({"tags.keyword":"a"}),
+        json!({"new":true}),
+    ] {
+        assert_eq!(
+            request(
+                &api,
+                "POST",
+                "/items/_count",
+                json!({"query":{"term":term}}),
+                200
+            )
+            .await["count"],
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn concurrent_field_additions_survive_reopen_and_ignore_interrupted_staging() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    request(&api, "PUT", "/items/_doc/a", json!({"n":1}), 201).await;
+    tokio::join!(
+        request(
+            &api,
+            "POST",
+            "/items/_update/a",
+            json!({"doc":{"left":true}}),
+            200
+        ),
+        request(
+            &api,
+            "POST",
+            "/items/_update/a",
+            json!({"doc":{"right":true}}),
+            200
+        )
+    );
+    request(
+        &api,
+        "PUT",
+        "/items/_doc/a",
+        json!({"n":false,"bad":true}),
+        400,
+    )
+    .await;
+    drop(api);
+    std::fs::create_dir(dir.path().join("index-items/generation-interrupted")).unwrap();
+    let api = app(dir.path()).unwrap();
+    assert_eq!(
+        request(&api, "GET", "/items/_source/a", "", 200).await,
+        json!({"n":1,"left":true,"right":true})
+    );
+    drop(api);
+    std::fs::write(dir.path().join("index-items/CURRENT"), "../other").unwrap();
+    assert!(app(dir.path()).is_err());
+}
+
+#[tokio::test]
+async fn failed_generation_commit_preserves_old_data_and_schema() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    request(&api, "PUT", "/items/_doc/a", json!({"n":1}), 201).await;
+    let root = dir.path().join("index-items");
+    let marker = root.join("CURRENT");
+    let backup = root.join("backup");
+    // Make the atomic rename fail after both rebuilding and staging writes.
+    fs::rename(&marker, &backup).unwrap();
+    fs::create_dir(&marker).unwrap();
+    request(
+        &api,
+        "PUT",
+        "/items/_doc/a",
+        json!({"n":2,"added":true}),
+        500,
+    )
+    .await;
+    fs::remove_dir(&marker).unwrap();
+    fs::rename(&backup, &marker).unwrap();
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+    assert_eq!(
+        request(&api, "GET", "/items/_source/a", "", 200).await,
+        json!({"n":1})
+    );
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    assert_eq!(
+        request(&api, "GET", "/items/_source/a", "", 200).await,
+        json!({"n":1})
+    );
+    let mapping = request(&api, "GET", "/items/_mapping", "", 200).await;
+    assert!(
+        mapping["items"]["mappings"]["properties"]
+            .get("added")
+            .is_none()
+    );
+    request(
+        &api,
+        "PUT",
+        "/items/_doc/a",
+        json!({"n":2,"added":true}),
+        200,
+    )
+    .await;
 }

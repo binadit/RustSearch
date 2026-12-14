@@ -1,22 +1,42 @@
-# RustSearch — a Rust alternative to OpenSearch for local full-text search
+# RustSearch - a Rust alternative to OpenSearch for local full-text search
 
-Search JSON documents with a single native binary, a directory on disk and a familiar HTTP API. RustSearch uses [Tantivy](https://github.com/quickwit-oss/tantivy) for indexing and supports a growing subset of the OpenSearch REST API and Query DSL. No Java installation, JVM or external database required.
+Search JSON documents with a single native binary, a directory on disk and a familiar HTTP API. RustSearch uses [Tantivy](https://github.com/quickwit-oss/tantivy) for indexing and implements a growing subset of the OpenSearch REST API and Query DSL. No Java installation, JVM or external database required.
 
-[Install](docs/installation.md) · [API compatibility](#opensearch-compatibility) · [Benchmarks](#measure-it-yourself) · [Roadmap](docs/plan.md) · [Nederlands](README.nl.md)
+[Install](docs/installation.md) · [AI agents](AGENTS.md) · [OpenAPI](docs/openapi.json) · [API compatibility](#opensearch-compatibility) · [Product search](#search-products-by-ean-and-count-distinct-models) · [Benchmarks](#measure-it-yourself) · [Roadmap](docs/plan.md) · [Apache 2.0](LICENSE)
 
-**Developer preview · local use only.** RustSearch listens on loopback and has no authentication. Use a trusted machine and disposable copies of your data. Full OpenSearch compatibility is still a goal.
+**0.2.0-beta.1** runs on loopback. Start with disposable copies of your data on a trusted machine. The CLI supports optional [bearer tokens](#control-local-access). Authentication is off by default. Keep the HTTP listener private.
 
 ## Why build another search engine?
 
-We wanted to answer “Which invoices mention freight?” without first answering “How much heap should I give the JVM?”
+We wanted to answer “Which invoices mention freight?” without first answering “How much heap should I give the JVM?” RustSearch puts the index next to your application. The garbage collector is welcome to take the afternoon off.
 
-OpenSearch gave us a useful query language and a familiar way to work with documents. For a local application, we wanted to keep those parts, put the index next to the application and ship a native executable. The garbage collector is welcome to take the afternoon off.
-
-The project grew out of [Sedes](https://getsedes.com), a legal search system where five matching passages can belong to one judgment. That same counting problem shows up in retail. Twelve matching shoe sizes might represent just two models. RustSearch can return both counts in one query.
+A practical detail matters for search results. Twelve matching shoe sizes might represent just two models. RustSearch can return both counts in one query. You can also embed [the distinct counter](facets) in a Rust application without running the server.
 
 ## Install RustSearch
 
-With Git, a native compiler and Rust 1.98.1 with Cargo, run the following in a terminal. See [installation and troubleshooting](docs/installation.md) for prerequisites, paths and updates.
+**Homebrew**
+
+```sh
+brew tap binadit/rustsearch https://github.com/binadit/RustSearch.git
+brew install binadit/rustsearch/rustsearch
+```
+
+**Linux x86-64 and ARM64**
+
+```sh
+curl -fsSL https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.1/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+**Start the server**
+
+```sh
+rustsearch --data "$HOME/.local/share/rustsearch/demo" --bind 127.0.0.1:19264
+```
+
+[Inspect the installer](install.sh) · [Prerelease files](https://github.com/binadit/RustSearch/releases/tag/v0.2.0-beta.1) · [Troubleshooting](docs/installation.md)
+
+**Prefer building from source?** Use Git, a native compiler, Rust 1.98.1 and Cargo.
 
 ```sh
 git clone https://github.com/binadit/RustSearch.git
@@ -25,11 +45,11 @@ cargo install --locked --path server
 rustsearch --data "$HOME/.local/share/rustsearch/demo" --bind 127.0.0.1:19264
 ```
 
-Leave this terminal open. Port 19264 keeps the demo separate from an existing OpenSearch instance. The default port is 9200.
+Leave this terminal open. Port 19264 keeps the demo separate from an existing OpenSearch instance. The default port is 9200. To run directly from a checkout, use `cargo run --locked -p rustsearch-server -- --data ./target/demo --bind 127.0.0.1:19264`.
 
 ## Index and search JSON in three requests
 
-In a second terminal, check the server and index a support ticket. Use a fresh demo directory so the sample ID cannot overwrite a real ticket.
+In a second terminal, check the server and index a support ticket. Use a fresh demo directory so the sample IDs cannot overwrite real records.
 
 ```sh
 base=http://127.0.0.1:19264
@@ -39,7 +59,7 @@ curl -fsS -X PUT "$base/tickets/_doc/1" -H 'Content-Type: application/json' \
   -d '{"subject":"Printer offline","open":true,"owner":{"team":"IT West"}}'
 ```
 
-Now find open printer tickets for exactly **IT West**. The first write created the index. The subject supports full-text search and the team name has an exact keyword field.
+Find open printer tickets for exactly **IT West**. The first write created the index. The subject supports full-text search and the team name has an exact keyword field.
 
 ```sh
 curl -fsS "$base/tickets/_search" -H 'Content-Type: application/json' -d '{
@@ -55,33 +75,171 @@ curl -fsS "$base/tickets/_search" -H 'Content-Type: application/json' -d '{
 }'
 ```
 
-Expect one hit with `_id` equal to `"1"` and the original JSON under `_source`. Stop with Ctrl+C. Start with the same data directory and run the search again. The ticket is still there. So is the printer problem.
+Expect one hit with `_id` equal to `"1"` and the original JSON under `_source`. Stop with Ctrl+C. Start with the same directory and run the search again. The ticket is still there. So is the printer problem.
+
+### Add fields after the first write
+
+```sh
+curl -fsS "$base/tickets/_update/1" -H 'Content-Type: application/json' \
+  -d '{"doc":{"owner":{"city":"Breda"},"priority":3}}'
+curl -fsS "$base/tickets/_mapping"
+curl -fsS "$base/tickets/_source/1"
+curl -fsS "$base/tickets/_mget" -H 'Content-Type: application/json' -d '{"ids":["1","2"]}'
+```
+
+The update keeps `owner.team`, adds `owner.city` and creates a numeric `priority`. Partial updates merge objects recursively and replace arrays in full. Multi-get returns results in request order, including a missing entry for ID 2.
+
+- **Automatic mapping.** A first document or bulk write creates an index. RustSearch infers `text` with an exact `.keyword` subfield for strings and `boolean`, `long` or `double` for other scalar values. Mixed integer and fractional values for a new field in one batch produce a double. Nulls, empty arrays and empty objects supply no type. A first write needs at least one typed field.
+- **New fields.** Each write that adds fields rebuilds the index once from live documents. Readers can use the previous generation until the new one commits. Writers to that index wait. Allow disk space for both generations and batch new fields together on large imports. Existing types remain fixed.
+- **Strict mapping.** Creating the index explicitly fixes the schema. Older indexes without generation metadata also stay strict. Declare dates explicitly. Use a new index and reimport the original JSON to change a type.
+- **Object arrays.** Paths are flattened. Two filters can match different elements in the same array. The server rejects `nested` mappings. Use separate documents when fields must match the same item.
+
+## Search products by EAN and count distinct models
+
+Use one document per orderable variant. Store EANs as keyword strings to preserve leading zeroes, prices as integer cents and names as text. These three sample variants share a brand.
+
+```sh
+curl -fsS -X PUT "$base/shoes" -H 'Content-Type: application/json' -d '{
+  "mappings":{"properties":{
+    "ean":{"type":"keyword"},"brand":{"type":"keyword"},"model":{"type":"keyword"},
+    "name":{"type":"text"},"size":{"type":"long"},"cents":{"type":"long"}
+  }}
+}'
+
+curl -fsS "$base/shoes/_bulk" -H 'Content-Type: application/x-ndjson' --data-binary @- <<'NDJSON'
+{"index":{"_id":"a"}}
+{"ean":"0042","brand":"Acme","model":"Trail","name":"Trail shoe","size":42,"cents":8900}
+{"index":{"_id":"b"}}
+{"ean":"0043","brand":"Acme","model":"Trail","name":"Trail shoe","size":43,"cents":9100}
+{"index":{"_id":"c"}}
+{"ean":"0142","brand":"Acme","model":"City","name":"City shoe","size":42,"cents":7500}
+NDJSON
+
+curl -fsS "$base/shoes/_search" -H 'Content-Type: application/json' \
+  -d '{"query":{"term":{"ean":"0042"}}}'
+```
+
+The exact lookup returns variant `a`. Now find the cheapest shoe below 100 euros and count all matching variants and models per brand.
+
+```sh
+curl -fsS "$base/shoes/_search" -H 'Content-Type: application/json' -d '{
+  "size":1,
+  "query":{"bool":{
+    "must":{"match":{"name":"shoe"}},
+    "filter":{"range":{"cents":{"lt":10000}}}
+  }},
+  "sort":[{"cents":"asc"}],
+  "aggs":{"brands":{
+    "terms":{"field":"brand"},
+    "aggs":{"models":{"cardinality":{"field":"model"}}}
+  }}
+}'
+```
+
+The first hit is `c`. The Acme bucket contains `doc_count: 3` and `models.value: 2`. Counts cover all filtered hits before pagination. Each document contributes once per bucket. Cardinality skips missing values and deduplicates lists. All cardinality subaggregations in one request must share a keyword field. Bucket keys are strings.
+
+RustSearch computes exact counts within its limits and rejects overly broad aggregations. OpenSearch can approximate cardinality. The RustSearch-specific `distinct_by` option counts a single required scalar group key per hit. Choose either `distinct_by` or a cardinality subaggregation.
 
 ## OpenSearch compatibility
 
-**Can I point my OpenSearch client at RustSearch?** For some workflows, yes. The [JavaScript client test](benchmarks/client.cjs) uses the official client 3.10.0 against RustSearch and OpenSearch 3.9.0. Only the port changes. Try your own requests on a scratch index before considering a migration.
+Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example requests, bearer grants and error responses. The contract describes RustSearch's own API subset.
 
-| Workflow | Available today | Important limit |
+**Can I point my OpenSearch client at RustSearch?** For some workflows, yes. The [JavaScript client test](benchmarks/client.cjs) uses the official client 3.10.0 against RustSearch and OpenSearch 3.9.0. Only the port changes. Try your own requests on a scratch index before migrating.
+
+| Workflow | HTTP routes under `/{index}` | Semantics |
 | --- | --- | --- |
-| Index documents | PUT by ID, explicit mappings or inference on first write | Later writes must fit the initial schema. Include all fields in the first batch. |
-| Read and change | GET, source retrieval, multi-get, partial updates, delete, NDJSON bulk | One index per bulk request. Check each item for errors. |
-| Search | Full-text match, multi-match, term, terms, IDs, ranges, Boolean filters, sorting | A subset of Query DSL. Object arrays are flattened. No nested queries. |
-| Count | Terms buckets and exact distinct keyword counts | Up to 100,000 matches and 16 facet fields, subject to a memory budget. |
-| Operate | Persistent local indexes, health endpoint, bounded queue | Single node. No TLS, access controls, replicas or Dashboards. |
+| Index management | PUT, GET, HEAD and DELETE on the index, GET `/_mapping` | Explicit mappings are strict. DELETE removes the index. |
+| Documents | PUT, GET and DELETE `/_doc/{id}`, POST `/_update/{id}` | PUT replaces a document. Update requires an existing document. |
+| Create only | POST `/_doc` for a generated ID, PUT or POST `/_create/{id}` for a known ID | A create-only collision returns HTTP 409. Save the generated `_id` for later retrieval. |
+| Retrieval | GET `/_source/{id}`, GET or POST `/_mget` | Up to 256 IDs and 16 MiB per multi-get response. |
+| Bulk | PUT or POST `/_bulk` | NDJSON, one index, up to 10,000 actions. Use `index`, `create` or `delete` once per ID. Only delete always requires `_id`. |
+| Search and count | GET or POST `/_search` and `/_count` with JSON | `match_all`, `match`, `multi_match`, `match_phrase`, `prefix`, `wildcard`, `term`, `terms`, `ids`, `range` and `bool`. One sort key. |
+| Aggregations | `aggs` or `aggregations` in `/_search` | Terms buckets with optional distinct keyword counts. |
 
-**Can I reuse my OpenSearch data directory?** No. Keep it intact. Import a copy of the original JSON into a fresh RustSearch directory. Compare IDs, result order, counts and failed writes before making any change to an application.
+**Choose IDs for retries.** An automatically generated ID changes on every request. To prevent duplicate imports after a network failure, supply a stable ID. A bulk `create` collision returns status 409 on that item and keeps the existing document.
+
+**Check bulk responses even on HTTP 200.** A first batch creates the entire index atomically. Later batches report validation failures in `errors` and `items`, committing accepted rows together. Malformed JSON, invalid action structure or duplicate IDs reject the entire request. The [Rust library](core) exposes atomic `bulk` and per-item `bulk_partial`.
+
+**Can I reuse my OpenSearch data directory?** Keep it intact. Import a copy of the original JSON into a fresh RustSearch directory. Compare IDs, result ordering, counts and failed writes before changing your application.
+
+### Combine phrase, prefix and exclusion queries
+
+Find open tickets mentioning the phrase “printer offline” or a term starting with “print”, excluding low-priority issues.
+
+```sh
+curl -fsS "$base/tickets/_search" -H 'Content-Type: application/json' -d '{
+  "query":{"bool":{
+    "filter":{"term":{"open":true}},
+    "must_not":{"range":{"priority":{"lt":2}}},
+    "should":[
+      {"match_phrase":{"subject":"printer offline"}},
+      {"prefix":{"subject":"print"}}
+    ],
+    "minimum_should_match":1
+  }}
+}'
+```
+
+A `match` requires all words. A phrase also requires their order and positions. Prefix and wildcard queries compare case-sensitive indexed terms. Use `.keyword` for an entire original string. Wildcards must start with a literal and can use up to three `*` or `?` operators without backslash escapes.
+
+Each of `must`, `filter`, `must_not` and `should` accepts a single leaf or a nonempty array. Nested Boolean groups are unsupported. When a query has `should` clauses and no `must` or `filter`, at least one must match. Otherwise the default is zero.
+
+### Limits
+
+| Resource | Limit |
+| --- | --- |
+| Mapping | 256 fields including subfields, 16 path segments, 128 UTF-8 bytes per path, JSON nesting depth 32 |
+| Exact strings | 8,192 UTF-8 bytes. Longer virtual keywords are skipped while the text remains available. Oversized explicit keywords fail validation. |
+| Query | 32 leaf clauses including up to four prefix or wildcard patterns of 128 bytes each. Up to 256 match fields in total, 4,096 bytes and 64 tokens per text query. |
+| Filters and results | 4,096 values per `terms` or `ids` filter. Use string IDs. Use `term` or `range` for dates. Maximum `from + size` is 10,000. |
+| Aggregations | 16 facets, 100,000 matched documents and a bounded counting budget |
+| Local server | 32 indexes, 8 MiB request body, 16 active tasks |
+
+During a burst, up to 160 search or count requests with bodies of at most 64 KiB can wait up to 250 ms for an execution slot. This timeout covers queueing only. When all slots are busy, writes and larger requests receive HTTP 429 immediately. Limit concurrent imports at the client.
+
+## Explore your data in the dashboard
+
+Open [the local dashboard](http://127.0.0.1:19264/_dashboard) at the demo port. Browse indexes, document counts and field types. Edit a JSON query, press Ctrl+Enter or Command+Enter to run it and copy the JSON response. If authentication is enabled, enter an admin token. Lock the dashboard or reload the page to clear it from memory.
+
+For scripted checks, use `GET /_cat/indices?format=json`, `GET /_nodes`, `GET /_nodes/_local` and `GET /_cluster/health`. Health describes local open readers. Check disk health and replication separately.
+
+## Control local access
+
+For Unix CLI deployments, supply `--auth-file PATH`. Use a private, regular file with mode `0600`, up to 64 KiB and 128 nonempty lines. Generate each unique token with `openssl rand -hex 32`. The following placeholders represent 64 lowercase hexadecimal characters each.
+
+```text
+<first-token> admin
+<second-token> read:tickets write:tickets read:shoes
+```
+
+Send `Authorization: Bearer <token>`. Restart the process after changes. A write grant allows document changes including implicit index creation. Grant read access separately for searches and retrieval. Global APIs including health checks and explicit index creation or deletion require admin access. Keep keys outside data directories and source control. The dashboard assets are public. Its data requests use the same access checks as API clients.
+
+## Replication and offline restore
+
+A single writer can publish snapshots with `--publish DIRECTORY`. A read-only process can follow that directory with `--follow DIRECTORY`. Keep each data directory separate from the feed. Monitor `GET /_rustsearch/replication` for the role and latest snapshot status. A follower can lag behind the publisher.
+
+For offline recovery, run `rustsearch --data NEW_DIRECTORY --restore FILE` with a trusted snapshot and a destination that does not exist. This command exits after rebuilding the indexes. Start the server separately and compare IDs, document counts and representative queries before switching applications. See [replication and recovery](docs/replication.md).
 
 ## Measure it yourself
 
-Run these from the checkout with Node.js 22.13+ while the demo server is running. Each test creates and removes its own temporary index. Append a second local port to compare against a disposable OpenSearch instance.
+From a checkout, use Bash, curl, jq and Node.js 22.13+ with `node:sqlite`. The demo and comparison scripts create and remove temporary indexes. Use disposable local servers. Omit the second port to run only RustSearch, or supply a local OpenSearch 3.9.0 port for comparison.
 
 ```sh
-node benchmarks/dynamic.mjs 19264
-node benchmarks/catalog.mjs 19264
-node benchmarks/write.mjs 19264
+bash server/demo.sh 19264
+node benchmarks/catalog.mjs 19264 19263
+node benchmarks/write.mjs 19264 19263
+node benchmarks/dynamic.mjs 19264 19263
 ```
 
-The [catalog test](benchmarks/catalog.mjs) checks 61 queries and eight independent SQLite comparisons. The [document test](benchmarks/dynamic.mjs) covers 15 ticket and sensor queries. The [write test](benchmarks/write.mjs) exercises invalid records, retries and missing values.
+The [catalog test](benchmarks/catalog.mjs) checks 42 synthetic variants, 61 queries and eight independent SQLite comparisons. The [document test](benchmarks/dynamic.mjs) covers 15 ticket and sensor queries. The [write test](benchmarks/write.mjs) exercises invalid records, retries and missing values. These checks cover selected behavior. Ranking quality and speed need separate measurements.
+
+Run the official JavaScript client from a temporary directory outside the Rust workspace.
+
+```sh
+clientdir=$(mktemp -d)
+npm install --prefix "$clientdir" --ignore-scripts --no-audit --no-fund @opensearch-project/opensearch@3.10.0
+NODE_PATH="$clientdir/node_modules" node benchmarks/client.cjs 19264 19263
+```
 
 For a separate 100,000-document benchmark, run the short queries and the full-index counts separately. A stopwatch deserves an honest workload.
 
@@ -91,10 +249,20 @@ node benchmarks/load.mjs 10 10000
 RUSTSEARCH_WIDE=1 node benchmarks/load.mjs 1 10
 ```
 
-## Use RustSearch in Rust
+The first run sends 10,000 checks at concurrency 10, mixing exact codes, text, filters with sorting and small facets. The second runs ten full-catalog counts of distinct codes by color at concurrency one.
 
-The workspace contains [the indexing library](core), [the HTTP server](server) and [the distinct counter](facets). Applications can compile the counter independently. Sedes uses that library without running the HTTP server.
+## Build and verify
 
-See the [development plan](docs/plan.md) for compatibility targets, reproducible tests and remaining work. OpenSearch is a separate project. RustSearch is independently developed.
+```sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+```
 
-**License status** — This repository is public. No open-source license has been granted yet.
+Run `./check.sh` for the wider suite including dependency auditing, [process isolation](docs/isolatie.md) and local comparisons. Generate the route inventory with Ruby 3 and a checkout of the [pinned OpenSearch specification](https://github.com/opensearch-project/opensearch-api-specification/tree/1687111aaf6d3983811be203b021bfb3fbd814b6).
+
+```sh
+ruby docs/coverage.rb /path/to/opensearch-api-specification > target/coverage.json
+```
+
+The specification includes plugins and routes outside the benchmark version. The [development plan](docs/plan.md) distinguishes tested scenarios from full compatibility. OpenSearch is an independent project. RustSearch is licensed under [Apache 2.0](LICENSE).

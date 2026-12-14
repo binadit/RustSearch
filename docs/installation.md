@@ -2,7 +2,30 @@
 
 RustSearch is a local HTTP search engine. You need Git, Rust with Cargo and a native linker to build it. The resulting executable runs without a JVM, Docker or a separate database. Use a trusted local machine. This preview has no authentication or TLS.
 
-## 1. Prepare the build tools
+## Install the 0.2.0-beta.1 prerelease
+
+### Homebrew
+
+```sh
+brew tap binadit/rustsearch https://github.com/binadit/RustSearch.git
+brew install binadit/rustsearch/rustsearch
+rustsearch --version
+```
+
+The tap lives in the same repository as the code. Apple Silicon and Linux use SHA-256 checked release archives. Intel macOS uses the tagged Rust sources and requires a compiler. Intel macOS has not been tested on hardware. If you already installed with Cargo, check `command -v rustsearch` before updating.
+
+### Linux x86-64 or ARM64
+
+```sh
+curl -fsSL https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.1/install.sh | sh
+```
+
+The installer needs curl, tar, gzip, sha256sum, cmp, install and mktemp. It selects a static Linux executable, verifies its archive against a pinned digest and checks the version before replacing a file. No root privileges, system service or shell profile edits are needed. Start it with `"$HOME/.local/bin/rustsearch" --help` or add that directory to PATH.
+
+For a reviewable installation, download [the script](https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.1/install.sh) first, inspect it and run `sh install.sh`. Pick an absolute alternate path with `RUSTSEARCH_BIN_DIR=/path/to/bin sh install.sh`. To upgrade, keep the old binary and data copy before using `RUSTSEARCH_REPLACE=1 sh install.sh`. The installer refuses to overwrite symlinks. Checksums cover download integrity. They are not independent publisher signatures.
+
+### Build from source
+
 
 On macOS install Apple Command Line Tools with `xcode-select --install` if missing. On Debian or Ubuntu use `sudo apt-get install build-essential git curl ca-certificates`. On other Linux distributions install the equivalent C/C++ toolchain, Git and curl.
 
@@ -13,13 +36,14 @@ export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 rustup toolchain install 1.98.1 --profile minimal
 git clone https://github.com/binadit/RustSearch.git
 cd RustSearch
+git switch --detach v0.2.0-beta.1
 cargo +1.98.1 install --locked --path server
 rustsearch --help
 ```
 
 For a local build without installing on PATH, use `cargo +1.98.1 build --locked --release -p rustsearch-server` and run `./target/release/rustsearch` instead.
 
-## 2. Start a private test index
+## Start a private test index
 
 ```sh
 mkdir -p "$HOME/.local/share/rustsearch"
@@ -32,11 +56,11 @@ Leave this terminal open. From a second terminal run the following check.
 curl -fsS http://127.0.0.1:19264/healthz
 ```
 
-Expect `{"ok":true}`. Follow the [ticket example](../README.md#index-and-search-json-in-three-requests) to check writing and searching. Use Ctrl+C to stop. Restart with the same directory to reopen the index. Use a separate data directory for each instance. Never point RustSearch at an OpenSearch or Sedes data directory.
+Expect `{"ok":true}`. Follow the [ticket example](../README.md#index-and-search-json-in-three-requests) to check writing and searching. Use Ctrl+C to stop. Restart with the same directory to reopen the index. Use a separate data directory for each instance. Never point RustSearch at another application’s data directory.
 
-## 3. Verify and update
+## Verify and update
 
-Record the build with `git rev-parse HEAD`. Before an update, stop the server, keep the old executable and copy the data directory. Keep the original JSON as well. In the checkout run `git pull --ff-only` and repeat the install command. Try the new binary on a copy first. Check known searches before switching. To roll back, use the saved binary and its matching data copy. Replay any subsequent writes from your original data.
+Record the build with `git rev-parse HEAD`. Before an update, stop the server, keep the old executable and copy the data directory. Keep the original JSON as well. For a source installation fetch tags with `git fetch --tags`, switch to a reviewed tag and repeat the install command. Try the new binary on a copy first. Check known searches before switching. To roll back, use the saved binary and its matching data copy. Replay any subsequent writes from your original data.
 
 | Symptom | Action |
 | --- | --- |
@@ -48,8 +72,4 @@ Record the build with `git rev-parse HEAD`. Before an update, stop the server, k
 
 ## Development checks
 
-With the default Rust toolchain selected, install rustfmt and Clippy using `rustup component add rustfmt clippy` and cargo-audit using `cargo install --locked cargo-audit`. Install Bash, curl, jq, ps and Node.js 22.13+ with node:sqlite. Run `./check.sh` from the checkout. The tests use temporary loopback ports. Java is only relevant if you separately start an OpenSearch reference server for comparisons.
-
-## Building Sedes?
-
-The Sedes build pulls the pinned RustSearch counter library using Cargo. The Sedes release already contains it. Installing or starting this HTTP server is optional and does not change Sedes search behavior.
+With the default Rust toolchain selected, install rustfmt and Clippy using `rustup component add rustfmt clippy` and cargo-audit using `cargo install --locked cargo-audit`. Install Bash, OpenSSL, curl, jq, ps and Node.js 22.13+ with node:sqlite. Run `./check.sh` from the checkout. The tests use temporary loopback ports. Java is only relevant if you separately start an OpenSearch reference server for comparisons.

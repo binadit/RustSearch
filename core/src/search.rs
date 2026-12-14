@@ -4,13 +4,18 @@ use std::{collections::BTreeMap, ops::Bound};
 use tantivy::{
     DocAddress, Order, Searcher, Term,
     collector::{Collector, Count, DocSetCollector, TopDocs},
-    query::{AllQuery, BooleanQuery, ConstScoreQuery, EmptyQuery, Query, RangeQuery, TermQuery},
+    query::{
+        AllQuery, BooleanQuery, ConstScoreQuery, EmptyQuery, Occur, PhraseQuery, Query, RangeQuery,
+        RegexQuery, TermQuery,
+    },
     schema::{Field, IndexRecordOption},
 };
 
 use tantivy::collector::sort_key::{SortBySimilarityScore, SortByStaticFastValue, SortByString};
 
-use super::{Error, FacetCounts, FieldType, Index, Result, Search, SearchResult, date};
+use super::{
+    Boolean, Clause, Error, FacetCounts, FieldType, Index, Result, Search, SearchResult, date,
+};
 
 fn exact(field: Field, kind: FieldType, value: &Value) -> Result<Term> {
     let bad = || Error::Invalid(format!("invalid filter for {kind:?}"));
@@ -77,17 +82,17 @@ fn filter(field: Field, kind: FieldType, value: &Value) -> Result<Box<dyn Query>
 }
 
 impl Index {
-    fn text_query(&self, request: &Search) -> Result<Box<dyn Query>> {
-        let q = request.q.trim();
-        if q.len() > 4096 || request.fields.len() > 256 {
+    fn text_query(&self, q: &str, fields: &[String]) -> Result<Box<dyn Query>> {
+        let q = q.trim();
+        if q.len() > 4096 || fields.len() > 256 {
             return Err(Error::Invalid("query too large".into()));
         }
         let mut options: Vec<Box<dyn Query>> = Vec::new();
         let mut text_fields = Vec::new();
-        let selected = if request.fields.is_empty() {
+        let selected = if fields.is_empty() {
             self.types.keys().collect::<Vec<_>>()
         } else {
-            request.fields.iter().collect()
+            fields.iter().collect()
         };
         for name in selected {
             let (field, kind) = self.field(name)?;
@@ -97,7 +102,7 @@ impl Index {
                     IndexRecordOption::Basic,
                 ))),
                 FieldType::Text => text_fields.push(field),
-                _ if request.fields.is_empty() => (),
+                _ if fields.is_empty() => (),
                 _ => return Err(Error::Invalid(format!("cannot search {name} as text"))),
             }
         }
@@ -128,6 +133,153 @@ impl Index {
         Ok(Box::new(BooleanQuery::union(options)))
     }
 
+    fn clause(&self, clause: &Clause) -> Result<Box<dyn Query>> {
+        match clause {
+            Clause::All => Ok(Box::new(AllQuery)),
+            Clause::Match(fields, q) => self.text_query(q, fields),
+            Clause::Condition(name, value) => self.condition(name, value),
+            Clause::Phrase(name, text) => {
+                let (field, kind) = self.field(name)?;
+                if text.is_empty()
+                    || text.len() > 4096
+                    || !matches!(kind, FieldType::Text | FieldType::Keyword)
+                {
+                    return Err(Error::Invalid(
+                        "phrase requires text or keyword and 1 to 4096 bytes".into(),
+                    ));
+                }
+                let mut analyzer = self.engine.tokenizer_for_field(field)?;
+                let mut stream = analyzer.token_stream(text);
+                let mut terms = Vec::new();
+                while stream.advance() {
+                    if terms.len() >= 64 {
+                        return Err(Error::Invalid("phrase exceeds 64 tokens".into()));
+                    }
+                    let token = stream.token();
+                    terms.push((token.position, Term::from_field_text(field, &token.text)));
+                }
+                match terms.as_slice() {
+                    [] => Ok(Box::new(EmptyQuery)),
+                    [(_, term)] => Ok(Box::new(TermQuery::new(
+                        term.clone(),
+                        IndexRecordOption::Basic,
+                    ))),
+                    _ => Ok(Box::new(PhraseQuery::new_with_offset(terms))),
+                }
+            }
+            Clause::Prefix(name, pattern) | Clause::Wildcard(name, pattern) => {
+                let (field, kind) = self.field(name)?;
+                let wildcard = matches!(clause, Clause::Wildcard(..));
+                if !matches!(kind, FieldType::Text | FieldType::Keyword)
+                    || pattern.is_empty()
+                    || pattern.len() > 128
+                {
+                    return Err(Error::Invalid(
+                        "prefix/wildcard requires text or keyword and 1 to 128 bytes".into(),
+                    ));
+                }
+                if wildcard
+                    && (pattern.starts_with(['*', '?'])
+                        || pattern.contains('\\')
+                        || pattern.matches(['*', '?']).count() > 3)
+                {
+                    return Err(Error::Invalid(
+                        "expected a literal start, at most three wildcards and no escapes".into(),
+                    ));
+                }
+                // Encode all literals, including regex syntax. The automaton matches entire terms.
+                use std::fmt::Write;
+                let mut regex = String::from("(?s)");
+                for ch in pattern.chars() {
+                    match ch {
+                        '*' if wildcard => regex.push_str(".*"),
+                        '?' if wildcard => regex.push('.'),
+                        _ => write!(regex, "\\x{{{:x}}}", ch as u32)
+                            .map_err(|_| Error::Invalid("invalid pattern".into()))?,
+                    }
+                }
+                if !wildcard {
+                    regex.push_str(".*");
+                }
+                Ok(Box::new(RegexQuery::from_pattern(&regex, field).map_err(
+                    |_| Error::Invalid("pattern exceeds automaton limits".into()),
+                )?))
+            }
+        }
+    }
+
+    fn condition(&self, name: &str, value: &Value) -> Result<Box<dyn Query>> {
+        let (field, kind) = if name == "_id" {
+            (self.id, FieldType::Keyword)
+        } else {
+            self.field(name)?
+        };
+        filter(field, kind, value)
+    }
+
+    fn boolean(&self, b: &Boolean) -> Result<BooleanQuery> {
+        let all = b
+            .must
+            .iter()
+            .chain(&b.filter)
+            .chain(&b.should)
+            .chain(&b.must_not);
+        if all.clone().count() > 32
+            || all
+                .clone()
+                .filter(|c| matches!(c, Clause::Prefix(..) | Clause::Wildcard(..)))
+                .count()
+                > 4
+        {
+            return Err(Error::Invalid(
+                "maximum 32 clauses including 4 patterns".into(),
+            ));
+        }
+        let mut field_budget = 256;
+        for clause in all {
+            if let Clause::Match(fields, _) = clause {
+                if fields.is_empty() || fields.len() > field_budget {
+                    return Err(Error::Invalid(
+                        "expected 1 to 256 total match fields".into(),
+                    ));
+                }
+                field_budget -= fields.len();
+            }
+        }
+        let required = b.must.is_empty() && b.filter.is_empty();
+        let minimum = b
+            .minimum_should_match
+            .unwrap_or(0)
+            .max(usize::from(required && !b.should.is_empty()));
+        if minimum > b.should.len() {
+            return Err(Error::Invalid(
+                "minimum_should_match exceeds number of should clauses".into(),
+            ));
+        }
+        let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+        if required && b.should.is_empty() {
+            clauses.push((Occur::Must, Box::new(AllQuery)));
+        }
+        for item in &b.filter {
+            clauses.push((
+                Occur::Must,
+                Box::new(ConstScoreQuery::new(self.clause(item)?, 0.0)),
+            ));
+        }
+        for (occur, items) in [
+            (Occur::Must, &b.must),
+            (Occur::MustNot, &b.must_not),
+            (Occur::Should, &b.should),
+        ] {
+            for item in items {
+                clauses.push((occur, self.clause(item)?));
+            }
+        }
+        Ok(BooleanQuery::with_minimum_required_clauses(
+            clauses, minimum,
+        ))
+    }
+
     pub fn search(&self, request: &Search) -> Result<SearchResult> {
         if request.from.saturating_add(request.size) > 10_000 || request.facets.len() > 16 {
             return Err(Error::Invalid(
@@ -153,19 +305,23 @@ impl Index {
                 )));
             }
         }
-        let mut parts = vec![self.text_query(request)?];
-        for (name, value) in &request.filters {
-            let (field, kind) = if name == "_id" {
-                (self.id, FieldType::Keyword)
-            } else {
-                self.field(name)?
-            };
-            parts.push(Box::new(ConstScoreQuery::new(
-                filter(field, kind, value)?,
-                0.0,
-            )));
-        }
-        let query = BooleanQuery::intersection(parts);
+        let query = if let Some(boolean) = &request.boolean {
+            if !request.q.is_empty() || !request.fields.is_empty() || !request.filters.is_empty() {
+                return Err(Error::Invalid(
+                    "use either boolean or q/fields/filters".into(),
+                ));
+            }
+            self.boolean(boolean)?
+        } else {
+            let mut parts = vec![self.text_query(&request.q, &request.fields)?];
+            for (name, value) in &request.filters {
+                parts.push(Box::new(ConstScoreQuery::new(
+                    self.condition(name, value)?,
+                    0.0,
+                )));
+            }
+            BooleanQuery::intersection(parts)
+        };
         let searcher = self.reader.searcher();
         let top = TopDocs::with_limit(request.size.max(1)).and_offset(request.from);
         // Index merges may change document addresses. An external ID gives page boundaries

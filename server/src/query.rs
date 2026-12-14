@@ -1,6 +1,6 @@
 //! Translate the supported request shapes. An ignored condition would silently broaden results.
 use super::{ApiError, Result, invalid};
-use rustsearch_core::{FieldType, Search, SearchResult, Sort};
+use rustsearch_core::{Boolean, Clause, FieldType, Search, SearchResult, Sort};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -106,54 +106,91 @@ pub fn describe(schema: &Schema) -> Value {
     mapping
 }
 
-fn condition(search: &mut Search, clause: &Value) -> Result<()> {
+fn leaf(clause: &Value) -> Result<Clause> {
     let (kind, body) = single(clause)?;
-    let (name, value) = single(body)?;
+    if kind == "match_all" {
+        object(body, &[])?;
+        return Ok(Clause::All);
+    }
+    if kind == "multi_match" {
+        object(body, &["fields", "query"])?;
+        let fields = body["fields"]
+            .as_array()
+            .filter(|v| (1..=256).contains(&v.len()))
+            .ok_or_else(|| invalid("expected 1 to 256 fields"))?;
+        return Ok(Clause::Match(
+            fields
+                .iter()
+                .map(|v| string(v).map(str::to_owned))
+                .collect::<Result<_>>()?,
+            string(&body["query"])?.to_owned(),
+        ));
+    }
+    let (field, value) = single(body)?;
     match kind {
-        "ids" if name == "values" && value.is_array() => {}
+        "match" => return Ok(Clause::Match(vec![field.into()], string(value)?.into())),
+        "match_phrase" | "prefix" | "wildcard" => {
+            let key = if kind == "match_phrase" {
+                "query"
+            } else {
+                "value"
+            };
+            let text = if value.is_object() {
+                object(value, &[key])?;
+                string(&value[key])?
+            } else {
+                string(value)?
+            };
+            return Ok(match kind {
+                "match_phrase" => Clause::Phrase(field.into(), text.into()),
+                "prefix" => Clause::Prefix(field.into(), text.into()),
+                _ => Clause::Wildcard(field.into(), text.into()),
+            });
+        }
+        "ids" if field == "values" && value.is_array() => {}
         "terms" if value.is_array() => {}
         "term" if value.is_string() || value.is_boolean() || value.is_number() => {}
         "range" if !object(value, &["lt", "gt", "lte", "gte"])?.is_empty() => {}
-        _ => return Err(invalid("expected term, terms, ids or range")),
+        _ => return Err(invalid("unsupported leaf query or invalid parameters")),
     }
-    let name = if kind == "ids" { "_id" } else { name };
-    if search
-        .filters
-        .insert(name.to_owned(), value.clone())
-        .is_some()
-    {
-        return Err(invalid("combine bounds on one field into a single range"));
-    }
-    Ok(())
+    let name = if kind == "ids" { "_id" } else { field };
+    Ok(Clause::Condition(name.into(), value.clone()))
 }
 
-fn text_clause(search: &mut Search, clause: &Value) -> Result<()> {
-    let (kind, body) = single(clause)?;
-    match kind {
-        "match_all" => {
-            object(body, &[])?;
+fn boolean(q: &Value) -> Result<Boolean> {
+    let ("bool", body) = single(q)? else {
+        return Ok(Boolean {
+            must: vec![leaf(q)?],
+            ..Boolean::default()
+        });
+    };
+    let body = object(
+        body,
+        &[
+            "must",
+            "filter",
+            "must_not",
+            "should",
+            "minimum_should_match",
+        ],
+    )?;
+    let group = |name: &str| -> Result<Vec<Clause>> {
+        match body.get(name) {
+            None => Ok(Vec::new()),
+            Some(Value::Array(items)) if (1..=32).contains(&items.len()) => {
+                items.iter().map(leaf).collect()
+            }
+            Some(Value::Array(_)) => Err(invalid("expected 1 to 32 clauses")),
+            Some(item) => Ok(vec![leaf(item)?]),
         }
-        "match" => {
-            let (field, value) = single(body)?;
-            search.fields.push(field.to_owned());
-            search.q = string(value)?.to_owned();
-        }
-        "multi_match" => {
-            object(body, &["fields", "query"])?;
-            let fields = body["fields"]
-                .as_array()
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| invalid("expected fields list"))?;
-            search.fields = fields
-                .iter()
-                .map(|v| string(v).map(str::to_owned))
-                .collect::<Result<_>>()?;
-            search.q = string(&body["query"])?.to_owned();
-        }
-        "range" | "term" | "terms" | "ids" => condition(search, clause)?,
-        _ => return Err(invalid("unsupported query type")),
-    }
-    Ok(())
+    };
+    Ok(Boolean {
+        must: group("must")?,
+        filter: group("filter")?,
+        should: group("should")?,
+        must_not: group("must_not")?,
+        minimum_should_match: body.get("minimum_should_match").map(number).transpose()?,
+    })
 }
 
 pub struct Terms {
@@ -211,30 +248,10 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Terms>)> {
         ]
     };
     let body = object(input, allowed)?;
-    let mut search = Search::default();
-    if let Some(q) = body.get("query") {
-        if let ("bool", clauses) = single(q)? {
-            let clauses = object(clauses, &["must", "filter"])?;
-            if let Some(must) = clauses.get("must") {
-                match must.as_array() {
-                    Some(m) if m.len() == 1 => text_clause(&mut search, &m[0])?,
-                    Some(_) => return Err(invalid("only one must clause is supported")),
-                    None => text_clause(&mut search, must)?,
-                }
-            }
-            if let Some(filters) = clauses.get("filter") {
-                if let Some(items) = filters.as_array() {
-                    for item in items {
-                        condition(&mut search, item)?;
-                    }
-                } else {
-                    condition(&mut search, filters)?;
-                }
-            }
-        } else {
-            text_clause(&mut search, q)?;
-        }
-    }
+    let mut search = Search {
+        boolean: body.get("query").map(boolean).transpose()?,
+        ..Search::default()
+    };
     search.size = if count {
         0
     } else {

@@ -1,0 +1,160 @@
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::Request,
+};
+use rustsearch_server::app;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+async fn request(api: &Router, route: &str, body: String, status: u16) -> Value {
+    let request = Request::post(route)
+        .header("content-type", "application/json")
+        .body(Body::from(body))
+        .unwrap();
+    let response = api.clone().oneshot(request).await.unwrap();
+    let code = response.status();
+    let data: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(code, status, "{route}: {data}");
+    data
+}
+
+async fn data() -> (tempfile::TempDir, Router) {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let bulk = r#"{"index":{"_id":"a"}}
+{"title":"The blue boat","code":"A.é2","live":true}
+{"index":{"_id":"b"}}
+{"title":"Boat blue","code":"AB12","live":false}
+{"index":{"_id":"c"}}
+{"title":"Blue speed boat","code":"A.34","live":true}
+{"index":{"_id":"d"}}
+{"title":"A ship","code":"BX","live":true}
+"#;
+    assert_eq!(
+        request(&api, "/boats/_bulk", bulk.into(), 200).await["errors"],
+        false
+    );
+    (dir, api)
+}
+
+async fn check(api: &Router, query: Value, ids: &[&str]) {
+    let body = json!({"query":query}).to_string();
+    let result = request(api, "/boats/_search", body.clone(), 200).await;
+    let mut actual = result["hits"]["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["_id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    actual.sort_unstable();
+    assert_eq!(actual, ids, "{query}");
+    assert_eq!(
+        request(api, "/boats/_count", body, 200).await["count"],
+        ids.len(),
+        "{query}"
+    );
+}
+
+#[tokio::test]
+async fn phrase_and_term_patterns() {
+    let (_dir, api) = data().await;
+    check(&api, json!({"match_phrase":{"title":"BLUE boat"}}), &["a"]).await;
+    check(
+        &api,
+        json!({"match_phrase":{"title":{"query":"Boat"}}}),
+        &["a", "b", "c"],
+    )
+    .await;
+    check(
+        &api,
+        json!({"match_phrase":{"title.keyword":"Boat blue"}}),
+        &["b"],
+    )
+    .await;
+    check(
+        &api,
+        json!({"prefix":{"code.keyword":{"value":"A."}}}),
+        &["a", "c"],
+    )
+    .await;
+    check(&api, json!({"prefix":{"title":"bo"}}), &["a", "b", "c"]).await;
+    check(&api, json!({"wildcard":{"code.keyword":"A.?2"}}), &["a"]).await;
+    check(
+        &api,
+        json!({"wildcard":{"code.keyword":{"value":"A*2"}}}),
+        &["a", "b"],
+    )
+    .await;
+    check(&api, json!({"wildcard":{"code.keyword":"a*"}}), &[]).await;
+    check(&api, json!({"wildcard":{"code.keyword":"A[BC]*"}}), &[]).await;
+}
+
+#[tokio::test]
+async fn optional_and_negative_clauses() {
+    let (_dir, api) = data().await;
+    let live = json!({"term":{"live":true}});
+    let boat = json!({"match":{"title":"boat"}});
+    let blue = json!({"match_phrase":{"title":"blue boat"}});
+    let ship = json!({"prefix":{"title":"shi"}});
+    check(&api, json!({"bool":{"must_not":live}}), &["b"]).await;
+    check(
+        &api,
+        json!({"bool":{"must":[boat,live],"must_not":[blue]}}),
+        &["c"],
+    )
+    .await;
+    check(&api, json!({"bool":{"should":[ship,blue]}}), &["a", "d"]).await;
+    check(
+        &api,
+        json!({"bool":{"should":[ship,blue],"must_not":ship}}),
+        &["a"],
+    )
+    .await;
+    check(
+        &api,
+        json!({"bool":{"filter":live,"should":blue}}),
+        &["a", "c", "d"],
+    )
+    .await;
+    check(
+        &api,
+        json!({"bool":{"filter":live,"should":[boat,blue,ship],"minimum_should_match":2}}),
+        &["a"],
+    )
+    .await;
+    check(
+        &api,
+        json!({"bool":{"should":[boat,live,ship],"minimum_should_match":2}}),
+        &["a", "c", "d"],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn reject_unsupported_or_expensive_queries() {
+    let (_dir, api) = data().await;
+    for query in [
+        json!({"prefix":{"title":"a".repeat(129)}}),
+        json!({"wildcard":{"code.keyword":"*foo"}}),
+        json!({"wildcard":{"code.keyword":"a????"}}),
+        json!({"wildcard":{"title":"a\\*"}}),
+        json!({"prefix":{"live":"tru"}}),
+        json!({"match_phrase":{"title":{"query":"blue","slop":1}}}),
+        json!({"bool":{"should":[]}}),
+        json!({"bool":{"should":vec![json!({"prefix":{"title":"bo"}});5]}}),
+        json!({"bool":{"filter":vec![json!({"match_all":{}});33]}}),
+        json!({"bool":{"should":{"match_all":{}},"minimum_should_match":2}}),
+        json!({"bool":{"should":{"match_all":{}},"minimum_should_match":"25%"}}),
+        json!({"bool":{"must_not":{"bool":{"must":{"match_all":{}}}}}}),
+    ] {
+        request(
+            &api,
+            "/boats/_search",
+            json!({"query":query}).to_string(),
+            400,
+        )
+        .await;
+    }
+}

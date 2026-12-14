@@ -17,7 +17,7 @@ use time::{
 
 mod mapping;
 mod search;
-pub use mapping::visit_values;
+pub use mapping::{validate_mapping, visit_values};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -45,9 +45,32 @@ pub enum FieldType {
     Date,
 }
 
+/// A bounded, single level of Boolean composition. Filters never contribute score.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Boolean {
+    pub must: Vec<Clause>,
+    pub filter: Vec<Clause>,
+    pub must_not: Vec<Clause>,
+    pub should: Vec<Clause>,
+    pub minimum_should_match: Option<usize>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Clause {
+    All,
+    Match(Vec<String>, String),
+    Condition(String, Value),
+    Phrase(String, String),
+    Prefix(String, String),
+    Wildcard(String, String),
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Search {
+    pub boolean: Option<Boolean>,
     pub q: String,
     pub fields: Vec<String>,
     pub filters: BTreeMap<String, Value>,
@@ -64,6 +87,7 @@ pub struct Search {
 impl Default for Search {
     fn default() -> Self {
         Self {
+            boolean: None,
             q: String::new(),
             fields: Vec::new(),
             filters: BTreeMap::new(),
@@ -113,7 +137,7 @@ pub struct Index {
     source: Field,
 }
 
-fn validate_id(id: &str) -> Result<()> {
+pub fn validate_id(id: &str) -> Result<()> {
     if id.is_empty() || id.len() > 512 {
         return Err(Error::Invalid("expected an id of 1–512 bytes".into()));
     }
@@ -134,9 +158,6 @@ fn date(value: &Value) -> Option<tantivy::DateTime> {
 
 impl Index {
     pub fn create(path: impl AsRef<Path>, types: BTreeMap<String, FieldType>) -> Result<Self> {
-        if types.is_empty() || types.len() > 256 {
-            return Err(Error::Invalid("expected 1–256 fields".into()));
-        }
         mapping::validate_mapping(&types)?;
         let mut builder = Schema::builder();
         builder.add_text_field("_id", STRING | STORED | FAST);
@@ -203,6 +224,49 @@ impl Index {
 
     pub fn schema(&self) -> &BTreeMap<String, FieldType> {
         &self.types
+    }
+
+    pub fn num_docs(&self) -> u64 {
+        self.reader.searcher().num_docs()
+    }
+
+    /// Stream one committed snapshot, excluding deletions and superseded rows.
+    pub fn visit_documents(&self, mut f: impl FnMut(String, Value) -> Result<()>) -> Result<()> {
+        let searcher = self.reader.searcher();
+        for (segment, reader) in searcher.segment_readers().iter().enumerate() {
+            for id in reader.doc_ids_alive() {
+                let address = tantivy::DocAddress::new(segment as u32, id);
+                let hit = self.hit(&searcher, address, 0.0)?;
+                f(hit.id, hit.source)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Copy the current snapshot into a new staging directory. The caller must
+    /// serialize writes until publication and discard staging on failure.
+    pub fn rebuild(&self, path: &Path, schema: BTreeMap<String, FieldType>) -> Result<Self> {
+        if self
+            .types
+            .iter()
+            .any(|(name, kind)| schema.get(name) != Some(kind))
+        {
+            return Err(Error::Invalid(
+                "existing field types must be preserved".into(),
+            ));
+        }
+        let target = Self::create(path, schema)?;
+        {
+            let mut guard = target.writer.lock().map_err(|_| Error::WriterUnavailable)?;
+            let writer = guard.as_mut().ok_or(Error::WriterUnavailable)?;
+            self.visit_documents(|id, source| {
+                writer.add_document(target.document(&id, source)?)?;
+                Ok(())
+            })?;
+            writer.commit()?;
+            target.reader.reload()?;
+        }
+        Ok(target)
     }
 
     fn field(&self, name: &str) -> Result<(Field, FieldType)> {

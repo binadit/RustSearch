@@ -1,0 +1,41 @@
+class Rustsearch < Formula
+  desc "Local JSON search engine with a subset of the OpenSearch HTTP API"
+  homepage "https://github.com/binadit/RustSearch"
+  version "@VERSION@"
+  license "Apache-2.0"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/binadit/RustSearch/releases/download/v@VERSION@/rustsearch-@VERSION@-macos-aarch64.tar.gz"
+      sha256 "@MAC_ARM@"
+    end
+    on_intel do
+      url "https://github.com/binadit/RustSearch.git", tag: "v@VERSION@"
+      depends_on "rust" => :build
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/binadit/RustSearch/releases/download/v@VERSION@/rustsearch-@VERSION@-linux-aarch64.tar.gz"
+      sha256 "@LINUX_ARM@"
+    end
+    on_intel do
+      url "https://github.com/binadit/RustSearch/releases/download/v@VERSION@/rustsearch-@VERSION@-linux-x86_64.tar.gz"
+      sha256 "@LINUX_X86@"
+    end
+  end
+
+  def install
+    if OS.mac? && Hardware::CPU.intel?
+      system "cargo", "install", "--locked", "--path", "server", "--root", prefix
+    else
+      bin.install "rustsearch"
+      doc.install "THIRD-PARTY-NOTICES.txt"
+    end
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/rustsearch --version")
+  end
+end

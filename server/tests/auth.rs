@@ -1,0 +1,226 @@
+#![cfg(unix)]
+use std::{
+    fs::{self, Permissions},
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
+    os::unix::fs::{PermissionsExt, symlink},
+    process::{Child, Command, Stdio},
+    time::Duration,
+};
+
+fn cli(dir: &tempfile::TempDir) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustsearch"));
+    cmd.args(["--bind", "127.0.0.1:0", "--data"])
+        .arg(dir.path().join("data"))
+        .arg("--auth-file")
+        .arg(dir.path().join("keys"));
+    cmd
+}
+
+struct Server(Child);
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn cli_enforces_bearer_scopes() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("keys");
+    let (reader, writer, admin) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+    fs::write(
+        &file,
+        format!("{reader} read:catalog\n{writer} write:catalog read:other\n{admin} admin\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&file, Permissions::from_mode(0o600)).unwrap();
+    let mut server = Server(cli(&dir).stdout(Stdio::piped()).spawn().unwrap());
+    let mut greeting = String::new();
+    BufReader::new(server.0.stdout.take().unwrap())
+        .read_line(&mut greeting)
+        .unwrap();
+    let host = greeting
+        .trim()
+        .strip_prefix("RustSearch listening on http://")
+        .unwrap();
+    let send = |method: &str, path: &str, key: &str, headers: &str, body: &str, status: u16| {
+        let auth = if key.is_empty() {
+            String::new()
+        } else {
+            format!("Authorization: Bearer {key}\r\n")
+        };
+        let mut connection = TcpStream::connect(host).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        write!(connection,"{method} {path} HTTP/1.1\r\nHost: {host}\r\n{auth}{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        let mut response = String::new();
+        connection.read_to_string(&mut response).unwrap();
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{method} {path} expected {status}, got {response}"
+        );
+        for secret in [&reader, &writer, &admin] {
+            assert!(!response.contains(secret));
+        }
+    };
+    for path in ["/", "/healthz", "/catalog", "/catalog/_search"] {
+        send("GET", path, "", "", "", 401);
+    }
+    send("GET", "/healthz", &"e".repeat(64), "", "", 401);
+    send(
+        "GET",
+        "/healthz",
+        &admin,
+        &format!("Authorization: Bearer {admin}\r\n"),
+        "",
+        401,
+    );
+    send("GET", "/healthz", &admin, "", "", 200);
+    send("GET", "/", &reader, "", "", 403);
+    send("GET", "/other", &reader, "", "", 403);
+    send("GET", "/other", &writer, "", "", 404);
+    send("PUT", "/catalog", &writer, "", "{}", 403);
+    send("PUT", "/catalog/_doc/1", &reader, "", "{}", 403);
+    send(
+        "PUT",
+        "/catalog/_doc/1",
+        &writer,
+        "",
+        r#"{"name":"shoe"}"#,
+        201,
+    );
+    send("GET", "/catalog/_doc/1", &writer, "", "", 403);
+    send("GET", "/catalog/_doc/1", &reader, "", "", 200);
+    send("GET", "/%6fther/_search", &reader, "", "", 403);
+    send("GET", "/catalog%2Fother/_search", &reader, "", "", 403);
+    send("POST", "/catalog/_bulk", &reader, "", "", 403);
+    send(
+        "POST",
+        "/catalog/_search",
+        &reader,
+        "Origin: http://example.invalid\r\n",
+        "{}",
+        403,
+    );
+    send(
+        "POST",
+        "/catalog/_search",
+        &reader,
+        &format!("Origin: http://{host}\r\n"),
+        "{}",
+        200,
+    );
+    send(
+        "POST",
+        "/catalog/_update/_search",
+        &writer,
+        &format!("Origin: http://{host}\r\n"),
+        "{}",
+        403,
+    );
+    for asset in ["/_dashboard", "/_dashboard/app.css", "/_dashboard/app.js"] {
+        send("GET", asset, "", "", "", 200);
+    }
+    for route in [
+        "/_cluster/health",
+        "/_nodes",
+        "/_cat/indices?format=json",
+        "/_rustsearch/replication",
+    ] {
+        send("GET", route, "", "", "", 401);
+        send("GET", route, &reader, "", "", 403);
+        send("GET", route, &admin, "", "", 200);
+    }
+    for (method, path) in [
+        ("POST", "/catalog/_doc"),
+        ("POST", "/catalog/_create/x"),
+        ("PUT", "/catalog/_create/y"),
+    ] {
+        send(method, path, &reader, "", "{}", 403);
+        send(method, path, &writer, "", r#"{"name":"new"}"#, 201);
+    }
+    send("DELETE", "/catalog", &writer, "", "", 403);
+    send("DELETE", "/catalog", &admin, "", "", 200);
+}
+
+#[test]
+fn invalid_auth_configuration_fails_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("keys");
+    let token = "d".repeat(64);
+    let check = || {
+        let mut server = Server(
+            cli(&dir)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut line = String::new();
+        BufReader::new(server.0.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert!(line.is_empty());
+        let mut err = String::new();
+        server
+            .0
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut err)
+            .unwrap();
+        assert!(!server.0.wait().unwrap().success());
+        assert!(!err.contains(&token));
+        assert!(err.contains("auth file"));
+    };
+    check();
+    fs::write(&file, format!("{token} admin")).unwrap();
+    fs::set_permissions(&file, Permissions::from_mode(0o644)).unwrap();
+    check();
+    fs::set_permissions(&file, Permissions::from_mode(0o600)).unwrap();
+    for bad in [
+        String::new(),
+        "weak admin".to_owned(),
+        format!("{token} read:*"),
+        format!("{token} admin\n{token} read:catalog"),
+        format!("{token} admin write:x"),
+        format!("{token} write:a%2fb"),
+    ] {
+        fs::write(&file, bad).unwrap();
+        check();
+    }
+    fs::rename(&file, dir.path().join("real")).unwrap();
+    fs::write(dir.path().join("real"), format!("{token} admin")).unwrap();
+    symlink("real", &file).unwrap();
+    check();
+}
+
+#[test]
+fn replication_modes_exclude_each_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = cli(&dir)
+        .arg("--publish")
+        .arg(dir.path().join("publish"))
+        .arg("--follow")
+        .arg(dir.path().join("follow"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--publish and --follow"));
+}
+
+#[test]
+fn version_matches_cargo() {
+    let output = Command::new(env!("CARGO_BIN_EXE_rustsearch"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        format!("rustsearch {}", env!("CARGO_PKG_VERSION"))
+    );
+}

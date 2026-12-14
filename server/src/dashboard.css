@@ -1,0 +1,74 @@
+:root {
+  --ink:#19252e; --muted:#586976; --line:#dae0e4; --rust:#ad3b11; --mint:#096849;
+  font:15px/1.5 system-ui,sans-serif; color:var(--ink); background:#f6f7f8;
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body,h1,h2,pre,p {margin:0}
+button,input,textarea {font:inherit; color:inherit; border:1px solid var(--line); border-radius:7px; padding:7px 12px; background:white}
+button {cursor:pointer; font-size:13px; font-weight:600}
+button:disabled {opacity:.55; cursor:default}
+button:hover:enabled {border-color:var(--rust)}
+:focus-visible {outline:3px solid #529dd7; outline-offset:2px}
+.primary {background:var(--rust); border-color:var(--rust); color:white; padding:10px 18px}
+.primary:hover:enabled {background:#882e0d}
+button span {font-size:17px; line-height:1}
+header {display:flex; align-items:center; gap:12px; background:var(--ink); color:white; padding:16px 3%}
+header svg {color:#ff8351}
+strong {font-size:20px; letter-spacing:-.7px}
+header button {background:#263642; border-color:#465662}
+#version,#status {color:#becbd5; font-size:13px}
+#status {margin-left:auto; margin-right:12px}
+#status::before {content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:currentColor; margin-right:8px}
+#status.ready {color:#75e2ba}
+#notice,.error {color:#9e3014; background:#fff0eb}
+#notice {padding:14px 3%}
+main {display:grid; grid-template-columns:clamp(225px,21%,310px) minmax(0,1fr); min-height:calc(100vh - 68px)}
+aside {background:white; border-right:1px solid var(--line); padding:32px 22px}
+h1 {font-size:clamp(25px,2.1vw,34px); letter-spacing:-1px; line-height:1.25}
+h2,#access label {font-size:12px; text-transform:uppercase; letter-spacing:1.1px; font-weight:700}
+pre,code,textarea {font:14px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace}
+pre {white-space:pre-wrap; overflow-wrap:anywhere; padding:18px}
+small,.note,#host,.stats,#fields {font-size:13px; color:var(--muted)}
+.stats,.row,nav button,#fields div {display:flex; align-items:center; justify-content:space-between; gap:8px}
+.stats {justify-content:start; gap:28px; margin:18px 0 32px; border-bottom:1px solid var(--line); padding-bottom:22px}
+.stats b {display:block; font-size:23px; color:var(--ink); font-variant-numeric:tabular-nums}
+nav {margin:12px -9px 22px; max-height:40vh; overflow:auto}
+nav button {width:100%; text-align:left; overflow-wrap:anywhere; border:1px solid transparent; padding:10px; font-size:14px}
+nav button[aria-current] {background:#ffede5; color:var(--rust)}
+nav button span {font:13px ui-monospace,monospace}
+details {border-top:1px solid var(--line); padding:14px 0}
+summary {font-weight:600; cursor:pointer; font-size:14px}
+#fields {margin:10px 0; overflow-wrap:anywhere}
+#fields div {margin:5px 0}
+#fields code {font-size:12px; color:var(--ink)}
+.note {margin-top:24px}
+#console,#empty {padding:clamp(20px,3vw,48px)}
+.endpoint {display:flex; gap:10px; margin:12px 0 24px; align-items:start; overflow-wrap:anywhere}
+.endpoint b {font-size:12px; color:var(--mint); background:#d8f3e8; padding:3px 7px; border-radius:4px}
+.panes {display:grid; grid-template-columns:minmax(0,4fr) minmax(0,5fr); gap:18px}
+.panes section,#access,#example {border:1px solid var(--line); border-radius:12px; background:white; box-shadow:0 2px 6px #20304005}
+.panes .row {padding:14px 16px}
+textarea {display:block; border:none; width:100%; min-height:240px; height:clamp(300px,49vh,740px); resize:vertical; background:var(--ink); color:#f8e6d5; border-radius:0; padding:20px; tab-size:2}
+#summary {padding:9px 16px; background:#e9f4f0; color:var(--mint); font-size:13px; font-weight:600}
+#summary.error {background:#fff0eb; color:#9e3014}
+#response {max-height:calc(clamp(300px,49vh,740px) + 32px); overflow:auto; font-size:13px}
+#access {width:min(90%,500px); padding:28px; margin:10vh auto}
+#access p,#empty p {margin:16px 0}
+#key {display:block; width:100%; margin:8px 0 16px}
+@media(max-width:980px) {
+  .panes {grid-template-columns:minmax(0,1fr)}
+  textarea {height:240px}
+}
+@media(max-width:680px) {
+  header {flex-wrap:wrap; gap:7px}
+  header svg {width:24px}
+  #version,.note {display:none}
+  #status {order:4; width:100%; margin:0}
+  main {display:block}
+  aside {border-bottom:1px solid var(--line); padding:16px 20px}
+  .stats {margin:8px 0; padding-bottom:10px}
+  .stats b {display:inline; margin-right:6px; font-size:16px}
+  nav {max-height:140px; margin:5px -9px}
+  details {padding:8px 0 0}
+}

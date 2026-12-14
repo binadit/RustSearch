@@ -1,0 +1,2905 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "RustSearch local HTTP API",
+    "version": "0.2.0-beta.1",
+    "license": {
+      "name": "Apache 2.0",
+      "identifier": "Apache-2.0"
+    },
+    "description": "Loopback only. Authentication is optional at startup. When --auth-file is enabled every JSON request requires a bearer token. Admin includes all index grants. Replicas reject writes. Up to 32 indexes, 8 MiB per body and 16 active tasks. Up to 160 search or count requests of at most 64 KiB may wait for 250 ms. Other requests can receive immediate HTTP 429. Use POST when a client cannot send a JSON body with GET."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:9200"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    },
+    {}
+  ],
+  "paths": {
+    "/": {
+      "get": {
+        "operationId": "getServer",
+        "summary": "Read server name and version",
+        "x-required-grant": "admin",
+        "description": "Required grant when authentication is enabled: admin.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "operationId": "health",
+        "summary": "Check process health",
+        "x-required-grant": "admin",
+        "description": "Required grant when authentication is enabled: admin.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        }
+      }
+    },
+    "/_cluster/health": {
+      "get": {
+        "operationId": "clusterHealth",
+        "summary": "Check local readers only",
+        "x-required-grant": "admin",
+        "description": "Required grant when authentication is enabled: admin.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterHealth"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/_cat/indices": {
+      "get": {
+        "operationId": "listIndices",
+        "summary": "List open indexes and live document counts",
+        "x-required-grant": "admin",
+        "description": "Required grant when authentication is enabled: admin.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexInventory"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Format"
+          }
+        ]
+      }
+    },
+    "/_nodes": {
+      "get": {
+        "operationId": "nodes",
+        "summary": "Read local node information",
+        "x-required-grant": "admin",
+        "description": "Required grant when authentication is enabled: admin.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/_nodes/_local": {
+      "get": {
+        "operationId": "localNode",
+        "summary": "Read local node information",
+        "x-required-grant": "admin",
+        "description": "Required grant when authentication is enabled: admin.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/_rustsearch/replication": {
+      "get": {
+        "operationId": "replicationStatus",
+        "summary": "Read replication role and latest snapshot status",
+        "x-required-grant": "admin",
+        "description": "Required grant when authentication is enabled: admin.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplicationStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        }
+      }
+    },
+    "/{index}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "put": {
+        "operationId": "createIndex",
+        "summary": "Create a strict index",
+        "x-required-grant": "admin",
+        "description": "Required grant when authentication is enabled: admin.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateIndex"
+              },
+              "example": {
+                "mappings": {
+                  "properties": {
+                    "subject": {
+                      "type": "text"
+                    },
+                    "open": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteIndex",
+        "summary": "Delete an index and its documents",
+        "x-required-grant": "admin",
+        "description": "Required grant when authentication is enabled: admin.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "get": {
+        "operationId": "getIndex",
+        "summary": "Read index metadata",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexMetadata"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "head": {
+        "operationId": "indexExists",
+        "summary": "Check whether an index exists",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/{index}/_mapping": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getMapping",
+        "summary": "Read field definitions",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexMetadata"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/{index}/_source/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        },
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getSource",
+        "summary": "Fetch the original document",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/{index}/_doc/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        },
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getDocument",
+        "summary": "Fetch a document with its ID",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "description": "Missing document or index.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DocumentResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "head": {
+        "operationId": "documentExists",
+        "summary": "Check whether a document exists",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteDocument",
+        "summary": "Delete a document",
+        "x-required-grant": "write:{index}",
+        "description": "Required grant when authentication is enabled: write:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "description": "Missing document or index.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WriteResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Refresh"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "indexDocument",
+        "summary": "Insert or replace a document",
+        "x-required-grant": "write:{index}",
+        "description": "Absent indexes are inferred. New fields in inferred indexes trigger an atomic full rebuild. Required grant when authentication is enabled: write:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResponse"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Refresh"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Document"
+              },
+              "example": {
+                "subject": "Printer offline",
+                "open": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{index}/_doc": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "post": {
+        "operationId": "addDocument",
+        "summary": "Insert a document with an automatically generated ID",
+        "x-required-grant": "write:{index}",
+        "description": "Required grant when authentication is enabled: write:{index}.",
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Refresh"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Document"
+              },
+              "example": {
+                "subject": "Printer offline",
+                "open": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{index}/_update/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        },
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "updateDocument",
+        "summary": "Merge object fields and replace arrays",
+        "x-required-grant": "write:{index}",
+        "description": "Required grant when authentication is enabled: write:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Refresh"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRequest"
+              },
+              "example": {
+                "doc": {
+                  "open": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{index}/_create/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        },
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "put": {
+        "operationId": "putCreateDocument",
+        "summary": "Create a document only if the ID is unused",
+        "x-required-grant": "write:{index}",
+        "description": "Required grant when authentication is enabled: write:{index}.",
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Refresh"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Document"
+              },
+              "example": {
+                "subject": "Printer offline",
+                "open": true
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postCreateDocument",
+        "summary": "Create a document only if the ID is unused",
+        "x-required-grant": "write:{index}",
+        "description": "Required grant when authentication is enabled: write:{index}.",
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Refresh"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Document"
+              },
+              "example": {
+                "subject": "Printer offline",
+                "open": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{index}/_bulk": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "put": {
+        "operationId": "putBulk",
+        "summary": "Apply index, create and delete actions",
+        "x-required-grant": "write:{index}",
+        "description": "First import is atomic. Later imports report validation failures per action. Index and create can omit _id to generate one. Delete requires _id. Required grant when authentication is enabled: write:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Refresh"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-ndjson": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkRequest"
+              },
+              "example": "{\"index\":{\"_id\":\"1\"}}\n{\"subject\":\"Printer offline\",\"open\":true}\n{\"create\":{}}\n{\"subject\":\"Scanner offline\",\"open\":true}\n"
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postBulk",
+        "summary": "Apply index, create and delete actions",
+        "x-required-grant": "write:{index}",
+        "description": "First import is atomic. Later imports report validation failures per action. Index and create can omit _id to generate one. Delete requires _id. Required grant when authentication is enabled: write:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Refresh"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-ndjson": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkRequest"
+              },
+              "example": "{\"index\":{\"_id\":\"1\"}}\n{\"subject\":\"Printer offline\",\"open\":true}\n{\"create\":{}}\n{\"subject\":\"Scanner offline\",\"open\":true}\n"
+            }
+          }
+        }
+      }
+    },
+    "/{index}/_mget": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getMultiGet",
+        "summary": "Fetch documents in input order",
+        "x-required-grant": "read:{index}",
+        "description": "Maximum 16 MiB response. Prefer POST for clients that cannot send GET bodies. Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiGetResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MultiGetRequest"
+              },
+              "example": {
+                "ids": [
+                  "1",
+                  "2"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postMultiGet",
+        "summary": "Fetch documents in input order",
+        "x-required-grant": "read:{index}",
+        "description": "Maximum 16 MiB response.  Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiGetResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MultiGetRequest"
+              },
+              "example": {
+                "ids": [
+                  "1",
+                  "2"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{index}/_search": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getSearch",
+        "summary": "Search and aggregate documents",
+        "x-required-grant": "read:{index}",
+        "description": "Prefer POST for clients that cannot send GET bodies. Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest"
+              },
+              "example": {
+                "query": {
+                  "bool": {
+                    "must": {
+                      "match": {
+                        "subject": "printer"
+                      }
+                    },
+                    "filter": [
+                      {
+                        "term": {
+                          "open": true
+                        }
+                      }
+                    ]
+                  }
+                },
+                "size": 10,
+                "aggs": {
+                  "status": {
+                    "terms": {
+                      "field": "open"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postSearch",
+        "summary": "Search and aggregate documents",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest"
+              },
+              "example": {
+                "query": {
+                  "bool": {
+                    "must": {
+                      "match": {
+                        "subject": "printer"
+                      }
+                    },
+                    "filter": [
+                      {
+                        "term": {
+                          "open": true
+                        }
+                      }
+                    ]
+                  }
+                },
+                "size": 10,
+                "aggs": {
+                  "status": {
+                    "terms": {
+                      "field": "open"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{index}/_count": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getCount",
+        "summary": "Count matching documents",
+        "x-required-grant": "read:{index}",
+        "description": "Prefer POST for clients that cannot send GET bodies. Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CountRequest"
+              },
+              "example": {
+                "query": {
+                  "term": {
+                    "open": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postCount",
+        "summary": "Count matching documents",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CountRequest"
+              },
+              "example": {
+                "query": {
+                  "term": {
+                    "open": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "64 lowercase hexadecimal characters",
+        "description": "Send Authorization: Bearer <token>. Grant admin or a combination of read:INDEX and write:INDEX."
+      }
+    },
+    "parameters": {
+      "Index": {
+        "name": "index",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+          "description": "Lowercase index name, excluding healthz.",
+          "not": {
+            "const": "healthz"
+          }
+        },
+        "example": "tickets"
+      },
+      "Id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Opaque identifier, at most 512 UTF-8 bytes."
+        },
+        "example": "1"
+      },
+      "Refresh": {
+        "name": "refresh",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "true",
+            "false",
+            "wait_for"
+          ]
+        },
+        "description": "Accepted for compatibility. Changes are visible when the write returns."
+      },
+      "Format": {
+        "name": "format",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "json"
+          ]
+        }
+      }
+    },
+    "responses": {
+      "Error400": {
+        "description": "Invalid request, unsupported option or field type conflict.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Error401": {
+        "description": "Missing or invalid bearer token."
+      },
+      "Error403": {
+        "description": "Forbidden by scope, host, origin or read-only replica policy."
+      },
+      "Error404": {
+        "description": "Index or document missing.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Error409": {
+        "description": "The ID already exists.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Error413": {
+        "description": "Request body exceeds 8 MiB."
+      },
+      "Error429": {
+        "description": "No worker available within the queue limit.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Error500": {
+        "description": "Storage or index failure.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ServerInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "object",
+            "properties": {
+              "number": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "number"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "version"
+        ]
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "ok"
+        ]
+      },
+      "ClusterHealth": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "local_readers"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "green"
+            ]
+          },
+          "number_of_nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "number_of_data_nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "number_of_indices": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timed_out": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "cluster_name",
+          "scope",
+          "status",
+          "number_of_nodes",
+          "number_of_data_nodes",
+          "number_of_indices",
+          "timed_out"
+        ]
+      },
+      "IndexInventory": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+              "description": "Lowercase index name, excluding healthz.",
+              "not": {
+                "const": "healthz"
+              }
+            },
+            "docs.count": {
+              "type": "string",
+              "pattern": "^\\d+$"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "open"
+              ]
+            },
+            "health": {
+              "type": "string",
+              "enum": [
+                "green"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "index",
+            "docs.count",
+            "status",
+            "health"
+          ]
+        }
+      },
+      "NodeInfo": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string"
+          },
+          "_nodes": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "successful": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "total",
+              "successful",
+              "failed"
+            ]
+          },
+          "nodes": {
+            "type": "object",
+            "properties": {
+              "local": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "roles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "indices": {
+                    "type": "object",
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "docs": {
+                        "type": "object",
+                        "properties": {
+                          "count": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "count"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "count",
+                      "docs"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "version",
+                  "roles",
+                  "indices"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "local"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "cluster_name",
+          "_nodes",
+          "nodes"
+        ]
+      },
+      "ReplicationStatus": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "role": {
+                "type": "string",
+                "enum": [
+                  "standalone"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "role"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "role": {
+                "type": "string",
+                "enum": [
+                  "primary",
+                  "replica"
+                ]
+              },
+              "generation": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "error": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "role",
+              "generation",
+              "error"
+            ]
+          }
+        ]
+      },
+      "Failure": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "reason"
+        ]
+      },
+      "ApiError": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error": {
+            "$ref": "#/components/schemas/Failure"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "error"
+        ]
+      },
+      "Document": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Original JSON object. Maximum depth 32. Object arrays are flattened, so filters can match across array items. Nulls and empty containers introduce no fields."
+      },
+      "FieldMapping": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "keyword",
+                  "long",
+                  "double",
+                  "boolean",
+                  "date"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "type"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "text"
+                ]
+              },
+              "fields": {
+                "type": "object",
+                "properties": {
+                  "keyword": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "keyword"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "type"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "keyword"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "type"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "object"
+                ]
+              },
+              "properties": {
+                "$ref": "#/components/schemas/Properties"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "properties"
+            ]
+          }
+        ]
+      },
+      "Properties": {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 256,
+        "additionalProperties": {
+          "$ref": "#/components/schemas/FieldMapping"
+        },
+        "description": "Maximum 256 leaf fields across the index, including keyword subfields. Explicit keyword values are limited to 8192 UTF-8 bytes. Longer virtual keywords are skipped."
+      },
+      "CreateIndex": {
+        "type": "object",
+        "properties": {
+          "mappings": {
+            "type": "object",
+            "properties": {
+              "properties": {
+                "$ref": "#/components/schemas/Properties"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "properties"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "mappings"
+        ]
+      },
+      "IndexMetadata": {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "additionalProperties": {
+          "$ref": "#/components/schemas/CreateIndex"
+        }
+      },
+      "IndexCreated": {
+        "type": "object",
+        "properties": {
+          "acknowledged": {
+            "type": "boolean"
+          },
+          "index": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "acknowledged",
+          "index"
+        ]
+      },
+      "Acknowledged": {
+        "type": "object",
+        "properties": {
+          "acknowledged": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "acknowledged"
+        ]
+      },
+      "UpdateRequest": {
+        "type": "object",
+        "properties": {
+          "doc": {
+            "$ref": "#/components/schemas/Document"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "doc"
+        ]
+      },
+      "MultiGetRequest": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "description": "Opaque identifier, at most 512 UTF-8 bytes."
+            },
+            "minItems": 1,
+            "maxItems": 256
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "ids"
+        ]
+      },
+      "DocumentResponse": {
+        "type": "object",
+        "properties": {
+          "_index": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          },
+          "_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Opaque identifier, at most 512 UTF-8 bytes."
+          },
+          "found": {
+            "type": "boolean"
+          },
+          "_source": {
+            "$ref": "#/components/schemas/Document"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "_index",
+          "_id",
+          "found"
+        ]
+      },
+      "MultiGetResponse": {
+        "type": "object",
+        "properties": {
+          "docs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentResponse"
+            },
+            "maxItems": 256
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "docs"
+        ]
+      },
+      "WriteResponse": {
+        "type": "object",
+        "properties": {
+          "_index": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          },
+          "_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Opaque identifier, at most 512 UTF-8 bytes."
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "created",
+              "updated",
+              "deleted",
+              "not_found"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "_index",
+          "_id",
+          "result"
+        ]
+      },
+      "BulkRequest": {
+        "type": "string",
+        "description": "Up to 10000 NDJSON actions. An index or create action requires a source line. A delete action takes only a metadata line. Use each ID once and target one index. Malformed batches fail together. Inspect errors and each item on HTTP 200."
+      },
+      "BulkItem": {
+        "type": "object",
+        "properties": {
+          "_index": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          },
+          "_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Opaque identifier, at most 512 UTF-8 bytes."
+          },
+          "status": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "created",
+              "updated",
+              "deleted",
+              "not_found"
+            ]
+          },
+          "error": {
+            "$ref": "#/components/schemas/Failure"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "_index",
+          "_id",
+          "status"
+        ]
+      },
+      "BulkResponse": {
+        "type": "object",
+        "properties": {
+          "took": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errors": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "$ref": "#/components/schemas/BulkItem"
+                },
+                "create": {
+                  "$ref": "#/components/schemas/BulkItem"
+                },
+                "delete": {
+                  "$ref": "#/components/schemas/BulkItem"
+                }
+              },
+              "additionalProperties": false,
+              "minProperties": 1,
+              "maxProperties": 1
+            },
+            "maxItems": 10000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "took",
+          "errors",
+          "items"
+        ]
+      },
+      "Range": {
+        "type": "object",
+        "properties": {
+          "lt": {
+            "type": [
+              "number",
+              "string"
+            ]
+          },
+          "gt": {
+            "type": [
+              "number",
+              "string"
+            ]
+          },
+          "lte": {
+            "type": [
+              "number",
+              "string"
+            ]
+          },
+          "gte": {
+            "type": [
+              "number",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "minProperties": 1,
+        "allOf": [
+          {
+            "not": {
+              "required": [
+                "lt",
+                "lte"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "gt",
+                "gte"
+              ]
+            }
+          }
+        ]
+      },
+      "LeafQuery": {
+        "type": "object",
+        "properties": {
+          "match_all": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "match": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S",
+              "maxLength": 4096,
+              "description": "Up to 4096 UTF-8 bytes and 64 tokens."
+            }
+          },
+          "multi_match": {
+            "type": "object",
+            "properties": {
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "description": "Mapped field path, up to 128 UTF-8 bytes and 16 dot-separated segments."
+                },
+                "minItems": 1,
+                "maxItems": 256
+              },
+              "query": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S",
+                "maxLength": 4096,
+                "description": "Up to 4096 UTF-8 bytes and 64 tokens."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "fields",
+              "query"
+            ]
+          },
+          "match_phrase": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S",
+                  "maxLength": 4096,
+                  "description": "Up to 4096 UTF-8 bytes and 64 tokens."
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "\\S",
+                      "maxLength": 4096,
+                      "description": "Up to 4096 UTF-8 bytes and 64 tokens."
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "query"
+                  ]
+                }
+              ]
+            }
+          },
+          "prefix": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S",
+                  "maxLength": 128,
+                  "description": "Case sensitive. Maximum 128 UTF-8 bytes."
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "\\S",
+                      "maxLength": 128,
+                      "description": "Case sensitive. Maximum 128 UTF-8 bytes."
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value"
+                  ]
+                }
+              ]
+            }
+          },
+          "wildcard": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S",
+                  "maxLength": 128,
+                  "description": "Maximum 128 UTF-8 bytes. Begin with a literal character. Use at most three * or ? operators. Backslash escaping is unsupported."
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "\\S",
+                      "maxLength": 128,
+                      "description": "Maximum 128 UTF-8 bytes. Begin with a literal character. Use at most three * or ? operators. Backslash escaping is unsupported."
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value"
+                  ]
+                }
+              ]
+            }
+          },
+          "term": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "type": [
+                "number",
+                "boolean",
+                "string"
+              ]
+            }
+          },
+          "terms": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "boolean",
+                  "string"
+                ]
+              },
+              "maxItems": 4096
+            }
+          },
+          "ids": {
+            "type": "object",
+            "properties": {
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 4096
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "values"
+            ]
+          },
+          "range": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Range"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "minProperties": 1,
+        "maxProperties": 1
+      },
+      "Clauses": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/LeafQuery"
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LeafQuery"
+            },
+            "minItems": 1,
+            "maxItems": 32
+          }
+        ]
+      },
+      "BooleanQuery": {
+        "type": "object",
+        "properties": {
+          "must": {
+            "$ref": "#/components/schemas/Clauses"
+          },
+          "filter": {
+            "$ref": "#/components/schemas/Clauses"
+          },
+          "should": {
+            "$ref": "#/components/schemas/Clauses"
+          },
+          "must_not": {
+            "$ref": "#/components/schemas/Clauses"
+          },
+          "minimum_should_match": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          }
+        },
+        "additionalProperties": false,
+        "description": "Up to 32 leaf clauses including at most four prefix or wildcard clauses. No nested bool. minimum_should_match cannot exceed the number of should clauses. At least one should clause is required when should is present without must or filter. Otherwise the default is zero. Match and multi_match together allow 256 field references."
+      },
+      "Query": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/LeafQuery"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "bool": {
+                "$ref": "#/components/schemas/BooleanQuery"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "bool"
+            ]
+          }
+        ]
+      },
+      "SortKey": {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "additionalProperties": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "order": {
+                  "type": "string",
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "order"
+              ]
+            }
+          ]
+        }
+      },
+      "Cardinality": {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "additionalProperties": {
+          "type": "object",
+          "properties": {
+            "cardinality": {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "description": "Mapped field path, up to 128 UTF-8 bytes and 16 dot-separated segments."
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "field"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "cardinality"
+          ]
+        },
+        "description": "All subaggregations in a request must share one keyword field. Missing values are skipped and duplicate values count once."
+      },
+      "Aggregation": {
+        "type": "object",
+        "properties": {
+          "terms": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Mapped field path, up to 128 UTF-8 bytes and 16 dot-separated segments."
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000,
+                "default": 10
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "field"
+            ]
+          },
+          "aggs": {
+            "$ref": "#/components/schemas/Cardinality"
+          },
+          "aggregations": {
+            "$ref": "#/components/schemas/Cardinality"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "terms"
+        ],
+        "not": {
+          "required": [
+            "aggs",
+            "aggregations"
+          ]
+        }
+      },
+      "Aggregations": {
+        "type": "object",
+        "minProperties": 0,
+        "maxProperties": 16,
+        "additionalProperties": {
+          "$ref": "#/components/schemas/Aggregation"
+        },
+        "description": "Exact counts across at most 100000 hits before pagination, subject to a 64000000-byte accounting budget."
+      },
+      "SearchRequest": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "$ref": "#/components/schemas/Query"
+          },
+          "from": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "default": 0
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "default": 10
+          },
+          "sort": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SortKey"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SortKey"
+                },
+                "minItems": 1,
+                "maxItems": 1
+              }
+            ]
+          },
+          "aggs": {
+            "$ref": "#/components/schemas/Aggregations"
+          },
+          "aggregations": {
+            "$ref": "#/components/schemas/Aggregations"
+          },
+          "distinct_by": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Single scalar group key required on every hit. Incompatible with cardinality."
+          }
+        },
+        "additionalProperties": false,
+        "description": "The sum of from and size must be at most 10000. Use one sort key.",
+        "not": {
+          "required": [
+            "aggs",
+            "aggregations"
+          ]
+        }
+      },
+      "CountRequest": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "$ref": "#/components/schemas/Query"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CountResponse": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "count"
+        ]
+      },
+      "Hit": {
+        "type": "object",
+        "properties": {
+          "_index": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          },
+          "_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Opaque identifier, at most 512 UTF-8 bytes."
+          },
+          "_score": {
+            "type": "number"
+          },
+          "_source": {
+            "$ref": "#/components/schemas/Document"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "_index",
+          "_id",
+          "_score",
+          "_source"
+        ]
+      },
+      "Bucket": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "doc_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "value"
+          ]
+        },
+        "required": [
+          "key",
+          "doc_count"
+        ]
+      },
+      "SearchResponse": {
+        "type": "object",
+        "properties": {
+          "took": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timed_out": {
+            "type": "boolean"
+          },
+          "hits": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "relation": {
+                    "type": "string",
+                    "enum": [
+                      "eq"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "relation"
+                ]
+              },
+              "hits": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Hit"
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "total",
+              "hits"
+            ]
+          },
+          "aggregations": {
+            "type": "object",
+            "minProperties": 0,
+            "maxProperties": 16,
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "buckets": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Bucket"
+                  }
+                },
+                "sum_other_doc_count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "buckets",
+                "sum_other_doc_count"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "took",
+          "timed_out",
+          "hits"
+        ]
+      }
+    }
+  }
+}
