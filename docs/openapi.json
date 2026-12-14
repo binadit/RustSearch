@@ -986,6 +986,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/Refresh"
+          },
+          {
+            "$ref": "#/components/parameters/ImportId"
           }
         ],
         "requestBody": {
@@ -1047,6 +1050,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/Refresh"
+          },
+          {
+            "$ref": "#/components/parameters/ImportId"
           }
         ],
         "requestBody": {
@@ -1107,11 +1113,17 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
           }
         },
         "parameters": [
           {
             "$ref": "#/components/parameters/Refresh"
+          },
+          {
+            "$ref": "#/components/parameters/ImportId"
           }
         ],
         "requestBody": {
@@ -1162,11 +1174,17 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
           }
         },
         "parameters": [
           {
             "$ref": "#/components/parameters/Refresh"
+          },
+          {
+            "$ref": "#/components/parameters/ImportId"
           }
         ],
         "requestBody": {
@@ -2090,6 +2108,14 @@
           "$ref": "#/components/schemas/PrimaryTerm"
         },
         "description": "Main only. Supply the document's _primary_term together with if_seq_no. Both values must come from the same revision."
+      },
+      "ImportId": {
+        "in": "header",
+        "name": "X-RustSearch-Import-Id",
+        "schema": {
+          "$ref": "#/components/schemas/ImportId"
+        },
+        "description": "Require the index to exist and match the original import marker. Otherwise the server rejects the entire write with HTTP 409. This is separate from authentication."
       }
     },
     "responses": {
@@ -2120,7 +2146,7 @@
         }
       },
       "Error409": {
-        "description": "The ID already exists.",
+        "description": "Document conflict or missing or replaced import destination.",
         "content": {
           "application/json": {
             "schema": {
@@ -2563,6 +2589,18 @@
             "properties": {
               "properties": {
                 "$ref": "#/components/schemas/Properties"
+              },
+              "_meta": {
+                "type": "object",
+                "properties": {
+                  "rustsearch_import_id": {
+                    "$ref": "#/components/schemas/ImportId"
+                  }
+                },
+                "required": [
+                  "rustsearch_import_id"
+                ],
+                "additionalProperties": false
               }
             },
             "additionalProperties": false,
@@ -4046,6 +4084,11 @@
           "batches",
           "failures"
         ]
+      },
+      "ImportId": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$",
+        "description": "Unique import attempt identifier, generated and committed locally before index creation. This value is not a credential."
       }
     }
   }

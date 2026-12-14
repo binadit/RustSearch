@@ -74,7 +74,37 @@ struct Generation {
     path: Option<PathBuf>,
 }
 
+const IMPORT_MARKER: &str = ".import-id";
+fn valid_import_id(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+fn initial_mapping(bytes: &[u8]) -> Result<Initial<'static>> {
+    let mut input = parse_json(bytes)?;
+    let meta = input
+        .get_mut("mappings")
+        .and_then(Value::as_object_mut)
+        .and_then(|v| v.remove("_meta"));
+    let import_id = meta
+        .map(|m| -> Result<String> {
+            query::object(&m, &["rustsearch_import_id"])?;
+            let id = query::string(&m["rustsearch_import_id"])?;
+            if !valid_import_id(id) {
+                return Err(invalid(
+                    "expected a 64-digit lowercase hexadecimal import identifier",
+                ));
+            }
+            Ok(id.to_owned())
+        })
+        .transpose()?;
+    Ok(Initial::Empty(query::mappings(&input)?, import_id))
+}
+
 struct Entry {
+    import_id: Option<String>,
     generation: RwLock<Generation>,
     // A read-modify-write must be serialized with bulk and replacement writes.
     writes: Mutex<()>,
@@ -82,6 +112,7 @@ struct Entry {
 impl Entry {
     fn new(index: Index, path: Option<PathBuf>) -> Self {
         Self {
+            import_id: None,
             generation: RwLock::new(Generation { index, path }),
             writes: Mutex::new(()),
         }
@@ -90,7 +121,20 @@ impl Entry {
     fn open(root: &FsPath) -> Result<Self> {
         let marker = root.join("CURRENT");
         if !marker.try_exists()? {
-            return Ok(Self::new(Index::open(root)?, None));
+            let mut entry = Self::new(Index::open(root)?, None);
+            let path = root.join(IMPORT_MARKER);
+            match path.symlink_metadata() {
+                Ok(meta) if meta.is_file() && meta.len() == 64 => {
+                    let id = fs::read_to_string(path)?;
+                    if !valid_import_id(&id) {
+                        return Err(ApiError::internal());
+                    }
+                    entry.import_id = Some(id);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                _ => return Err(ApiError::internal()),
+            }
+            return Ok(entry);
         }
         let info = marker.symlink_metadata()?;
         if !info.is_file() || info.len() > 128 {
@@ -388,6 +432,20 @@ async fn handle(
                 "unknown index".into(),
             )
         };
+        let mut import_headers = headers.get_all("x-rustsearch-import-id").iter();
+        let import_id = import_headers
+            .next()
+            .map(|value| {
+                if !matches!(action, "_create" | "_bulk") || import_headers.next().is_some() {
+                    return Err(invalid("expected one import marker for create or bulk"));
+                }
+                value
+                    .to_str()
+                    .ok()
+                    .filter(|id| valid_import_id(id))
+                    .ok_or_else(|| invalid("invalid import marker"))
+            })
+            .transpose()?;
         if action.is_empty() && method == Method::DELETE {
             let mut indices = catalog.indices.write().map_err(|_| ApiError::internal())?;
             if !indices.contains_key(name) {
@@ -421,6 +479,17 @@ async fn handle(
         let create_only = action == "_create" || auto_id;
         let explicit = action.is_empty() && method == Method::PUT;
         let mut indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
+        // This read guard prevents index replacement between verification and
+        // commit. A guarded import must never implicitly recreate a missing index.
+        if let Some(expected) = import_id
+            && indices.get(name).and_then(|e| e.import_id.as_deref()) != Some(expected)
+        {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                CONFLICT,
+                "import target changed".into(),
+            ));
+        }
         if guard.is_some() && !indices.contains_key(name) {
             return Err(conflict());
         }
@@ -449,7 +518,7 @@ async fn handle(
                         }
                         Initial::Batch(changes)
                     }
-                    _ => Initial::Empty(query::mappings(&parse_json(&bytes)?)?),
+                    _ => initial_mapping(&bytes)?,
                 };
                 return create(&catalog, name, initial, start);
             }
@@ -486,7 +555,13 @@ async fn handle(
         let active = entry.read()?;
         let index = &active.index;
         let result = match action {
-            "" | "_mapping" => json!({name:{"mappings":query::describe(index.schema())}}),
+            "" | "_mapping" => {
+                let mut mapping = query::describe(index.schema());
+                if let Some(id) = &entry.import_id {
+                    mapping["_meta"] = json!({"rustsearch_import_id":id});
+                }
+                json!({name:{"mappings":mapping}})
+            }
             "_refresh" => {
                 index.refresh()?;
                 json!({"_shards":{"total":1,"successful":1,"failed":0}})
@@ -745,7 +820,7 @@ struct BulkItem {
 }
 
 enum Initial<'a> {
-    Empty(query::Schema),
+    Empty(query::Schema, Option<String>),
     Doc(&'a str, Value),
     Batch(Vec<BulkItem>),
 }
@@ -758,8 +833,15 @@ fn create(catalog: &Catalog, name: &str, initial: Initial<'_>, start: Instant) -
         .prefix(".creating-")
         .tempdir_in(&catalog.dir)?;
     let response = match initial {
-        Initial::Empty(schema) => {
+        Initial::Empty(schema, import_id) => {
             drop(Index::create(staging.path(), schema)?);
+            // Publish the import marker and index in the same directory rename.
+            // A reindexed or restored copy never inherits this ownership marker.
+            if let Some(id) = import_id {
+                let mut marker = File::create_new(staging.path().join(IMPORT_MARKER))?;
+                marker.write_all(id.as_bytes())?;
+                marker.sync_all()?;
+            }
             Json(json!({"acknowledged":true,"shards_acknowledged":true,"index":name}))
                 .into_response()
         }

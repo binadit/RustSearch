@@ -73,4 +73,6 @@ Validate the [OpenAPI contract against the built CLI](README.md#validate-the-ope
 
 For code changes, reproduce a failure first. Run `./check.sh` on local hardware. Update the OpenAPI contract and examples alongside implementation changes. Use ASCII hyphens in documentation. Never enable hosted CI or commit secrets, build output or private data. Commit and push verified changes, then check the remote revision.
 
+For a resumable load, use the [import tool](docs/import.md) with an exclusive fresh index and a private checkpoint. Never invent or copy a `rustsearch_import_id` to bypass a mismatch. A 409 on an import header means the destination must be checked before any retry.
+
 Reindex on main is an explicit administrative write. Only use a fresh, authorized local destination. The source stays live, so subsequent changes are absent from the copy. Never switch traffic or delete a source based on a successful copy alone.

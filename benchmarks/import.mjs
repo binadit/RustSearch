@@ -1,5 +1,6 @@
 // Start our own authenticated CLI and interrupt a real import. No supplied endpoint.
 import assert from 'node:assert/strict';
+import {createServer, request} from 'node:http';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {randomBytes} from 'node:crypto';
@@ -35,16 +36,17 @@ async function stop() {
   }
 }
 
-async function get(path) {
-  const res=await fetch('http://127.0.0.1:'+port+path,{headers:{authorization:'Bearer '+token},
+async function get(path,method='GET',body) {
+  const res=await fetch('http://127.0.0.1:'+port+path,{method,body:JSON.stringify(body),headers:{authorization:'Bearer '+token},
     signal:AbortSignal.timeout(10000),redirect:'error'});
   return {status:res.status,...await res.json()};
 }
 
-async function run({index='products',input=source,db=state,resume=false,interrupt=false,error}={}) {
-  const args=[join(root,'tools/import.mjs'),port,index,input,mapping,db];
+async function run({index='products',input=source,db=state,resume=false,interrupt=false,error,endpoint=port,capture}={}) {
+  const args=[join(root,'tools/import.mjs'),endpoint,index,input,mapping,db];
   if (resume) args.push('--resume');
   const child=spawn(process.execPath,args,{env:{...process.env,RUSTSEARCH_TOKEN:token},timeout:60000});
+  capture?.(child);
   let text='';
   child.stdout.on('data',data=>{
     text+=data;
@@ -53,7 +55,7 @@ async function run({index='products',input=source,db=state,resume=false,interrup
   child.stderr.on('data',data=>{text+=data;});
   const [code,signal]=await once(child,'close');
   assert.ok(!text.includes(token) && !text.includes('PRIVATE-DATA'),'Sensitive information in output');
-  if (interrupt) assert.equal(signal,'SIGKILL',text);
+  if (interrupt || capture) assert.equal(signal,'SIGKILL',text);
   else if (error) {
     assert.equal(code,1,text);
     assert.match(text,error);
@@ -67,6 +69,96 @@ function checkpoint(db=state) {
 }
 function row(i,amount=i) {
   return JSON.stringify({index:{_id:'sku-'+i}})+'\r\n'+JSON.stringify({name:'PRIVATE-DATA café '+i,amount})+'\r\n';
+}
+
+// Withhold one real upstream response to stop the client exactly between
+// the server's acknowledgement and the next local SQLite commit.
+async function interruptBootstrap(index,phase,after) {
+  let child,concurrentError;
+  const writes=[];
+  const proxy=createServer((incoming,outgoing)=>{
+    if (incoming.method==='PUT' || incoming.method==='POST') {
+      writes.push([incoming.url,incoming.headers['x-rustsearch-import-id']]);
+    }
+    const upstream=request({host:'127.0.0.1',port:Number(port),method:incoming.method,
+      path:incoming.url,headers:{...incoming.headers,host:'127.0.0.1:'+port}},async response=>{
+      const event=incoming.method+' '+incoming.url;
+      if (event===phase && child) {
+        response.resume();
+        const owner=child;
+        child=undefined;
+        if(index==='before') {
+          try {await run({...options,resume:true,error:/checkpoint in use/i});}
+          catch(error) {concurrentError=error;}
+        }
+        owner.kill('SIGKILL');
+        outgoing.destroy();
+        return;
+      }
+      outgoing.writeHead(response.statusCode,response.headers);
+      response.pipe(outgoing);
+    });
+    upstream.on('error',()=>outgoing.destroy());
+    incoming.pipe(upstream);
+  });
+  proxy.listen(0,'127.0.0.1');
+  await once(proxy,'listening');
+  const options={index,endpoint:String(proxy.address().port),db:join(temp,index+'.sqlite')};
+  try {
+    await run({...options,capture:p=>{child=p;}});
+    if(concurrentError) throw concurrentError;
+    assert.equal(checkpoint(options.db).rows,0);
+    await after({...options,resume:true});
+    if (['before','empty','single'].includes(index)) {
+      const expected=(await get('/'+index+'/_mapping'))[index].mappings._meta.rustsearch_import_id;
+      assert.match(expected,/^[a-f0-9]{64}$/);
+      assert.deepEqual(writes,[
+        ['/'+index,undefined],
+        ['/'+index+'/_create/sku-1',expected],
+        ['/'+index+'/_bulk?refresh=true',expected]
+      ]);
+    }
+  } finally {
+    proxy.close();
+    proxy.closeAllConnections();
+  }
+}
+
+async function bootstrapTests() {
+  await writeFile(source,row(1)+row(2));
+  for (const [index,phase,count] of [
+    ['before','GET /',0],
+    ['empty','PUT /empty',0],
+    ['single','PUT /single/_create/sku-1',1],
+  ]) {
+    await interruptBootstrap(index,phase,async options=>{
+      if(index==='before') assert.equal((await get('/before')).status,404);
+      else assert.equal((await get('/'+index+'/_count')).count,count);
+      const old=count && await get('/'+index+'/_doc/sku-1');
+      await stop();
+      await start('replacement');
+      await run(options);
+      assert.equal((await get('/'+index+'/_count')).count,2);
+      if(old) assert.equal((await get('/'+index+'/_doc/sku-1'))._seq_no,old._seq_no);
+    });
+  }
+  await interruptBootstrap('changed','PUT /changed/_create/sku-1',async options=>{
+    const replaced=await get('/changed/_doc/sku-1','PUT',{name:'changed',amount:100});
+    await run({...options,error:/anchor mismatch/i});
+    assert.equal((await get('/changed/_doc/sku-1'))._seq_no,replaced._seq_no);
+    assert.equal((await get('/changed/_count')).count,1);
+  });
+  await interruptBootstrap('many','PUT /many/_create/sku-1',async options=>{
+    await get('/many/_doc/unrelated','PUT',{amount:200});
+    await run({...options,error:/unexpected.*count/i});
+    assert.equal((await get('/many/_doc/sku-2')).status,404);
+  });
+  await interruptBootstrap('substitute','PUT /substitute',async options=>{
+    await stop();
+    await start('another-target');
+    await run({index:'substitute',db:join(temp,'substitute-other.sqlite')});
+    await run({...options,error:/marker mismatch/i});
+  });
 }
 
 try {
@@ -92,6 +184,7 @@ try {
   await run({resume:true,index:'wrong',error:/mismatch/i});
   await run({error:/checkpoint/i});
   await run({db:join(temp,'other.sqlite'),error:/create index/i});
+  await run({db:join(temp,'other.sqlite'),resume:true,error:/marker mismatch/i});
   const copy=join(temp,'copy');
   await copyFile(source,copy);
   await run({resume:true,input:copy,error:/mismatch/i});
@@ -123,16 +216,17 @@ try {
   await start('replacement');
   await run({index:'partial',db:join(temp,'replacement.sqlite'),error:/item 3.*400/i});
   const replacement=await get('/partial/_doc/sku-2');
-  await run({index:'partial',db:partial,resume:true,error:/target index revision mismatch/i});
+  await run({index:'partial',db:partial,resume:true,error:/target index marker mismatch/i});
   assert.equal((await get('/partial/_doc/sku-2'))._seq_no,replacement._seq_no);
 
+  await bootstrapTests();
   for (const [i,bad] of [row(1)+row(1),'{"delete":{"_id":"x"}}\n','{"index":{}}\n{}\n',
           '{"index":{"_id":"x"}}\n','x'.repeat(1_048_577)].entries()) {
     await writeFile(source,bad);
     await run({index:'invalid',db:join(temp,'invalid'+i),error:/input/i});
     assert.equal((await get('/invalid')).status,404);
   }
-  console.log('Import recovery passed: killed client, restarted server, 1100 unique rows, mismatch checks, partial retry and malformed input.');
+  console.log('Import recovery passed: three bootstrap SIGKILL boundaries, exclusive checkpoints, restarted CLI, 1100 unique rows, mismatch checks, partial retry and malformed input.');
 } finally {
   await stop();
   await rm(temp,{recursive:true});

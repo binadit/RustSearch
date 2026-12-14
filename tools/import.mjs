@@ -1,5 +1,6 @@
 // Local operator tool. The input and destination are exclusively owned by this import.
-import {createHash} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
+import {createHash,randomBytes} from 'node:crypto';
 import {openSync, closeSync, readSync, fstatSync, lstatSync, realpathSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {request} from 'node:http';
@@ -11,9 +12,15 @@ class ImportError extends Error {}
 function check(ok,message) {
   if (!ok) throw new ImportError(message);
 }
+// Preserve exact 64-bit JSON integer values during anchor comparison.
+function lossless(_key,value,context) {
+  if(typeof value==='number' && !Number.isSafeInteger(value) && /^-?[0-9]+$/.test(context.source))
+    return BigInt(context.source);
+  return value;
+}
 function object(bytes,item) {
   try {
-    const value=JSON.parse(decoder.decode(bytes));
+    const value=JSON.parse(decoder.decode(bytes),lossless);
     if (value && typeof value==='object' && !Array.isArray(value)) return value;
   } catch { /* Do not echo source bytes or JSON syntax diagnostics. */ }
   throw new ImportError('Invalid input JSON object at '+item);
@@ -102,11 +109,12 @@ function preflight(db,fd,size) {
 }
 
 function remote(port,index,token) {
-  return (method,path,body=Buffer.alloc(0))=>new Promise((resolve,reject)=>{
+  return (method,path,body=Buffer.alloc(0),marker)=>new Promise((resolve,reject)=>{
     const req=request({
       host:'127.0.0.1',port:Number(port),method,path:path==='/' ? '/' : '/'+index+path,agent:false,
       signal:AbortSignal.timeout(60000),
       headers:{'content-type':path.startsWith('/_bulk')?'application/x-ndjson':'application/json',
+        ...(marker?{'X-RustSearch-Import-Id':marker}:{}),
         'content-length':body.length,...(token?{authorization:'Bearer '+token}:{})}
     },async res=>{
       try {
@@ -117,7 +125,7 @@ function remote(port,index,token) {
           check(text.length<=2*LIMIT,'Oversized server response');
         }
         let data;
-        try {data=JSON.parse(text);} catch {throw new ImportError('Invalid response, HTTP '+res.statusCode);}
+        try {data=JSON.parse(text,lossless);} catch {throw new ImportError('Invalid response, HTTP '+res.statusCode);}
         resolve({status:res.statusCode,data});
       } catch (error) {reject(error);}
     });
@@ -132,7 +140,9 @@ function save(db,manifest,offset,rows) {
   db.prepare('INSERT OR REPLACE INTO progress(rowid,offset,rows,manifest,seal) VALUES(1,?,?,?,?)')
     .run(offset,rows,text,seal);
   db.exec('COMMIT');
-  console.log('committed rows='+rows+' offset='+offset);
+  if (rows) console.log('committed rows='+rows+' offset='+offset);
+  else console.log('import intent committed');
+  db.exec('BEGIN EXCLUSIVE');
 }
 
 async function ingest(db,source,fd,settings,mapping,send,resume) {
@@ -145,23 +155,18 @@ async function ingest(db,source,fd,settings,mapping,send,resume) {
     check(sha(bytes)===batch.hash,'Input batch hash mismatch');
     return bytes;
   };
-  db.exec('PRAGMA synchronous=FULL; PRAGMA cache_size=-4096; PRAGMA trusted_schema=OFF; BEGIN IMMEDIATE;');
+  // Exclusive locking mode retains the file lock across COMMIT, including
+  // while awaiting an HTTP acknowledgement. The OS releases it on SIGKILL.
+  try {
+    db.exec('PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=FULL; PRAGMA cache_size=-4096; PRAGMA trusted_schema=OFF; BEGIN EXCLUSIVE;');
+  } catch (error) {
+    if (error.errcode===5 || error.errcode===6) throw new ImportError('Checkpoint in use by another process');
+    throw error;
+  }
   if (!resume) {
-    const manifest={...preflight(db,fd,size),settings};
-    const root=await send('GET','/');
-    check(root.status===200 && root.data.name==='RustSearch','Expected local RustSearch with index creation rights');
-    const first=db.prepare('SELECT * FROM batches WHERE offset=0').get();
-    const pair=read(first);
-    const made=await send('PUT','',mapping);
-    check(made.status===200 && made.data.acknowledged===true,'Cannot create index, HTTP '+made.status+'; use a new dedicated index');
-    const result=await send('PUT','/_create/'+manifest.anchor,pair.subarray(pair.indexOf(10)+1));
-    check(result.status===201 && result.data._id===manifest.anchor &&
-      Number.isSafeInteger(result.data._primary_term) && Number.isSafeInteger(result.data._seq_no),
-      'First input item failed or missing revision, HTTP '+result.status+'; start with a fresh index and checkpoint');
-    manifest.term=result.data._primary_term;
-    manifest.seq=result.data._seq_no;
-    save(db,manifest,first.length,1);
-    db.exec('BEGIN IMMEDIATE');
+    const intent={...preflight(db,fd,size),settings,marker:randomBytes(32).toString('hex')};
+    unchanged();
+    save(db,intent,0,0);
   }
   const state=db.prepare('SELECT * FROM progress WHERE rowid=1').get();
   check(state && sha(JSON.stringify([state.manifest,state.offset,state.rows]))===state.seal,
@@ -175,8 +180,56 @@ async function ingest(db,source,fd,settings,mapping,send,resume) {
   }
   let {offset,rows}=state;
   const next=db.prepare('SELECT * FROM batches WHERE offset=?');
+  const target=async()=>{
+    const result=await send('GET','/_mapping');
+    const marker=result.data?.[settings.index]?.mappings?._meta?.rustsearch_import_id;
+    check(result.status===200 && marker===manifest.marker,'Target index marker mismatch');
+  };
+  check(typeof manifest.marker==='string' && /^[a-f0-9]{64}$/.test(manifest.marker),'Invalid checkpoint marker');
+  if (rows===0) {
+    check(offset===0,'Invalid bootstrap checkpoint');
+    const first=next.get(0);
+    const pair=read(first);
+    const sourceBytes=pair.subarray(pair.indexOf(10)+1);
+    const root=await send('GET','/');
+    check(root.status===200 && root.data.name==='RustSearch','Expected local RustSearch with index creation rights');
+    const existing=await send('GET','/_mapping');
+    if(existing.status===404 && existing.data?.error?.type==='index_not_found_exception') {
+      const spec=object(mapping,'mapping');
+      spec.mappings._meta={rustsearch_import_id:manifest.marker};
+      unchanged();
+      const made=await send('PUT','',Buffer.from(JSON.stringify(spec)));
+      check(made.status===200 && made.data.acknowledged===true,'Cannot create index, HTTP '+made.status+'; expected new dedicated index');
+    } else {
+      check(resume,'Cannot create index: expected a new dedicated index');
+    }
+    await target();
+    const count=await send('GET','/_count');
+    check(count.status===200 && [0,1].includes(count.data.count),'Unexpected target count during bootstrap');
+    if(count.data.count===0) {
+      unchanged();
+      const result=await send('PUT','/_create/'+manifest.anchor,sourceBytes,manifest.marker);
+      check(result.status===201 && result.data._id===manifest.anchor,
+        'First input item failed, HTTP '+result.status+'; no document was replaced');
+    }
+    const anchor=await send('GET','/_doc/'+manifest.anchor);
+    check(anchor.status===200 && anchor.data._id===manifest.anchor &&
+      isDeepStrictEqual(object(sourceBytes,'anchor'),anchor.data._source) &&
+      Number.isSafeInteger(anchor.data._primary_term) && Number.isSafeInteger(anchor.data._seq_no),
+      'Target anchor mismatch during bootstrap');
+    const confirmed=await send('GET','/_count');
+    check(confirmed.status===200 && confirmed.data.count===1,'Unexpected target count during bootstrap');
+    await target();
+    unchanged();
+    manifest.term=anchor.data._primary_term;
+    manifest.seq=anchor.data._seq_no;
+    offset=first.length;
+    rows=1;
+    save(db,manifest,offset,rows);
+  }
   for (;;) {
     unchanged();
+    await target();
     const anchor=await send('GET','/_doc/'+manifest.anchor);
     check(anchor.status===200 && anchor.data._primary_term===manifest.term &&
       anchor.data._seq_no===manifest.seq,'Target index revision mismatch');
@@ -190,7 +243,7 @@ async function ingest(db,source,fd,settings,mapping,send,resume) {
     const batch=next.get(offset);
     check(batch && batch.total>rows && batch.total<=rows+256,'Checkpoint offset mismatch');
     const bytes=read(batch);
-    const {status,data}=await send('POST','/_bulk?refresh=true',bytes);
+    const {status,data}=await send('POST','/_bulk?refresh=true',bytes,manifest.marker);
     check(status===200 && Array.isArray(data.items) && data.items.length===batch.total-rows,
       'Bulk response failed at offset '+offset+', HTTP '+status);
     let pos=0;
@@ -209,9 +262,6 @@ async function ingest(db,source,fd,settings,mapping,send,resume) {
     offset+=batch.length;
     rows=batch.total;
     save(db,manifest,offset,rows);
-    db.exec('BEGIN IMMEDIATE');
-    // Another process may have acquired the checkpoint between transactions.
-    check(db.prepare('SELECT offset FROM progress WHERE rowid=1').get().offset===offset,'Checkpoint advanced concurrently');
   }
 }
 
@@ -223,13 +273,14 @@ async function main(args) {
   check(/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(index) && index!=='healthz','Invalid index');
   const token=process.env.RUSTSEARCH_TOKEN;
   check(token===undefined || /^[0-9a-f]{64}$/.test(token),'Invalid token format');
-  const settings={format:1,port,index,source:realpathSync(source),identity:fileId(source)};
+  const settings={format:2,port,index,source:realpathSync(source),identity:fileId(source)};
   fileId(schema);
   const map=openSync(schema,'r');
   let mapping;
   try {mapping=bytesAt(map,0,fstatSync(map).size);}
   finally {closeSync(map);}
-  check(object(mapping,'mapping').mappings?.properties,'Invalid mapping');
+  const spec=object(mapping,'mapping');
+  check(spec.mappings?.properties && !Object.hasOwn(spec.mappings,'_meta'),'Invalid mapping: _meta is reserved for importer ownership');
   settings.mapping=sha(mapping);
   if (!flag) {
     try { closeSync(openSync(checkpoint,'wx',0o600)); }
