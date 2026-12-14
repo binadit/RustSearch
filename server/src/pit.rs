@@ -1,4 +1,5 @@
 //! Bounded, process-local match-all snapshots for physical indexes.
+pub(super) mod scroll;
 use super::{
     ApiError, Catalog, Result, admission, generate_id, invalid, parse_json, query, shards,
     valid_name, worker,
@@ -32,14 +33,22 @@ struct Lease {
     until: Instant,
     revoked: AtomicBool,
     snapshot: OnceLock<Snapshot>,
+    scroll: OnceLock<scroll::Scroll>,
 }
 impl Lease {
     fn live(&self) -> bool {
-        !self.revoked.load(Ordering::Acquire) && Instant::now() < self.until
+        !self.revoked.load(Ordering::Acquire)
+            && Instant::now() < self.until
+            && self.scroll.get().is_none_or(scroll::Scroll::live)
     }
     fn revoke(&self) {
         self.revoked.store(true, Ordering::Release);
     }
+}
+
+enum Kind {
+    Pit,
+    Scroll,
 }
 
 type Sessions = HashMap<String, Arc<Lease>>;
@@ -116,16 +125,28 @@ impl Registry {
             until,
             revoked: AtomicBool::new(false),
             snapshot: OnceLock::new(),
+            scroll: OnceLock::new(),
         });
         map.insert(id.into(), lease.clone());
         Ok(lease)
     }
 
-    fn lookup(&self, id: &str, owner: Option<PitOwner>, close: bool) -> Result<Arc<Lease>> {
+    fn lookup(
+        &self,
+        id: &str,
+        owner: Option<PitOwner>,
+        kind: Kind,
+        close: bool,
+    ) -> Result<Arc<Lease>> {
         let map = self.sessions.lock().map_err(|_| ApiError::internal())?;
         let lease = map
             .get(id)
-            .filter(|l| l.owner == owner && l.live() && l.snapshot.get().is_some())
+            .filter(|l| {
+                l.owner == owner
+                    && l.scroll.get().is_some() == matches!(kind, Kind::Scroll)
+                    && l.live()
+                    && l.snapshot.get().is_some()
+            })
             .ok_or_else(missing)?;
         if close {
             lease.revoke();
@@ -136,6 +157,7 @@ impl Registry {
 
 pub(super) fn routes() -> Router<Arc<Catalog>> {
     Router::new()
+        .merge(scroll::routes())
         .route(
             "/{index}/_search/point_in_time",
             post(open).layer(DefaultBodyLimit::max(1024)),
@@ -167,58 +189,79 @@ async fn open(
     if key != "keep_alive" || !bytes.is_empty() || !valid_name(&name) {
         return Err(bad());
     }
-    let seconds = ttl
-        .strip_suffix('s')
-        .filter(|s| s.len() <= 2 && s.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|s| s.parse::<u64>().ok())
-        .filter(|n| (1..=60).contains(n))
-        .ok_or_else(bad)?;
+    let lifetime = parse_ttl(ttl)?;
     let slot = admission(&c.slots, &c.waiting, false).await?;
     c.pits.start();
     worker(slot, move |disconnected| {
         let id = generate_id()?;
-        let start = Instant::now();
         let created = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis();
-        let (lease, capture) = {
-            let indices = c.indices.try_read().map_err(|_| busy())?;
-            if c.is_stream(&name)? {
-                return Err(invalid("PIT requires a physical index"));
-            }
-            let entry = indices.get(&name).ok_or_else(|| {
-                ApiError(
-                    StatusCode::NOT_FOUND,
-                    "index_not_found_exception",
-                    "expected physical index".into(),
-                )
-            })?;
-            let generation = entry.generation.try_read().map_err(|_| busy())?;
-            let lease = c.pits.reserve(
-                &id,
-                &name,
-                owner.map(|x| x.0),
-                start + Duration::from_secs(seconds),
-            )?;
-            (lease, generation.index.pit_capture())
-        };
-        // No catalog or generation locks during storage reads or page scans.
-        let cancelled =
-            || disconnected() || !lease.live() || start.elapsed() >= Duration::from_secs(5);
-        let result = capture.freeze(&cancelled);
-        if cancelled() {
-            lease.revoke();
-            return Err(busy());
-        }
-        let snapshot = result.inspect_err(|_| lease.revoke())?;
-        lease
-            .snapshot
-            .set(snapshot)
-            .map_err(|_| ApiError::internal())?;
+        capture(
+            &c,
+            &id,
+            &name,
+            owner.map(|x| x.0),
+            lifetime,
+            None,
+            disconnected,
+        )?;
         Ok(Json(json!({"pit_id":id,"creation_time":created,"_shards":shards()})).into_response())
     })
     .await
+}
+
+fn parse_ttl(ttl: &str) -> Result<Duration> {
+    ttl.strip_suffix('s')
+        .filter(|s| s.len() <= 2 && s.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|n| (1..=60).contains(n))
+        .map(Duration::from_secs)
+        .ok_or_else(|| invalid("expected 1s through 60s"))
+}
+fn capture(
+    c: &Catalog,
+    id: &str,
+    name: &str,
+    owner: Option<PitOwner>,
+    lifetime: Duration,
+    scroll: Option<scroll::Scroll>,
+    disconnected: &dyn Fn() -> bool,
+) -> Result<Arc<Lease>> {
+    let start = Instant::now();
+    let (lease, capture) = {
+        let indices = c.indices.try_read().map_err(|_| busy())?;
+        if c.is_stream(name)? {
+            return Err(invalid("PIT requires a physical index"));
+        }
+        let entry = indices.get(name).ok_or_else(|| {
+            ApiError(
+                StatusCode::NOT_FOUND,
+                "index_not_found_exception",
+                "expected physical index".into(),
+            )
+        })?;
+        let generation = entry.generation.try_read().map_err(|_| busy())?;
+        let lease = c.pits.reserve(id, name, owner, start + lifetime)?;
+        (lease, generation.index.pit_capture())
+    };
+    if let Some(scroll) = scroll {
+        lease.scroll.set(scroll).map_err(|_| ApiError::internal())?;
+    }
+    // No catalog or generation locks during storage reads or page scans.
+    let cancelled = || disconnected() || !lease.live() || start.elapsed() >= Duration::from_secs(5);
+    let result = capture.freeze(&cancelled);
+    if cancelled() {
+        lease.revoke();
+        return Err(busy());
+    }
+    let snapshot = result.inspect_err(|_| lease.revoke())?;
+    lease
+        .snapshot
+        .set(snapshot)
+        .map_err(|_| ApiError::internal())?;
+    Ok(lease)
 }
 
 async fn close(
@@ -238,7 +281,7 @@ async fn close(
         .filter(|a| a.len() == 1)
         .ok_or_else(|| invalid("expected one pit_id in an array"))?;
     let id = query::string(&ids[0])?;
-    c.pits.lookup(id, owner.map(|x| x.0), true)?;
+    c.pits.lookup(id, owner.map(|x| x.0), Kind::Pit, true)?;
     Ok(Json(json!({"pits":[{"successful":true,"pit_id":id}]})).into_response())
 }
 
@@ -263,7 +306,7 @@ async fn search(
         let pit = body["pit"].take();
         query::object(&pit, &["id"])?;
         let id = query::string(&pit["id"])?;
-        let lease = c.pits.lookup(id, owner.map(|x| x.0), false)?;
+        let lease = c.pits.lookup(id, owner.map(|x| x.0), Kind::Pit, false)?;
         let fields = body.as_object_mut().ok_or_else(ApiError::internal)?;
         fields.remove("pit");
         if let Some(q) = fields.remove("query")

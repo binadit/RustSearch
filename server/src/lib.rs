@@ -698,12 +698,34 @@ async fn handle(
     Path(path): Path<HashMap<String, String>>,
     (method, uri): (Method, axum::http::Uri),
     Query(options): Query<Vec<(String, String)>>,
-    scoped: Option<axum::Extension<ScopedGrant>>,
+    (scoped, owner): (
+        Option<axum::Extension<ScopedGrant>>,
+        Option<axum::Extension<PitOwner>>,
+    ),
     headers: axum::http::HeaderMap,
     bytes: Bytes,
 ) -> Result<Response> {
     if headers.contains_key("origin") {
         return Err(invalid("browser requests are disabled"));
+    }
+    if uri.path().split('/').nth(2) == Some("_search")
+        && options.iter().any(|(key, _)| key == "scroll")
+    {
+        if scoped.is_some() {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "security_exception",
+                "admin required".into(),
+            ));
+        }
+        let name = path.get("index").ok_or_else(|| invalid("missing index"))?;
+        let [(_, ttl)] = options.as_slice() else {
+            return Err(invalid("expected only scroll"));
+        };
+        if method == Method::HEAD || !valid_name(name) {
+            return Err(invalid("scroll requires GET or POST on a physical index"));
+        }
+        return pit::scroll::open(catalog, name.clone(), owner.map(|x| x.0), ttl, bytes).await;
     }
     let queueable = bytes.len() <= 65536
         && matches!(

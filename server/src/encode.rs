@@ -161,7 +161,15 @@ async fn encode(State(slots): State<Arc<Semaphore>>, req: Request, next: Next) -
     let selected = choice(req.headers());
     let required = selected == Choice::Required;
     // Never discover after committing a mutation that we cannot send its result.
-    if selected == Choice::Reject || (required && !read_only(req.method(), path)) {
+    if selected == Choice::Reject
+        || (required
+            && (!read_only(req.method(), path)
+                || path == "/_search/scroll"
+                || (path.ends_with("/_search")
+                    && req.uri().query().is_some()
+                    && axum::extract::Query::<Vec<(String, String)>>::try_from_uri(req.uri())
+                        .is_ok_and(|pairs| pairs.iter().any(|(key, _)| key == "scroll")))))
+    {
         return Ok(rejected());
     }
     let mut response = next.run(req).await;

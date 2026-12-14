@@ -64,6 +64,7 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | Search natural language | POST /{index}/_search with a match or match_phrase query | Use a text field. A score measures relevance, not factual certainty. |
 | Run several queries (main only) | POST /{index}/_msearch | Use a read grant. Send 1 to 32 newline-terminated NDJSON header/body pairs with `{}` headers. Inspect every status in response order. Searches may see different generations. |
 | Count documents by time (main only) | [date_histogram](docs/date-histogram.md) | Check the field is date. Use UTC or a fixed offset and one calendar or fixed interval. Never assume a fixed offset tracks daylight saving time. |
+| Export sorted pages (main only) | [Scroll](docs/scroll.md) | Admin only. Replace the ID after each page and close it explicitly. |
 | Pick a representative hit (main only) | [Collapse](docs/collapse.md) | The total counts documents before grouping. |
 | Page keyword groups (main only) | [Composite](docs/composite.md) | Pass after_key as after until buckets is empty. Keep the index stable. |
 | Compare numeric bucket counts (main only) | [Bucket pipelines](docs/bucket-pipeline.md) | Use >_count for a sibling or _count for cumulative_sum and derivative inside a histogram. Summed counts can include one document more than once. |

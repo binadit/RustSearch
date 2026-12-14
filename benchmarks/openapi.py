@@ -26,7 +26,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexT
 createIndex getIndex indexExists getMapping getMappings globalMapping globalMappings getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists listNamedIndices getSegments getGlobalSegments postFlush getFlush postGlobalFlush getGlobalFlush postRefresh getRefresh postGlobalRefresh getGlobalRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch catCount catIndexCount openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount getGlobalCount postGlobalCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
+getSearch postSearch catCount catIndexCount openPit getPitPage postPitPage closePit getScrollPage postScrollPage clearScroll getMultiSearch postMultiSearch getCount postCount getGlobalCount postGlobalCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
 """.split()
 
 
@@ -146,6 +146,27 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         example = content["example"]
         if name in ("getPitPage","postPitPage"):
             example = {**example, "pit":{"id":state["pit"]}}
+        if name=="getScrollPage":
+            initial={"size":1,"sort":[{"minutes":"asc"},{"_id":"asc"}]}
+            for verb in ("GET","POST"):
+                for grant in tokens:
+                    code,raw=call(port,verb,"/tickets/_search?scroll=30s",json.dumps(initial).encode(),"application/json",tokens[grant],compress)
+                    if grant!="admin":
+                        if code!=403:
+                            raise AssertionError("Expected admin-only scroll")
+                        continue
+                    first=json.loads(raw)
+                    check({"$ref":"#/components/schemas/ScrollResults"},first)
+                    if code!=200 or first["hits"]["hits"][0]["_id"]!="1":
+                        raise AssertionError("Unexpected scroll start")
+                    state["scroll"]=first["_scroll_id"]
+                    if verb=="GET":
+                        code,raw=call(port,"DELETE","/_search/scroll",json.dumps({"scroll_id":[state["scroll"]]}).encode(),"application/json",tokens[grant],compress)
+                        check({"$ref":"#/components/schemas/ScrollClosed"},json.loads(raw))
+        if name in ("getScrollPage","postScrollPage"):
+            example={**example,"scroll_id":state["scroll"]}
+        if name=="clearScroll":
+            example={"scroll_id":[state.pop("scroll")]}
         if name == "closePit":
             example = {"pit_id":[state["pit"]]}
         check(content["schema"], example)
@@ -276,6 +297,10 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
             raise AssertionError("Unexpected stream metadata")
     if name == "openPit":
         state["pit"] = response["pit_id"]
+    if name in ("getScrollPage","postScrollPage"):
+        if state["scroll"]==response["_scroll_id"]:
+            raise AssertionError("Scroll identifier must rotate")
+        state["scroll"]=response["_scroll_id"]
     if name in ("getPitPage","postPitPage"):
         if response["pit_id"] != state["pit"] or response["hits"]["hits"][0]["sort"] != [5,"1"]:
             raise AssertionError("Unexpected PIT page")

@@ -73,4 +73,25 @@ fn point_in_time_is_bound_to_the_opening_admin() {
     }
     send("POST", "/_search", &admin, &page, 200);
     send("DELETE", "/_search/point_in_time", &admin, &close, 200);
+
+    let start = "/catalog/_search?scroll=30s";
+    let search = r#"{"sort":[{"n":"asc"},{"_id":"asc"}]}"#;
+    send("POST", start, &reader, search, 403);
+    send("GET", "/catalog/_search?scr%6Fll=30s", &reader, search, 403);
+    let response: serde_json::Value =
+        serde_json::from_str(&send("POST", start, &admin, search, 200)).unwrap();
+    let id = &response["_scroll_id"];
+    let next = "/_search/scroll";
+    let page = serde_json::json!({"scroll_id":id}).to_string();
+    let close = serde_json::json!({"scroll_id":[id]}).to_string();
+    for (key, code) in [(&reader, 403), (&other, 404)] {
+        send("GET", next, key, &page, code);
+        send("POST", next, key, &page, code);
+        send("DELETE", next, key, &close, code);
+    }
+    let empty: serde_json::Value =
+        serde_json::from_str(&send("GET", next, &admin, &page, 200)).unwrap();
+    assert_eq!(empty["hits"]["hits"], serde_json::json!([]));
+    let clear = serde_json::json!({"scroll_id":[empty["_scroll_id"]]}).to_string();
+    send("DELETE", next, &admin, &clear, 200);
 }

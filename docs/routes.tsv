@@ -58,7 +58,7 @@ DELETE /_scripts/{id}	delete_script.0	1.0	unverified	-
 DELETE /_search/pipeline/{id}	search_pipeline.delete.0	2.9	partial	benchmarks/search-pipeline.mjs
 DELETE /_search/point_in_time	delete_pit.0	2.4	partial	benchmarks/pit.mjs
 DELETE /_search/point_in_time/_all	delete_all_pits.0	2.4	unverified	-
-DELETE /_search/scroll	clear_scroll.0	1.0	unverified	-
+DELETE /_search/scroll	clear_scroll.0	1.0	partial	benchmarks/scroll.mjs
 DELETE /_search/scroll/{scroll_id}	clear_scroll.1	1.0	unverified	-
 DELETE /_snapshot/{repository}	snapshot.delete_repository.0	1.0	unverified	-
 DELETE /_snapshot/{repository}/{snapshot}	snapshot.delete.0	1.0	unverified	-
@@ -359,7 +359,7 @@ GET /_search	search.0	1.0	partial	benchmarks/pit.mjs
 GET /_search/pipeline	search_pipeline.get.0	2.9	partial	benchmarks/search-pipeline.mjs
 GET /_search/pipeline/{id}	search_pipeline.get.1	2.9	partial	benchmarks/search-pipeline.mjs
 GET /_search/point_in_time/_all	get_all_pits.0	2.4	unverified	-
-GET /_search/scroll	scroll.0	1.0	unverified	-
+GET /_search/scroll	scroll.0	1.0	partial	benchmarks/scroll.mjs
 GET /_search/scroll/{scroll_id}	scroll.2	1.0	unverified	-
 GET /_search/template	search_template.0	1.0	unverified	-
 GET /_search_shards	search_shards.0	1.0	unverified	-
@@ -622,7 +622,7 @@ POST /_scripts/painless/_execute	scripts_painless_execute.1	1.0	unverified	-
 POST /_scripts/{id}	put_script.0	1.0	unverified	-
 POST /_scripts/{id}/{context}	put_script.2	1.0	unverified	-
 POST /_search	search.1	1.0	partial	benchmarks/pit.mjs
-POST /_search/scroll	scroll.1	1.0	unverified	-
+POST /_search/scroll	scroll.1	1.0	partial	benchmarks/scroll.mjs
 POST /_search/scroll/{scroll_id}	scroll.3	1.0	unverified	-
 POST /_search/template	search_template.1	1.0	unverified	-
 POST /_search_shards	search_shards.1	1.0	unverified	-

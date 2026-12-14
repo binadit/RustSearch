@@ -1777,6 +1777,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/SuggestionResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ScrollResults"
                     }
                   ]
                 }
@@ -1901,6 +1904,15 @@
                 "const": "healthz"
               }
             }
+          },
+          {
+            "in": "query",
+            "name": "scroll",
+            "schema": {
+              "type": "string",
+              "pattern": "^([1-9]|[1-5][0-9]|60)s$"
+            },
+            "description": "Admin only. Start a bounded physical match-all scroll with a long sort followed by ascending _id. Use size 1 to 1000 and from 0. No other search options."
           }
         ]
       },
@@ -1924,6 +1936,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/SuggestionResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ScrollResults"
                     }
                   ]
                 }
@@ -2153,6 +2168,15 @@
               "type": "string"
             },
             "description": "Optional stricter local read mode for one existing physical index with exactly one matching read grant. No alias, stream, URL parameters or admin credential. Require confirmation in the response."
+          },
+          {
+            "in": "query",
+            "name": "scroll",
+            "schema": {
+              "type": "string",
+              "pattern": "^([1-9]|[1-5][0-9]|60)s$"
+            },
+            "description": "Admin only. Start a bounded physical match-all scroll with a long sort followed by ascending _id. Use size 1 to 1000 and from 0. No other search options."
           }
         ]
       }
@@ -8796,6 +8820,183 @@
           "$ref": "#/components/parameters/Index"
         }
       ]
+    },
+    "/_search/scroll": {
+      "get": {
+        "operationId": "getScrollPage",
+        "summary": "Read the next scroll page",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use the latest session identifier in the body. A successful page rotates it, including an empty page.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScrollResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScrollPage"
+              },
+              "example": {
+                "scroll_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "scroll": "30s"
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postScrollPage",
+        "summary": "Read the next scroll page",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use the latest session identifier in the body. A successful page rotates it, including an empty page.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScrollResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScrollPage"
+              },
+              "example": {
+                "scroll_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "scroll": "30s"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "clearScroll",
+        "summary": "Close one scroll",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use the latest session identifier in the body. A successful page rotates it, including an empty page.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScrollClosed"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScrollClose"
+              },
+              "example": {
+                "scroll_id": [
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -14828,6 +15029,161 @@
           "buckets"
         ],
         "additionalProperties": false
+      },
+      "ScrollPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scroll_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "scroll": {
+            "type": "string",
+            "pattern": "^([1-9]|[1-5][0-9]|60)s$"
+          }
+        },
+        "required": [
+          "scroll_id"
+        ]
+      },
+      "ScrollClose": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scroll_id": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        },
+        "required": [
+          "scroll_id"
+        ]
+      },
+      "ScrollClosed": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "succeeded": {
+            "const": true
+          },
+          "num_freed": {
+            "const": 1
+          }
+        },
+        "required": [
+          "succeeded",
+          "num_freed"
+        ]
+      },
+      "ScrollResults": {
+        "type": "object",
+        "properties": {
+          "took": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timed_out": {
+            "type": "boolean"
+          },
+          "hits": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "relation": {
+                    "type": "string",
+                    "enum": [
+                      "eq"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "relation"
+                ]
+              },
+              "hits": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Hit"
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "total",
+              "hits"
+            ]
+          },
+          "aggregations": {
+            "type": "object",
+            "minProperties": 0,
+            "maxProperties": 16,
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TermsResult"
+                },
+                {
+                  "$ref": "#/components/schemas/MetricResult"
+                },
+                {
+                  "$ref": "#/components/schemas/StatsResult"
+                },
+                {
+                  "$ref": "#/components/schemas/HistogramResult"
+                },
+                {
+                  "$ref": "#/components/schemas/FilterResult"
+                },
+                {
+                  "$ref": "#/components/schemas/BucketExtremum"
+                },
+                {
+                  "$ref": "#/components/schemas/CompositeResult"
+                }
+              ]
+            }
+          },
+          "_shards": {
+            "$ref": "#/components/schemas/ShardSummary"
+          },
+          "_rustsearch": {
+            "type": "object",
+            "properties": {
+              "approximate": {
+                "const": true
+              }
+            },
+            "required": [
+              "approximate"
+            ],
+            "additionalProperties": false
+          },
+          "_scroll_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "took",
+          "timed_out",
+          "hits",
+          "_scroll_id"
+        ]
       }
     }
   }
