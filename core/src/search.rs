@@ -532,6 +532,9 @@ impl Index {
                 "maximum result window 10000 and 16 aggregations".into(),
             ));
         }
+        if let Some(group) = &request.nested_aggregation {
+            group.validate(self, request)?;
+        }
         if let Some(page) = &request.composite {
             page.validate(self, request)?;
         }
@@ -671,6 +674,7 @@ impl Index {
             && request.metrics.is_empty()
             && request.filter_aggregations.is_empty()
             && request.composite.is_none()
+            && request.nested_aggregation.is_none()
         {
             return Ok(Default::default());
         }
@@ -693,6 +697,14 @@ impl Index {
         cancel.check()?;
         addresses.sort_unstable();
         cancel.check()?;
+        if let Some(group) = &request.nested_aggregation {
+            let result = group.collect(self, searcher, &addresses, &mut bytes_remaining, cancel)?;
+            return Ok((
+                BTreeMap::new(),
+                BTreeMap::new(),
+                BTreeMap::from([(group.name.clone(), result)]),
+            ));
+        }
         if let Some(page) = &request.composite {
             let result = page.collect(searcher, &addresses, &mut bytes_remaining, cancel)?;
             return Ok((

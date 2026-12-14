@@ -391,6 +391,23 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         if code!=200 or result["suggest"]["spell"][0]["options"][0]["text"]!="printer":
             raise AssertionError("Missing printer suggestion")
     if name == "postSearch":
+        fixture={"mappings":{"properties":{"variants":{"type":"nested","properties":{"label":{"type":"keyword"}}}}}}
+        endpoint="/nested-example"
+        for verb,path_part,value in (("PUT","",fixture),("PUT","/_doc/1",{"variants":[{"label":["a","a"]},{"label":"b"}]})):
+            code,_=call(port,verb,endpoint+path_part,json.dumps(value).encode(),"application/json",tokens["admin"],compress)
+            if code not in (200,201):
+                raise AssertionError("Could not prepare nested example")
+        agg={"nested":{"path":"variants"},"aggs":{"labels":{"terms":{"field":"variants.label"}}}}
+        request={"size":0,"aggs":{"skus":agg}}
+        check({"$ref":"#/components/schemas/SearchRequest"},request)
+        code,raw=call(port,"POST",endpoint+"/_search",json.dumps(request).encode(),"application/json",tokens["admin"],compress)
+        result=json.loads(raw)
+        check({"$ref":"#/components/schemas/SearchResponse"},result)
+        skus=result["aggregations"]["skus"]
+        if code!=200 or skus["doc_count"]!=2 or [(b["key"],b["doc_count"]) for b in skus["labels"]["buckets"]]!=[("a",1),("b",1)]:
+            raise AssertionError("Unexpected nested aggregation")
+        if call(port,"DELETE",endpoint,None,None,tokens["admin"],compress)[0]!=200:
+            raise AssertionError("Failed to clear nested example")
         metrics = response["aggregations"]
         bands = [(b["key"], b["doc_count"]) for b in metrics["bands"]["buckets"]]
         if bands != [(0, 1), (10, 1), (20, 0)]:

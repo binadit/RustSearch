@@ -176,7 +176,11 @@ fn malformed_sources_and_overflow_never_replace_a_row() {
         json!({"variants":{"size":"42"}}),
         json!({"variants":{"stock":1}}),
         json!({"variants":{"unknown":null}}),
-        json!({"variants":{"color":[]}}),
+        json!({"variants":{"color":[[]]}}),
+        json!({"variants":{"color":["red",1]}}),
+        json!({"variants":{"color":vec!["x";65]}}),
+        json!({"variants":{"size":[42]}}),
+        json!({"variants":{"stock":[true]}}),
         json!({"variants":{"color":"x".repeat(8193)}}),
         json!({"variants":vec![json!({});33]}),
     ] {
@@ -216,4 +220,47 @@ fn enforce_mapping_budget_and_keep_plain_indexes_small() {
     full_index.put("1", json!({"a":{"f15":10}})).unwrap();
     mapping.insert("a.extra".into(), Long);
     assert!(validate_mapping(&mapping).is_err());
+}
+
+#[test]
+fn nested_terms_reject_more_than_ten_thousand_keys_even_for_size_one() {
+    use rustsearch_core::{Error, NestedAggregation, NestedTerms};
+    let dir = tempfile::tempdir().unwrap();
+    let index = Index::create(dir.path(), schema()).unwrap();
+    let rows = (0..5)
+        .map(|id| {
+            let variants = (0..32)
+                .map(|slot| {
+                    let keys = (0..64)
+                        .map(|n| format!("{id}-{slot}-{n}"))
+                        .collect::<Vec<_>>();
+                    json!({"color":keys})
+                })
+                .collect::<Vec<_>>();
+            (id.to_string(), Some(json!({"variants":variants})))
+        })
+        .collect();
+    index.bulk(rows).unwrap();
+    let mut group = NestedAggregation {
+        name: "items".into(),
+        path: "variants".into(),
+        terms: None,
+    };
+    let request = |group| Search {
+        size: 0,
+        nested_aggregation: Some(group),
+        ..Default::default()
+    };
+    assert_eq!(
+        index.search(&request(group.clone())).unwrap().metrics["items"]["doc_count"],
+        160
+    );
+    group.terms = Some(NestedTerms {
+        name: "colors".into(),
+        field: "variants.color".into(),
+        size: 1,
+    });
+    assert!(
+        matches!(index.search(&request(group)),Err(Error::Invalid(message)) if message.contains("10000 distinct"))
+    );
 }

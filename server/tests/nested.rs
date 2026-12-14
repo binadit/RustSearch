@@ -181,3 +181,67 @@ async fn nested_mappings_require_explicit_direct_supported_children() {
         full
     );
 }
+
+#[tokio::test]
+async fn nested_terms_count_children_once_per_key_and_validate_before_scanning() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    call(&api, "PUT", "/shoes", &mapping(), 200).await;
+    let group = json!({"nested":{"path":"variants"},"aggs":{"colors":{"terms":{"field":"variants.color","size":1}}}});
+    let query = json!({"size":0,"aggregations":{"v":group}});
+    let result = call(&api, "POST", "/shoes/_search", &query, 200).await;
+    assert_eq!(result["aggregations"]["v"]["doc_count"], 0);
+    for invalid in [
+        json!({"nested":{"path":"brand"}}),
+        json!({"nested":{"path":"unknown"}}),
+        json!({"nested":{"path":"variants","other":true}}),
+        json!({"nested":{"path":"variants"},"aggs":{"x":{"terms":{"field":"brand"}}}}),
+        json!({"nested":{"path":"variants"},"aggs":{"x":{"terms":{"field":"variants.size"}}}}),
+        json!({"nested":{"path":"variants"},"aggs":{"x":{"terms":{"field":"variants.color","size":0}}}}),
+        json!({"nested":{"path":"variants"},"aggs":{"x":{"terms":{"field":"variants.color","size":1001}}}}),
+        json!({"nested":{"path":"variants"},"aggs":{"doc_count":{"terms":{"field":"variants.color"}}}}),
+        json!({"nested":{"path":"variants"},"aggs":{"x":{"terms":{"field":"variants.color","order":{"_key":"asc"}}}}}),
+    ] {
+        call(
+            &api,
+            "POST",
+            "/shoes/_search",
+            &json!({"aggs":{"v":invalid}}),
+            400,
+        )
+        .await;
+    }
+    call(
+        &api,
+        "POST",
+        "/shoes/_search",
+        &json!({"aggs":{"v":group,"w":group}}),
+        400,
+    )
+    .await;
+    let doc = json!({"variants":[{"color":["red","blue","blue",null],"size":42},{"color":"red","size":41},null,{},{"color":[]}]});
+    call(&api, "PUT", "/shoes/_doc/a", &doc, 201).await;
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    let result = call(&api, "POST", "/shoes/_search?typed_keys=true", &query, 200).await;
+    assert_eq!(
+        result["aggregations"],
+        json!({"nested#v":{"doc_count":4,"sterms#colors":{
+            "buckets":[{"key":"red","doc_count":2}],"sum_other_doc_count":1,"doc_count_error_upper_bound":0
+        }}})
+    );
+    for (size, total) in [(42, 1), (41, 0)] {
+        let condition = nested(
+            json!({"bool":{"filter":[{"term":{"variants.color":"blue"}},{"term":{"variants.size":size}}]}}),
+        );
+        let result = call(
+            &api,
+            "POST",
+            "/shoes/_count",
+            &json!({"query":condition}),
+            200,
+        )
+        .await;
+        assert_eq!(result["count"], total);
+    }
+}

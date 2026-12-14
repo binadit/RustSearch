@@ -474,6 +474,42 @@ fn composite(name: &str, agg: &Value) -> Result<rustsearch_core::Composite> {
     })
 }
 
+fn nested_aggregation(name: &str, agg: &Value) -> Result<rustsearch_core::NestedAggregation> {
+    let definition = object(agg, &["nested", "aggs", "aggregations"])?;
+    object(&agg["nested"], &["path"])?;
+    let path = string(&agg["nested"]["path"])?;
+    if name.trim().is_empty() || name.len() > 128 {
+        return Err(invalid(
+            "expected a nested aggregation name of 1 to 128 bytes",
+        ));
+    }
+    let terms = if let Some(children) = aggregations(definition)? {
+        let (child, spec) = single(children)?;
+        if child.trim().is_empty() || child.len() > 128 || child == "doc_count" {
+            return Err(invalid("invalid nested terms name"));
+        }
+        object(spec, &["terms"])?;
+        let options = object(&spec["terms"], &["field", "size"])?;
+        let field = string(&spec["terms"]["field"])?;
+        let size = options.get("size").map(number).transpose()?.unwrap_or(10);
+        if !(1..=1000).contains(&size) {
+            return Err(invalid("nested terms size must be 1 to 1000"));
+        }
+        Some(rustsearch_core::NestedTerms {
+            name: child.to_owned(),
+            field: field.to_owned(),
+            size,
+        })
+    } else {
+        None
+    };
+    Ok(rustsearch_core::NestedAggregation {
+        name: name.to_owned(),
+        path: path.to_owned(),
+        terms,
+    })
+}
+
 fn aggregations(body: &Object) -> Result<Option<&Value>> {
     match (body.get("aggs"), body.get("aggregations")) {
         (Some(_), Some(_)) => Err(invalid("duplicate aggregations")),
@@ -800,6 +836,13 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Projection>)> {
             .ok_or_else(|| invalid("expected at most 16 aggregations"))?;
         let mut remaining = 16usize;
         for (name, agg) in aggs {
+            if agg.get("nested").is_some() {
+                if aggs.len() != 1 {
+                    return Err(invalid("nested must be the only top-level aggregation"));
+                }
+                search.nested_aggregation = Some(nested_aggregation(name, agg)?);
+                continue;
+            }
             if agg.get("composite").is_some() {
                 if aggs.len() != 1 {
                     return Err(invalid("composite must be the only aggregation"));
@@ -889,6 +932,12 @@ pub fn type_keys(
                     child.insert_str(0, "cardinality#");
                 }
             }
+        }
+    }
+    if let Some(group) = &mut search.nested_aggregation {
+        group.name.insert_str(0, "nested#");
+        if let Some(child) = &mut group.terms {
+            child.name.insert_str(0, "sterms#");
         }
     }
     if let Some(page) = &mut search.composite {

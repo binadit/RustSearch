@@ -65,6 +65,13 @@ pub(super) fn slots(schema: &Schema, types: &Mapping, metadata_fields: usize) ->
     Ok(fields)
 }
 
+pub(super) fn values(value: &Value) -> &[Value] {
+    match value {
+        Value::Array(values) => values.as_slice(),
+        value => std::slice::from_ref(value),
+    }
+}
+
 impl Index {
     pub(super) fn index_nested(&self, doc: &mut TantivyDocument, source: &Value) -> Result<()> {
         if self.nested.is_empty() {
@@ -80,11 +87,11 @@ impl Index {
             if self.types.get(path) != Some(&FieldType::Nested) {
                 continue;
             }
-            let values = match source {
-                Value::Array(values) => values.as_slice(),
-                value => std::slice::from_ref(value),
-            };
-            for (slot, value) in values.iter().filter(|value| !value.is_null()).enumerate() {
+            for (slot, value) in values(source)
+                .iter()
+                .filter(|value| !value.is_null())
+                .enumerate()
+            {
                 if slot >= SLOTS {
                     return Err(Error::Invalid("maximum 32 objects per nested path".into()));
                 }
@@ -100,8 +107,15 @@ impl Index {
                         .nested
                         .get(&name)
                         .ok_or_else(|| Error::Invalid("unknown nested field".into()))?;
-                    if !value.is_null() {
-                        Self::add_value(doc, slots[slot], self.types[&name], &name, value)?;
+                    let kind = self.types[&name];
+                    if value.is_array() && (kind != FieldType::Keyword || values(value).len() > 64)
+                    {
+                        return Err(Error::Invalid(
+                            "nested arrays require a keyword and at most 64 items".into(),
+                        ));
+                    }
+                    for item in values(value).iter().filter(|v| !v.is_null()) {
+                        Self::add_value(doc, slots[slot], kind, &name, item)?;
                     }
                 }
             }

@@ -85,6 +85,7 @@ fi
 node benchmarks/metrics.mjs "$port"
 node benchmarks/collapse.mjs "$port"
 node benchmarks/composite.mjs "$port"
+node benchmarks/nested-aggregation.mjs "$port"
 node benchmarks/filter-aggregation.mjs "$port"
 node benchmarks/bucket-pipeline.mjs "$port"
 node benchmarks/histogram.mjs "$port"
