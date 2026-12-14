@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 node benchmarks/documentation.mjs
 bash benchmarks/installer.sh
 node benchmarks/assess.mjs
+node benchmarks/assess-https.mjs
 node --check benchmarks/export-security.mjs
 node --check benchmarks/million.mjs
 node benchmarks/export-https.mjs

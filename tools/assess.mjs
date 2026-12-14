@@ -1,5 +1,5 @@
 // Offline metadata inventory. Only fixed labels, ordinals and counts leave this process.
-import {closeSync,constants,fstatSync,lstatSync,openSync,readSync} from 'node:fs';
+import {realpathSync,closeSync,constants,fstatSync,lstatSync,openSync,readSync} from 'node:fs';
 
 function requireValid(value) {
   if (!value) throw new Error();
@@ -214,12 +214,20 @@ function assess(data) {
   return report;
 }
 
-try {
-  requireValid(process.argv.length===3);
-  const out=JSON.stringify(assess(parse(input(process.argv[2]))))+'\n';
-  requireValid(Buffer.byteLength(out)<=256*1024);
-  process.stdout.write(out);
-} catch {
-  process.stderr.write('Invalid or oversized local migration inventory\n');
-  process.exitCode=1;
+export function assessInventory(raw) {
+  requireValid(typeof raw==='string' && Buffer.byteLength(raw)<=1048576);
+  return assess(parse(raw));
+}
+
+// Node 22.13 predates import.meta.main.
+if (import.meta.main ?? (process.argv[1] && realpathSync(process.argv[1])===import.meta.filename)) {
+  try {
+    requireValid(process.argv.length===3);
+    const out=JSON.stringify(assessInventory(input(process.argv[2])))+'\n';
+    requireValid(Buffer.byteLength(out)<=256*1024);
+    process.stdout.write(out);
+  } catch {
+    process.stderr.write('Invalid or oversized local migration inventory\n');
+    process.exitCode=1;
+  }
 }

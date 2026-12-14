@@ -103,3 +103,5 @@ limit violation returns exit 1, a fixed diagnostic and no partial report.
 Keep stdout separate from the input file. Before migrating, independently
 check document counts, content hashes, deletions, rights and concurrent
 changes. This inventory contains no evidence about those properties.
+
+For a scoped source, use the [HTTPS assessment](assess-https.md) to check one index without writing raw metadata to disk.
