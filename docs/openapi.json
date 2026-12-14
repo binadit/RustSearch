@@ -918,6 +918,19 @@
           },
           {
             "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "in": "query",
+            "name": "pipeline",
+            "description": "Admin only. Apply one named ingest pipeline before indexing. Incompatible with import markers.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+              "description": "Lowercase index name, excluding healthz.",
+              "not": {
+                "const": "healthz"
+              }
+            }
           }
         ],
         "requestBody": {
@@ -998,6 +1011,19 @@
           },
           {
             "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "in": "query",
+            "name": "pipeline",
+            "description": "Admin only. Apply one named ingest pipeline before indexing. Incompatible with import markers.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+              "description": "Lowercase index name, excluding healthz.",
+              "not": {
+                "const": "healthz"
+              }
+            }
           }
         ],
         "requestBody": {
@@ -1180,6 +1206,19 @@
           },
           {
             "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "in": "query",
+            "name": "pipeline",
+            "description": "Admin only. Apply one named ingest pipeline before indexing. Incompatible with import markers.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+              "description": "Lowercase index name, excluding healthz.",
+              "not": {
+                "const": "healthz"
+              }
+            }
           }
         ],
         "requestBody": {
@@ -1259,6 +1298,19 @@
           },
           {
             "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "in": "query",
+            "name": "pipeline",
+            "description": "Admin only. Apply one named ingest pipeline before indexing. Incompatible with import markers.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+              "description": "Lowercase index name, excluding healthz.",
+              "not": {
+                "const": "healthz"
+              }
+            }
           }
         ],
         "requestBody": {
@@ -3649,6 +3701,605 @@
             }
           }
         }
+      }
+    },
+    "/_ingest/pipeline": {
+      "get": {
+        "operationId": "listPipelines",
+        "summary": "GET local ingest pipeline definitions",
+        "x-required-grant": "admin",
+        "description": "Admin only. Local ingest catalog. Simulations return results per document without writing. Maximum 1 MiB request, 16 KiB per definition.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestCatalog"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_ingest/pipeline/{name}": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          }
+        }
+      ],
+      "put": {
+        "operationId": "putPipeline",
+        "summary": "PUT local ingest pipeline definitions",
+        "x-required-grant": "admin",
+        "description": "Admin only. Local ingest catalog. Simulations return results per document without writing. Maximum 1 MiB request, 16 KiB per definition.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestPipeline"
+              },
+              "example": {
+                "processors": [
+                  {
+                    "trim": {
+                      "field": "name"
+                    }
+                  },
+                  {
+                    "lowercase": {
+                      "field": "name"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "get": {
+        "operationId": "getPipeline",
+        "summary": "GET local ingest pipeline definitions",
+        "x-required-grant": "admin",
+        "description": "Admin only. Local ingest catalog. Simulations return results per document without writing. Maximum 1 MiB request, 16 KiB per definition.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestCatalog"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deletePipeline",
+        "summary": "DELETE local ingest pipeline definitions",
+        "x-required-grant": "admin",
+        "description": "Admin only. Local ingest catalog. Simulations return results per document without writing. Maximum 1 MiB request, 16 KiB per definition.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_ingest/pipeline/_simulate": {
+      "get": {
+        "operationId": "getInlineSimulation",
+        "summary": "Simulate ingest processors",
+        "x-required-grant": "admin",
+        "description": "Admin only. Local ingest catalog. Simulations return results per document without writing. Maximum 1 MiB request, 16 KiB per definition.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InlineSimulation"
+              },
+              "example": {
+                "pipeline": {
+                  "processors": [
+                    {
+                      "trim": {
+                        "field": "name"
+                      }
+                    },
+                    {
+                      "lowercase": {
+                        "field": "name"
+                      }
+                    }
+                  ]
+                },
+                "docs": [
+                  {
+                    "_source": {
+                      "name": " PRINTER "
+                    }
+                  },
+                  {
+                    "_source": {}
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postInlineSimulation",
+        "summary": "Simulate ingest processors",
+        "x-required-grant": "admin",
+        "description": "Admin only. Local ingest catalog. Simulations return results per document without writing. Maximum 1 MiB request, 16 KiB per definition.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InlineSimulation"
+              },
+              "example": {
+                "pipeline": {
+                  "processors": [
+                    {
+                      "trim": {
+                        "field": "name"
+                      }
+                    },
+                    {
+                      "lowercase": {
+                        "field": "name"
+                      }
+                    }
+                  ]
+                },
+                "docs": [
+                  {
+                    "_source": {
+                      "name": " PRINTER "
+                    }
+                  },
+                  {
+                    "_source": {}
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_ingest/pipeline/{name}/_simulate": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getIngestSimulation",
+        "summary": "Simulate ingest processors",
+        "x-required-grant": "admin",
+        "description": "Admin only. Local ingest catalog. Simulations return results per document without writing. Maximum 1 MiB request, 16 KiB per definition.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestSimulation"
+              },
+              "example": {
+                "docs": [
+                  {
+                    "_source": {
+                      "name": " PRINTER "
+                    }
+                  },
+                  {
+                    "_source": {}
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postIngestSimulation",
+        "summary": "Simulate ingest processors",
+        "x-required-grant": "admin",
+        "description": "Admin only. Local ingest catalog. Simulations return results per document without writing. Maximum 1 MiB request, 16 KiB per definition.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestSimulation"
+              },
+              "example": {
+                "docs": [
+                  {
+                    "_source": {
+                      "name": " PRINTER "
+                    }
+                  },
+                  {
+                    "_source": {}
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
       }
     }
   },
@@ -6356,6 +7007,327 @@
       "GlobalBulkRequest": {
         "type": "string",
         "description": "1 to 10000 NDJSON actions targeting existing physical indexes. Each action needs its own _index. Use each index/ID combination once. The scoped BulkRequest revision and external version conditions apply."
+      },
+      "IngestPipeline": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "processors": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "remove": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                        },
+                        "ignore_missing": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "field"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "remove"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "trim": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                        },
+                        "ignore_missing": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "field"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "trim"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "lowercase": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                        },
+                        "ignore_missing": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "field"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "lowercase"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "uppercase": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                        },
+                        "ignore_missing": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "field"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "uppercase"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "rename": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                        },
+                        "ignore_missing": {
+                          "type": "boolean"
+                        },
+                        "target_field": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "target_field"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "rename"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "set": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                        },
+                        "value": {
+                          "oneOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "string",
+                              "maxLength": 1024,
+                              "not": {
+                                "pattern": "[{][{]"
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "set"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "processors"
+        ],
+        "additionalProperties": false
+      },
+      "IngestCatalog": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/components/schemas/IngestPipeline"
+        },
+        "maxProperties": 64
+      },
+      "IngestSimulation": {
+        "type": "object",
+        "properties": {
+          "docs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "properties": {
+                "_index": {
+                  "type": "string"
+                },
+                "_id": {
+                  "type": "string"
+                },
+                "_source": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              },
+              "required": [
+                "_source"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "docs"
+        ],
+        "additionalProperties": false
+      },
+      "InlineSimulation": {
+        "type": "object",
+        "properties": {
+          "pipeline": {
+            "$ref": "#/components/schemas/IngestPipeline"
+          },
+          "docs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "properties": {
+                "_index": {
+                  "type": "string"
+                },
+                "_id": {
+                  "type": "string"
+                },
+                "_source": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              },
+              "required": [
+                "_source"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "pipeline",
+          "docs"
+        ],
+        "additionalProperties": false
+      },
+      "SimulationResult": {
+        "type": "object",
+        "properties": {
+          "docs": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "doc": {
+                      "type": "object",
+                      "properties": {
+                        "_index": {
+                          "type": "string"
+                        },
+                        "_id": {
+                          "type": "string"
+                        },
+                        "_source": {
+                          "$ref": "#/components/schemas/Document"
+                        }
+                      },
+                      "required": [
+                        "_source"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "doc"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/Failure"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "docs"
+        ],
+        "additionalProperties": false
       }
     }
   }

@@ -7,7 +7,7 @@ DELETE /_component_template/{name}	cluster.delete_component_template.0	1.0	unver
 DELETE /_dangling/{index_uuid}	dangling_indices.delete_dangling_index.0	1.0	unverified	-
 DELETE /_data_stream/{name}	indices.delete_data_stream.0	1.0	unverified	-
 DELETE /_index_template/{name}	indices.delete_index_template.0	1.0	partial	benchmarks/templates.mjs
-DELETE /_ingest/pipeline/{id}	ingest.delete_pipeline.0	1.0	unverified	-
+DELETE /_ingest/pipeline/{id}	ingest.delete_pipeline.0	1.0	partial	benchmarks/ingest.mjs
 DELETE /_ltr	ltr.delete_default_store.0	2.17.1	unverified	-
 DELETE /_ltr/_feature/{id}	ltr.delete_feature.0	2.19	unverified	-
 DELETE /_ltr/_featureset/{id}	ltr.delete_featureset.0	2.19	unverified	-
@@ -142,10 +142,10 @@ GET /_flush	indices.flush.0	1.0	unverified	-
 GET /_flush/synced	indices.synced_flush.0	1.0	unverified	-
 GET /_index_template	indices.get_index_template.0	1.0	partial	benchmarks/templates.mjs
 GET /_index_template/{name}	indices.get_index_template.1	1.0	partial	benchmarks/templates.mjs
-GET /_ingest/pipeline	ingest.get_pipeline.0	1.0	unverified	-
-GET /_ingest/pipeline/_simulate	ingest.simulate.0	1.0	unverified	-
-GET /_ingest/pipeline/{id}	ingest.get_pipeline.1	1.0	unverified	-
-GET /_ingest/pipeline/{id}/_simulate	ingest.simulate.2	1.0	unverified	-
+GET /_ingest/pipeline	ingest.get_pipeline.0	1.0	partial	benchmarks/ingest.mjs
+GET /_ingest/pipeline/_simulate	ingest.simulate.0	1.0	partial	benchmarks/ingest.mjs
+GET /_ingest/pipeline/{id}	ingest.get_pipeline.1	1.0	partial	benchmarks/ingest.mjs
+GET /_ingest/pipeline/{id}/_simulate	ingest.simulate.2	1.0	partial	benchmarks/ingest.mjs
 GET /_ingest/processor/grok	ingest.processor_grok.0	1.0	unverified	-
 GET /_insights/top_queries	insights.top_queries.0	1.0	unverified	-
 GET /_list	list.help.0	2.18	unverified	-
@@ -486,8 +486,8 @@ POST /_index_template/_simulate	indices.simulate_template.0	1.0	unverified	-
 POST /_index_template/_simulate/{name}	indices.simulate_template.1	1.0	unverified	-
 POST /_index_template/_simulate_index/{name}	indices.simulate_index_template.0	1.0	unverified	-
 POST /_index_template/{name}	indices.put_index_template.0	1.0	partial	benchmarks/templates.mjs
-POST /_ingest/pipeline/_simulate	ingest.simulate.1	1.0	unverified	-
-POST /_ingest/pipeline/{id}/_simulate	ingest.simulate.3	1.0	unverified	-
+POST /_ingest/pipeline/_simulate	ingest.simulate.1	1.0	partial	benchmarks/ingest.mjs
+POST /_ingest/pipeline/{id}/_simulate	ingest.simulate.3	1.0	partial	benchmarks/ingest.mjs
 POST /_ltr/_clearcache	ltr.clear_cache.0	2.19	unverified	-
 POST /_ltr/_feature/{id}	ltr.update_feature.0	2.19	unverified	-
 POST /_ltr/_featureset/{id}	ltr.update_featureset.0	2.19	unverified	-
@@ -697,7 +697,7 @@ PUT /_cluster/settings	cluster.put_settings.0	1.0	unverified	-
 PUT /_component_template/{name}	cluster.put_component_template.1	1.0	unverified	-
 PUT /_data_stream/{name}	indices.create_data_stream.0	1.0	unverified	-
 PUT /_index_template/{name}	indices.put_index_template.1	1.0	partial	benchmarks/templates.mjs
-PUT /_ingest/pipeline/{id}	ingest.put_pipeline.0	1.0	unverified	-
+PUT /_ingest/pipeline/{id}	ingest.put_pipeline.0	1.0	partial	benchmarks/ingest.mjs
 PUT /_ltr	ltr.create_default_store.0	2.17.1	unverified	-
 PUT /_ltr/_feature/{id}	ltr.create_feature.0	2.19	unverified	-
 PUT /_ltr/_featureset/{id}	ltr.create_featureset.0	2.19	unverified	-

@@ -85,6 +85,8 @@ For [ordered changes](docs/versions.md), use strictly increasing source versions
 
 For a resumable load, use the [import tool](docs/import.md) with an exclusive fresh index and a private checkpoint. Never invent or copy a `rustsearch_import_id` to bypass a mismatch. A 409 on an import header means the destination must be checked before any retry.
 
+Only with explicit admin authority on main, [simulate ingest](docs/ingest.md) before passing a pipeline on a single write. Inspect each document error. Processing changes the stored source.
+
 Inspect [index templates](docs/templates.md) with an admin grant before a recurring import. A matching template applies a strict schema on first write. Do not change global patterns to bypass an import error.
 
 A [read alias](docs/aliases.md) can change physical targets. Authorize the logical name separately. Never issue writes to an alias. Confirm the current target before deciding whether to retry a switch.

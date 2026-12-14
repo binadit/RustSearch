@@ -230,7 +230,12 @@ async fn authorize(
             )
                 .into_response();
         };
-        if !key.permits(req.method(), path) {
+        if !key.permits(req.method(), path)
+            || (!key.admin
+                && req.uri().query().is_some()
+                && axum::extract::Query::<Vec<(String, String)>>::try_from_uri(req.uri())
+                    .is_ok_and(|pairs| pairs.iter().any(|(key, _)| key == "pipeline")))
+        {
             return StatusCode::FORBIDDEN.into_response();
         }
     }

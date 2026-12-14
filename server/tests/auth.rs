@@ -89,6 +89,15 @@ fn cli_enforces_bearer_scopes() {
             }
         }
     }
+    send(
+        "PUT",
+        "/catalog/_doc/1?%70ipeline=clean",
+        &writer,
+        "",
+        "{}",
+        403,
+    );
+    send("GET", "/_ingest/pipeline/clean", &writer, "", "", 403);
     send("GET", "/", &reader, "", "", 403);
     send("GET", "/other", &reader, "", "", 403);
     send("GET", "/other", &writer, "", "", 404);

@@ -1,0 +1,62 @@
+// Disposable loopback fixtures. Do not log unrelated pipeline definitions.
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {request} from 'node:http';
+
+async function probe(port) {
+  assert.ok(/^[1-9]\d{0,4}$/.test(port) && Number(port) <= 65535);
+  const name = 'ingest-' + randomUUID();
+  const base = '/_ingest/pipeline';
+  const path = base + '/' + name;
+  const index = '/' + name;
+  const pipeline = {processors:[
+    {trim:{field:'name'}}, {lowercase:{field:'name'}},
+    {rename:{field:'name',target_field:'label'}},
+    {uppercase:{field:'sku'}}, {set:{field:'kind',value:'part'}},
+    {remove:{field:'temp',ignore_missing:true}}
+  ]};
+  const source = {name:' CAFÉ ',sku:'ab-04',temp:99};
+  const expected = {label:'café',sku:'AB-04',kind:'part'};
+  function call(method, path, body, status=200) {
+    return new Promise((resolve,reject)=>{
+      const data = body ? JSON.stringify(body) : '';
+      const req = request({hostname:'127.0.0.1',port,method,path,signal:AbortSignal.timeout(30000),
+        headers:{'content-type':'application/json','content-length':Buffer.byteLength(data)}},res=>{
+        const chunks=[];
+        res.on('data',c=>chunks.push(c)).on('error',reject).on('end',()=>{
+          try {
+            assert.equal(res.statusCode,status,method+' '+path+' returned '+res.statusCode);
+            resolve(JSON.parse(Buffer.concat(chunks).toString()));
+          } catch(e) { reject(e); }
+        });
+      });
+      req.on('error',reject).end(data);
+    });
+  }
+  let created=false;
+  await call('PUT',path,pipeline);
+  try {
+    for (const endpoint of [base,path]) assert.deepEqual((await call('GET',endpoint))[name],pipeline);
+    for (const method of ['GET','POST']) {
+      const docs=[{_source:source},{_source:{}}];
+      for(const [endpoint,body] of [[base,{pipeline,docs}],[path,{docs}]]) {
+        const result=await call(method,endpoint+'/_simulate',body);
+        assert.deepEqual(result.docs[0].doc._source,expected);
+        assert.equal(result.docs[1].error.type,'illegal_argument_exception');
+      }
+    }
+    await call('PUT',index,{mappings:{properties:{label:{type:'keyword'},sku:{type:'keyword'},kind:{type:'keyword'}}}});
+    created=true;
+    const url=index+'/_doc/a?pipeline='+name+'&refresh=true';
+    await call('PUT',url,source,201);
+    await call('PUT',url,{},400);
+    assert.deepEqual((await call('GET',index+'/_doc/a'))._source,expected);
+  } finally {
+    try { if(created) await call('DELETE',index); }
+    finally { await call('DELETE',path); }
+  }
+  await call('GET',path,undefined,404);
+  console.log(port,'Ingest CRUD, inline and named simulations, stored source and failed replacement passed');
+}
+assert.ok(process.argv.length>2);
+for(const port of process.argv.slice(2)) await probe(port);

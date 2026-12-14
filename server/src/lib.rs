@@ -7,6 +7,7 @@ mod encode;
 mod explain;
 mod global_bulk;
 mod infer;
+mod ingest;
 mod mget;
 mod msearch;
 mod query;
@@ -267,6 +268,7 @@ fn publish(staging: tempfile::TempDir) -> Result<PathBuf> {
     Ok(staging.keep())
 }
 struct Catalog {
+    ingest: ingest::Pipelines,
     templates: templates::Templates,
     aliases: aliases::Aliases,
     mirror: replication::Mirror,
@@ -363,6 +365,7 @@ fn open_catalog(
     }
     let mirror = replication::Mirror::open(dir, publish, follow, !indices.is_empty())?;
     let catalog = Arc::new(Catalog {
+        ingest: ingest::Pipelines::load(dir)?,
         templates: templates::Templates::load(dir)?,
         aliases: aliases::Aliases::load(dir, &indices)?,
         mirror,
@@ -441,6 +444,7 @@ fn open_catalog(
         .route("/{index}/_search", post(handle).get(handle))
         .route("/{index}/_count", post(handle).get(handle))
         .merge(dashboard::routes())
+        .merge(ingest::routes())
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .with_state(catalog);
     Ok(compression::wrap(encode::wrap(router)))
@@ -496,6 +500,20 @@ async fn handle(
         let _mark = catalog.mirror.write_guard(modifying)?;
         let writing = matches!(action, "_doc" | "_bulk" | "_update" | "_create")
             && !matches!(method, Method::GET | Method::HEAD);
+        let (options, bytes) =
+            if let Some(position) = options.iter().position(|(key, _)| key == "pipeline") {
+                if !matches!(action, "_doc" | "_create")
+                    || !matches!(method, Method::PUT | Method::POST)
+                    || headers.contains_key("x-rustsearch-import-id")
+                {
+                    return Err(invalid("pipeline only supported on single document writes"));
+                }
+                let mut options = options;
+                let (_, id) = options.remove(position);
+                (options, catalog.ingest.transform(&id, &bytes)?)
+            } else {
+                (options, bytes)
+            };
         let typed_keys =
             if action == "_search" && options.len() == 1 && options[0].0 == "typed_keys" {
                 Some(

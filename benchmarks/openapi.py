@@ -19,6 +19,7 @@ SPEC = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
 # Examples share the tickets index. Read after creating, before deleting.
 ORDER = """
 getServer ping health clusterHealth listIndices nodes localNode replicationStatus
+putPipeline getPipeline listPipelines getInlineSimulation postInlineSimulation getIngestSimulation postIngestSimulation deletePipeline
 putTemplate postTemplate templateExists getTemplate listTemplates deleteTemplate
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getExplain postExplain documentExists sourceExists postRefresh getRefresh
@@ -161,6 +162,10 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
             raise AssertionError("Unexpected multi-get result")
         if unknown["error"]["type"] != "index_not_found_exception":
             raise AssertionError("Missing index must return an item error")
+    if "Simulation" in name:
+        first, second = response["docs"]
+        if first["doc"]["_source"] != {"name": "printer"} or "error" not in second:
+            raise AssertionError("Unexpected ingest simulation")
     if "GlobalBulk" in name:
         items = [row["index"] for row in response["items"]]
         expected_status = 201 if name == "putGlobalBulk" else 200
