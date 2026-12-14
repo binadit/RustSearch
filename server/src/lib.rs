@@ -9,6 +9,7 @@ mod msearch;
 mod query;
 mod reindex;
 mod replication;
+mod versions;
 use axum::{
     Json, Router,
     body::Bytes,
@@ -29,6 +30,7 @@ use std::{
     time::Instant,
 };
 use tokio::sync::Semaphore;
+use versions::Guard;
 
 type Result<T> = std::result::Result<T, ApiError>;
 struct ApiError(StatusCode, &'static str, String);
@@ -52,6 +54,11 @@ impl From<rustsearch_core::Error> for ApiError {
     fn from(e: rustsearch_core::Error) -> Self {
         match e {
             rustsearch_core::Error::Invalid(reason) => invalid(&reason),
+            rustsearch_core::Error::DeleteCapacity => ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                "busy",
+                "delete history at capacity".into(),
+            ),
             _ => Self::internal(),
         }
     }
@@ -444,6 +451,7 @@ async fn handle(
             if typed_keys.is_some() { &[] } else { &options },
             writing,
             matches!(action, "_doc" | "_update") && !(action == "_doc" && method == Method::POST),
+            action == "_doc" && matches!(method, Method::PUT | Method::DELETE),
         )?;
         let start = Instant::now();
         let missing = || {
@@ -521,7 +529,7 @@ async fn handle(
                 "import target changed".into(),
             ));
         }
-        if guard.is_some() && !indices.contains_key(name) {
+        if matches!(guard, Guard::Revision(_)) && !indices.contains_key(name) {
             return Err(conflict());
         }
         if explicit
@@ -544,7 +552,9 @@ async fn handle(
                 }
                 drop(indices);
                 let initial = match action {
-                    "_doc" | "_create" => Initial::Doc(document_id()?, parse_json(&bytes)?),
+                    "_doc" | "_create" => {
+                        Initial::Doc(document_id()?, parse_json(&bytes)?, guard.next(None, None)?)
+                    }
                     "_bulk" => {
                         let changes = parse_bulk(name, &bytes)?;
                         if changes.iter().all(|item| item.value.is_none()) {
@@ -701,7 +711,10 @@ fn precondition(
     options: &[(String, String)],
     writing: bool,
     conditional: bool,
-) -> Result<Option<Revision>> {
+    versioned: bool,
+) -> Result<Guard> {
+    let mut version = None;
+    let mut kind = None;
     let mut refresh = false;
     let mut seq = None;
     let mut term = None;
@@ -721,12 +734,14 @@ fn precondition(
             {
                 refresh = true
             }
+            "version" if versioned && version.is_none() => version = Some(number()?),
+            "version_type" if versioned && kind.is_none() => kind = Some(value.as_str()),
             "if_seq_no" if writing && conditional && seq.is_none() => seq = Some(number()?),
             "if_primary_term" if writing && conditional && term.is_none() => term = Some(number()?),
             _ => return Err(invalid("unsupported or repeated query parameter")),
         }
     }
-    revision_pair(seq, term)
+    versions::guard(revision_pair(seq, term)?, version, kind)
 }
 
 fn revision_pair(seq: Option<u64>, term: Option<u64>) -> Result<Option<Revision>> {
@@ -761,15 +776,34 @@ fn document(
     method: Method,
     bytes: &[u8],
     create_only: bool,
-    guard: Option<Revision>,
+    guard: Guard,
 ) -> Result<Response> {
-    let (previous, rev, version) = match entry.read()?.index.get_revision(id)? {
+    let active = entry.read()?;
+    let (previous, rev, version) = match active.index.get_revision(id)? {
         Some((source, rev, version)) => (Some(source), rev, version),
         None => (None, None, 0),
     };
-    if guard.is_some() && rev != guard {
-        return Err(conflict());
+    if matches!(method, Method::GET | Method::HEAD) {
+        return Ok(match previous {
+            Some(source) => Json(with_revision(
+                json!({"_index":name,"_id":id,"found":true,"_source":source,"_version":version}),
+                rev,
+            ))
+            .into_response(),
+            None => (
+                StatusCode::NOT_FOUND,
+                Json(json!({"_index":name,"_id":id,"found":false})),
+            )
+                .into_response(),
+        });
     }
+    let current = if previous.is_some() {
+        Some(version)
+    } else {
+        active.index.deleted_version(id)?
+    };
+    let next = guard.next(rev, current)?;
+    drop(active);
     // The caller holds the per-index write lock from lookup through commit.
     if create_only && previous.is_some() {
         return Err(ApiError(
@@ -778,27 +812,15 @@ fn document(
             "document already exists".into(),
         ));
     }
-    let next = version.checked_add(1).ok_or_else(ApiError::internal)?;
     let (status, result) = match method {
-        Method::GET | Method::HEAD => {
-            return Ok(match previous {
-                Some(source) => Json(with_revision(
-                    json!({"_index":name,"_id":id,"found":true,"_source":source,"_version":version}),
-                    rev,
-                ))
-                .into_response(),
-                None => (
-                    StatusCode::NOT_FOUND,
-                    Json(json!({"_index":name,"_id":id,"found":false})),
-                )
-                    .into_response(),
-            });
-        }
         Method::DELETE => {
+            entry
+                .read()?
+                .index
+                .write_versioned(vec![(id.into(), None, next)], false)?;
             if previous.is_none() {
                 (StatusCode::NOT_FOUND, "not_found")
             } else {
-                entry.read()?.index.delete(id)?;
                 (StatusCode::OK, "deleted")
             }
         }
@@ -829,11 +851,7 @@ fn document(
         }
         _ => return Err(invalid("unsupported document method")),
     };
-    let revision = if status == StatusCode::NOT_FOUND {
-        None
-    } else {
-        entry.read()?.index.last_revision()
-    };
+    let revision = entry.read()?.index.last_revision();
     Ok((
         status,
         Json(with_revision(
@@ -851,12 +869,12 @@ struct BulkItem {
     value: Option<Value>,
     create_only: bool,
     generated: bool,
-    guard: Option<Revision>,
+    guard: Guard,
 }
 
 enum Initial<'a> {
     Empty(query::Schema, Option<String>),
-    Doc(&'a str, Value),
+    Doc(&'a str, Value, u64),
     Batch(Vec<BulkItem>),
 }
 
@@ -880,25 +898,28 @@ fn create(catalog: &Catalog, name: &str, initial: Initial<'_>, start: Instant) -
             Json(json!({"acknowledged":true,"shards_acknowledged":true,"index":name}))
                 .into_response()
         }
-        Initial::Doc(id, source) => {
+        Initial::Doc(id, source, version) => {
             let schema = infer::schema(std::iter::once(&source))?;
             let generation = new_generation(staging.path())?;
             let index = Index::create(generation.path(), schema)?;
-            index.put(id, source)?;
+            index.write_versioned(vec![(id.into(), Some(source), version)], false)?;
             let revision = index.last_revision();
             drop(index);
             publish(generation)?;
             (
                 StatusCode::CREATED,
                 Json(with_revision(
-                    json!({"_index":name,"_id":id,"result":"created","_version":1,"_shards":shards()}),
+                    json!({"_index":name,"_id":id,"result":"created","_version":version,"_shards":shards()}),
                     revision,
                 )),
             )
                 .into_response()
         }
         Initial::Batch(changes) => {
-            if changes.iter().all(|item| item.guard.is_some()) {
+            if changes
+                .iter()
+                .all(|item| matches!(item.guard, Guard::Revision(_)))
+            {
                 let items = changes
                     .iter()
                     .map(|item| {
@@ -922,7 +943,7 @@ fn create(catalog: &Catalog, name: &str, initial: Initial<'_>, start: Instant) -
             let schema = infer::schema(
                 changes
                     .iter()
-                    .filter(|item| item.guard.is_none())
+                    .filter(|item| !matches!(item.guard, Guard::Revision(_)))
                     .filter_map(|item| item.value.as_ref()),
             )?;
             let generation = new_generation(staging.path())?;
@@ -964,7 +985,17 @@ fn parse_bulk(name: &str, bytes: &[u8]) -> Result<Vec<BulkItem>> {
         }
         let meta = parse_json(line.as_bytes())?;
         let (op, info) = query::single(&meta)?;
-        let info = query::object(info, &["_id", "_index", "if_seq_no", "if_primary_term"])?;
+        let info = query::object(
+            info,
+            &[
+                "_id",
+                "_index",
+                "if_seq_no",
+                "if_primary_term",
+                "version",
+                "version_type",
+            ],
+        )?;
         let number = |key: &str| {
             info.get(key)
                 .map(|v| {
@@ -974,8 +1005,14 @@ fn parse_bulk(name: &str, bytes: &[u8]) -> Result<Vec<BulkItem>> {
                 })
                 .transpose()
         };
-        let guard = revision_pair(number("if_seq_no")?, number("if_primary_term")?)?;
-        if guard.is_some() && (!info.contains_key("_id") || !matches!(op, "index" | "delete")) {
+        let guard = versions::guard(
+            revision_pair(number("if_seq_no")?, number("if_primary_term")?)?,
+            number("version")?,
+            info.get("version_type").map(query::string).transpose()?,
+        )?;
+        if !matches!(guard, Guard::None)
+            && (!info.contains_key("_id") || !matches!(op, "index" | "delete"))
+        {
             return Err(invalid(
                 "bulk conditions require index or delete with a stable _id",
             ));
@@ -1048,21 +1085,24 @@ fn bulk(
             active.index.get_revision(&id)?
         };
         let previous = observed.is_some();
-        let next = observed
-            .as_ref()
-            .map_or(0, |t| t.2)
-            .checked_add(1)
-            .ok_or_else(ApiError::internal)?;
-        if guard.is_some() && observed.and_then(|(_, rev, _)| rev) != guard {
-            errors = true;
-            items.push(bulk_conflict(
-                name,
-                &id,
-                if value.is_some() { "index" } else { "delete" },
-                "document revision does not match",
-            ));
-            continue;
-        }
+        let current = match &observed {
+            Some(row) => Some(row.2),
+            None => active.index.deleted_version(&id)?,
+        };
+        let next = match guard.next(observed.and_then(|(_, rev, _)| rev), current) {
+            Ok(next) => next,
+            Err(error) if error.0 == StatusCode::CONFLICT => {
+                errors = true;
+                items.push(bulk_conflict(
+                    name,
+                    &id,
+                    if value.is_some() { "index" } else { "delete" },
+                    "document revision does not match",
+                ));
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         if previous && (create_only || generated) {
             errors = true;
             let op = if create_only { "create" } else { "index" };

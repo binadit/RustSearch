@@ -720,6 +720,12 @@
           },
           {
             "$ref": "#/components/parameters/IfPrimaryTerm"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          },
+          {
+            "$ref": "#/components/parameters/VersionType"
           }
         ]
       },
@@ -792,6 +798,12 @@
           },
           {
             "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          },
+          {
+            "$ref": "#/components/parameters/VersionType"
           }
         ],
         "requestBody": {
@@ -2680,6 +2692,30 @@
             "gzip"
           ]
         }
+      },
+      "Version": {
+        "name": "version",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "description": "Source version. Requires version_type. Do not mix with revision conditions."
+      },
+      "VersionType": {
+        "name": "version_type",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "external",
+            "external_gte"
+          ]
+        },
+        "description": "Requires version. Use external for strictly increasing numbers. external_gte also replaces equal versions."
       }
     },
     "responses": {
@@ -3357,8 +3393,9 @@
           },
           "_version": {
             "type": "integer",
-            "minimum": 1,
-            "description": "Local version of this document. Starts again after deletion or snapshot restore."
+            "minimum": 0,
+            "description": "Local or externally supplied version. Deleted IDs retain versions for 60 seconds on the local writer. Snapshot restore resets versions.",
+            "maximum": 9223372036854775807
           }
         },
         "additionalProperties": false,
@@ -3379,7 +3416,7 @@
       },
       "BulkRequest": {
         "type": "string",
-        "description": "Up to 10000 NDJSON actions. An index or create action requires a source line. A delete action takes only a metadata line. Use each ID once and target one index. Malformed batches fail together. Inspect errors and each item on HTTP 200. On main, index and delete with explicit _id accept both if_seq_no and if_primary_term as integer metadata fields. A stale item returns 409 and does not block unrelated actions. Omit both for unconditional writes."
+        "description": "Up to 10000 NDJSON actions. An index or create action requires a source line. A delete action takes only a metadata line. Use each ID once and target one index. Malformed batches fail together. Inspect errors and each item on HTTP 200. On main, index and delete with explicit _id accept both if_seq_no and if_primary_term as integer metadata fields. A stale item returns 409 and does not block unrelated actions. Omit both for unconditional writes. Alternatively, supply version and version_type (external or external_gte) together on index or delete actions with stable IDs. Do not combine with revision conditions."
       },
       "BulkItem": {
         "type": "object",
@@ -3425,8 +3462,9 @@
           },
           "_version": {
             "type": "integer",
-            "minimum": 1,
-            "description": "Local version of this document. Starts again after deletion or snapshot restore."
+            "minimum": 0,
+            "description": "Local or externally supplied version. Deleted IDs retain versions for 60 seconds on the local writer. Snapshot restore resets versions.",
+            "maximum": 9223372036854775807
           }
         },
         "additionalProperties": false,
@@ -4392,8 +4430,9 @@
           },
           "_version": {
             "type": "integer",
-            "minimum": 1,
-            "description": "Local version of this document. Starts again after deletion or snapshot restore."
+            "minimum": 0,
+            "description": "Local or externally supplied version. Deleted IDs retain versions for 60 seconds on the local writer. Snapshot restore resets versions.",
+            "maximum": 9223372036854775807
           }
         },
         "additionalProperties": false,
@@ -4440,8 +4479,15 @@
           },
           "_version": {
             "type": "integer",
-            "minimum": 1,
-            "description": "Local version of this document. Starts again after deletion or snapshot restore."
+            "minimum": 0,
+            "description": "Local or externally supplied version. Deleted IDs retain versions for 60 seconds on the local writer. Snapshot restore resets versions.",
+            "maximum": 9223372036854775807
+          },
+          "_seq_no": {
+            "$ref": "#/components/schemas/SequenceNumber"
+          },
+          "_primary_term": {
+            "$ref": "#/components/schemas/PrimaryTerm"
           }
         },
         "additionalProperties": false,
@@ -4449,7 +4495,16 @@
           "_index",
           "_id",
           "result"
-        ]
+        ],
+        "dependentRequired": {
+          "_seq_no": [
+            "_primary_term"
+          ],
+          "_primary_term": [
+            "_seq_no"
+          ]
+        },
+        "description": "A missing document in an existing index still commits a deletion version. The next unguarded write advances from this version during retention."
       },
       "SequenceNumber": {
         "type": "integer",

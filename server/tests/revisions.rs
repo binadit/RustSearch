@@ -239,3 +239,55 @@ async fn java_search_flags_are_checked_before_search() {
         400
     );
 }
+
+#[tokio::test]
+async fn external_versions_survive_rebuild_delete_and_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let path = "/jobs/_doc/a";
+    let write = |v| format!("{path}?version_type=external&version={v}");
+    let doc = r#"{"n":1}"#;
+    for args in [
+        "version=9",
+        "version_type=external",
+        "version=5&version_type=external&if_seq_no=0&if_primary_term=1",
+        "version=5&version_type=other",
+        "version=9223372036854775808&version_type=external",
+    ] {
+        assert_eq!(
+            call(&api, "PUT", &format!("{path}?{args}"), doc).await.0,
+            400
+        );
+    }
+    assert_eq!(call(&api, "GET", "/jobs", "").await.0, 404);
+    assert_eq!(call(&api, "PUT", &write(0u64), doc).await.1["_version"], 0);
+    assert_eq!(call(&api, "PUT", &write(0), doc).await.0, 409);
+    assert_eq!(call(&api, "DELETE", &write(7), "").await.1["_version"], 7);
+    assert_eq!(
+        call(&api, "PUT", "/jobs/_doc/b", r#"{"n":2,"flag":true}"#)
+            .await
+            .0,
+        201
+    );
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    assert_eq!(call(&api, "GET", path, "").await.0, 404);
+    let rows = concat!(
+        "{\"index\":{\"_id\":\"a\",\"version\":7,\"version_type\":\"external\"}}\n{\"stale\":true}\n",
+        "{\"index\":{\"_id\":\"c\",\"version\":8,\"version_type\":\"external\"}}\n{\"n\":4}\n"
+    );
+    let result = call(&api, "POST", "/jobs/_bulk", rows).await.1;
+    assert_eq!(result["items"][0]["index"]["status"], 409);
+    assert_eq!(result["items"][1]["index"]["_version"], 8);
+    assert!(
+        !call(&api, "GET", "/jobs/_mapping", "")
+            .await
+            .1
+            .to_string()
+            .contains("stale")
+    );
+    assert_eq!(call(&api, "PUT", path, doc).await.1["_version"], 8);
+    assert_eq!(call(&api, "PUT", &write(i64::MAX as u64), doc).await.0, 200);
+    assert_eq!(call(&api, "PUT", path, doc).await.0, 409);
+    assert_eq!(call(&api, "GET", path, "").await.1["_version"], i64::MAX);
+}

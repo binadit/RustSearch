@@ -17,6 +17,7 @@ use time::{
 };
 
 pub mod analyze;
+mod deletes;
 mod mapping;
 mod metrics;
 pub use metrics::{Metric, MetricKind};
@@ -35,6 +36,8 @@ pub enum Error {
     Corrupt,
     #[error("writer unavailable, reopen the index")]
     WriterUnavailable,
+    #[error("delete history full, retry after entries expire")]
+    DeleteCapacity,
 }
 type Result<T> = std::result::Result<T, Error>;
 
@@ -200,13 +203,18 @@ impl Revision {
     }
 }
 
+struct Writer {
+    inner: IndexWriter,
+    deleted: deletes::History,
+}
+
 pub struct Index {
     // Writers serialize increments. Rebuilds copy the counter with the snapshot.
     next: AtomicU64,
     term: u64,
     engine: tantivy::Index,
     reader: IndexReader,
-    writer: Mutex<Option<IndexWriter>>,
+    writer: Mutex<Option<Writer>>,
     types: BTreeMap<String, FieldType>,
     id: Field,
     source: Field,
@@ -283,9 +291,9 @@ impl Index {
             types.insert(entry.name().to_owned(), kind);
         }
         let writer = engine.writer_with_num_threads(1, 16_000_000)?;
-        let clock: Revision = match engine.load_metas()?.payload {
-            Some(data) => serde_json::from_str(&data).map_err(|_| Error::Corrupt)?,
-            None => Revision::fresh()?,
+        let (clock, deleted) = match engine.load_metas()?.payload {
+            Some(data) => deletes::load(&data, deletes::now_ms()?)?,
+            None => (Revision::fresh()?, BTreeMap::new()),
         };
         let reader = engine
             .reader_builder()
@@ -296,7 +304,10 @@ impl Index {
             term: clock.primary_term,
             engine,
             reader,
-            writer: Mutex::new(Some(writer)),
+            writer: Mutex::new(Some(Writer {
+                inner: writer,
+                deleted,
+            })),
             types,
             id,
             source,
@@ -358,15 +369,31 @@ impl Index {
         {
             let mut guard = target.writer.lock().map_err(|_| Error::WriterUnavailable)?;
             let writer = guard.as_mut().ok_or(Error::WriterUnavailable)?;
+            let original = self.writer.lock().map_err(|_| Error::WriterUnavailable)?;
+            writer.deleted = original
+                .as_ref()
+                .ok_or(Error::WriterUnavailable)?
+                .deleted
+                .clone();
+            drop(original);
             self.visit_revisions(|id, source, rev, version| {
                 let mut doc = target.document(&id, source)?;
                 if let Some(rev) = rev {
                     rev.store(&mut doc, target.source, version);
                 }
-                writer.add_document(doc)?;
+                writer.inner.add_document(doc)?;
                 Ok(())
             })?;
-            target.commit_clock(writer)?;
+            let now = deletes::now_ms()?;
+            writer.deleted.retain(|_, marker| marker.active(now));
+            let payload = deletes::payload(
+                Revision {
+                    seq_no: target.next.load(Ordering::Relaxed),
+                    primary_term: target.term,
+                },
+                &writer.deleted,
+            )?;
+            Self::commit_clock(&mut writer.inner, &payload)?;
             target.reader.reload()?;
         }
         Ok(target)
@@ -411,11 +438,11 @@ impl Index {
 
     /// Reject the whole batch if any item is invalid.
     pub fn bulk(&self, changes: Vec<(String, Option<Value>)>) -> Result<()> {
-        let mut operations = Vec::with_capacity(changes.len() * 2);
-        for (id, source) in changes {
-            self.stage_change(&mut operations, &id, source)?;
-        }
-        self.commit_changes(operations, std::iter::repeat(1))
+        self.write_changes(
+            changes.into_iter().map(|(id, source)| (id, source, None)),
+            false,
+        )?;
+        Ok(())
     }
 
     /// Commit all accepted changes together. Each result corresponds to one input item.
@@ -424,17 +451,10 @@ impl Index {
         &self,
         changes: Vec<(String, Option<Value>)>,
     ) -> Result<Vec<Option<String>>> {
-        let mut operations = Vec::with_capacity(changes.len() * 2);
-        let mut errors = Vec::with_capacity(changes.len());
-        for (id, source) in changes {
-            match self.stage_change(&mut operations, &id, source) {
-                Ok(()) => errors.push(None),
-                Err(Error::Invalid(_)) => errors.push(Some("invalid document or id".into())),
-                Err(error) => return Err(error),
-            }
-        }
-        self.commit_changes(operations, std::iter::repeat(1))?;
-        Ok(errors)
+        self.write_changes(
+            changes.into_iter().map(|(id, source)| (id, source, None)),
+            true,
+        )
     }
 
     /// Persist versions computed by the server under its per-index write lock.
@@ -443,16 +463,48 @@ impl Index {
         changes: Vec<(String, Option<Value>, u64)>,
         partial: bool,
     ) -> Result<Vec<Option<String>>> {
-        let mut operations = Vec::with_capacity(changes.len() * 2);
-        let mut versions = Vec::with_capacity(changes.len());
+        self.write_changes(
+            changes
+                .into_iter()
+                .map(|(id, source, version)| (id, source, Some(version))),
+            partial,
+        )
+    }
+
+    /// Only for version checks under the same per-index write lock as write_versioned.
+    /// A marker never makes a document visible or satisfies a live revision guard.
+    pub fn deleted_version(&self, id: &str) -> Result<Option<u64>> {
+        validate_id(id)?;
+        let guard = self.writer.lock().map_err(|_| Error::WriterUnavailable)?;
+        let writer = guard.as_ref().ok_or(Error::WriterUnavailable)?;
+        let now = deletes::now_ms()?;
+        Ok(writer
+            .deleted
+            .get(id)
+            .filter(|marker| marker.active(now))
+            .map(|marker| marker.version))
+    }
+
+    fn commit_clock(writer: &mut IndexWriter, payload: &str) -> Result<()> {
+        let mut prepared = writer.prepare_commit()?;
+        prepared.set_payload(payload);
+        prepared.commit()?;
+        Ok(())
+    }
+
+    fn write_changes(
+        &self,
+        changes: impl ExactSizeIterator<Item = (String, Option<Value>, Option<u64>)>,
+        partial: bool,
+    ) -> Result<Vec<Option<String>>> {
+        let mut staged = Vec::with_capacity(changes.len());
         let mut errors = Vec::with_capacity(changes.len());
         for (id, source, version) in changes {
-            let append = source.is_some();
-            match self.stage_change(&mut operations, &id, source) {
-                Ok(()) => {
-                    if append {
-                        versions.push(version);
-                    }
+            let doc = validate_id(&id)
+                .and_then(|_| source.map(|value| self.document(&id, value)).transpose());
+            match doc {
+                Ok(doc) => {
+                    staged.push((id, doc, version));
                     errors.push(None);
                 }
                 Err(Error::Invalid(_)) if partial => {
@@ -461,78 +513,73 @@ impl Index {
                 Err(e) => return Err(e),
             }
         }
-        self.commit_changes(operations, versions.into_iter())?;
-        Ok(errors)
-    }
-
-    fn stage_change(
-        &self,
-        operations: &mut Vec<UserOperation>,
-        id: &str,
-        source: Option<Value>,
-    ) -> Result<()> {
-        validate_id(id)?;
-        // Validate the replacement before queuing deletion of any existing document.
-        let replacement = source.map(|value| self.document(id, value)).transpose()?;
-        operations.push(UserOperation::Delete(Term::from_field_text(self.id, id)));
-        if let Some(doc) = replacement {
-            operations.push(UserOperation::Add(doc));
-        }
-        Ok(())
-    }
-
-    fn commit_clock(&self, writer: &mut IndexWriter) -> Result<()> {
-        let clock = Revision {
-            seq_no: self.next.load(Ordering::Relaxed),
-            primary_term: self.term,
-        };
-        let payload = serde_json::to_string(&clock).map_err(|_| Error::Corrupt)?;
-        let mut prepared = writer.prepare_commit()?;
-        prepared.set_payload(&payload);
-        prepared.commit()?;
-        Ok(())
-    }
-
-    fn commit_changes(
-        &self,
-        mut operations: Vec<UserOperation>,
-        mut versions: impl Iterator<Item = u64>,
-    ) -> Result<()> {
-        if operations.is_empty() {
-            return Ok(());
+        if staged.is_empty() {
+            return Ok(errors);
         }
         let mut guard = self.writer.lock().map_err(|_| Error::WriterUnavailable)?;
         let writer = guard.as_mut().ok_or(Error::WriterUnavailable)?;
+        let now = deletes::now_ms()?;
+        writer.deleted.retain(|_, marker| marker.active(now));
+        // A normal insert or replacement borrows the history without copying it.
+        let mut deleted = std::borrow::Cow::Borrowed(&writer.deleted);
         let mut next = self.next.load(Ordering::Relaxed);
-        // stage_change emits one deletion per ID, with a following Add for
-        // replacements. Reserve exactly one sequence number per accepted item.
-        let mut current = None;
-        for operation in &mut operations {
-            match operation {
-                UserOperation::Delete(_) => {
-                    current = Some(Revision {
-                        seq_no: next,
-                        primary_term: self.term,
-                    });
-                    next = next
-                        .checked_add(1)
-                        .filter(|n| *n <= i64::MAX as u64)
-                        .ok_or(Error::WriterUnavailable)?;
+        let mut operations = Vec::with_capacity(staged.len() * 2);
+        // Only unversioned batches with deletes need to track earlier puts by ID.
+        let track = staged
+            .iter()
+            .any(|(_, doc, v)| doc.is_none() && v.is_none());
+        let mut pending = BTreeMap::new();
+        for (id, doc, version) in staged {
+            let rev = Revision {
+                seq_no: next,
+                primary_term: self.term,
+            };
+            next = next
+                .checked_add(1)
+                .filter(|n| *n <= i64::MAX as u64)
+                .ok_or(Error::WriterUnavailable)?;
+            let version = if let Some(version) = version {
+                version
+            } else {
+                let prior = if let Some(marker) = deleted.get(&id) {
+                    marker.version
+                } else if let Some(v) = pending.get(&id) {
+                    *v
+                } else if doc.is_none() {
+                    self.get_revision(&id)?.map_or(0, |row| row.2)
+                } else {
+                    0
+                };
+                prior.checked_add(1).ok_or(Error::WriterUnavailable)?
+            };
+            operations.push(UserOperation::Delete(Term::from_field_text(self.id, &id)));
+            if let Some(mut doc) = doc {
+                if deleted.contains_key(&id) {
+                    deleted.to_mut().remove(&id);
                 }
-                UserOperation::Add(doc) => current.take().ok_or(Error::Corrupt)?.store(
-                    doc,
-                    self.source,
-                    versions.next().ok_or(Error::Corrupt)?,
-                ),
+                if track {
+                    pending.insert(id, version);
+                }
+                rev.store(&mut doc, self.source, version);
+                operations.push(UserOperation::Add(doc));
+            } else {
+                deleted
+                    .to_mut()
+                    .insert(id, deletes::Marker::new(version, now));
             }
         }
-        self.next.store(next, Ordering::Relaxed);
+        let clock = Revision {
+            seq_no: next,
+            primary_term: self.term,
+        };
+        let payload = deletes::payload(clock, &deleted)?;
         if let Err(error) = writer
+            .inner
             .run(operations)
             .map_err(Error::from)
-            .and_then(|_| self.commit_clock(writer))
+            .and_then(|_| Self::commit_clock(&mut writer.inner, &payload))
         {
-            if writer.rollback().is_err() {
+            if writer.inner.rollback().is_err() {
                 *guard = None;
             }
             return Err(error);
@@ -542,7 +589,11 @@ impl Index {
             *guard = None;
             return Err(e.into());
         }
-        Ok(())
+        if let std::borrow::Cow::Owned(updated) = deleted {
+            writer.deleted = updated;
+        }
+        self.next.store(next, Ordering::Relaxed);
+        Ok(errors)
     }
 
     /// Reopen the current committed generation, including after a failed reload.

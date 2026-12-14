@@ -35,6 +35,7 @@ node benchmarks/aliases.mjs "$port"
 node benchmarks/explain.mjs "$port"
 node benchmarks/reindex.mjs "$port"
 node benchmarks/revisions.mjs "$port"
+node benchmarks/versions.mjs --full "$port"
 node benchmarks/compare.mjs --self-test
 node benchmarks/import.mjs
 node benchmarks/metrics.mjs "$port"
