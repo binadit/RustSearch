@@ -19,6 +19,7 @@ SPEC = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
 # Examples share the tickets index. Read after creating, before deleting.
 ORDER = """
 getServer ping health clusterHealth listIndices nodes localNode replicationStatus
+putTemplate postTemplate templateExists getTemplate listTemplates deleteTemplate
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
@@ -120,6 +121,10 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
     if name in ("getAnalyze","postAnalyze"):
         if [t["token"] for t in response["tokens"]] != ["printer","offline"]:
             raise AssertionError("Unexpected token stream")
+    if name in ("getTemplate", "listTemplates"):
+        entries = response["index_templates"]
+        if len(entries) != 1 or entries[0]["name"] != "current" or entries[0]["index_template"]["priority"] != 2:
+            raise AssertionError("Unexpected index template")
     if name == "getAlias" and response != {"tickets-copy":{"aliases":{"current":{}}}}:
         raise AssertionError("Unexpected alias target")
     if name == "postReindex":

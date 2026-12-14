@@ -29,7 +29,7 @@ The Python probe is optional and separate from the default Rust checks. The [sta
 
 The CLI authenticates API requests before decoding. Send a single gzip member with `Content-Encoding: gzip`. Missing encoding and `identity` use the ordinary request path. Repeated headers, stacked encodings and unsupported encodings return HTTP 415. Truncated gzip, checksum failures, appended bytes and concatenated members return HTTP 400. Keep gzip disabled with the published `0.2.0-beta.1` binary. The server does not compress responses.
 
-Both the wire body and expanded payload must fit the route limit. Oversize requests return HTTP 413. The limits are 16 KiB for `/_reindex`, 64 KiB for index analysis, 128 KiB for `/_aliases`, 1 KiB for `/_alias/{name}`, 1 MiB for multi-search and 8 MiB for ordinary document, bulk and search requests.
+Both the wire body and expanded payload must fit the route limit. Oversize requests return HTTP 413. The limits are 16 KiB for `/_reindex`, 64 KiB for index analysis, 128 KiB for `/_aliases` and named index templates, 1 KiB for `/_alias/{name}` and the template list, 1 MiB for multi-search and 8 MiB for ordinary document, bulk and search requests.
 
 Each router permits four gzip uploads or decompressions at a time. A fifth simultaneous request receives HTTP 429 immediately. A gzip upload has 30 seconds to supply the compressed body, otherwise HTTP 408. The server verifies the stream in a blocking worker before dispatching to the normal handler. These limits are separate from the query queue and do not impose an execution deadline on searches.
 

@@ -1,0 +1,330 @@
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::Request,
+};
+use rustsearch_server::app;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+async fn call(api: &Router, method: &str, path: &str, body: impl ToString) -> (u16, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = api.clone().oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    if method == "HEAD" {
+        assert!(bytes.is_empty());
+    }
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn ok(api: &Router, method: &str, path: &str, body: impl ToString) -> Value {
+    let (status, result) = call(api, method, path, body).await;
+    assert_eq!(status, 200, "{method} {path}: {result}");
+    result
+}
+
+const NAMED: &str = "/_index_template/orders";
+
+fn template(pattern: &str, priority: u64, kind: &str) -> Value {
+    json!({"index_patterns":[pattern],"priority":priority,"template":{"mappings":{"properties":{"code":{"type":kind}}}}})
+}
+
+#[tokio::test]
+async fn persist_list_match_and_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    assert_eq!(
+        ok(&api, "GET", "/_index_template", "").await,
+        json!({"index_templates":[]})
+    );
+    for method in ["GET", "HEAD", "DELETE"] {
+        assert_eq!(call(&api, method, NAMED, "").await.0, 404);
+    }
+    let body = template("orders-*", 5, "keyword");
+    assert_eq!(
+        ok(&api, "PUT", NAMED, &body).await,
+        json!({"acknowledged":true})
+    );
+    ok(&api, "HEAD", NAMED, "").await;
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    let expected = json!({"index_templates":[{"name":"orders","index_template":body}]});
+    assert_eq!(ok(&api, "GET", NAMED, "").await, expected);
+    assert_eq!(ok(&api, "GET", "/_index_template", "").await, expected);
+    assert_eq!(
+        call(&api, "PUT", "/orders-1/_doc/1", json!({"code":"001"}))
+            .await
+            .0,
+        201
+    );
+    assert_eq!(
+        ok(&api, "GET", "/orders-1/_mapping", "").await["orders-1"]["mappings"]["properties"]["code"]
+            ["type"],
+        "keyword"
+    );
+    assert_eq!(
+        ok(&api, "DELETE", NAMED, "").await,
+        json!({"acknowledged":true})
+    );
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    assert_eq!(call(&api, "GET", NAMED, "").await.0, 404);
+    assert_eq!(
+        ok(&api, "GET", "/orders-1/_mapping", "").await["orders-1"]["mappings"]["properties"]["code"]
+            ["type"],
+        "keyword"
+    );
+}
+
+#[tokio::test]
+async fn overlapping_patterns_require_distinct_priorities_and_choose_the_highest() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let fallback = template("*", 1, "long");
+    ok(&api, "PUT", "/_index_template/all", fallback).await;
+    let mut orders = template("orders-*", 5, "keyword");
+    orders["index_patterns"] = json!(["orders-*", "special"]);
+    ok(&api, "PUT", NAMED, &orders).await;
+    ok(
+        &api,
+        "PUT",
+        "/_index_template/disjoint",
+        template("special-*", 5, "boolean"),
+    )
+    .await;
+    for pattern in [
+        "orders-*",
+        "orders-future",
+        "orders-future-*",
+        "ord*",
+        "*",
+        "special",
+        "spec*",
+    ] {
+        assert_eq!(
+            call(
+                &api,
+                "PUT",
+                "/_index_template/conflict",
+                template(pattern, 5, "boolean")
+            )
+            .await
+            .0,
+            400,
+            "{pattern}"
+        );
+    }
+    assert_eq!(
+        call(&api, "PUT", NAMED, template("other", 1, "boolean"))
+            .await
+            .0,
+        400
+    );
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    assert_eq!(
+        ok(&api, "GET", NAMED, "").await["index_templates"][0]["index_template"],
+        orders
+    );
+    for (name, code, kind) in [
+        ("orders-1", json!("007"), "keyword"),
+        ("special", json!("1"), "keyword"),
+        ("special-2", json!(false), "boolean"),
+        ("fallback", json!(42), "long"),
+    ] {
+        assert_eq!(
+            call(
+                &api,
+                "PUT",
+                &format!("/{name}/_doc/1"),
+                json!({"code":code})
+            )
+            .await
+            .0,
+            201
+        );
+        assert_eq!(
+            ok(&api, "GET", &format!("/{name}/_mapping"), "").await[name]["mappings"]["properties"]
+                ["code"]["type"],
+            kind
+        );
+    }
+}
+
+#[tokio::test]
+async fn reject_unsupported_parameters_invalid_mappings_and_malformed_patterns() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let mut valid = template("x", 0, "keyword");
+    valid.as_object_mut().unwrap().remove("priority");
+    ok(&api, "PUT", NAMED, &valid).await;
+    for patterns in [
+        json!([]),
+        json!(["x", "x"]),
+        json!([""]),
+        json!("x"),
+        json!(["X"]),
+        json!(["a*b"]),
+        json!(["a**"]),
+        json!(["../x"]),
+        json!([null]),
+        json!((0..17).map(|i| i.to_string()).collect::<Vec<_>>()),
+    ] {
+        let mut bad = valid.clone();
+        bad["index_patterns"] = patterns;
+        assert_eq!(call(&api, "PUT", NAMED, bad).await.0, 400);
+    }
+    for (key, value) in [
+        ("priority", json!(-1)),
+        ("priority", json!(1.5)),
+        ("priority", json!(u64::MAX)),
+        ("priority", json!(null)),
+        ("composed_of", json!([])),
+        ("template", json!({"settings":{}})),
+        (
+            "template",
+            json!({"mappings":{"properties":{"_bad":{"type":"keyword"}}}}),
+        ),
+        ("template", json!({"mappings":{"properties":{}}})),
+    ] {
+        let mut bad = valid.clone();
+        bad[key] = value;
+        assert_eq!(call(&api, "PUT", NAMED, bad).await.0, 400);
+    }
+    for (method, path, body) in [
+        ("GET", NAMED, "{}"),
+        ("DELETE", NAMED, "{}"),
+        ("GET", "/_index_template?pretty", ""),
+        ("GET", "/_index_template/invalid*", ""),
+        ("PUT", NAMED, "{}"),
+        ("PUT", NAMED, ""),
+    ] {
+        assert_eq!(call(&api, method, path, body).await.0, 400);
+    }
+    assert_eq!(
+        ok(&api, "GET", NAMED, "").await["index_templates"][0]["index_template"]["priority"],
+        0
+    );
+}
+
+#[tokio::test]
+async fn refuse_invalid_metadata_and_keep_memory_unchanged_on_failed_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let metadata = dir.path().join(".templates.json");
+    let api = app(dir.path()).unwrap();
+    let original = template("x", 5, "keyword");
+    ok(&api, "PUT", NAMED, &original).await;
+    std::fs::rename(&metadata, dir.path().join("saved")).unwrap();
+    std::fs::create_dir(&metadata).unwrap();
+    assert_eq!(
+        call(&api, "PUT", NAMED, template("y", 5, "long")).await.0,
+        500
+    );
+    assert_eq!(
+        ok(&api, "GET", NAMED, "").await["index_templates"][0]["index_template"],
+        original
+    );
+    drop(api);
+    assert!(app(dir.path()).is_err());
+    std::fs::remove_dir(&metadata).unwrap();
+    for bad in [
+        json!(null),
+        json!({"bad":{}}),
+        json!({"../x":original}),
+        json!({"a":original,"b":original}),
+    ] {
+        let bytes = bad.to_string();
+        std::fs::write(&metadata, &bytes).unwrap();
+        assert!(app(dir.path()).is_err());
+        assert_eq!(std::fs::read_to_string(&metadata).unwrap(), bytes);
+    }
+}
+
+#[tokio::test]
+async fn follower_rejects_all_mutations() {
+    use rustsearch_server::replicated_app;
+    let data = tempfile::tempdir().unwrap();
+    let feed = tempfile::tempdir().unwrap();
+    let primary = tempfile::tempdir().unwrap();
+    let _writer = replicated_app(primary.path(), Some(feed.path().to_owned()), None).unwrap();
+    let api = replicated_app(data.path(), None, Some(feed.path().to_owned())).unwrap();
+    assert_eq!(
+        call(&api, "PUT", NAMED, template("*", 0, "long")).await.0,
+        403
+    );
+    assert_eq!(
+        call(&api, "POST", NAMED, template("*", 0, "long")).await.0,
+        403
+    );
+    assert_eq!(call(&api, "DELETE", NAMED, "").await.0, 403);
+    assert!(!data.path().join(".templates.json").exists());
+}
+
+#[cfg(unix)]
+#[path = "../src/auth.rs"]
+mod auth;
+
+#[cfg(unix)]
+#[tokio::test]
+async fn post_updates_by_name_and_requires_admin() {
+    use auth::Access;
+    let dir = tempfile::tempdir().unwrap();
+    let auth = dir.path().join("test-access");
+    let admin = "a".repeat(64);
+    let limited = "b".repeat(64);
+    std::fs::write(
+        &auth,
+        format!("{admin} admin\n{limited} read:orders write:orders\n"),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let api = app(dir.path()).unwrap();
+    ok(&api, "PUT", NAMED, template("x", 0, "long")).await;
+    let protected = Access::load(Some(&auth))
+        .unwrap()
+        .protect(api.clone(), "127.0.0.1:19264".parse().unwrap());
+    for (token, method, path, expected) in [
+        (&limited, "GET", "/_index_template", 403),
+        (&limited, "GET", NAMED, 403),
+        (&limited, "HEAD", NAMED, 403),
+        (&limited, "PUT", NAMED, 403),
+        (&limited, "POST", NAMED, 403),
+        (&limited, "DELETE", NAMED, 403),
+        (&admin, "POST", NAMED, 200),
+    ] {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "127.0.0.1:19264")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::from(template("y", 1, "keyword").to_string()))
+            .unwrap();
+        assert_eq!(
+            protected
+                .clone()
+                .oneshot(request)
+                .await
+                .unwrap()
+                .status()
+                .as_u16(),
+            expected
+        );
+    }
+    assert_eq!(
+        ok(&api, "GET", NAMED, "").await["index_templates"][0]["index_template"],
+        template("y", 1, "keyword")
+    );
+}

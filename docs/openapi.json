@@ -283,7 +283,7 @@
         "operationId": "createIndex",
         "summary": "Create a strict index",
         "x-required-grant": "admin",
-        "description": "Required grant when authentication is enabled: admin.",
+        "description": "Required grant when authentication is enabled: admin. With a matching template, an empty body or {} uses the template. Explicit fields merge with the selected template and conflicting types are rejected.",
         "responses": {
           "200": {
             "description": "Success",
@@ -321,11 +321,21 @@
           }
         },
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateIndex"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CreateIndex"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false,
+                    "required": []
+                  }
+                ]
               },
               "example": {
                 "mappings": {
@@ -2590,6 +2600,321 @@
             "$ref": "#/components/parameters/ContentEncoding"
           }
         ]
+      }
+    },
+    "/_index_template/{name}": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getTemplate",
+        "summary": "GET a local index template",
+        "x-required-grant": "admin",
+        "description": "Admin only. Mapping templates affect newly created indexes. Highest matching priority wins. Tied overlapping patterns fail. The request size limit is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "head": {
+        "operationId": "templateExists",
+        "summary": "HEAD a local index template",
+        "x-required-grant": "admin",
+        "description": "Admin only. Mapping templates affect newly created indexes. Highest matching priority wins. Tied overlapping patterns fail. The request size limit is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putTemplate",
+        "summary": "PUT a local index template",
+        "x-required-grant": "admin",
+        "description": "Admin only. Mapping templates affect newly created indexes. Highest matching priority wins. Tied overlapping patterns fail. The request size limit is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexTemplate"
+              },
+              "example": {
+                "index_patterns": [
+                  "orders-*"
+                ],
+                "priority": 2,
+                "template": {
+                  "mappings": {
+                    "properties": {
+                      "sku": {
+                        "type": "keyword"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postTemplate",
+        "summary": "POST a local index template",
+        "x-required-grant": "admin",
+        "description": "Admin only. Mapping templates affect newly created indexes. Highest matching priority wins. Tied overlapping patterns fail. The request size limit is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexTemplate"
+              },
+              "example": {
+                "index_patterns": [
+                  "orders-*"
+                ],
+                "priority": 2,
+                "template": {
+                  "mappings": {
+                    "properties": {
+                      "sku": {
+                        "type": "keyword"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteTemplate",
+        "summary": "DELETE a local index template",
+        "x-required-grant": "admin",
+        "description": "Admin only. Mapping templates affect newly created indexes. Highest matching priority wins. Tied overlapping patterns fail. The request size limit is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          }
+        }
+      }
+    },
+    "/_index_template": {
+      "get": {
+        "operationId": "listTemplates",
+        "summary": "List local index templates",
+        "x-required-grant": "admin",
+        "description": "Admin only. Sorted by name.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
       }
     }
   },
@@ -5083,6 +5408,83 @@
           "nested"
         ],
         "description": "Filter one explicitly mapped object. Use full paths in each predicate. Ranges require long fields."
+      },
+      "IndexTemplate": {
+        "type": "object",
+        "properties": {
+          "index_patterns": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 129,
+              "description": "Exact index name or prefix with a single trailing wildcard."
+            }
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9223372036854775807,
+            "default": 0
+          },
+          "template": {
+            "type": "object",
+            "properties": {
+              "mappings": {
+                "type": "object",
+                "properties": {
+                  "properties": {
+                    "$ref": "#/components/schemas/Properties"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "properties"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "mappings"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "index_patterns",
+          "template"
+        ]
+      },
+      "TemplateList": {
+        "type": "object",
+        "properties": {
+          "index_templates": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "index_template": {
+                  "$ref": "#/components/schemas/IndexTemplate"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "index_template"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "index_templates"
+        ]
       }
     }
   }

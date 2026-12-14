@@ -9,6 +9,7 @@ mod msearch;
 mod query;
 mod reindex;
 mod replication;
+mod templates;
 mod versions;
 use axum::{
     Json, Router,
@@ -92,8 +93,17 @@ fn valid_import_id(value: &str) -> bool {
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
-fn initial_mapping(bytes: &[u8]) -> Result<Initial<'static>> {
-    let mut input = parse_json(bytes)?;
+fn initial_mapping(bytes: &[u8], template: Option<query::Schema>) -> Result<Initial<'static>> {
+    let mut input = if bytes.is_empty() && template.is_some() {
+        json!({})
+    } else {
+        parse_json(bytes)?
+    };
+    if input == json!({})
+        && let Some(mapping) = template
+    {
+        return Ok(Initial::Empty(mapping, None));
+    }
     let meta = input
         .get_mut("mappings")
         .and_then(Value::as_object_mut)
@@ -110,7 +120,18 @@ fn initial_mapping(bytes: &[u8]) -> Result<Initial<'static>> {
             Ok(id.to_owned())
         })
         .transpose()?;
-    Ok(Initial::Empty(query::mappings(&input)?, import_id))
+    let mut schema = query::mappings(&input)?;
+    if let Some(mapping) = template {
+        for (field, kind) in mapping {
+            if schema
+                .insert(field, kind)
+                .is_some_and(|existing| existing != kind)
+            {
+                return Err(invalid("mapping conflicts with index template"));
+            }
+        }
+    }
+    Ok(Initial::Empty(schema, import_id))
 }
 
 struct Entry {
@@ -243,6 +264,7 @@ fn publish(staging: tempfile::TempDir) -> Result<PathBuf> {
     Ok(staging.keep())
 }
 struct Catalog {
+    templates: templates::Templates,
     aliases: aliases::Aliases,
     mirror: replication::Mirror,
     dir: PathBuf,
@@ -338,6 +360,7 @@ fn open_catalog(
     }
     let mirror = replication::Mirror::open(dir, publish, follow, !indices.is_empty())?;
     let catalog = Arc::new(Catalog {
+        templates: templates::Templates::load(dir)?,
         aliases: aliases::Aliases::load(dir, &indices)?,
         mirror,
         dir: dir.to_owned(),
@@ -349,6 +372,18 @@ fn open_catalog(
     });
     replication::start(&catalog)?;
     let router = Router::new()
+        .route(
+            "/_index_template",
+            get(templates::list).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/_index_template/{name}",
+            get(templates::handle)
+                .post(templates::handle)
+                .put(templates::handle)
+                .delete(templates::handle)
+                .layer(DefaultBodyLimit::max(128 * 1024)),
+        )
         .route(
             "/_aliases",
             post(aliases::change).layer(DefaultBodyLimit::max(128 * 1024)),
@@ -551,6 +586,7 @@ async fn handle(
                     return Err(invalid("this server supports up to 32 open indexes"));
                 }
                 drop(indices);
+                let mut template = catalog.templates.resolve(name)?;
                 let initial = match action {
                     "_doc" | "_create" => {
                         Initial::Doc(document_id()?, parse_json(&bytes)?, guard.next(None, None)?)
@@ -562,9 +598,9 @@ async fn handle(
                         }
                         Initial::Batch(changes)
                     }
-                    _ => initial_mapping(&bytes)?,
+                    _ => initial_mapping(&bytes, template.take())?,
                 };
-                return create(&catalog, name, initial, start);
+                return create(&catalog, name, initial, start, template);
             }
             if explicit {
                 return Err(ApiError(
@@ -878,9 +914,29 @@ enum Initial<'a> {
     Batch(Vec<BulkItem>),
 }
 
+// Template-backed writes use the same fixed schema as explicit index creation.
+fn initial_index(
+    root: &FsPath,
+    template: Option<query::Schema>,
+    infer: impl FnOnce() -> Result<query::Schema>,
+) -> Result<(Index, Option<tempfile::TempDir>)> {
+    if let Some(schema) = template {
+        return Ok((Index::create(root, schema)?, None));
+    }
+    let schema = infer()?;
+    let generation = new_generation(root)?;
+    Ok((Index::create(generation.path(), schema)?, Some(generation)))
+}
+
 // Only publish a complete first write. A failed initialization drops staging
 // without reserving a name or persisting an incomplete inferred mapping.
-fn create(catalog: &Catalog, name: &str, initial: Initial<'_>, start: Instant) -> Result<Response> {
+fn create(
+    catalog: &Catalog,
+    name: &str,
+    initial: Initial<'_>,
+    start: Instant,
+    template: Option<query::Schema>,
+) -> Result<Response> {
     let dest = catalog.dir.join(format!("index-{name}"));
     let staging = tempfile::Builder::new()
         .prefix(".creating-")
@@ -899,13 +955,15 @@ fn create(catalog: &Catalog, name: &str, initial: Initial<'_>, start: Instant) -
                 .into_response()
         }
         Initial::Doc(id, source, version) => {
-            let schema = infer::schema(std::iter::once(&source))?;
-            let generation = new_generation(staging.path())?;
-            let index = Index::create(generation.path(), schema)?;
+            let (index, generation) = initial_index(staging.path(), template, || {
+                infer::schema(std::iter::once(&source))
+            })?;
             index.write_versioned(vec![(id.into(), Some(source), version)], false)?;
             let revision = index.last_revision();
             drop(index);
-            publish(generation)?;
+            if let Some(generation) = generation {
+                publish(generation)?;
+            }
             (
                 StatusCode::CREATED,
                 Json(with_revision(
@@ -940,17 +998,20 @@ fn create(catalog: &Catalog, name: &str, initial: Initial<'_>, start: Instant) -
                 )
                 .into_response());
             }
-            let schema = infer::schema(
-                changes
-                    .iter()
-                    .filter(|item| !matches!(item.guard, Guard::Revision(_)))
-                    .filter_map(|item| item.value.as_ref()),
-            )?;
-            let generation = new_generation(staging.path())?;
-            let entry = Entry::new(Index::create(generation.path(), schema)?, None);
+            let (index, generation) = initial_index(staging.path(), template, || {
+                infer::schema(
+                    changes
+                        .iter()
+                        .filter(|item| !matches!(item.guard, Guard::Revision(_)))
+                        .filter_map(|item| item.value.as_ref()),
+                )
+            })?;
+            let entry = Entry::new(index, None);
             let result = bulk(&entry, name, changes, start, true)?;
             drop(entry);
-            publish(generation)?;
+            if let Some(generation) = generation {
+                publish(generation)?;
+            }
             Json(result).into_response()
         }
     };

@@ -39,6 +39,8 @@ fn limit(path: &str) -> usize {
     match path {
         "/_reindex" => 16 * 1024,
         "/_aliases" => 128 * 1024,
+        "/_index_template" => 1024,
+        _ if path.starts_with("/_index_template/") => 128 * 1024,
         _ if path.starts_with("/_alias/") => 1024,
         _ => match path.split('/').nth(2) {
             Some("_analyze") => 65536,
