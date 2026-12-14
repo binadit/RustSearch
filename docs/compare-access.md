@@ -81,3 +81,5 @@ actual GET and PUT access with two scoped tokens. Only HTTP 403 counts
 as denial. The benchmark contrasts the observed target decisions with
 a fixed synthetic source, then checks equality, omissions on both sides,
 duplicates, redaction and bounds. The comparator itself stays offline.
+
+To compare effective read access on one trusted pair of local endpoints, use [read probes](compare-reads.md).

@@ -408,4 +408,6 @@ The specification includes plugins and routes outside the benchmark version. The
 
 See the [independent pilot guide](docs/pilot.md) to test installation, migration and recovery on disposable data.
 
+Before migration, [inspect scoped metadata](docs/assess-https.md) and [compare effective reads](docs/compare-reads.md) on selected documents.
+
 For a suspected vulnerability, follow the [private reporting instructions](SECURITY.md).
