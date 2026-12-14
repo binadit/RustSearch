@@ -39,6 +39,8 @@ Long reads can delay cleanup on the database. Budget space for sorting,
 the export, checkpoint and new index. Changes after the snapshot, including
 deletions, require a separate catch-up process before cutover.
 
+For a new isolated example table, try the [transactional outbox](postgres-outbox.md). It starts empty and has its own destination. It cannot attach to this snapshot.
+
 ## Reproduce
 
 Run `cargo build --locked -p rustsearch-server` followed by
