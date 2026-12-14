@@ -126,3 +126,55 @@ async fn invalid_preconditions_cannot_create_an_index() {
         assert_eq!(call(&api, "GET", "/items", "").await.0, 404);
     }
 }
+
+#[tokio::test]
+async fn bulk_conflicts_cannot_create_or_extend_mappings() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let stale = "{\"index\":{\"_id\":\"a\",\"if_seq_no\":1,\"if_primary_term\":5}}\n{\"unexpected\":true}\n";
+    let path = "/jobs/_bulk";
+    let (status, result) = call(&api, "POST", path, stale).await;
+    assert_eq!(status, 200);
+    assert_eq!(result["items"][0]["index"]["status"], 409);
+    assert_eq!(call(&api, "GET", "/jobs", "").await.0, 404);
+    let insert = "{\"index\":{\"_id\":\"b\"}}\n{\"n\":1}\n";
+    let first = call(&api, "POST", path, &format!("{stale}{insert}"))
+        .await
+        .1;
+    assert_eq!(first["items"][0]["index"]["status"], 409);
+    assert_eq!(
+        condition(&first["items"][1]["index"]),
+        condition(&call(&api, "GET", "/jobs/_doc/b", "").await.1)
+    );
+    let mixed = format!(
+        "{insert}{stale}{}",
+        "{\"index\":{\"_id\":\"c\"}}\n{\"n\":\"wrong\"}\n{\"index\":{\"_id\":\"d\"}}\n{\"n\":4}\n"
+    );
+    let result = call(&api, "POST", path, &mixed).await.1;
+    assert_eq!(result["items"][2]["index"]["status"], 400);
+    for (pos, id) in [(0, "b"), (3, "d")] {
+        assert_eq!(
+            condition(&result["items"][pos]["index"]),
+            condition(&call(&api, "GET", &format!("/jobs/_doc/{id}"), "").await.1)
+        );
+    }
+    assert!(
+        !call(&api, "GET", "/jobs/_mapping", "")
+            .await
+            .1
+            .to_string()
+            .contains("unexpected")
+    );
+    for meta in [
+        r#"{"create":{"_id":"a","if_seq_no":0,"if_primary_term":1}}"#,
+        r#"{"index":{"_id":"a","if_seq_no":0}}"#,
+        r#"{"index":{"if_seq_no":0,"if_primary_term":1}}"#,
+    ] {
+        assert_eq!(
+            call(&api, "POST", path, &format!("{meta}\n{{\"n\":2}}\n"))
+                .await
+                .0,
+            400
+        );
+    }
+}

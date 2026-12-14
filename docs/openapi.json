@@ -2550,7 +2550,7 @@
       },
       "BulkRequest": {
         "type": "string",
-        "description": "Up to 10000 NDJSON actions. An index or create action requires a source line. A delete action takes only a metadata line. Use each ID once and target one index. Malformed batches fail together. Inspect errors and each item on HTTP 200."
+        "description": "Up to 10000 NDJSON actions. An index or create action requires a source line. A delete action takes only a metadata line. Use each ID once and target one index. Malformed batches fail together. Inspect errors and each item on HTTP 200. On main, index and delete with explicit _id accept both if_seq_no and if_primary_term as integer metadata fields. A stale item returns 409 and does not block unrelated actions. Omit both for unconditional writes."
       },
       "BulkItem": {
         "type": "object",
@@ -2584,6 +2584,12 @@
           },
           "error": {
             "$ref": "#/components/schemas/Failure"
+          },
+          "_seq_no": {
+            "$ref": "#/components/schemas/SequenceNumber"
+          },
+          "_primary_term": {
+            "$ref": "#/components/schemas/PrimaryTerm"
           }
         },
         "additionalProperties": false,
@@ -2591,7 +2597,15 @@
           "_index",
           "_id",
           "status"
-        ]
+        ],
+        "dependentRequired": {
+          "_seq_no": [
+            "_primary_term"
+          ],
+          "_primary_term": [
+            "_seq_no"
+          ]
+        }
       },
       "BulkResponse": {
         "type": "object",

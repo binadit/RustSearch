@@ -595,6 +595,10 @@ fn precondition(
             _ => return Err(invalid("unsupported or repeated query parameter")),
         }
     }
+    revision_pair(seq, term)
+}
+
+fn revision_pair(seq: Option<u64>, term: Option<u64>) -> Result<Option<Revision>> {
     match (seq, term) {
         (None, None) => Ok(None),
         (Some(seq_no), Some(primary_term)) if primary_term > 0 => Ok(Some(Revision {
@@ -711,6 +715,7 @@ struct BulkItem {
     value: Option<Value>,
     create_only: bool,
     generated: bool,
+    guard: Option<Revision>,
 }
 
 enum Initial<'a> {
@@ -749,7 +754,33 @@ fn create(catalog: &Catalog, name: &str, initial: Initial<'_>, start: Instant) -
                 .into_response()
         }
         Initial::Batch(changes) => {
-            let schema = infer::schema(changes.iter().filter_map(|item| item.value.as_ref()))?;
+            if changes.iter().all(|item| item.guard.is_some()) {
+                let items = changes
+                    .iter()
+                    .map(|item| {
+                        bulk_conflict(
+                            name,
+                            &item.id,
+                            if item.value.is_some() {
+                                "index"
+                            } else {
+                                "delete"
+                            },
+                            "missing document",
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                return Ok(Json(
+                    json!({"took":start.elapsed().as_millis(),"errors":true,"items":items}),
+                )
+                .into_response());
+            }
+            let schema = infer::schema(
+                changes
+                    .iter()
+                    .filter(|item| item.guard.is_none())
+                    .filter_map(|item| item.value.as_ref()),
+            )?;
             let generation = new_generation(staging.path())?;
             let entry = Entry::new(Index::create(generation.path(), schema)?, None);
             let result = bulk(&entry, name, changes, start, true)?;
@@ -789,7 +820,22 @@ fn parse_bulk(name: &str, bytes: &[u8]) -> Result<Vec<BulkItem>> {
         }
         let meta = parse_json(line.as_bytes())?;
         let (op, info) = query::single(&meta)?;
-        let info = query::object(info, &["_id", "_index"])?;
+        let info = query::object(info, &["_id", "_index", "if_seq_no", "if_primary_term"])?;
+        let number = |key: &str| {
+            info.get(key)
+                .map(|v| {
+                    v.as_u64()
+                        .filter(|n| *n <= i64::MAX as u64)
+                        .ok_or_else(|| invalid("invalid revision number"))
+                })
+                .transpose()
+        };
+        let guard = revision_pair(number("if_seq_no")?, number("if_primary_term")?)?;
+        if guard.is_some() && (!info.contains_key("_id") || !matches!(op, "index" | "delete")) {
+            return Err(invalid(
+                "bulk conditions require index or delete with a stable _id",
+            ));
+        }
         if let Some(target) = info.get("_index")
             && query::string(target)? != name
         {
@@ -818,12 +864,18 @@ fn parse_bulk(name: &str, bytes: &[u8]) -> Result<Vec<BulkItem>> {
             value,
             create_only: op == "create",
             generated: !info.contains_key("_id"),
+            guard,
         });
     }
     if changes.is_empty() {
         return Err(invalid("empty bulk request"));
     }
     Ok(changes)
+}
+
+fn bulk_conflict(name: &str, id: &str, op: &str, reason: &str) -> Value {
+    json!({op:{"_index":name,"_id":id,"status":409,
+        "error":{"type":CONFLICT,"reason":reason}}})
 }
 
 fn bulk(
@@ -843,14 +895,29 @@ fn bulk(
         value,
         create_only,
         generated,
+        guard,
     } in batch
     {
-        let previous = !initial && active.index.get(&id)?.is_some();
+        let observed = if initial {
+            None
+        } else {
+            active.index.get_revision(&id)?
+        };
+        let previous = observed.is_some();
+        if guard.is_some() && observed.and_then(|(_, rev)| rev) != guard {
+            errors = true;
+            items.push(bulk_conflict(
+                name,
+                &id,
+                if value.is_some() { "index" } else { "delete" },
+                "document revision does not match",
+            ));
+            continue;
+        }
         if previous && (create_only || generated) {
             errors = true;
             let op = if create_only { "create" } else { "index" };
-            items.push(json!({op:{"_index":name,"_id":id,"status":409,
-                "error":{"type":CONFLICT,"reason":"document already exists"}}}));
+            items.push(bulk_conflict(name, &id, op, "document already exists"));
             continue;
         }
         let (op, status, result) = match (value.is_some(), previous) {
@@ -888,6 +955,24 @@ fn bulk(
             );
             errors = true;
         }
+    }
+    // Under the exclusive writer lock each accepted item consumed one number.
+    // Rejected rows never reached the writer and must not shift later tokens.
+    let mut revision = entry.read()?.index.last_revision();
+    for row in items.iter_mut().rev() {
+        let action = row
+            .as_object_mut()
+            .and_then(|v| v.values_mut().next())
+            .ok_or_else(ApiError::internal)?;
+        if action.get("error").is_some() {
+            continue;
+        }
+        let current = revision.ok_or_else(ApiError::internal)?;
+        *action = with_revision(action.take(), Some(current));
+        revision = current
+            .seq_no
+            .checked_sub(1)
+            .map(|seq_no| Revision { seq_no, ..current });
     }
     Ok(json!({"took":start.elapsed().as_millis(),"errors":errors,"items":items}))
 }

@@ -78,6 +78,31 @@ for (const port of ports) {
     const recreated = token(expect(await send('PUT', doc, initial), 201), deleted);
     expect(await send('PUT', doc, candidates[winner], third), 409);
     await verify(recreated, initial);
+    const bulk = async rows => {
+      const response=await fetch(base+'/_bulk?refresh=true',{method:'POST',redirect:'error',
+        signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/x-ndjson'},
+        body:rows.map(row=>JSON.stringify(row)).join('\n')+'\n'});
+      const data=await response.json();
+      assert.equal(response.status,200,JSON.stringify(data));
+      return data;
+    };
+    const meta=rev=>({_id:'0001',if_seq_no:rev._seq_no,if_primary_term:rev._primary_term});
+    const mixed=await bulk([{index:meta(third)}, {owner:'stale'}, {index:{_id:'0002'}},initial]);
+    assert.equal(mixed.errors,true);
+    assert.equal(mixed.items[0].index.status,409);
+    const secondDoc=token(mixed.items[1].index);
+    await verify(recreated,initial);
+    const change=await bulk([{index:meta(recreated)},{owner:'updated',open:false},
+      {delete:{...meta(secondDoc),_id:'0002'}}]);
+    assert.equal(change.errors,false);
+    const changed=token(change.items[0].index,recreated);
+    token(change.items[1].delete,secondDoc);
+    await verify(changed,{owner:'updated',open:false});
+    expect(await send('GET','/_doc/0002'),404);
+    const staleDelete=await bulk([{delete:meta(recreated)}]);
+    assert.equal(staleDelete.items[0].delete.status,409);
+    await verify(changed,{owner:'updated',open:false});
+    console.log(port, 'Conditional bulk index and delete passed');
     console.log(port, 'Revision checks passed: concurrent PUT, stale tokens, partial update, delete and ID reuse');
   } finally {
     expect(await send('DELETE', ''), 200);
