@@ -156,3 +156,5 @@ This is a current latency baseline. It cannot isolate the cost of
 cancellation, set a production capacity target or establish a performance
 advantage over another engine. Repeat under controlled contention and
 compare with an equivalent scorer before optimizing.
+
+The [paired collector measurement](scored-disjunction.md) compares the native and cancellable paths directly without HTTP.
