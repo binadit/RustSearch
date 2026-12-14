@@ -45,7 +45,7 @@ fn limit(path: &str) -> usize {
         "/_msearch" => 1024 * 1024,
         _ if path.starts_with("/_ingest/") => 1024 * 1024,
         _ if path.starts_with("/_rustsearch/streams/") => 1024,
-        "/_data_stream" => 1024,
+        "/_refresh" | "/_data_stream" => 1024,
         _ if path.starts_with("/_data_stream/") => 1024,
         "/_aliases" => 128 * 1024,
         "/_component_template" | "/_index_template" => 1024,

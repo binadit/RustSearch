@@ -19,6 +19,7 @@ mod pipelines;
 mod pit;
 pub use pit::PitOwner;
 mod query;
+mod refresh;
 mod reindex;
 mod replication;
 mod search_pipeline;
@@ -534,6 +535,12 @@ fn router(catalog: Arc<Catalog>) -> Router {
                 .post(analyze::handle)
                 .layer(DefaultBodyLimit::max(65536)),
         )
+        .route(
+            "/_refresh",
+            get(refresh::global)
+                .post(refresh::global)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
         .route("/{index}/_refresh", get(handle).post(handle))
         .route("/{index}/_mapping", get(handle))
         .route("/_cat/aliases", get(aliases::cat_aliases))
@@ -868,7 +875,11 @@ async fn handle(
         } else {
             indices.get(name).ok_or_else(missing)?
         };
-        let _guard = if writing || action == "_refresh" {
+        if action == "_refresh" {
+            refresh::reload(entry, cancelled)?;
+            return Ok(Json(json!({"_shards":shards()})).into_response());
+        }
+        let _guard = if writing {
             Some(entry.writes.lock().map_err(|_| ApiError::internal())?)
         } else {
             None
@@ -939,10 +950,6 @@ async fn handle(
         let active = entry.read()?;
         let index = &active.index;
         let result = match action {
-            "_refresh" => {
-                index.refresh()?;
-                json!({"_shards":{"total":1,"successful":1,"failed":0}})
-            }
             "_explain" => return explain::document(index, name, &path["id"], &bytes),
             "_source" => index.get(&path["id"])?.ok_or_else(|| {
                 ApiError(

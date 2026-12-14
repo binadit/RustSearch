@@ -339,7 +339,7 @@ GET /_plugins/geospatial/ip2geo/datasource	geospatial.get_ip2geo_datasource.0	2.
 GET /_plugins/geospatial/ip2geo/datasource/{name}	geospatial.get_ip2geo_datasource.1	2.11	unverified	-
 GET /_rank_eval	rank_eval.0	1.0	unverified	-
 GET /_recovery	indices.recovery.0	1.0	unverified	-
-GET /_refresh	indices.refresh.0	1.0	unverified	-
+GET /_refresh	indices.refresh.0	1.0	partial	benchmarks/refresh.mjs
 GET /_remote/info	cluster.remote_info.0	1.0	unverified	-
 GET /_remotestore/metadata/{index}	remote_store.metadata.0	3.2	unverified	-
 GET /_remotestore/metadata/{index}/{shard_id}	remote_store.metadata.1	3.2	unverified	-
@@ -612,7 +612,7 @@ POST /_plugins/_transform/{id}/_stop	transforms.stop.0	1.0	unverified	-
 POST /_plugins/geospatial/geojson/_upload	geospatial.geojson_upload_post.0	2.11	unverified	-
 POST /_plugins/ubi/initialize	ubi.initialize.0	1.0	unverified	-
 POST /_rank_eval	rank_eval.1	1.0	unverified	-
-POST /_refresh	indices.refresh.1	1.0	unverified	-
+POST /_refresh	indices.refresh.1	1.0	partial	benchmarks/refresh.mjs
 POST /_reindex	reindex.0	1.0	partial	benchmarks/reindex.mjs
 POST /_reindex/{task_id}/_rethrottle	reindex_rethrottle.0	1.0	unverified	-
 POST /_remotestore/_restore	remote_store.restore.0	1.0	unverified	-
