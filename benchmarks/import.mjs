@@ -124,6 +124,38 @@ async function interruptBootstrap(index,phase,after) {
   }
 }
 
+async function numericBootstrapTests() {
+  await writeFile(mapping,JSON.stringify({mappings:{properties:{amount:{type:'double'}}}}));
+  const pair=literal=>'{"index":{"_id":"a"}}\n{"amount":'+literal+'}\n';
+  // Keep the original literals. JSON.stringify(Number(...)) would round them
+  // before the importer ever sees them.
+  await writeFile(source,pair('18446744073709551616'));
+  await run({index:'positive-overflow',db:join(temp,'overflow.sqlite')});
+  await writeFile(source,pair('-9223372036854775809'));
+  await interruptBootstrap('negative-overflow','PUT /negative-overflow/_create/a',async options=>{
+    const before=await get('/negative-overflow/_doc/a');
+    await run(options);
+    assert.equal((await get('/negative-overflow/_doc/a'))._seq_no,before._seq_no);
+  });
+  for (const [index,initial,changed] of [
+    ['unsigned-max','18446744073709551615','18446744073709551614'],
+    ['signed-min','-9223372036854775808','-9223372036854775807'],
+  ]) {
+    assert.equal(Number(initial),Number(changed));
+    await writeFile(source,pair(initial));
+    await interruptBootstrap(index,'PUT /'+index+'/_create/a',async options=>{
+      const response=await fetch('http://127.0.0.1:'+port+'/'+index+'/_doc/a',{
+        method:'PUT',body:'{"amount":'+changed+'}',headers:{authorization:'Bearer '+token},
+        signal:AbortSignal.timeout(10000),redirect:'error'
+      });
+      assert.equal(response.status,200);
+      const replacement=await response.json();
+      await run({...options,error:/anchor mismatch/i});
+      assert.equal((await get('/'+index+'/_doc/a'))._seq_no,replacement._seq_no);
+    });
+  }
+}
+
 async function bootstrapTests() {
   await writeFile(source,row(1)+row(2));
   for (const [index,phase,count] of [
@@ -164,10 +196,11 @@ async function bootstrapTests() {
 try {
   await writeFile(auth,token+' admin\n',{mode:0o600});
   const schema=JSON.stringify({mappings:{properties:{name:{type:'text'},amount:{type:'long'}}}});
+  await start();
+  await numericBootstrapTests();
   await writeFile(mapping,schema);
   const dataset=Array.from({length:1100},(_,i)=>row(i)).join('');
   await writeFile(source,dataset);
-  await start();
   await run({interrupt:true});
   await stop();
   await start();

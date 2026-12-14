@@ -12,10 +12,14 @@ class ImportError extends Error {}
 function check(ok,message) {
   if (!ok) throw new ImportError(message);
 }
-// Preserve exact 64-bit JSON integer values during anchor comparison.
+// serde_json keeps integer literals in the i64/u64 range exact in _source.
+// Outside that range it stores an f64, even for an integer-looking token.
 function lossless(_key,value,context) {
-  if(typeof value==='number' && !Number.isSafeInteger(value) && /^-?[0-9]+$/.test(context.source))
-    return BigInt(context.source);
+  if (typeof value === 'number' && !Number.isSafeInteger(value) &&
+      context.source.length <= 20 && /^-?[0-9]+$/.test(context.source)) {
+    const integer=BigInt(context.source);
+    if (integer >= -9223372036854775808n && integer <= 18446744073709551615n) return integer;
+  }
   return value;
 }
 function object(bytes,item) {

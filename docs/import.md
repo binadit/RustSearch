@@ -37,6 +37,12 @@ node tools/import.mjs 19264 "$index" "$work/products.ndjson" "$work/mapping.json
 - IDs must be unique within the file. Use 1 to 512 ASCII characters, starting with a letter or digit and continuing with letters, digits, dot, underscore, colon or hyphen. Generated IDs, alternate targets, updates, deletes, create actions and version options are rejected.
 - The importer reads bounded chunks and validates framing, JSON and IDs before creating the target. It forwards the original source bytes. Field validation runs on the server. No existing index is reused for a fresh import. No index or checkpoint is deleted.
 
+### Numeric fields
+
+The first-document check compares integer literals exactly from `-9223372036854775808` through `18446744073709551615`, matching the signed and unsigned 64-bit JSON integer representations in the stored source. RustSearch represents larger magnitudes outside that interval as floating point. For example, `18446744073709551616` in a `double` field is compared as a double. A `long` field still requires a signed 64-bit integer.
+
+Floating point can round distinct literals to the same value. Use JSON strings mapped as `keyword` for identifiers or digits that must remain exact. The importer sends the original source bytes unchanged.
+
 ## Checkpoints and failures
 
 1. Before sending **any HTTP request**, the tool writes a private SQLite checkpoint containing the source path, device, inode, size, timestamps, SHA-256, mapping digest, port, index, unique IDs, batch hashes and a random 256-bit import identifier. When it prints `import intent committed`, the offset is zero and recovery is available. If validation or this first transaction fails, no HTTP writes have occurred. Use a fresh checkpoint for a new attempt.
@@ -57,5 +63,7 @@ node benchmarks/import.mjs
 ```
 
 The test starts an authenticated CLI with temporary data. A local proxy withholds selected HTTP responses while the test kills the importer with SIGKILL before index creation, after index creation and after the first document write. It restarts the server and checks recovery at each boundary. It also checks concurrent checkpoint access, a preexisting or replaced target, an altered first document and an unexpected extra document.
+
+Numeric checks cover literals just outside the signed and unsigned bounds and detect a one-unit change at either integer boundary even when JavaScript numbers round both values identically.
 
 A separate 1,100-record interruption test verifies exact byte offsets with CRLF and multibyte text, unchanged first and final revisions, rejection of a corrupted offset and changed inputs, a partial batch retry, invalid operations, duplicate IDs and bounded input. The test removes its own temporary directory after shutting down its CLI.
