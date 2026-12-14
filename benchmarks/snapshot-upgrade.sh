@@ -13,7 +13,7 @@ cleanup() {
 trap cleanup EXIT
 endpoint() {
   for _ in {1..100}; do
-    if grep -q '^RustSearch listening on http://127.0.0.1:' "$1"; then awk '{print $NF}' "$1"; return; fi
+    if [[ -s "$1" ]] && grep -q '^RustSearch listening on http://127.0.0.1:' "$1"; then awk '{print $NF}' "$1"; return; fi
     sleep .1
   done
   return 1

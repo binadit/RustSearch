@@ -33,7 +33,7 @@ Run RS-02, RS-03 and RS-09 alongside affected integrations. Keep external exposu
 
 On disposable single-node RustSearch and OpenSearch 3.9.0 instances, run `node benchmarks/NAME.mjs RUST_PORT REFERENCE_PORT` for each of `catalog`, `dynamic`, `write`, `metrics`, `msearch` and `parity`. Use `node benchmarks/client.cjs RUST_PORT REFERENCE_PORT` with the official JS client installed separately. The probes create and remove temporary indexes. Use isolated instances only.
 
-- RS-13. Both servers passed 48 numeric checks across four filtered queries. Top-level numeric metrics only. Histogram, pipeline and per-bucket numeric metrics remain open.
+- RS-13. Both servers passed 48 numeric checks across four filtered queries. They also passed 10 numeric histogram cases, two rejected intervals, 15 UTC date histogram cases and 14 keyword-filter bucket checks with numeric children. Pipeline calculations and general sub-aggregations remain open.
 - RS-15. Both passed ten scoped multi-search checks, including invalid requests. [Administrative multi-search](global-msearch.md) accepts one exact index per header. [Administrative multi-get](global-mget.md) distinguishes missing documents from unknown indexes. [Administrative bulk writes](global-bulk.md) target existing physical indexes. Scoped requests cannot switch targets. Multi-target items and patterns remain open.
 - RS-21. The local crash test checks credential reload, a committed document and a new write after takeover. It shares one disk and one host.
 

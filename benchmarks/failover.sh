@@ -18,7 +18,7 @@ echo "$key admin" >"$work/keys"
 args=(--failover --data "$work/db" --bind "$host" --auth-file "$work/keys")
 wait_for() {
   for _ in {1..100}; do
-    if grep -q "$1" "$2"; then return; fi
+    if [[ -s "$2" ]] && grep -q "$1" "$2"; then return; fi
     kill -0 "$3" || return 1
     sleep .05
   done
@@ -32,13 +32,20 @@ call -X PUT "http://$host/books/_doc/a" -d '{"title":"An atlas"}' >/dev/null
 "$binary" "${args[@]}" >"$work/s" &
 standby=$!
 wait_for waiting "$work/s" "$standby"
-! grep -q listening "$work/s"
+if grep -q listening "$work/s"; then
+  echo "Standby reported listening before takeover" >&2
+  exit 1
+else
+  [[ $? == 1 ]]
+fi
+old_key=$key
 key=$(printf 'b%.0s' {1..64})
 echo "$key admin" >"$work/keys"
 kill -KILL "$primary"
 wait "$primary" 2>/dev/null || true
 primary=
 wait_for listening "$work/s" "$standby"
+[[ $(curl -q --noproxy '*' -sS --max-time 4 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $old_key" "http://$host/books/_count") == 401 ]]
 call "http://$host/books/_source/a" | jq -e '.title=="An atlas"'
 call -X PUT "http://$host/books/_doc/b" -d '{"title":"Recovered"}' >/dev/null
 call "http://$host/books/_count" | jq -e '.count==2'

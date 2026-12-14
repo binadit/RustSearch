@@ -10,8 +10,8 @@ printf '%s\n' '{"mappings":{"properties":{"sku":{"type":"keyword"},"label":{"typ
 "${CARGO_TARGET_DIR:-target}/debug/rustsearch" --bind 127.0.0.1:0 --data "$dir/data" --auth-file "$dir/auth" > "$dir/server.log" &
 pid=$!
 trap 'kill -INT "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
-for i in {1..100}; do
-  if grep -q '^RustSearch listening on ' "$dir/server.log"; then break; fi
+for _ in {1..100}; do
+  if [[ -s "$dir/server.log" ]] && grep -q '^RustSearch listening on ' "$dir/server.log"; then break; fi
   sleep .1
 done
 port=$(sed -n 's|^RustSearch listening on http://127\.0\.0\.1:\([0-9][0-9]*\)$|\1|p' "$dir/server.log")
