@@ -446,3 +446,39 @@ async fn explicit_flush_fails_if_either_parent_sync_fails() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn catalog_lock_follows_last_owner_even_with_a_duplicated_descriptor() {
+    fn assert_locked(dir: &Path) {
+        let Err(error) = app(dir) else {
+            panic!("another server acquired a live catalog");
+        };
+        assert!(
+            matches!(
+                error.downcast_ref::<std::fs::TryLockError>(),
+                Some(std::fs::TryLockError::WouldBlock)
+            ),
+            "{error:?}"
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = crate::load_catalog(dir.path(), None, None, None).unwrap();
+    // Model a duplicate in the fork-to-exec window without relying on timing.
+    let duplicate = catalog._lock.file.try_clone().unwrap();
+    // A copy in another process must never unlock the live opener.
+    drop(crate::CatalogLock {
+        file: duplicate.try_clone().unwrap(),
+        owner: std::process::id().wrapping_add(1),
+    });
+    let api = crate::router(catalog.clone());
+    assert_locked(dir.path());
+    drop(catalog);
+    assert_locked(dir.path());
+    drop(api);
+    let next = app(dir.path()).unwrap();
+    drop(duplicate);
+    assert_locked(dir.path());
+    drop(next);
+    drop(app(dir.path()).unwrap());
+}

@@ -325,6 +325,22 @@ fn publish(staging: tempfile::TempDir) -> Result<PathBuf> {
     marker.persist(root.join("CURRENT")).map_err(|e| e.error)?;
     Ok(staging.keep())
 }
+
+// On Unix, closing the file alone can leave a lock held by a duplicate
+// inherited between fork and exec. Only the successful opener may unlock.
+struct CatalogLock {
+    file: File,
+    owner: u32,
+}
+
+impl Drop for CatalogLock {
+    fn drop(&mut self) {
+        if self.owner == std::process::id() && self.file.unlock().is_err() {
+            eprintln!("catalog unlock failed, falling back to closing the file");
+        }
+    }
+}
+
 struct Catalog {
     streams: streams::Registry,
     pits: pit::Registry,
@@ -334,12 +350,13 @@ struct Catalog {
     aliases: aliases::Aliases,
     mirror: replication::Mirror,
     dir: PathBuf,
-    _lock: File,
     creating: Mutex<()>,
     namespace: publication::Barrier,
     indices: RwLock<HashMap<String, Entry>>,
     slots: Arc<Semaphore>,
     waiting: pressure::Waiting,
+    // Struct fields drop in declaration order. Release all indexes first.
+    _lock: CatalogLock,
 }
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
@@ -408,6 +425,10 @@ fn load_catalog(
         }
         Err(e) => return Err(e.into()),
     }
+    let lock = CatalogLock {
+        file: lock,
+        owner: std::process::id(),
+    };
     let standalone = identity.is_none() && publish.is_none() && follow.is_none();
     // Reject incompatible modes before creating a failover identity or opening a feed.
     let mut stream_paths = Vec::new();
@@ -489,12 +510,12 @@ fn load_catalog(
         aliases,
         mirror,
         dir: dir.to_owned(),
-        _lock: lock,
         creating: Mutex::new(()),
         namespace: Default::default(),
         indices: RwLock::new(indices),
         slots: Arc::new(Semaphore::new(pressure::WORKERS)),
         waiting: pressure::Waiting::new(pressure::QUEUE),
+        _lock: lock,
     });
     replication::start(&catalog)?;
     Ok(catalog)
