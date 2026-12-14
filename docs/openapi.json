@@ -5879,16 +5879,62 @@
         ]
       },
       "UpdateRequest": {
-        "type": "object",
-        "properties": {
-          "doc": {
-            "$ref": "#/components/schemas/Document"
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "doc": {
+                "$ref": "#/components/schemas/Document"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "doc"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "script": {
+                "type": "object",
+                "properties": {
+                  "params": {
+                    "type": "object",
+                    "properties": {
+                      "delta": {
+                        "type": "integer",
+                        "minimum": -9223372036854775808,
+                        "maximum": 9223372036854775807
+                      }
+                    },
+                    "required": [
+                      "delta"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "source": {
+                    "type": "string",
+                    "maxLength": 256,
+                    "pattern": "^[ \\t\\r\\n\\f]*ctx\\._source\\.[A-Za-z][A-Za-z0-9_]{0,63}[ \\t\\r\\n\\f]*\\+=[ \\t\\r\\n\\f]*params\\.delta[ \\t\\r\\n\\f]*;?[ \\t\\r\\n\\f]*$"
+                  },
+                  "lang": {
+                    "const": "painless"
+                  }
+                },
+                "required": [
+                  "source",
+                  "params"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "script"
+            ],
+            "additionalProperties": false
           }
-        },
-        "additionalProperties": false,
-        "required": [
-          "doc"
-        ]
+        ],
+        "description": "Merge a document or add a signed delta to an existing scalar long. Only this fixed statement is recognized. Script requests are limited to 4 KiB. Use both revision guards before retrying increments."
       },
       "MultiGetRequest": {
         "type": "object",

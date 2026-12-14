@@ -7,6 +7,7 @@ mod encode;
 mod explain;
 mod global_bulk;
 mod highlight;
+mod increment;
 mod infer;
 mod ingest;
 mod mget;
@@ -928,11 +929,15 @@ fn document(
                 )
             })?;
             let mut body = parse_json(bytes)?;
-            query::object(&body, &["doc"])?;
-            if !body["doc"].is_object() {
-                return Err(invalid("expected doc object"));
+            if let Some(script) = body.get("script") {
+                increment::apply(&entry.read()?.index, &mut value, bytes, script)?;
+            } else {
+                query::object(&body, &["doc"])?;
+                if !body["doc"].is_object() {
+                    return Err(invalid("expected doc object"));
+                }
+                merge_document(&mut value, body["doc"].take());
             }
-            merge_document(&mut value, body["doc"].take());
             entry.put(id, value, next)?;
             (StatusCode::OK, "updated")
         }

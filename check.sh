@@ -40,6 +40,7 @@ node benchmarks/search-pipeline.mjs "$port"
 node benchmarks/explain.mjs "$port"
 node benchmarks/reindex.mjs "$port"
 node benchmarks/revisions.mjs "$port"
+node benchmarks/increment.mjs "$port"
 node benchmarks/versions.mjs --full "$port"
 node benchmarks/compare.mjs --self-test
 node benchmarks/import.mjs

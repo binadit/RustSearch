@@ -38,6 +38,7 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 | Count matches | POST /{index}/_count with a query | Use the returned count, not the length of a search page. |
 | Distinguish variants and products | terms aggregation with a cardinality child | Use one document per variant. Object arrays are flattened, so filters may match different elements. |
 | Create exactly once | PUT /{index}/_create/{id} | Use a stable ID. A 409 means the document exists. Compare its source before deciding what to do. |
+| [Change a counter](docs/increment.md) on main | POST /{index}/_update/{id} | Read the revision first. Never automatically repeat an unguarded increment. |
 | Change selected fields | POST /{index}/_update/{id} with `{"doc":{"open":false}}` | Objects merge and lists replace. Re-read the affected document. |
 | Replace the entire document | PUT /{index}/_doc/{id} | Requires explicit write intent. Omitting fields removes them. |
 | Write across existing indexes (main only) | PUT or POST [/_bulk](docs/global-bulk.md) | Explicit admin authority only. Supply _index per action. Reconcile every target separately after a failure. |

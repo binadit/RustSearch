@@ -864,6 +864,7 @@ dependencies = [
  "flate2",
  "getrandom",
  "rustsearch-core",
+ "serde",
  "serde_json",
  "subtle",
  "tempfile",
