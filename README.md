@@ -283,9 +283,10 @@ For scripted checks, use `GET /_cat/indices?format=json`, `GET /_nodes`, `GET /_
 ## Connect an AI client with MCP
 
 The optional [read-only MCP bridge](docs/mcp.md) on main exposes
-`rustsearch_search` and `rustsearch_count` over stdio on Unix with Node.js 22+.
+`rustsearch_search`, `rustsearch_count` and `rustsearch_group_counts` over stdio on Unix with Node.js 22+.
 Give it a dedicated read token for one physical index containing only data
 the client may see. Search returns at most ten hits including source fields.
+Use grouped counts to count unique products by brand across all matching variants, optionally at a specific date.
 Run the matching local server and bridge from the same checkout.
 
 ## Control local access

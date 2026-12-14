@@ -1,9 +1,11 @@
 // Exercise the embedded host's public fixture through a real authenticated HTTP process.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,execFile} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
+import {promisify} from 'node:util';
+import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 
@@ -55,7 +57,35 @@ async function seed(call) {
   for (const {index,id,source} of rows) await call(admin,'PUT','/'+index+'/_doc/'+id,source,201);
 }
 
-async function check(call) {
+async function groupCounts(port,years) {
+  const bridge=fileURLToPath(new URL('../tools/mcp.mjs',import.meta.url));
+  const rpc=(id,method,params)=>JSON.stringify({jsonrpc:'2.0',id,method,params});
+  const input=[
+    rpc(0,'initialize',{clientInfo:{name:'passages',version:'1'},capabilities:{},protocolVersion:'2025-11-25'}),
+    rpc(undefined,'notifications/initialized'),
+    ...years.map((year,i)=>rpc(i+1,'tools/call',{name:'rustsearch_group_counts',arguments:{
+      field:'text',text:'harbor',buckets:facets,distinct_by:'ruling',
+      validity:{start:'start',end:'end',at:year}
+    }}))
+  ].join('\n')+'\n';
+  const run=promisify(execFile)(process.execPath,[bridge,'--port',port,'--index','demo-public',
+    '--key-file',dir+'/reader'],{timeout:30000});
+  run.child.stdin.on('error',()=>{});
+  run.child.stdin.end(input);
+  const {stdout,stderr}=await run;
+  assert.equal(stderr,'');
+  assert.ok(!stdout.includes(reader));
+  const replies=stdout.trimEnd().split('\n').map(line=>JSON.parse(line));
+  assert.equal(replies.length,years.length+1);
+  return replies.slice(1).map(({result,error,id},i)=>{
+    assert.equal(id,i+1);
+    assert.equal(error,undefined);
+    assert.ok(!result.isError);
+    return JSON.parse(result.content[0].text);
+  });
+}
+
+async function check(call,port) {
   const path = '/demo-public/_search';
   await call(null,'POST',path,{},401);
   await call(reader,'DELETE','/demo-public/_doc/A-1',undefined,403);
@@ -75,7 +105,8 @@ async function check(call) {
     [2026,['A-1','A-2','A-3','B-1','C-1','F-1']],
     [2030,[]]
   ];
-  for (const [year,ids] of scenarios) {
+  const answers=await groupCounts(port,scenarios.map(([year])=>year));
+  for (const [i,[year,ids]] of scenarios.entries()) {
     const matches = visible.filter(({source:s}) =>
       s.start <= year && year < s.end && s.text.split(' ').includes('harbor'));
     assert.deepEqual(matches.map(r => r.id),ids);
@@ -93,6 +124,15 @@ async function check(call) {
         if (grouped) request.distinct_by = 'ruling';
         const {hits,aggregations} = await call(reader,'POST',path,request);
         assert.equal(hits.total.value,ids.length);
+        if (!grouped && size===0) {
+          const groups=facets.map(field=>({
+            field,sum_other_doc_count:aggregations[field].sum_other_doc_count,
+            buckets:aggregations[field].buckets.map(b=>({
+              key:b.key,doc_count:b.doc_count,distinct_count:b.rulings.value
+            }))
+          }));
+          assert.deepEqual(answers[i],{scope:'whole_result',matched_rows:ids.length,groups});
+        }
         const page = matches.slice(from,from+size);
         assert.deepEqual(hits.hits.map(h => [h._id,h._source]),page.map(r => [r.id,r.source]));
         for (const field of facets) {
@@ -130,7 +170,7 @@ async function run(initial) {
       if (status < 400) return JSON.parse(text);
     }
     if (initial) await seed(call);
-    await check(call);
+    await check(call,new URL(base).port);
     completed = true;
   } finally {
     child.kill('SIGINT');
@@ -143,9 +183,10 @@ async function run(initial) {
 
 try {
   await writeFile(dir+'/auth',admin+' admin\n'+reader+' read:demo-public\n',{mode:0o600});
+  await writeFile(dir+'/reader',reader+' read:demo-public\n',{mode:0o600});
   await run(true);
   await run(false);
-  console.log('Passage REST probe passed before and after restart: 80 searches plus access checks.');
+  console.log('Passage REST and MCP probe passed before and after restart: 80 REST and 8 MCP searches plus access checks.');
 } finally {
   await rm(dir,{recursive:true,force:true});
 }

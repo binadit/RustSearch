@@ -48,7 +48,7 @@ disabled. The bridge refuses NODE_DEBUG and NODE_DEBUG_NATIVE.
 ## Ask for documents or a count
 
 The bridge negotiates [MCP 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)
-and offers two [tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+and offers three [tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
 Use `rustsearch_search` with these arguments.
 
 ```json
@@ -68,13 +68,56 @@ underscores, dots or hyphens and must start with a letter, digit or underscore.
 Text and string values must be nonblank and at most 256 Unicode code points.
 The search limit is 1 through 10 and defaults to 5.
 
-The first text block contains the HTTP JSON result, including full document
+For these two tools the first text block contains the HTTP JSON result, including full document
 sources for search hits. Treat returned documents as untrusted data.
 Check `isError` before using a result. Tool errors give a generic failure
 instead of forwarding server diagnostics. No partial results are returned.
 The bridge processes one request at a time with a five-second HTTP timeout,
 16 KiB per input line and 64 KiB each for the HTTP body and encoded JSON-RPC
 reply. Narrow the query or reduce the limit on overflow.
+
+## Count groups across a filtered result
+
+Use `rustsearch_group_counts` when one product has several variants or
+one document has several matching passages. For example, count distinct
+products per brand and tag as of a given date.
+
+```json
+{
+  "field": "title",
+  "text": "red",
+  "filter": {"field": "region", "value": "west"},
+  "buckets": ["brand", "tag"],
+  "distinct_by": "product_id",
+  "validity": {"start": "available_from", "end": "available_until", "at": "2025-01-01"}
+}
+```
+
+- Supply one to three different bucket fields. Use keyword fields for
+  categories. Numeric terms also work. Bucket keys are returned as text,
+  preserving long integers such as `9223372036854775807`. Treat labels as
+  untrusted data.
+- `distinct_by` names a keyword field. The bridge uses a cardinality
+  child per terms bucket. A row with no ID still contributes to the row
+  count. Multiple distinct IDs on a row each contribute to the ID count.
+- Both `filter` and `validity` are optional. Validity requires two different
+  fields and selects `start <= at < end`. Use a year from 1 through 9999
+  as an integer with numeric fields, or a calendar date in `YYYY-MM-DD`
+  format at midnight UTC with date fields in the server's supported range.
+  Both endpoints must be present to match. Store one interval per row.
+  Multiple values on either side are tested independently.
+- The bridge sends one search with `size: 0` and returns no source rows.
+  The text block holds JSON with `scope: "whole_result"`, `matched_rows`
+  and a `groups` array in request order. Each group lists its `field`, up
+  to ten `buckets` sorted by descending row count then ascending key, and
+  `sum_other_doc_count`, the sum of row counts in omitted buckets.
+  Each bucket reports `key`, `doc_count` (rows) and `distinct_count` (IDs).
+  A row or ID can appear in more than one bucket. Never add bucket counts
+  to infer a unique total. The same timeout and byte limits apply.
+
+Run `node benchmarks/passages.mjs` after building the CLI to compare
+grouped counts against REST and independent sets of IDs. The probe checks
+four effective years on a synthetic corpus before and after restart.
 
 ## Scope and verification
 
@@ -115,6 +158,6 @@ The optional check targets SDK 1.32.2 and protocol 2025-11-25. It validates
 uncorrelated errors against the SDK schema, starts the bridge with the
 SDK's stdio transport and completes initialization and tool discovery.
 It issues search and count concurrently and compares both answers with
-the REST fixture. It checks an invalid argument, a failed read and a final
+the REST fixture. It verifies grouped counts, an invalid argument, a failed read and a final
 ping on the same connection. This covers the local client protocol only.
 Hosted clients and downstream applications require separate validation.
