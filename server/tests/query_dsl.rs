@@ -142,6 +142,13 @@ async fn reject_unsupported_or_expensive_queries() {
         json!({"wildcard":{"title":"a\\*"}}),
         json!({"prefix":{"live":"tru"}}),
         json!({"match_phrase":{"title":{"query":"blue","slop":1}}}),
+        json!({"match_phrase":{"title":{"query":"blue boat","slop":9}}}),
+        json!({"match_phrase":{"title":{"query":"blue boat","slop":-1}}}),
+        json!({"match_phrase":{"title":{"query":"blue boat","slop":"1"}}}),
+        json!({"match_phrase":{"title":{"query":"blue boat","slop":1.5}}}),
+        json!({"match_phrase":{"title":{"query":"blue fast boat","slop":1}}}),
+        json!({"match_phrase":{"title.keyword":{"query":"blue boat","slop":1}}}),
+        json!({"bool":{"should":vec![json!({"match_phrase":{"title":{"query":"blue boat","slop":1}}});2]}}),
         json!({"bool":{"should":[]}}),
         json!({"bool":{"should":vec![json!({"prefix":{"title":"bo"}});5]}}),
         json!({"bool":{"filter":vec![json!({"match_all":{}});33]}}),
@@ -273,4 +280,45 @@ async fn impossible_thresholds_follow_boolean_and_single_token_behavior() {
             matched
         );
     }
+}
+
+#[tokio::test]
+async fn proximity_respects_gaps_reversals_and_value_boundaries() {
+    let (_dir, api) = data().await;
+    let bulk = r#"{"index":{"_id":"e"}}
+{"title":["blue","boat"]}
+{"index":{"_id":"f"}}
+{"title":"blue sky blue"}
+{"index":{"_id":"g"}}
+{"title":"boat sky blue"}
+"#;
+    assert_eq!(
+        request(&api, "/boats/_bulk", bulk.into(), 200).await["errors"],
+        false
+    );
+    let phrase =
+        |query: &str, slop: u8| json!({"match_phrase":{"title":{"query":query,"slop":slop}}});
+    check(&api, phrase("BLUE boat", 0), &["a"]).await;
+    check(&api, phrase("blue boat", 1), &["a", "c"]).await;
+    check(&api, phrase("blue boat", 2), &["a", "b", "c"]).await;
+    check(&api, phrase("blue boat", 3), &["a", "b", "c", "g"]).await;
+    check(&api, phrase("blue blue", 1), &["f"]).await;
+    let ranked = request(
+        &api,
+        "/boats/_search",
+        json!({"query":phrase("blue boat",3)}).to_string(),
+        200,
+    )
+    .await;
+    let rows = ranked["hits"]["hits"].as_array().unwrap();
+    for (cost, id) in ["a", "c", "b", "g"].iter().enumerate() {
+        assert_eq!(rows[cost]["_id"], *id);
+        assert!((rows[cost]["_score"].as_f64().unwrap() - 1.0 / (cost + 1) as f64).abs() < 1e-6);
+    }
+    check(
+        &api,
+        json!({"bool":{"filter":phrase("blue boat",8)}}),
+        &["a", "b", "c", "g"],
+    )
+    .await;
 }

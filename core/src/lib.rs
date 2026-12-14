@@ -17,10 +17,13 @@ use time::{
 };
 
 pub mod analyze;
+mod autocomplete;
 mod cancel;
 mod cursor;
 mod deletes;
+mod dictionary;
 mod fuzzy;
+mod proximity;
 pub use fuzzy::Fuzzy;
 mod mapping;
 mod metrics;
@@ -80,11 +83,20 @@ pub struct Boolean {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Clause {
     All,
-    Nested { path: String, filter: Vec<Clause> },
+    Nested {
+        path: String,
+        filter: Vec<Clause>,
+    },
     Match(Vec<String>, String),
+    MatchBoolPrefix {
+        field: String,
+        query: String,
+        all: bool,
+    },
     MatchMinimum(String, String, Value),
     Condition(String, Value),
     Phrase(String, String),
+    Proximity(String, String, u8),
     Fuzzy(String, Fuzzy),
     Prefix(String, String),
     Wildcard(String, String),

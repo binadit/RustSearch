@@ -20,6 +20,8 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 | Match one variant (main only) | POST /{index}/_search with [one nested clause](docs/nested.md) | Verify the explicit nested mapping. Put all child predicates in one bool.filter with score_mode none. Hits count parents. |
 | Require a subset of terms (main only) | [minimum_should_match](docs/minimum-match.md) in bool or text match | Keep mandatory criteria in a filter. Use exact keyword terms for identifiers. |
 | Find similar vectors (main only) | [knn](docs/vectors.md) via index-scoped _search | Supply vectors from the same model and dimension. Similarity does not verify an identifier. |
+| Complete a search (main only) | [match_bool_prefix](docs/autocomplete.md) | Preserve trailing spaces. Treat approximate hits as suggestions. Ask for more input if a prefix is too broad. |
+| Allow a gap between words (main only) | [match_phrase with slop](docs/phrase.md) | Positive slop supports two tokens. Verify the source before quoting. |
 | Suggest spelling candidates (main only) | [fuzzy](docs/fuzzy.md) with explicit fuzziness | Results marked _rustsearch.approximate need independent exact verification. Never substitute them for identifier matches. |
 | Continue a long-field sort (main only) | [search_after](docs/search-after.md) | Reuse both sort values exactly. The next page can reflect intervening writes. |
 | Search natural language | POST /{index}/_search with a match or match_phrase query | Use a text field. A score measures relevance, not factual certainty. |

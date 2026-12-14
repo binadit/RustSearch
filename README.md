@@ -164,6 +164,8 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Minimum matches](docs/minimum-match.md) (main only) | bool and text match | Signed counts, percentages and conditional rules. |
 | [Numeric histograms](docs/histogram.md) (main only) | Top-level histogram over long or double fields | Up to 1,024 positions, counting a document once per bucket. |
 | [Exact vector search](docs/vectors.md) (main only) | knn on one mapped field | Squared L2 with one optional term filter. No approximate graph or embedding generation. |
+| [Autocomplete](docs/autocomplete.md) (main only) | One match_bool_prefix clause | Up to 128 distinct completions. A trailing space completes the last text token. |
+| [Phrase proximity](docs/phrase.md) (main only) | Two text tokens with slop 1 to 8 | Each match must occur in a single value. Local scoring differs from Lucene. |
 | [Typo tolerance](docs/fuzzy.md) (main only) | One explicit fuzzy clause | Up to two edits. Search responses mark approximate candidates. |
 | [Cursor pagination](docs/search-after.md) (main only) | search_after with a long and _id | No shared snapshot across pages. |
 | [Search pipelines](docs/search-pipeline.md) (main only) | Admin CRUD and explicit selection | One term filter applied before counting. |

@@ -10,8 +10,6 @@ use tantivy::{
 };
 
 const MAX_CHARS: usize = 64;
-const VISITS: usize = 4096;
-const BYTES: usize = 512 * 1024;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -117,46 +115,17 @@ impl Index {
         let prefix: String = spec.value.chars().take(spec.prefix_length).collect();
         let suffix: Vec<_> = spec.value.chars().skip(spec.prefix_length).collect();
         let mut found = BTreeMap::new();
-        let mut bytes = 0;
-        let mut visits = 0usize;
-        for reader in searcher.segment_readers() {
-            cancel.check()?;
-            let inverted = reader.inverted_index(field)?;
-            let mut terms = inverted
-                .terms()
-                .range()
-                .ge(prefix.as_bytes())
-                .into_stream()?;
-            while terms.advance() {
-                let Some(tail) = terms.key().strip_prefix(prefix.as_bytes()) else {
-                    break;
-                };
-                visits += 1;
-                bytes += terms.key().len();
-                if visits > VISITS || bytes > BYTES {
+        super::dictionary::visit_prefix(searcher, field, &prefix, cancel, |word, tail| {
+            if let Some(d) = distance(&suffix, tail, spec.fuzziness, spec.transpositions) {
+                found.insert(word.to_owned(), d);
+                if found.len() > spec.max_expansions {
                     return Err(Error::Invalid(
-                        "fuzzy dictionary budget exceeded, increase prefix_length".into(),
+                        "fuzzy max_expansions exceeded, narrow the request".into(),
                     ));
                 }
-                if visits.is_multiple_of(64) {
-                    cancel.check()?;
-                }
-                let tail = std::str::from_utf8(tail).map_err(|_| Error::Corrupt)?;
-                if let Some(d) = distance(&suffix, tail, spec.fuzziness, spec.transpositions) {
-                    found.insert(
-                        std::str::from_utf8(terms.key())
-                            .map_err(|_| Error::Corrupt)?
-                            .to_owned(),
-                        d,
-                    );
-                    if found.len() > spec.max_expansions {
-                        return Err(Error::Invalid(
-                            "fuzzy max_expansions exceeded, narrow the request".into(),
-                        ));
-                    }
-                }
             }
-        }
+            Ok(())
+        })?;
         if found.is_empty() {
             return Ok(Box::new(EmptyQuery));
         }

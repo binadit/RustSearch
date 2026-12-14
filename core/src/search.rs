@@ -182,12 +182,15 @@ impl Index {
             Clause::Nested { path, filter } => self.nested_query(path, filter),
             Clause::Fuzzy(name, spec) => self.fuzzy_query(name, spec, searcher, cancel),
             Clause::All => Ok(Box::new(AllQuery)),
+            Clause::MatchBoolPrefix { field, query, all } => {
+                self.autocomplete_query(field, query, *all, searcher, cancel)
+            }
             Clause::Match(fields, q) => self.text_query(q, fields, None),
             Clause::MatchMinimum(field, q, minimum) => {
                 self.text_query(q, std::slice::from_ref(field), Some(minimum))
             }
             Clause::Condition(name, value) => self.condition(name, value),
-            Clause::Phrase(name, text) => {
+            Clause::Phrase(name, text) | Clause::Proximity(name, text, _) => {
                 let (field, kind) = self.field(name)?;
                 if text.is_empty()
                     || text.len() > 4096
@@ -206,6 +209,9 @@ impl Index {
                     }
                     let token = stream.token();
                     terms.push((token.position, Term::from_field_text(field, &token.text)));
+                }
+                if let Clause::Proximity(_, _, slop) = clause {
+                    return self.proximity_query(name, &terms, *slop, searcher, cancel);
                 }
                 match terms.as_slice() {
                     [] => Ok(Box::new(EmptyQuery)),
@@ -287,13 +293,33 @@ impl Index {
             .chain(&b.filter)
             .chain(&b.should)
             .chain(&b.must_not);
+        if all
+            .clone()
+            .filter(|c| matches!(c, Clause::Proximity(..)))
+            .count()
+            > 1
+        {
+            return Err(Error::Invalid(
+                "at most one positive slop clause per query".into(),
+            ));
+        }
         if b.fuzzy_count() > 1 {
             return Err(Error::Invalid("at most one fuzzy clause per query".into()));
+        }
+        if b.autocomplete_count() > 1 {
+            return Err(Error::Invalid(
+                "at most one match_bool_prefix clause per query".into(),
+            ));
         }
         if all.clone().count() > 32
             || all
                 .clone()
-                .filter(|c| matches!(c, Clause::Prefix(..) | Clause::Wildcard(..)))
+                .filter(|c| {
+                    matches!(
+                        c,
+                        Clause::Prefix(..) | Clause::Wildcard(..) | Clause::MatchBoolPrefix { .. }
+                    )
+                })
                 .count()
                 > 4
         {
@@ -305,7 +331,7 @@ impl Index {
         for clause in all {
             let count = match clause {
                 Clause::Match(fields, _) => fields.len(),
-                Clause::MatchMinimum(..) => 1,
+                Clause::MatchMinimum(..) | Clause::MatchBoolPrefix { .. } => 1,
                 _ => continue,
             };
             if count == 0 || count > field_budget {
@@ -698,7 +724,7 @@ fn explain_match(
             score,
         )))
     } else if query.is::<ConstScoreQuery>() {
-        Ok(Some(ScoreTree::new("Filter, constant score", score)))
+        Ok(Some(ScoreTree::new("Constant score", score)))
     } else {
         Ok(Some(weight.explain(reader, address.doc_id)?))
     }

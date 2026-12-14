@@ -171,6 +171,28 @@ fn leaf(clause: &Value) -> Result<Clause> {
     }
     let (field, value) = single(body)?;
     match kind {
+        "match_bool_prefix" => {
+            let (query, all) = if value.is_object() {
+                let options = object(value, &["query", "operator"])?;
+                let all = match options.get("operator").map(string).transpose()? {
+                    None => false,
+                    Some(op) if op.eq_ignore_ascii_case("or") => false,
+                    Some(op) if op.eq_ignore_ascii_case("and") => true,
+                    _ => return Err(invalid("operator must be AND or OR")),
+                };
+                (string(&value["query"])?, all)
+            } else {
+                (string(value)?, false)
+            };
+            if query.len() > 256 {
+                return Err(invalid("autocomplete exceeds 256 bytes"));
+            }
+            return Ok(Clause::MatchBoolPrefix {
+                field: field.to_owned(),
+                query: query.to_owned(),
+                all,
+            });
+        }
         "fuzzy" => {
             let options = object(
                 value,
@@ -222,6 +244,16 @@ fn leaf(clause: &Value) -> Result<Clause> {
             ));
         }
         "match" => return Ok(Clause::Match(vec![field.into()], string(value)?.into())),
+        "match_phrase" if value.is_object() => {
+            let options = object(value, &["query", "slop"])?;
+            let text = string(&value["query"])?;
+            let slop = options.get("slop").map(number).transpose()?.unwrap_or(0);
+            return Ok(match slop {
+                0 => Clause::Phrase(field.into(), text.into()),
+                1..=8 => Clause::Proximity(field.into(), text.into(), slop as u8),
+                _ => return Err(invalid("expected slop between 0 and 8")),
+            });
+        }
         "match_phrase" | "prefix" | "wildcard" => {
             let key = if kind == "match_phrase" {
                 "query"
@@ -620,7 +652,7 @@ pub fn output(
         })
         .collect();
     let mut out = json!({"took":took,"_shards":super::shards(),"timed_out":false,"hits":{"total":{"value":result.total,"relation":"eq"},"hits":hits}});
-    if request.uses_fuzzy() {
+    if request.uses_candidates() {
         out["_rustsearch"] = json!({"approximate":true});
     }
     if !terms.is_empty() || !result.metrics.is_empty() {

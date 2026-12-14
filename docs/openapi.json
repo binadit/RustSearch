@@ -1716,11 +1716,33 @@
               },
               "example": {
                 "query": {
-                  "fuzzy": {
-                    "subject": {
-                      "value": "printre",
-                      "fuzziness": 1
-                    }
+                  "bool": {
+                    "must": [
+                      {
+                        "fuzzy": {
+                          "subject": {
+                            "value": "printre",
+                            "fuzziness": 1
+                          }
+                        }
+                      },
+                      {
+                        "match_bool_prefix": {
+                          "subject": {
+                            "query": "printer off",
+                            "operator": "and"
+                          }
+                        }
+                      },
+                      {
+                        "match_phrase": {
+                          "subject": {
+                            "query": "offline printer",
+                            "slop": 2
+                          }
+                        }
+                      }
+                    ]
                   }
                 }
               }
@@ -5747,6 +5769,12 @@
                       "pattern": "\\S",
                       "maxLength": 4096,
                       "description": "Up to 4096 UTF-8 bytes and 64 tokens."
+                    },
+                    "slop": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 8,
+                      "description": "Positive slop requires two consecutive analyzed text tokens in one value. At most one positive slop clause."
                     }
                   },
                   "additionalProperties": false,
@@ -5912,6 +5940,41 @@
               "additionalProperties": false
             },
             "description": "One explicit fuzzy term per search. Candidate results cannot establish an exact identifier match."
+          },
+          "match_bool_prefix": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "description": "At most 256 UTF-8 bytes and 16 tokens. An unfinished prefix needs at least two characters."
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256,
+                      "description": "At most 256 UTF-8 bytes and 16 tokens. An unfinished prefix needs at least two characters."
+                    },
+                    "operator": {
+                      "type": "string",
+                      "pattern": "^([Aa][Nn][Dd]|[Oo][Rr])$"
+                    }
+                  },
+                  "required": [
+                    "query"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "description": "One autocomplete clause per search. Marked as approximate. A trailing separator completes the last text token."
           }
         },
         "additionalProperties": false,

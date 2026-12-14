@@ -29,6 +29,9 @@ pub(super) fn document(index: &Index, name: &str, id: &str, bytes: &[u8]) -> Res
     let mut response = serde_json::to_value(result).map_err(|_| ApiError::internal())?;
     response["_index"] = json!(name);
     response["_id"] = json!(id);
+    if query.uses_candidates() {
+        response["_rustsearch"] = json!({"approximate":true});
+    }
     include_leaf_details(&mut response["explanation"])?;
     Ok(Json(response).into_response())
 }
