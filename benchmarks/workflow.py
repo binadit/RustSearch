@@ -9,6 +9,7 @@ import re
 import secrets
 from selectors import DefaultSelector, EVENT_READ
 import subprocess
+import time
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from uuid import uuid4
@@ -48,6 +49,42 @@ def local(binary, root, token):
                 raise
 
 
+@contextmanager
+def reference(binary, root, name):
+    ports = root / 'logs/http.ports'
+    ports.unlink(missing_ok=True)
+    command = [binary, '-Ediscovery.type=single-node', '-Enetwork.host=127.0.0.1',
+               '-Ehttp.port=0', '-Etransport.port=0', '-Enode.portsfile=true',
+               f'-Epath.data={root}/data', f'-Epath.logs={root}/logs', f'-Ecluster.name={name}']
+    with subprocess.Popen(command, stdout=subprocess.DEVNULL) as process:
+        try:
+            deadline = time.monotonic() + 90
+            while process.poll() is None and time.monotonic() < deadline:
+                if ports.is_file():
+                    lines = ports.read_text().splitlines()
+                    if lines:
+                        host, _, port = lines[0].rpartition(':')
+                        if host != '127.0.0.1' or not port.isdecimal():
+                            raise RuntimeError('Expected a loopback port')
+                        with client(int(port)) as api:
+                            if api.info()['cluster_name'] != name:
+                                raise RuntimeError('Unexpected cluster identity')
+                            if api.cluster.health(wait_for_status='yellow')['timed_out']:
+                                raise TimeoutError('Cluster recovery timed out')
+                            yield api
+                            return
+                time.sleep(0.2)
+            raise RuntimeError('No private OpenSearch listener')
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
+
+
 def change(api, alias, previous, target):
     actions = []
     if previous:
@@ -67,11 +104,22 @@ def verify(api, alias, index, expected):
     for key, source in expected.items():
         doc = api.get(index=alias, id=key)
         check.assertEqual(doc["_source"], source)
-        check.assertEqual(doc["_version"], 1)
+        check.assertEqual(doc["_version"], 2 if expected == GREEN and key == "a" else 1)
 
 
 def migrate(api, index, report):
-    api.create(index=index, id="a", body=GREEN["a"], refresh=True)
+    api.create(index=index, id="a", body={"price": 100}, refresh=True)
+    original = api.get(index=index, id="a")
+    stale = {"if_seq_no": original["_seq_no"],
+             "if_primary_term": original["_primary_term"]}
+    updated = api.update(index=index, id="a", body={"doc": GREEN["a"]},
+                         params={**stale, "refresh": "true"})
+    check.assertEqual(updated["_version"], 2)
+    with check.assertRaises(ConflictError) as conflict:
+        api.update(index=index, id="a", body={"doc": {"price": 0}}, params=stale)
+    report["update_conflict"] = conflict.exception.status_code
+    check.assertEqual(report["update_conflict"], 409)
+    check.assertEqual(api.get(index=index, id="a")["_source"], GREEN["a"])
     with check.assertRaises(ConflictError) as duplicate:
         api.create(index=index, id="a", body={"price": 0})
     report["duplicate"] = duplicate.exception.status_code
@@ -99,7 +147,7 @@ def migrate(api, index, report):
     check.assertEqual(report["retry"], [["c", 201]])
 
 
-def replay(connect, restart):
+def replay(connect, restart, reference_server=False):
     run = "workflow-" + uuid4().hex
     blue, green, alias = (run + suffix for suffix in ("-blue", "-green", "-live"))
     created = []
@@ -107,7 +155,7 @@ def replay(connect, restart):
     with ExitStack() as stack:
         api = stack.enter_context(connect())
         info = api.info()
-        if restart:
+        if not reference_server:
             check.assertEqual(info["name"], "RustSearch")
         else:
             check.assertEqual(info["version"]["distribution"], "opensearch")
@@ -159,7 +207,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("reference_port", type=int, nargs="?")
+    parser.add_argument("--reference-binary", type=Path,
+                        help="Start and restart a disposable local OpenSearch distribution")
     args = parser.parse_args()
+    if args.reference_port is not None and args.reference_binary:
+        parser.error("Choose an existing port or a private reference binary")
     if args.reference_port is not None and not 1 <= args.reference_port <= 65535:
         parser.error("Reference port must be in the range 1 to 65535")
     check.assertEqual(version("opensearch-py"), "3.2.0")
@@ -172,7 +224,13 @@ def main():
         auth.write_text(f"{token} admin\n", encoding="ascii")
         replay(lambda: local(binary, root, token), restart=True)
     if args.reference_port:
-        replay(lambda: client(args.reference_port), restart=False)
+        replay(lambda: client(args.reference_port), restart=False, reference_server=True)
+    if args.reference_binary:
+        executable = args.reference_binary.resolve(strict=True)
+        name = "replay-" + uuid4().hex
+        with TemporaryDirectory(prefix="opensearch-workflow-") as directory:
+            root = Path(directory)
+            replay(lambda: reference(executable, root, name), restart=True, reference_server=True)
 
 
 if __name__ == "__main__":
