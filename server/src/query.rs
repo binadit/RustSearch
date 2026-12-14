@@ -67,7 +67,15 @@ fn add_properties(schema: &mut Schema, prefix: &str, properties: &Value) -> Resu
         }) {
             return Err(invalid("declare nested children under properties"));
         }
-        if spec["type"] == "nested" {
+        if spec["type"] == "knn_vector" {
+            object(spec, &["type", "dimension"])?;
+            let n = number(&spec["dimension"])?
+                .try_into()
+                .map_err(|_| invalid("invalid vector dimension"))?;
+            if !prefix.is_empty() || schema.insert(path, FieldType::Vector(n)).is_some() {
+                return Err(invalid("expected one top-level vector field"));
+            }
+        } else if spec["type"] == "nested" {
             object(spec, &["type", "properties"])?;
             if !prefix.is_empty() || name.contains('.') {
                 return Err(invalid("nested paths must be top-level fields"));
@@ -98,6 +106,7 @@ fn add_properties(schema: &mut Schema, prefix: &str, properties: &Value) -> Resu
             add_properties(schema, &format!("{path}."), &spec["properties"])?;
         } else {
             let item = object(spec, &["type", "fields"])?;
+            string(&spec["type"])?;
             let kind = serde_json::from_value(spec["type"].clone())
                 .map_err(|_| invalid("unsupported field type"))?;
             if let Some(sub) = item.get("fields")
@@ -130,7 +139,10 @@ pub fn describe(schema: &Schema) -> Value {
             };
             current = &mut current[branch][part];
             if path.peek().is_none() {
-                *current = json!({"type":kind});
+                *current = match kind {
+                    FieldType::Vector(n) => json!({"type":"knn_vector","dimension":n}),
+                    _ => json!({"type":kind}),
+                };
             }
         }
     }

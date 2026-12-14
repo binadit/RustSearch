@@ -14,6 +14,7 @@ mod query;
 mod reindex;
 mod replication;
 mod templates;
+mod vectors;
 mod versions;
 use axum::{
     Json, Router,
@@ -704,6 +705,16 @@ async fn handle(
                 } else {
                     parse_json(&bytes)?
                 };
+                if action == "_search" && body["query"].get("knn").is_some() {
+                    let result = index.knn_checked(vectors::parse(&body)?, cancelled)?;
+                    return Ok(Json(query::output(
+                        name,
+                        result,
+                        vec![],
+                        start.elapsed().as_millis(),
+                    )?)
+                    .into_response());
+                }
                 let (mut query, mut terms) = query::parse(&body, action == "_count")?;
                 if typed_keys == Some(true) {
                     query::type_keys(&mut query, &mut terms, index.schema())?;

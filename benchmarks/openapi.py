@@ -201,6 +201,26 @@ def nested_examples(spec, port, tokens, compress):
                 raise AssertionError("Nested conditions matched different objects")
 
 
+def vector_examples(spec, port, tokens, compress):
+    def send(method, path, body, schema, status):
+        Draft202012Validator({"components":spec["components"], "$ref":"#/components/schemas/"+schema}).validate(body)
+        code, data = call(port, method, "/vectors"+path, json.dumps(body).encode(),
+                          "application/json", tokens["admin"], compress)
+        if code != status:
+            raise AssertionError(f"Unexpected vector HTTP {code}")
+        return json.loads(data)
+    send("PUT", "", {"mappings":{"properties":{"point":{"type":"knn_vector","dimension":2},
+         "group":{"type":"keyword"}}}}, "CreateIndex", 200)
+    for key, group, point in [("a","east",[0,0]), ("b","west",[1,2])]:
+        send("PUT", "/_doc/"+key, {"group":group,"point":point}, "Document", 201)
+    for method in ["GET","POST"]:
+        request = {"query":{"knn":{"point":{"vector":[0,0],"k":1,"filter":{"term":{"group":"west"}}}}}}
+        response = send(method, "/_search", request, "KnnRequest", 200)
+        Draft202012Validator({"components":spec["components"], "$ref":"#/components/schemas/SearchResponse"}).validate(response)
+        if [item["_id"] for item in response["hits"]["hits"]] != ["b"]:
+            raise AssertionError("Vector prefilter failed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Local RustSearch CLI executable")
@@ -220,6 +240,7 @@ def main():
         for name in ORDER:
             check_operation(spec, port, tokens, *operations[name], args.gzip)
         nested_examples(spec, port, tokens, args.gzip)
+        vector_examples(spec, port, tokens, args.gzip)
     print(f"Validated OpenAPI and {len(ORDER)} operations, examples, grants and responses")
 
 

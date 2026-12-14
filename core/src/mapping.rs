@@ -22,6 +22,7 @@ pub fn validate_mapping(types: &BTreeMap<String, FieldType>) -> Result<()> {
     if types.is_empty() || types.len() > 256 {
         return Err(Error::Invalid("expected 1–256 fields".into()));
     }
+    super::vectors::validate(types)?;
     let mut children = 0;
     for (name, kind) in types {
         validate_name(name)?;
@@ -140,6 +141,9 @@ impl Index {
                 .types
                 .get_key_value(path)
                 .ok_or_else(|| Error::Invalid(format!("unknown field {path}")))?;
+            if matches!(kind, FieldType::Vector(_)) {
+                return Ok(());
+            }
             if name
                 .strip_suffix(".keyword")
                 .is_some_and(|parent| self.types.get(parent) == Some(&FieldType::Text))

@@ -29,11 +29,18 @@ until_count() {
 "$binary" --bind 127.0.0.1:0 --data "$work/main" --publish "$work/feed" >"$work/p" &
 primary=$!
 p=$(endpoint "$work/p")
+call -X PUT "$p/manuals" -d '{"mappings":{"properties":{"point":{"type":"knn_vector","dimension":2}}}}' >/dev/null
+call -X PUT "$p/manuals/_doc/page" -d '{"point":[3,-2]}' >/dev/null
+verify_vector() {
+  call -X POST "$1/manuals/_search" -d '{"query":{"knn":{"point":{"vector":[3,-2],"k":1}}}}' |
+    jq -e '.hits.hits[0] | ._id=="page" and ._score==1 and ._source.point==[3,-2]'
+}
 call -X PUT "$p/books/_doc/a" -d '{"title":"An atlas"}' >/dev/null
 "$binary" --bind 127.0.0.1:0 --data "$work/reader" --follow "$work/feed" >"$work/r" &
 replica=$!
 r=$(endpoint "$work/r")
 until_count 1
+verify_vector "$r"
 [[ $(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$r/books") == 403 ]]
 call -X PUT "$p/books/_doc/b?version=88&version_type=external" -d '{"title":"Travel","year":2024}' >/dev/null
 until_count 2
@@ -58,6 +65,7 @@ if "$binary" --restore "$work/feed/current.rsnap" --data "$work/restored" 2>/dev
 "$binary" --bind 127.0.0.1:0 --data "$work/restored" >"$work/restored.log" &
 primary=$!
 restored=$(endpoint "$work/restored.log")
+verify_vector "$restored"
 call "$restored/books/_doc/b" | jq -e '._version==88'
 call "$restored/books/_source/b" | jq -e '.year==2024'
 call -X PUT "$restored/books/_doc/c" -d '{"author":"John"}' | jq -e '.result=="created"'

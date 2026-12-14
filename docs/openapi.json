@@ -1705,7 +1705,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SearchRequest"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SearchRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/KnnRequest"
+                  }
+                ]
               },
               "example": {
                 "query": {
@@ -1797,7 +1804,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SearchRequest"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SearchRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/KnnRequest"
+                  }
+                ]
               },
               "example": {
                 "query": {
@@ -4966,6 +4980,25 @@
               "properties"
             ],
             "description": "Top-level path only. Up to 16 nested child fields across the index and up to 32 objects per path."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "knn_vector"
+              },
+              "dimension": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2048
+              }
+            },
+            "required": [
+              "type",
+              "dimension"
+            ],
+            "additionalProperties": false,
+            "description": "Top-level explicit mappings only. At most four vector fields per index."
           }
         ]
       },
@@ -7474,6 +7507,79 @@
           "buckets"
         ],
         "additionalProperties": false
+      },
+      "KnnRequest": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "object",
+            "properties": {
+              "knn": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 1,
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "vector": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 2048,
+                      "items": {
+                        "type": "number"
+                      }
+                    },
+                    "k": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100
+                    },
+                    "filter": {
+                      "type": "object",
+                      "properties": {
+                        "term": {
+                          "type": "object",
+                          "minProperties": 1,
+                          "maxProperties": 1,
+                          "additionalProperties": {
+                            "type": [
+                              "string",
+                              "integer",
+                              "boolean"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "term"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "vector",
+                    "k"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "knn"
+            ],
+            "additionalProperties": false
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false,
+        "description": "Exact squared L2, one field, optional term prefilter, size <= k. Maximum 100000 candidates and 8388608 coordinates."
       }
     }
   }

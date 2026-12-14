@@ -26,7 +26,9 @@ pub use minimum::minimum_should_match;
 mod nested;
 pub use metrics::{Metric, MetricKind};
 mod search;
+mod vectors;
 pub use mapping::{validate_mapping, visit_values};
+pub use vectors::Knn;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -57,6 +59,7 @@ pub enum FieldType {
     Boolean,
     Date,
     Nested,
+    Vector(u16),
 }
 
 /// A bounded, single level of Boolean composition. Filters never contribute score.
@@ -226,6 +229,7 @@ pub struct Index {
     reader: IndexReader,
     writer: Mutex<Option<Writer>>,
     nested: nested::Fields,
+    vectors: vectors::Fields,
     types: BTreeMap<String, FieldType>,
     id: Field,
     source: Field,
@@ -259,6 +263,7 @@ impl Index {
         nested::add_slots(&mut builder, &types)?;
         for (name, kind) in types {
             match kind {
+                FieldType::Vector(n) => builder.add_bytes_field(&vectors::column(&name, n), FAST),
                 FieldType::Nested => builder.add_bytes_field(&name, INDEXED),
                 FieldType::Text => builder.add_text_field(&name, TEXT),
                 FieldType::Keyword => builder.add_text_field(&name, STRING | FAST),
@@ -299,10 +304,22 @@ impl Index {
                 Kind::F64(_) => FieldType::Double,
                 Kind::Bool(_) => FieldType::Boolean,
                 Kind::Bytes(_) if entry.is_indexed() && !entry.is_stored() => FieldType::Nested,
+                Kind::Bytes(_) if entry.is_fast() && !entry.is_stored() => {
+                    let (name, n) = vectors::parse_column(entry.name())?;
+                    if types
+                        .insert(name.to_owned(), FieldType::Vector(n))
+                        .is_some()
+                    {
+                        return Err(Error::Corrupt);
+                    }
+                    continue;
+                }
                 Kind::Date(_) => FieldType::Date,
                 _ => return Err(Error::Corrupt),
             };
-            types.insert(entry.name().to_owned(), kind);
+            if types.insert(entry.name().to_owned(), kind).is_some() {
+                return Err(Error::Corrupt);
+            }
         }
         validate_mapping(&types)?;
         let nested = nested::slots(&schema, &types)?;
@@ -326,6 +343,7 @@ impl Index {
                 deleted,
             })),
             nested,
+            vectors: vectors::fields(&schema, &types)?,
             types,
             id,
             source,
@@ -482,6 +500,9 @@ impl Index {
             .types
             .get(name)
             .ok_or_else(|| Error::Invalid(format!("unknown field {name}")))?;
+        if matches!(kind, FieldType::Vector(_)) {
+            return Err(Error::Invalid("vector field requires knn".into()));
+        }
         if *kind == FieldType::Nested || self.nested.contains_key(name) {
             return Err(Error::Invalid("field requires a nested query".into()));
         }
@@ -497,7 +518,7 @@ impl Index {
     ) -> Result<()> {
         let invalid = || Error::Invalid(format!("invalid {kind:?} value for {name}"));
         match kind {
-            FieldType::Nested => return Err(invalid()),
+            FieldType::Vector(_) | FieldType::Nested => return Err(invalid()),
             FieldType::Text => doc.add_text(field, value.as_str().ok_or_else(invalid)?),
             FieldType::Keyword => doc.add_text(
                 field,
@@ -517,6 +538,7 @@ impl Index {
     fn document(&self, id: &str, source: Value) -> Result<TantivyDocument> {
         let mut doc = TantivyDocument::default();
         doc.add_text(self.id, id);
+        self.index_vectors(&mut doc, &source)?;
         self.index_nested(&mut doc, &source)?;
         self.mapped_values(&source, |name, value, _| {
             let (field, kind) = self.field(name)?;

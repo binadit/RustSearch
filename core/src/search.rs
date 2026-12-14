@@ -28,7 +28,7 @@ fn exact(field: Field, kind: FieldType, value: &Value) -> Result<Term> {
         FieldType::Double => Term::from_field_f64(field, value.as_f64().ok_or_else(bad)?),
         FieldType::Boolean => Term::from_field_bool(field, value.as_bool().ok_or_else(bad)?),
         FieldType::Date => Term::from_field_date(field, date(value).ok_or_else(bad)?),
-        FieldType::Nested | FieldType::Text => {
+        FieldType::Vector(_) | FieldType::Nested | FieldType::Text => {
             return Err(Error::Invalid(
                 "exact filters require a keyword or scalar field".into(),
             ));
@@ -101,7 +101,9 @@ impl Index {
             self.types
                 .iter()
                 .filter_map(|(name, kind)| {
-                    (*kind != FieldType::Nested && !self.nested.contains_key(name)).then_some(name)
+                    (!matches!(kind, FieldType::Vector(_) | FieldType::Nested)
+                        && !self.nested.contains_key(name))
+                    .then_some(name)
                 })
                 .collect::<Vec<_>>()
         } else {
