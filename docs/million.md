@@ -124,3 +124,44 @@ OpenSearch. Import and rebuild took 49.89 and 39.65 seconds for RustSearch,
 absolute timings noisy. The original run above has complete result rows
 but its wrapper lost the exit status after measurement. The repeat
 captured both the rows and the exit status.
+
+## Optional concurrency sweep
+
+Use the same prerequisites and release build. Choose the catalogue size
+explicitly. Run each command separately on an idle development host.
+
+```sh
+nice -n 10 node benchmarks/million.mjs --concurrency --smoke > sweep-smoke.jsonl
+nice -n 10 node benchmarks/million.mjs --concurrency 100000 > sweep-100k.jsonl
+nice -n 10 node benchmarks/million.mjs --concurrency 1000000 > sweep-1m.jsonl
+```
+
+This mode imports once per engine and restarts it. It skips the serial
+rebuild and cold pass. A warm-up of 150 sequential requests precedes three
+rounds of 1,500 requests at each of 1, 10, 25, 50, 100 and 150 workers.
+Round two reverses the order. The smoke check uses 10,000 products, 25
+warm-up requests and one round of 150 requests per level. It verifies
+wiring and provides no sustained-load evidence.
+
+Every level uses the same fixed sequence and checks as the serial probe.
+The five query types receive equal request counts. Each worker starts
+its next request after checking the previous response. The concurrency
+setting limits outstanding client calls, not server threads or requests
+per second. Results include loopback, client scheduling and JSON costs.
+Repeated queries may benefit from caches.
+
+Read `phase: "concurrency"` separately from `phase: "warmup"`. Each row
+reports successful latency percentiles, successful calls per second,
+all requests per second, `http_429`, rejection counts by type and the
+rejection percentage in `error_pct`. A 429 is never retried. Its slot
+in the request-ordered `latencies_ms` array is null. See `rejected`
+for zero-based request indices, types and time to rejection. If all
+calls are rejected the three latency percentiles are null. Always
+compare throughput and rejection rates alongside latency.
+
+Any other search failure, malformed successful response or incorrect
+result aborts the sweep and cancels outstanding requests. Import and
+inventory errors, including 429, remain fatal. A successful exit can
+include reported search rejections. Compare complete runs only.
+
+See the [measured concurrency results](sweep-results.md) for both data sizes.

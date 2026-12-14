@@ -15,9 +15,16 @@ assert.ok(dist && java && existsSync(join(dist,'lib','opensearch-3.9.0.jar')) &&
   'Set OPENSEARCH_DIST to a trusted OpenSearch 3.9.0 archive installation and OPENSEARCH_JAVA_HOME to JDK 21');
 const binary=resolve('target/release/rustsearch');
 assert.ok(existsSync(binary),'Build RustSearch in release mode first');
-const smoke=process.argv[2]==='--smoke';
-assert.equal(process.argv.length,smoke?3:2);
-const count=smoke?10000:1_000_000;
+const args=process.argv.slice(2);
+const concurrent=args[0]==='--concurrency';
+const size=concurrent?args[1]:args[0];
+assert.ok(concurrent
+  ? args.length===2 && ['--smoke','100000','1000000'].includes(size)
+  : args.length===0 || (args.length===1 && size==='--smoke'),
+  'Usage: node benchmarks/million.mjs [--smoke | --concurrency {--smoke|100000|1000000}]');
+const smoke=size==='--smoke';
+const count=smoke?10000:concurrent?Number(size):1_000_000;
+class Rejected extends Error {}
 const batch=5000;
 const gib=1024**3;
 const root=mkdtempSync(join(tmpdir(),'million-'));
@@ -83,14 +90,18 @@ async function withServer(engine,data,operation){
   active=child;
   const closed=once(child,'close');
   let base;
-  async function send(method,path,body){
+  async function send(method,path,body,signal){
     assert.ok(!aborted && child.exitCode===null && !child.signalCode);
     const bulk=typeof body==='string';
+    const timeout=AbortSignal.timeout(bulk?120000:30000);
     const res=await fetch(base+path,{method,headers:{'content-type':bulk?'application/x-ndjson':'application/json'},
-      body:bulk?body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(bulk?120000:30000)});
-    const result=await res.json();
-    assert.ok(res.ok,method+' '+path+' HTTP '+res.status+' '+result.error?.type);
-    return result;
+      body:bulk?body:JSON.stringify(body),redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout});
+    if(!res.ok){
+      await res.body?.cancel();
+      if(signal && res.status===429)throw new Rejected();
+      throw new Error(method+' '+path+' HTTP '+res.status);
+    }
+    return res.json();
   }
   try{
     while(performance.now()-start<90000){
@@ -204,10 +215,8 @@ function fixture(i){
   }
 }
 
-async function measure(engine,data){
-  const queries=Array.from({length:smoke?25:500},(_,i)=>fixture(i));
-  await withServer(engine,data,async(send,startup_ms)=>{
-    emit({engine,phase:'restart',startup_ms});
+async function serial(engine,send){
+    const queries=Array.from({length:smoke?25:500},(_,i)=>fixture(i));
     for(const phase of ['first_pass','warm_1','warm_2','warm_3']){
       guard();
       const latencies=[],errors=[];
@@ -232,6 +241,70 @@ async function measure(engine,data){
         elapsed_ms:elapsed,latencies_ms:latencies});
       assert.equal(errors.length,0);
     }
+}
+
+// Fixed worker count, no retries. Assign slots in request order so 429s
+// cannot silently shift the remaining query mix or the latency samples.
+async function pass(engine,send,queries,concurrency,round){
+  guard();
+  let next=0;
+  const controller=new AbortController();
+  const latencies=Array(queries.length).fill(null);
+  const rejected=[];
+  const byType=Object.fromEntries(types.map(type=>[type,0]));
+  const start=performance.now();
+  const worker=async()=>{
+    while(next<queries.length && !controller.signal.aborted){
+      const i=next++;
+      const q=queries[i];
+      const before=performance.now();
+      try{
+        const result=await send('POST',catalog+'/_search',q.body,controller.signal);
+        const elapsed=performance.now()-before;
+        q.verify(result);
+        latencies[i]=elapsed;
+      }catch(error){
+        if(error instanceof Rejected){
+          rejected.push({i,type:q.type,ms:performance.now()-before});
+          byType[q.type]++;
+          continue;
+        }
+        if(!controller.signal.aborted){
+          controller.abort();
+          throw new Error(engine+' concurrency '+concurrency+' request '+i+' '+q.type,{cause:error});
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({length:concurrency},worker));
+  const elapsed=performance.now()-start;
+  const sorted=latencies.filter(ms=>ms!==null).sort((a,b)=>a-b);
+  assert.equal(sorted.length+rejected.length,queries.length);
+  const pct=p=>sorted[Math.ceil(p*sorted.length)-1]??null;
+  emit({engine,count,phase:round?'concurrency':'warmup',round,concurrency,
+    requests:queries.length,successes:sorted.length,http_429:rejected.length,
+    http_429_by_type:byType,error_pct:rejected.length*100/queries.length,
+    p50_ms:pct(.50),p95_ms:pct(.95),p99_ms:pct(.99),
+    successes_s:sorted.length*1000/elapsed,requests_s:queries.length*1000/elapsed,
+    elapsed_ms:elapsed,latencies_ms:latencies,rejected});
+}
+
+async function sweep(engine,send){
+  const queries=Array.from({length:smoke?150:1500},(_,i)=>fixture(i));
+  const levels=[1,10,25,50,100,150];
+  await pass(engine,send,Array.from({length:smoke?25:150},(_,i)=>fixture(i+queries.length)),1,0);
+  for(let round=1;round<=(smoke?1:3);round++){
+    for(const level of round===2?levels.toReversed():levels){
+      await pass(engine,send,queries,level,round);
+    }
+  }
+}
+
+async function measure(engine,data){
+  await withServer(engine,data,async(send,startup_ms)=>{
+    emit({engine,phase:'restart',startup_ms});
+    if(concurrent)await sweep(engine,send);
+    else await serial(engine,send);
     const segments=(await send('GET',catalog+'/_segments')).indices[catalog.slice(1)].shards['0'][0].segments;
     const visible=Object.values(segments).filter(s=>s.search);
     assert.equal(visible.reduce((sum,s)=>sum+s.num_docs,0),count);
@@ -242,7 +315,7 @@ async function measure(engine,data){
 try{
   prepare();
   for(const engine of ['rustsearch','opensearch']){
-    for(const phase of ['import','rebuild']){
+    for(const phase of concurrent?['import']:['import','rebuild']){
       const data=join(root,engine+'-'+phase);
       mkdirSync(data);
       await populate(engine,data,phase);
