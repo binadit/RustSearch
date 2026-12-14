@@ -84,7 +84,7 @@ pub(super) async fn handle(
         for (name, entry, positions, changes) in targets {
             let (failed, results) = {
                 let _guard = entry.writes.lock().map_err(|_| ApiError::internal())?;
-                bulk_items(entry, &name, changes, false)?
+                bulk_items(entry, &name, changes, false, None)?
             };
             errors |= failed;
             for (position, result) in positions.into_iter().zip(results) {

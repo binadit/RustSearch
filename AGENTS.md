@@ -37,7 +37,7 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 | Change selected fields | POST /{index}/_update/{id} with `{"doc":{"open":false}}` | Objects merge and lists replace. Re-read the affected document. |
 | Replace the entire document | PUT /{index}/_doc/{id} | Requires explicit write intent. Omitting fields removes them. |
 | Write across existing indexes (main only) | PUT or POST [/_bulk](docs/global-bulk.md) | Explicit admin authority only. Supply _index per action. Reconcile every target separately after a failure. |
-| Import documents | POST /{index}/_bulk | Send newline-terminated NDJSON. Check both errors and every item status even on HTTP 200. |
+| Import documents | POST /{index}/_bulk | Send newline-terminated NDJSON. Only an admin can explicitly select a [pipeline](docs/ingest.md) for a pre-existing index. Check both errors and every item status even on HTTP 200. |
 
 ## Prevent lost updates (main only)
 
@@ -94,7 +94,7 @@ For [CSV](docs/csv.md), supply explicit column types and keep identifiers as key
 
 For a resumable load, use the [import tool](docs/import.md) with an exclusive fresh index and a private checkpoint. Never invent or copy a `rustsearch_import_id` to bypass a mismatch. A 409 on an import header means the destination must be checked before any retry.
 
-Only with explicit admin authority on main, [simulate ingest](docs/ingest.md) before passing a pipeline on a single write. Inspect each document error. Processing changes the stored source.
+Only with explicit admin authority on main, [simulate ingest](docs/ingest.md) before passing a pipeline on an individual or index-scoped bulk write. Inspect each document error. Processing changes the stored source.
 
 A named [search pipeline](docs/search-pipeline.md) requires admin authority. It is optional and cannot enforce access control.
 

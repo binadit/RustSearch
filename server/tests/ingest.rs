@@ -106,3 +106,51 @@ async fn invalid_changes_never_replace_a_pipeline() {
     }
     assert_eq!(call(&api, "GET", "/items", "").await.0, 404);
 }
+
+#[tokio::test]
+async fn bulk_transform_is_bounded_and_excludes_failed_items_from_mapping() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    ok(&api, "PUT", PATH, pipeline()).await;
+    let url = "/items/_bulk?pipeline=clean";
+    let rows = concat!(
+        "{\"index\":{\"_id\":\"a\"}}\n{\"name\":\" X \"}\n",
+        "{\"create\":{\"_id\":\"b\"}}\n{\"ignored\":true}\n",
+        "{\"index\":{\"_id\":\"c\"}}\n{\"name\":\" Y \"}\n",
+    );
+    assert_eq!(call(&api, "POST", url, rows).await.0, 400);
+    assert_eq!(
+        call(&api, "PUT", "/items/_doc/start", json!({"kind":"seed"}))
+            .await
+            .0,
+        201
+    );
+    for suffix in ["&pipeline=clean", "&unknown=1"] {
+        assert_eq!(
+            call(&api, "POST", &format!("{url}{suffix}"), rows).await.0,
+            400
+        );
+    }
+    let body = ok(&api, "PUT", url, rows).await;
+    assert_eq!(body["errors"], true);
+    let items = &body["items"];
+    assert_eq!(items[0]["index"]["status"], 201);
+    assert_eq!(items[1]["create"]["status"], 400);
+    assert_eq!(
+        items[2]["index"]["_seq_no"].as_u64().unwrap(),
+        items[0]["index"]["_seq_no"].as_u64().unwrap() + 1
+    );
+    let mapping = ok(&api, "GET", "/items/_mapping", "").await;
+    let props = &mapping["items"]["mappings"]["properties"];
+    assert!(props.get("label").is_some());
+    assert!(props.get("ignored").is_none() && props.get("name").is_none());
+    let steps: Vec<_> = (0..12)
+        .map(|i| json!({"set":{"field":format!("x{i}"),"value":"x".repeat(900)}}))
+        .collect();
+    ok(&api, "PUT", PATH, json!({"processors":steps})).await;
+    let large: String = (0..800)
+        .map(|i| format!("{{\"index\":{{\"_id\":\"big{i}\"}}}}\n{{}}\n"))
+        .collect();
+    assert_eq!(call(&api, "POST", url, large).await.0, 413);
+    assert_eq!(call(&api, "GET", "/items/_doc/big0", "").await.0, 404);
+}

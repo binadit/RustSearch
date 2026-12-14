@@ -1364,7 +1364,7 @@
             "$ref": "#/components/responses/Error404"
           },
           "413": {
-            "$ref": "#/components/responses/Error413"
+            "description": "Request or aggregate transformed source limit exceeded."
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -1397,6 +1397,14 @@
           },
           {
             "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "in": "query",
+            "name": "pipeline",
+            "description": "Admin only. Select one named ingest pipeline for index and create actions on an existing physical index. Incompatible with import markers.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -1440,7 +1448,7 @@
             "$ref": "#/components/responses/Error404"
           },
           "413": {
-            "$ref": "#/components/responses/Error413"
+            "description": "Request or aggregate transformed source limit exceeded."
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -1473,6 +1481,14 @@
           },
           {
             "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "in": "query",
+            "name": "pipeline",
+            "description": "Admin only. Select one named ingest pipeline for index and create actions on an existing physical index. Incompatible with import markers.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {

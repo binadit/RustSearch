@@ -104,6 +104,24 @@ impl Definition for Pipeline {
     }
 }
 impl Pipeline {
+    pub(super) fn bulk_source(&self, source: Value, remaining: &mut usize) -> Result<Value> {
+        let doc = self.apply(source)?;
+        let len = serde_json::to_vec(&doc)
+            .map_err(|_| ApiError::internal())?
+            .len();
+        if len > MAX {
+            return Err(invalid("pipeline output exceeds 1 MiB"));
+        }
+        *remaining = remaining.checked_sub(len).ok_or_else(|| {
+            ApiError(
+                axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+                "content_too_long_exception",
+                "pipeline output exceeds 8 MiB".into(),
+            )
+        })?;
+        Ok(doc)
+    }
+
     fn apply(&self, mut source: Value) -> Result<Value> {
         let doc = source
             .as_object_mut()

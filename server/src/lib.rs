@@ -506,17 +506,25 @@ async fn handle(
         let _mark = catalog.mirror.write_guard(modifying)?;
         let writing = matches!(action, "_doc" | "_bulk" | "_update" | "_create")
             && !matches!(method, Method::GET | Method::HEAD);
+        let mut bulk_pipeline = None;
         let (options, bytes) =
             if let Some(position) = options.iter().position(|(key, _)| key == "pipeline") {
-                if !matches!(action, "_doc" | "_create")
+                if !matches!(action, "_doc" | "_create" | "_bulk")
                     || !matches!(method, Method::PUT | Method::POST)
                     || headers.contains_key("x-rustsearch-import-id")
                 {
-                    return Err(invalid("pipeline only supported on single document writes"));
+                    return Err(invalid(
+                        "pipeline requires an unmarked document or bulk write",
+                    ));
                 }
                 let mut options = options;
                 let (_, id) = options.remove(position);
-                (options, catalog.ingest.transform(&id, &bytes)?)
+                if action == "_bulk" {
+                    bulk_pipeline = Some(catalog.ingest.resolve(&id)?);
+                    (options, bytes)
+                } else {
+                    (options, catalog.ingest.transform(&id, &bytes)?)
+                }
             } else {
                 (options, bytes)
             };
@@ -618,6 +626,9 @@ async fn handle(
         if matches!(guard, Guard::Revision(_)) && !indices.contains_key(name) {
             return Err(conflict());
         }
+        if bulk_pipeline.is_some() && !indices.contains_key(name) {
+            return Err(invalid("bulk pipelines require an existing index"));
+        }
         if explicit
             || (!indices.contains_key(name)
                 && (create_only
@@ -679,9 +690,15 @@ async fn handle(
             );
         }
         if action == "_bulk" {
-            return Ok(
-                Json(bulk(entry, name, parse_bulk(name, &bytes)?, start, false)?).into_response(),
-            );
+            return Ok(Json(bulk(
+                entry,
+                name,
+                parse_bulk(name, &bytes)?,
+                start,
+                false,
+                bulk_pipeline.as_deref(),
+            )?)
+            .into_response());
         }
         let active = entry.read()?;
         let index = &active.index;
@@ -1042,7 +1059,7 @@ fn create(
                 )
             })?;
             let entry = Entry::new(index, None);
-            let result = bulk(&entry, name, changes, start, true)?;
+            let result = bulk(&entry, name, changes, start, true, None)?;
             drop(entry);
             if let Some(generation) = generation {
                 publish(generation)?;
@@ -1177,8 +1194,9 @@ fn bulk(
     batch: Vec<BulkItem>,
     start: Instant,
     initial: bool,
+    pipeline: Option<&ingest::Pipeline>,
 ) -> Result<Value> {
-    let (errors, items) = bulk_items(entry, name, batch, initial)?;
+    let (errors, items) = bulk_items(entry, name, batch, initial, pipeline)?;
     Ok(bulk_result(start, errors, items))
 }
 
@@ -1193,7 +1211,9 @@ fn bulk_items(
     name: &str,
     batch: Vec<BulkItem>,
     initial: bool,
+    pipeline: Option<&ingest::Pipeline>,
 ) -> Result<(bool, Vec<Value>)> {
+    let mut remaining = 8 * 1024 * 1024usize;
     let active = entry.read()?;
     let mut items = Vec::with_capacity(batch.len());
     let mut changes = Vec::with_capacity(batch.len());
@@ -1207,6 +1227,21 @@ fn bulk_items(
         guard,
     } in batch
     {
+        // Transform before revision checks and schema inference. Reject a
+        // processor failure at its input position without consuming a version.
+        let value = match (pipeline, value) {
+            (Some(p), Some(source)) => match p.bulk_source(source, &mut remaining) {
+                Ok(doc) => Some(doc),
+                Err(ApiError(StatusCode::BAD_REQUEST, kind, reason)) => {
+                    let op = if create_only { "create" } else { "index" };
+                    items.push(json!({op:{"_index":name,"_id":id,"status":400,"error":{"type":kind,"reason":reason}}}));
+                    errors = true;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            },
+            (_, value) => value,
+        };
         let observed = if initial {
             None
         } else {

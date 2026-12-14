@@ -97,6 +97,14 @@ fn cli_enforces_bearer_scopes() {
         "{}",
         403,
     );
+    send(
+        "POST",
+        "/catalog/_bulk?%70ipeline=clean",
+        &writer,
+        "Content-Type: application/x-ndjson\r\n",
+        "",
+        403,
+    );
     send("GET", "/_ingest/pipeline/clean", &writer, "", "", 403);
     send("GET", "/_search/pipeline/clean", &reader, "", "", 403);
     send(

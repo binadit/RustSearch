@@ -19,7 +19,7 @@ async function probe(port) {
   const expected = {label:'café',sku:'AB-04',kind:'part'};
   function call(method, path, body, status=200) {
     return new Promise((resolve,reject)=>{
-      const data = body ? JSON.stringify(body) : '';
+      const data = typeof body==='string' ? body : body ? JSON.stringify(body) : '';
       const req = request({hostname:'127.0.0.1',port,method,path,signal:AbortSignal.timeout(30000),
         headers:{'content-type':'application/json','content-length':Buffer.byteLength(data)}},res=>{
         const chunks=[];
@@ -51,12 +51,21 @@ async function probe(port) {
     await call('PUT',url,source,201);
     await call('PUT',url,{},400);
     assert.deepEqual((await call('GET',index+'/_doc/a'))._source,expected);
+    const bulk=index+'/_bulk?pipeline='+name+'&refresh=true';
+    const rows=[{index:{_id:'b'}},source,{index:{_id:'a'}},{},
+                {create:{_id:'c'}},source,{delete:{_id:'missing'}}];
+    const batch=await call('POST',bulk,rows.map(v=>JSON.stringify(v)).join('\n')+'\n');
+    assert.equal(batch.errors,true);
+    assert.deepEqual(batch.items.map(x=>Object.values(x)[0].status),[201,400,201,404]);
+    assert.ok(batch.items[1].index.error);
+    for(const id of ['a','b','c'])
+      assert.deepEqual((await call('GET',index+'/_doc/'+id))._source,expected);
   } finally {
     try { if(created) await call('DELETE',index); }
     finally { await call('DELETE',path); }
   }
   await call('GET',path,undefined,404);
-  console.log(port,'Ingest CRUD, inline and named simulations, stored source and failed replacement passed');
+  console.log(port,'Ingest CRUD, inline and named simulations, stored source, mixed bulk and failed replacement passed');
 }
 assert.ok(process.argv.length>2);
 for(const port of process.argv.slice(2)) await probe(port);
