@@ -54,3 +54,20 @@ reader gets read permissions for `visible`. The following checks run.
 The fixture proves these specific operations with one local user database
 and two indexes. It does not discover effective permissions, test external
 identity providers or establish document-level or field-level behavior.
+
+## Compare effective reads on both engines
+
+To run the optional [read comparison](compare-reads.md), also mount a
+trusted, executable RustSearch Linux CLI at `/fixture/rustsearch`.
+Use the same isolated environment and JDK as above.
+
+```sh
+/fixture/node /fixture/benchmarks/export-security.mjs /fixture/x64 /fixture/x64 /fixture/rustsearch
+```
+
+The test seeds a separate authenticated target with two physical indexes.
+A reader with matching grants and one with reversed grants exercise four
+cases for both the mapping and document `a`. Access stays allowed, stays
+denied, is gained or is lost. Each comparison must report exactly the
+expected counts. This tests observed read decisions on the selected
+resources. It cannot certify complete role equivalence or field visibility.

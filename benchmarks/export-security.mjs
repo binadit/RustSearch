@@ -6,6 +6,7 @@ import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
 import {mkdirSync,cpSync,existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {request} from 'node:https';
+import {createInterface} from 'node:readline';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
@@ -13,8 +14,8 @@ import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {records} from '../tools/export-records.mjs';
 
-const [minimal,bundle]=process.argv.slice(2);
-assert.ok(process.argv.length===4 && process.env.OPENSEARCH_JAVA_HOME && !process.env.NODE_DEBUG);
+const [minimal,bundle,binary]=process.argv.slice(2);
+assert.ok([4,5].includes(process.argv.length) && process.env.OPENSEARCH_JAVA_HOME && !process.env.NODE_DEBUG);
 assert.ok(existsSync(join(minimal,'lib','opensearch-3.9.0.jar')));
 const plugin='opensearch-security';
 const assessor=fileURLToPath(new URL('../tools/assess-https.mjs',import.meta.url));
@@ -156,6 +157,54 @@ function call(user,method,path,body) {
     req.on('error',reject).end(JSON.stringify(body));
   });
 }
+// The optional third argument runs a trusted CLI in the same private
+// namespace. Only the fixture's setup uses an admin key and issues writes.
+async function compareReads(binary,sourceConfig) {
+  const script=fileURLToPath(new URL('../tools/compare-reads.mjs',import.meta.url));
+  const folder=mkdtempSync(join(tmpdir(),'rs-comparison-'));
+  const keys=join(folder,'keys'),scope=join(folder,'scope');
+  const [owner,matching,reversed]=Array.from({length:3},()=>randomBytes(32).toString('hex'));
+  let cli;
+  try {
+    writeFileSync(keys,owner+' admin\n'+matching+' read:visible\n'+reversed+' read:denied\n',{mode:0o600});
+    cli=spawn(binary,['--data',join(folder,'data'),'--bind','127.0.0.1:0','--auth-file',keys],{
+      env:{HOME:folder},stdio:['ignore','pipe','ignore']});
+    const lines=createInterface({input:cli.stdout});
+    const [line]=await once(lines,'line',{signal:AbortSignal.timeout(10000)});
+    lines.close();
+    assert.match(line,/^RustSearch listening on http:\/\/127\.0\.0\.1:[0-9]+$/);
+    const target=line.split(':').at(-1);
+    for(const index of ['visible','denied']) {
+      const res=await fetch('http://127.0.0.1:'+target+'/'+index+'/_doc/a',{
+        method:'PUT',redirect:'error',signal:AbortSignal.timeout(10000),
+        headers:{authorization:'Bearer '+owner,'content-type':'application/json'},
+        body:JSON.stringify({tag:index})});
+      assert.equal(res.status,201);
+      assert.equal((await res.json())._id,'a');
+    }
+    for (const [index,token,decision] of [
+      ['visible',matching,'allowed'],['denied',matching,'denied'],
+      ['denied',reversed,'gained'],['visible',reversed,'lost']
+    ]) {
+      writeFileSync(scope,JSON.stringify({index,ids:['a']}),{mode:0o600});
+      const result=spawnSync(process.execPath,[script,String(port),target,sourceConfig,scope],{
+        encoding:'utf8',env:{RUSTSEARCH_TOKEN:token},timeout:30000});
+      assert.equal(result.status,token===matching?0:2);
+      const counts={allowed:0,denied:0,gained:0,lost:0};
+      counts[decision]=1;
+      // Exact output allows no raw document, identity or credential.
+      assert.ok(result.stderr==='' && result.stdout===JSON.stringify({mapping:counts,documents:counts})+'\n');
+      console.log('Native read comparison: '+decision+' verified for mapping and document');
+    }
+  } finally {
+    if (cli?.pid && cli.exitCode===null && cli.signalCode===null) {
+      cli.kill('SIGINT');
+      await once(cli,'close',{signal:AbortSignal.timeout(10000)});
+    }
+    rmSync(folder,{recursive:true,force:true});
+  }
+}
+
 async function run() {
   await setup();
   instance=spawn(join(work,'bin','opensearch'),[],{cwd:work,stdio:'ignore',env:{
@@ -215,6 +264,7 @@ async function run() {
       assert.deepEqual(JSON.parse(rows[0].source),{tag:'visible'});
     } else assert.ok(!existsSync(file));
   }
+  if (binary!==undefined) await compareReads(resolve(binary),auth);
   console.log('Scoped mapping and settings assessment, redaction and denied metadata verified');
   console.log('Authenticated OpenSearch export, denied index and write refusal verified');
 }

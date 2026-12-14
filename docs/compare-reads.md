@@ -79,3 +79,5 @@ Run `cargo build --locked -p rustsearch-server` then
 `-addext`. The test uses a synthetic loopback HTTPS source, temporary
 credentials and a real disposable authenticated RustSearch CLI. The
 benchmark seeds its own data. The comparison tool only issues GETs.
+
+For a real OpenSearch Security source, see the [two-engine fixture](export-security.md#compare-effective-reads-on-both-engines).
