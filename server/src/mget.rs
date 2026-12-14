@@ -47,7 +47,7 @@ fn global(catalog: &Catalog, bytes: &[u8], cancelled: impl Fn() -> bool) -> Resu
     let indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
     let aliases = catalog.aliases.read()?;
     for (name, _) in &mut keys {
-        if let Some(target) = aliases.get(*name) {
+        if let Some(target) = aliases.get(name) {
             *name = indices
                 .get_key_value(target)
                 .ok_or_else(ApiError::internal)?

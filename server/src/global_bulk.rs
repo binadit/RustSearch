@@ -65,7 +65,7 @@ pub(super) async fn handle(
         for (name, batch) in batches {
             let Some(entry) = indices.get(&name) else {
                 if catalog.aliases.resolve(&name)?.is_some() {
-                    return Err(invalid("aliases are read only"));
+                    return Err(invalid("global bulk requires physical indexes"));
                 }
                 return Err(ApiError(
                     StatusCode::NOT_FOUND,

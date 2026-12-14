@@ -72,9 +72,9 @@ DELETE /{index}/_alias/{name}	indices.delete_alias.0	1.0	unverified	-
 DELETE /{index}/_aliases/{name}	indices.delete_alias.1	1.0	unverified	-
 DELETE /{index}/_doc/{id}	delete.0	1.0	partial	benchmarks/write.mjs
 GET /	info.0	1.0	partial	benchmarks/parity.mjs
-GET /_alias	indices.get_alias.0	1.0	unverified	-
+GET /_alias	indices.get_alias.0	1.0	partial	benchmarks/aliases.mjs
 GET /_alias/{name}	indices.get_alias.1	1.0	partial	benchmarks/aliases.mjs
-GET /_aliases	indices.get_alias.4	1.0	unverified	-
+GET /_aliases	indices.get_alias.4	1.0	partial	benchmarks/aliases.mjs
 GET /_analyze	indices.analyze.0	1.0	partial	benchmarks/analyze.mjs
 GET /_cat	cat.help.0	1.0	unverified	-
 GET /_cat/aliases	cat.aliases.0	1.0	unverified	-
@@ -396,8 +396,8 @@ GET /views	views.list.0	3.0	unverified	-
 GET /views/{view_name}	views.get.0	3.0	unverified	-
 GET /views/{view_name}/_search	views.search.0	3.0	unverified	-
 GET /{index}	indices.get.0	1.0	partial	benchmarks/parity.mjs
-GET /{index}/_alias	indices.get_alias.2	1.0	unverified	-
-GET /{index}/_alias/{name}	indices.get_alias.3	1.0	unverified	-
+GET /{index}/_alias	indices.get_alias.2	1.0	partial	benchmarks/aliases.mjs
+GET /{index}/_alias/{name}	indices.get_alias.3	1.0	partial	benchmarks/aliases.mjs
 GET /{index}/_analyze	indices.analyze.2	1.0	partial	benchmarks/analyze.mjs
 GET /{index}/_count	count.2	1.0	partial	benchmarks/client.cjs
 GET /{index}/_doc/{id}	get.0	1.0	partial	benchmarks/write.mjs
@@ -439,8 +439,8 @@ HEAD /_index_template/{name}	indices.exists_index_template.0	1.0	partial	benchma
 HEAD /_plugins/_ism/policies/{policy_id}	ism.exists_policy.0	-	unverified	-
 HEAD /_template/{name}	indices.exists_template.0	1.0	unverified	-
 HEAD /{index}	indices.exists.0	1.0	partial	benchmarks/client.cjs
-HEAD /{index}/_alias	indices.exists_alias.2	1.0	unverified	-
-HEAD /{index}/_alias/{name}	indices.exists_alias.1	1.0	unverified	-
+HEAD /{index}/_alias	indices.exists_alias.2	1.0	partial	benchmarks/aliases.mjs
+HEAD /{index}/_alias/{name}	indices.exists_alias.1	1.0	partial	benchmarks/aliases.mjs
 HEAD /{index}/_doc/{id}	exists.0	1.0	partial	benchmarks/parity.mjs
 HEAD /{index}/_source/{id}	exists_source.0	1.0	partial	benchmarks/parity.mjs
 PATCH /_plugins/_search_relevance/experiments/{experiment_id}	search_relevance.patch_experiment.0	3.6	unverified	-

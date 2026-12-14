@@ -1,4 +1,4 @@
-// Common read-alias workflow only. RustSearch deliberately rejects alias writes.
+// Common read-alias workflow only. Writes require an explicit write alias.
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 
@@ -19,13 +19,28 @@ for (const port of ports) {
       headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)
     });
     const text = await response.text();
-    assert.equal(response.status, expected, method + ' ' + path + ' ' + text.slice(0,200));
+    assert.equal(response.status, expected, method + ' ' + path);
     return text ? JSON.parse(text) : null;
   }
   async function verify(index) {
     const path = '/' + alias;
     await call('HEAD', '/_alias/' + alias);
     assert.deepEqual(await call('GET', '/_alias/' + alias), {[index]:{aliases:{[alias]:{}}}});
+    const other = index === blue ? green : blue;
+    const active = {aliases:{[alias]:{}}};
+    for (const route of ['/_alias', '/_aliases']) {
+      const inventory = await call('GET', route);
+      assert.deepEqual(inventory[index], active);
+      assert.deepEqual(inventory[other], {aliases:{}});
+    }
+    for (const route of ['/' + index + '/_alias', '/' + index + '/_alias/' + alias]) {
+      await call('HEAD', route);
+      assert.deepEqual(await call('GET', route), {[index]:active});
+    }
+    await call('HEAD', '/' + other + '/_alias');
+    assert.deepEqual(await call('GET', '/' + other + '/_alias'), {[other]:{aliases:{}}});
+    for (const method of ['GET','HEAD'])
+      await call(method, '/' + other + '/_alias/' + alias, undefined, 404);
     const doc = await call('GET', path + '/_doc/a');
     assert.equal(doc._index, index);
     assert.deepEqual(doc._source, {edition:index});

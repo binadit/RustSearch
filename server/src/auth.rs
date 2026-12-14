@@ -243,6 +243,9 @@ async fn authorize(
         {
             return StatusCode::FORBIDDEN.into_response();
         }
+        if !key.admin {
+            req.extensions_mut().insert(rustsearch_server::ScopedGrant);
+        }
     }
     req.headers_mut().remove(header::AUTHORIZATION);
     req.headers_mut().remove(header::ORIGIN);

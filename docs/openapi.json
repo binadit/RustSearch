@@ -931,6 +931,14 @@
                 "const": "healthz"
               }
             }
+          },
+          {
+            "in": "query",
+            "name": "require_alias",
+            "description": "Set true to reject a physical or missing target. Only administrators can write via a configured write alias.",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "requestBody": {
@@ -1024,6 +1032,14 @@
                 "const": "healthz"
               }
             }
+          },
+          {
+            "in": "query",
+            "name": "require_alias",
+            "description": "Set true to reject a physical or missing target. Only administrators can write via a configured write alias.",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "requestBody": {
@@ -1116,6 +1132,14 @@
           },
           {
             "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "in": "query",
+            "name": "require_alias",
+            "description": "Set true to reject a physical or missing target. Only administrators can write via a configured write alias.",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "requestBody": {
@@ -1219,6 +1243,14 @@
                 "const": "healthz"
               }
             }
+          },
+          {
+            "in": "query",
+            "name": "require_alias",
+            "description": "Set true to reject a physical or missing target. Only administrators can write via a configured write alias.",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "requestBody": {
@@ -1310,6 +1342,14 @@
               "not": {
                 "const": "healthz"
               }
+            }
+          },
+          {
+            "in": "query",
+            "name": "require_alias",
+            "description": "Set true to reject a physical or missing target. Only administrators can write via a configured write alias.",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -1405,6 +1445,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "require_alias",
+            "description": "Set true to reject a physical or missing target. Only administrators can write via a configured write alias.",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "requestBody": {
@@ -1488,6 +1536,14 @@
             "description": "Admin only. Select one named ingest pipeline for index and create actions on an existing physical index. Incompatible with import markers.",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "require_alias",
+            "description": "Set true to reject a physical or missing target. Only administrators can write via a configured write alias.",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -2608,9 +2664,9 @@
     "/_aliases": {
       "post": {
         "operationId": "changeAliases",
-        "summary": "Manage single-target read aliases",
+        "summary": "Manage single-target local aliases",
         "x-required-grant": "admin",
-        "description": "Admin only. Use remove then add in one request to switch between local physical indexes. No filters, writes through aliases, routing or index deletion. Up to 128 KiB per request.",
+        "description": "Admin only. Use remove then add in one request to switch between local physical indexes. Explicit is_write_index true permits selected admin writes. No filters, routing or index deletion. Up to 128 KiB per request.",
         "responses": {
           "200": {
             "description": "Success",
@@ -2677,6 +2733,50 @@
           {
             "$ref": "#/components/parameters/ContentEncoding"
           },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "get": {
+        "operationId": "listAllAliases",
+        "summary": "Inspect local alias bindings",
+        "x-required-grant": "admin",
+        "description": "Admin only. Exact names only. Listings include indexes without aliases.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliasInventory"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
           {
             "$ref": "#/components/parameters/AcceptEncoding"
           }
@@ -5214,6 +5314,225 @@
             "$ref": "#/components/parameters/AcceptEncoding"
           }
         ]
+      }
+    },
+    "/_alias": {
+      "get": {
+        "operationId": "listAliases",
+        "summary": "Inspect local alias bindings",
+        "x-required-grant": "admin",
+        "description": "Admin only. Exact names only. Listings include indexes without aliases.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliasInventory"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/{index}/_alias": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "listIndexAliases",
+        "summary": "Inspect local alias bindings",
+        "x-required-grant": "admin",
+        "description": "Admin only. Exact names only. Listings include indexes without aliases.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliasInventory"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "head": {
+        "operationId": "headListIndexAliases",
+        "summary": "Inspect local alias bindings",
+        "x-required-grant": "admin",
+        "description": "Admin only. Exact names only. Listings include indexes without aliases.",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/{index}/_alias/{name}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        },
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getIndexAlias",
+        "summary": "Inspect local alias bindings",
+        "x-required-grant": "admin",
+        "description": "Admin only. Exact names only. Listings include indexes without aliases.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliasDescription"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "head": {
+        "operationId": "headGetIndexAlias",
+        "summary": "Inspect local alias bindings",
+        "x-required-grant": "admin",
+        "description": "Admin only. Exact names only. Listings include indexes without aliases.",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
       }
     }
   },
@@ -7829,6 +8148,10 @@
                           "not": {
                             "const": "healthz"
                           }
+                        },
+                        "is_write_index": {
+                          "type": "boolean",
+                          "description": "Only explicit true permits administrator writes. Omitted or false keeps the alias read-only."
                         }
                       },
                       "additionalProperties": false,
@@ -7900,7 +8223,11 @@
               "maxProperties": 1,
               "additionalProperties": {
                 "type": "object",
-                "properties": {},
+                "properties": {
+                  "is_write_index": {
+                    "type": "boolean"
+                  }
+                },
                 "additionalProperties": false,
                 "required": []
               }
@@ -9195,6 +9522,35 @@
           "indices"
         ],
         "additionalProperties": false
+      },
+      "AliasInventory": {
+        "type": "object",
+        "minProperties": 0,
+        "maxProperties": 32,
+        "additionalProperties": {
+          "type": "object",
+          "properties": {
+            "aliases": {
+              "type": "object",
+              "minProperties": 0,
+              "maxProperties": 256,
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "is_write_index": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false,
+                "required": []
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "aliases"
+          ]
+        }
       }
     }
   }

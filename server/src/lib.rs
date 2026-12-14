@@ -21,6 +21,7 @@ mod stats;
 mod templates;
 mod vectors;
 mod versions;
+pub use aliases::ScopedGrant;
 use axum::{
     Json, Router,
     body::Bytes,
@@ -397,7 +398,21 @@ fn open_catalog(
         .merge(templates::routes())
         .route(
             "/_aliases",
-            post(aliases::change).layer(DefaultBodyLimit::max(128 * 1024)),
+            post(aliases::change)
+                .get(aliases::lookup)
+                .layer(DefaultBodyLimit::max(128 * 1024)),
+        )
+        .route(
+            "/_alias",
+            get(aliases::lookup).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/{index}/_alias",
+            get(aliases::lookup).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/{index}/_alias/{name}",
+            get(aliases::lookup).layer(DefaultBodyLimit::max(1024)),
         )
         .route(
             "/_alias/{name}",
@@ -474,9 +489,9 @@ async fn worker(
 async fn handle(
     State(catalog): State<Arc<Catalog>>,
     Path(path): Path<HashMap<String, String>>,
-    method: Method,
-    uri: axum::http::Uri,
+    (method, uri): (Method, axum::http::Uri),
     Query(options): Query<Vec<(String, String)>>,
+    scoped: Option<axum::Extension<ScopedGrant>>,
     headers: axum::http::HeaderMap,
     bytes: Bytes,
 ) -> Result<Response> {
@@ -529,6 +544,10 @@ async fn handle(
                 (options, bytes)
             };
         let mut options = options;
+        let require_alias = aliases::require_alias(
+            &mut options,
+            writing && matches!(method, Method::PUT | Method::POST),
+        )?;
         let pipeline = catalog.search_pipelines.select(action, &mut options)?;
         let typed_keys =
             if action == "_search" && options.len() == 1 && options[0].0 == "typed_keys" {
@@ -603,15 +622,35 @@ async fn handle(
         let create_only = action == "_create" || auto_id;
         let explicit = action.is_empty() && method == Method::PUT;
         let mut indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
+        let logical = name;
+        let mut pinned = None;
         let resolved = if indices.contains_key(name) {
+            None
+        } else if writing {
+            pinned = catalog
+                .aliases
+                .pin_write(name, scoped.is_some(), import_id.is_some())?;
+            if let Some((target, _)) = &pinned {
+                let entry = indices.get(target).ok_or_else(ApiError::internal)?;
+                if entry.import_id.is_some() {
+                    return Err(invalid("use the physical import target"));
+                }
+            }
             None
         } else {
             catalog.aliases.resolve(name)?
         };
-        if resolved.is_some() && (modifying || action == "_refresh") {
-            return Err(invalid("aliases are read only"));
+        if require_alias && pinned.is_none() {
+            return Err(missing());
         }
-        let name = resolved.as_ref().unwrap_or(name);
+        if resolved.is_some() && (modifying || action == "_refresh") {
+            return Err(invalid("unsupported alias operation"));
+        }
+        let name = pinned
+            .as_ref()
+            .map(|(target, _)| target)
+            .or(resolved.as_ref())
+            .unwrap_or(name);
         // This read guard prevents index replacement between verification and
         // commit. A guarded import must never implicitly recreate a missing index.
         if let Some(expected) = import_id
@@ -693,7 +732,7 @@ async fn handle(
             return Ok(Json(bulk(
                 entry,
                 name,
-                parse_bulk(name, &bytes)?,
+                parse_bulk(logical, &bytes)?,
                 start,
                 false,
                 bulk_pipeline.as_deref(),

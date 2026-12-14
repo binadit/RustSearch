@@ -1,4 +1,4 @@
-//! Single-target read aliases. Lock order: creation, indices, aliases.
+//! Single-target aliases. Lock order: creation, indices, aliases.
 //! An alias grant follows the logical name across an administrative switch.
 use super::{
     ApiError, Catalog, Entry, Failure, Result, admission, invalid, parse_json, query,
@@ -19,7 +19,54 @@ use std::{
 
 const FILE: &str = ".aliases.json";
 const MAX: usize = 256;
-type Map = BTreeMap<String, String>;
+/// CLI authorization attaches this marker to every non-admin request.
+/// Embedders with their own scoped authorization should do the same.
+#[derive(Clone, Copy)]
+pub struct ScopedGrant;
+
+#[derive(Clone)]
+struct Binding {
+    index: String,
+    write: Option<bool>,
+}
+#[derive(Clone, Default)]
+pub(super) struct Map(BTreeMap<String, Binding>);
+impl Map {
+    pub(super) fn get(&self, name: &str) -> Option<&String> {
+        self.0.get(name).map(|binding| &binding.index)
+    }
+    fn persist(&self, file: &mut tempfile::NamedTempFile) -> Result<()> {
+        // Keep the original format for aliases without explicit write settings.
+        let values: BTreeMap<_, _> = self
+            .0
+            .iter()
+            .map(|(name, binding)| {
+                let value = match binding.write {
+                    None => json!(binding.index),
+                    Some(write) => json!({"index":binding.index,"is_write_index":write}),
+                };
+                (name, value)
+            })
+            .collect();
+        serde_json::to_writer(file, &values).map_err(|_| ApiError::internal())
+    }
+}
+pub(super) fn require_alias(options: &mut Vec<(String, String)>, allowed: bool) -> Result<bool> {
+    let Some(pos) = options.iter().position(|(key, _)| key == "require_alias") else {
+        return Ok(false);
+    };
+    if !allowed {
+        return Err(invalid(
+            "require_alias expects a document or bulk PUT or POST",
+        ));
+    }
+    options
+        .remove(pos)
+        .1
+        .parse::<bool>()
+        .map_err(|_| invalid("expected boolean require_alias"))
+}
+
 pub(super) struct Aliases(RwLock<Map>);
 
 impl Aliases {
@@ -28,19 +75,44 @@ impl Aliases {
         indices: &HashMap<String, Entry>,
     ) -> std::result::Result<Self, Failure> {
         let file = dir.join(FILE);
-        let aliases: Map = match file.symlink_metadata() {
+        let stored: BTreeMap<String, Value> = match file.symlink_metadata() {
             Ok(meta) if meta.is_file() && meta.len() <= 128 * 1024 => {
                 serde_json::from_slice(&fs::read(file)?)?
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Map::new(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             _ => return Err("invalid alias file".into()),
         };
-        if aliases.len() > MAX
-            || aliases.iter().any(|(name, index)| {
-                !valid_name(name) || indices.contains_key(name) || !indices.contains_key(index)
-            })
-        {
-            return Err("invalid alias or missing target".into());
+        if stored.len() > MAX {
+            return Err("too many aliases".into());
+        }
+        let mut aliases = Map::default();
+        for (name, value) in stored {
+            let (index, write) = match value.as_str() {
+                Some(index) => (index, None),
+                None => {
+                    query::object(&value, &["index", "is_write_index"])
+                        .map_err(|_| "invalid alias binding")?;
+                    let target = value["index"].as_str().ok_or("invalid alias target")?;
+                    let write = value["is_write_index"]
+                        .as_bool()
+                        .ok_or("invalid alias flag")?;
+                    (target, Some(write))
+                }
+            };
+            let entry = indices.get(index).ok_or("missing alias target")?;
+            if !valid_name(&name)
+                || indices.contains_key(&name)
+                || (write == Some(true) && entry.import_id.is_some())
+            {
+                return Err("invalid alias or write target".into());
+            }
+            aliases.0.insert(
+                name,
+                Binding {
+                    index: index.to_owned(),
+                    write,
+                },
+            );
         }
         Ok(Self(RwLock::new(aliases)))
     }
@@ -50,9 +122,36 @@ impl Aliases {
     pub fn resolve(&self, name: &str) -> Result<Option<String>> {
         Ok(self.read()?.get(name).cloned())
     }
+    // Hold the alias read guard through the commit. A switch cannot return
+    // while a previous-target write is pending. Never keep a guard on a miss:
+    // implicit creation needs the outer catalog creation lock.
+    pub(super) fn pin_write(
+        &self,
+        name: &str,
+        scoped: bool,
+        import: bool,
+    ) -> Result<Option<(String, std::sync::RwLockReadGuard<'_, Map>)>> {
+        let aliases = self.read()?;
+        let Some(binding) = aliases.0.get(name) else {
+            return Ok(None);
+        };
+        if scoped {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "security_exception",
+                "alias writes require admin".into(),
+            ));
+        }
+        if binding.write != Some(true) || import {
+            return Err(invalid(
+                "expected explicit write alias without import marker",
+            ));
+        }
+        Ok(Some((binding.index.clone(), aliases)))
+    }
     pub fn check_delete(&self, name: &str) -> Result<()> {
         let aliases = self.0.read().map_err(|_| ApiError::internal())?;
-        if aliases.contains_key(name) || aliases.values().any(|target| target == name) {
+        if aliases.0.contains_key(name) || aliases.0.values().any(|target| target.index == name) {
             return Err(invalid("remove the alias before deleting its target"));
         }
         Ok(())
@@ -61,26 +160,67 @@ impl Aliases {
 
 pub(super) async fn lookup(
     State(c): State<Arc<Catalog>>,
-    Path(name): Path<String>,
+    Path(mut path): Path<BTreeMap<String, String>>,
     RawQuery(params): RawQuery,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<Value>> {
-    if headers.contains_key("origin") || params.is_some() || !body.is_empty() || !valid_name(&name)
+    if headers.contains_key("origin")
+        || params.is_some()
+        || !body.is_empty()
+        || path.values().any(|name| !valid_name(name))
     {
-        return Err(invalid("expected one alias name"));
+        return Err(invalid(
+            "expected exact index and alias names without options or body",
+        ));
     }
     let slot = admission(&c.slots, &c.waiting, false).await?;
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        let index = c.aliases.resolve(&name)?.ok_or_else(|| {
-            ApiError(
+        let indices = c.indices.read().map_err(|_| ApiError::internal())?;
+        let aliases = c.aliases.read()?;
+        let index = path.remove("index");
+        let target = index.as_ref().map(|name| aliases.get(name).unwrap_or(name));
+        if target.is_some_and(|key| !indices.contains_key(key)) {
+            return Err(ApiError(
+                StatusCode::NOT_FOUND,
+                "index_not_found_exception",
+                "missing index".into(),
+            ));
+        }
+        let name = path.remove("name");
+        // Listing must also return indexes with no alias. Exact name lookups
+        // omit them, and a mismatched physical target is a missing alias.
+        let mut result = serde_json::Map::new();
+        if name.is_none() {
+            for key in indices
+                .keys()
+                .filter(|key| target.is_none_or(|t| t == *key))
+            {
+                result.insert(key.clone(), json!({"aliases":{}}));
+            }
+        }
+        for (alias, binding) in &aliases.0 {
+            if name.as_ref().is_some_and(|n| n != alias)
+                || target.is_some_and(|t| t != &binding.index)
+            {
+                continue;
+            }
+            let entry = result
+                .entry(binding.index.clone())
+                .or_insert_with(|| json!({"aliases":{}}));
+            entry["aliases"][alias.as_str()] = binding
+                .write
+                .map_or_else(|| json!({}), |flag| json!({"is_write_index":flag}));
+        }
+        if name.is_some() && result.is_empty() {
+            return Err(ApiError(
                 StatusCode::NOT_FOUND,
                 "alias_missing_exception",
                 "missing alias".into(),
-            )
-        })?;
-        Ok(Json(json!({index:{"aliases":{name:{}}}})))
+            ));
+        }
+        Ok(Json(Value::Object(result)))
     })
     .await
     .map_err(|_| ApiError::internal())?
@@ -117,7 +257,12 @@ pub(super) async fn change(
         let mut next = current.clone();
         for action in actions {
             let (op, params) = query::single(action)?;
-            query::object(params, &["index", "alias"])?;
+            let keys: &[&str] = if op == "add" {
+                &["index", "alias", "is_write_index"]
+            } else {
+                &["index", "alias"]
+            };
+            let fields = query::object(params, keys)?;
             let index = query::string(&params["index"])?;
             let alias = query::string(&params["alias"])?;
             if !valid_name(alias) || indices.contains_key(alias) || !indices.contains_key(index) {
@@ -125,19 +270,37 @@ pub(super) async fn change(
             }
             match op {
                 "add" if next.get(alias).is_none_or(|v| v == index) => {
-                    next.insert(alias.into(), index.into());
+                    let write = fields
+                        .get("is_write_index")
+                        .map(|v| {
+                            v.as_bool()
+                                .ok_or_else(|| invalid("expected boolean is_write_index"))
+                        })
+                        .transpose()?;
+                    if write == Some(true)
+                        && indices.get(index).is_some_and(|e| e.import_id.is_some())
+                    {
+                        return Err(invalid("write aliases cannot target an import index"));
+                    }
+                    next.0.insert(
+                        alias.into(),
+                        Binding {
+                            index: index.into(),
+                            write,
+                        },
+                    );
                 }
                 "remove" if next.get(alias).is_some_and(|v| v == index) => {
-                    next.remove(alias);
+                    next.0.remove(alias);
                 }
                 _ => return Err(invalid("unsupported alias action or conflicting target")),
             }
         }
-        if next.len() > MAX {
+        if next.0.len() > MAX {
             return Err(invalid("at most 256 aliases"));
         }
         let mut tmp = tempfile::NamedTempFile::new_in(&c.dir)?;
-        serde_json::to_writer(&mut tmp, &next).map_err(|_| ApiError::internal())?;
+        next.persist(&mut tmp)?;
         tmp.as_file().sync_all()?;
         tmp.persist(c.dir.join(FILE)).map_err(|e| e.error)?;
         *current = next;
@@ -146,4 +309,29 @@ pub(super) async fn change(
     })
     .await
     .map_err(|_| ApiError::internal())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn switch_waits_for_pinned_write_but_miss_never_holds_lock() {
+        let aliases = Aliases(RwLock::new(Map(BTreeMap::from([(
+            "live".into(),
+            Binding {
+                index: "blue".into(),
+                write: Some(true),
+            },
+        )]))));
+        let miss = aliases.pin_write("absent", false, false).ok().unwrap();
+        assert!(aliases.0.try_write().is_ok());
+        assert!(miss.is_none());
+        let pinned = aliases.pin_write("live", false, false).ok().unwrap();
+        assert!(matches!(
+            aliases.0.try_write(),
+            Err(std::sync::TryLockError::WouldBlock)
+        ));
+        drop(pinned);
+        assert!(aliases.0.try_write().is_ok());
+    }
 }

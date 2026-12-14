@@ -144,7 +144,7 @@ async fn writes_and_invalid_alias_operations_cannot_change_the_target() {
         json!({"actions":[{"add":{"index":"green","alias":"live"}}]}),
         json!({"actions":[{"add":{"index":"blue","alias":"../bad"}}]}),
         json!({"actions":[{"add":{"index":"blue","alias":"other","filter":{"term":{"n":2}}}}]}),
-        json!({"actions":[{"add":{"index":"blue","alias":"other","is_write_index":true}}]}),
+        json!({"actions":[{"add":{"index":"blue","alias":"other","is_write_index":"true"}}]}),
         json!({"actions":[{"remove_index":{"index":"blue"}}]}),
         json!({"actions":[{"remove":{"index":"blue","alias":"live"}},{"add":{"index":"green","alias":"live","routing":"unknown"}}]}),
     ] {
@@ -247,4 +247,288 @@ async fn analyze_and_multi_search_share_the_logical_read_name() {
         .0,
         403
     );
+}
+
+fn flag(index: &str, flag: bool) -> Value {
+    json!({"actions":[{"add":{"index":index,"alias":"live","is_write_index":flag}}]})
+}
+
+#[tokio::test]
+async fn explicit_alias_writes_are_pinned_to_a_local_physical_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    setup(&api).await;
+    ok(&api, "POST", "/_aliases", flag("blue", true)).await;
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    assert_eq!(
+        ok(&api, "GET", "/_alias/live", "").await["blue"]["aliases"]["live"]["is_write_index"],
+        true
+    );
+    let q = "?require_alias=true";
+    for (method, path) in [
+        ("PUT", "/live/_doc/b"),
+        ("POST", "/live/_doc"),
+        ("PUT", "/live/_create/c"),
+    ] {
+        let (status, doc) = call(
+            &api,
+            method,
+            &format!("{path}{q}"),
+            json!({"edition":"one"}),
+        )
+        .await;
+        assert_eq!(status, 201);
+        assert_eq!(doc["_index"], "blue");
+    }
+    let previous = ok(
+        &api,
+        "POST",
+        "/live/_update/a?require_alias=true",
+        json!({"doc":{"edition":"updated"}}),
+    )
+    .await;
+    assert_eq!(previous["_index"], "blue");
+    let bulk = ok(
+        &api,
+        "POST",
+        "/live/_bulk?require_alias=true",
+        "{\"index\":{\"_index\":\"live\",\"_id\":\"bulk\"}}\n{\"edition\":\"bulk\"}\n",
+    )
+    .await;
+    assert_eq!(bulk["items"][0]["index"]["_index"], "blue");
+    for name in ["blue", "green"] {
+        assert_eq!(
+            call(
+                &api,
+                "POST",
+                "/live/_bulk",
+                format!("{{\"delete\":{{\"_id\":\"a\",\"_index\":\"{name}\"}}}}\n")
+            )
+            .await
+            .0,
+            400
+        );
+    }
+    assert_eq!(
+        call(
+            &api,
+            "POST",
+            "/_bulk",
+            "{\"delete\":{\"_index\":\"live\",\"_id\":\"a\"}}\n"
+        )
+        .await
+        .0,
+        400
+    );
+    assert_eq!(call(&api, "POST", "/live/_refresh", "").await.0, 400);
+    assert_eq!(call(&api, "DELETE", "/live", "").await.0, 400);
+    assert_eq!(call(&api, "PUT", "/live", "{}").await.0, 400);
+    assert_eq!(
+        ok(&api, "DELETE", "/live/_doc/c", "").await["_index"],
+        "blue"
+    );
+    let swap = json!({"actions":[{"remove":{"index":"blue","alias":"live"}},{"add":{"index":"green","alias":"live","is_write_index":true}}]});
+    ok(&api, "POST", "/_aliases", swap).await;
+    let stale = format!(
+        "/live/_doc/a?if_seq_no={}&if_primary_term={}&require_alias=true",
+        previous["_seq_no"], previous["_primary_term"]
+    );
+    assert_eq!(
+        call(&api, "PUT", &stale, json!({"edition":"wrong"}))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        ok(&api, "GET", "/blue/_doc/a", "").await["_source"]["edition"],
+        "updated"
+    );
+    assert_eq!(
+        ok(&api, "GET", "/green/_doc/a", "").await["_source"]["edition"],
+        "green"
+    );
+    ok(&api, "POST", "/_aliases", flag("green", false)).await;
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    assert_eq!(
+        ok(&api, "GET", "/_alias/live", "").await["green"]["aliases"]["live"]["is_write_index"],
+        false
+    );
+    assert_eq!(call(&api, "DELETE", "/live/_doc/a", "").await.0, 400);
+}
+
+#[tokio::test]
+async fn required_alias_and_import_guards_cannot_create_or_redirect() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    setup(&api).await;
+    ok(&api, "POST", "/_aliases", flag("blue", true)).await;
+    let marker = "a".repeat(64);
+    ok(&api,"PUT","/import",json!({"mappings":{"_meta":{"rustsearch_import_id":marker},"properties":{"edition":{"type":"keyword"}}}})).await;
+    assert_eq!(
+        call(&api, "POST", "/_aliases", flag("import", true))
+            .await
+            .0,
+        400
+    );
+    let replace = json!({"actions":[{"remove":{"index":"blue","alias":"live"}},{"add":{"index":"import","alias":"live","is_write_index":true}}]});
+    assert_eq!(call(&api, "POST", "/_aliases", replace).await.0, 400);
+    for (route, body) in [
+        ("/live/_create/x", "{\"edition\":\"no\"}"),
+        ("/live/_bulk", "{\"delete\":{\"_id\":\"a\"}}\n"),
+    ] {
+        let req = Request::post(route)
+            .header("x-rustsearch-import-id", &marker)
+            .body(Body::from(body))
+            .unwrap();
+        assert_eq!(api.clone().oneshot(req).await.unwrap().status(), 400);
+    }
+    assert_eq!(ok(&api, "GET", "/blue/_count", "").await["count"], 1);
+    ok(
+        &api,
+        "POST",
+        "/_aliases",
+        json!({"actions":[{"remove":{"index":"blue","alias":"live"}}]}),
+    )
+    .await;
+    for name in ["blue", "live"] {
+        assert_eq!(
+            call(
+                &api,
+                "PUT",
+                &format!("/{name}/_doc/x?require_alias=true"),
+                json!({"edition":"no"})
+            )
+            .await
+            .0,
+            404
+        );
+        assert_eq!(
+            call(
+                &api,
+                "POST",
+                &format!("/{name}/_bulk?require_alias=true"),
+                "{\"index\":{\"_id\":\"x\"}}\n{\"edition\":\"no\"}\n"
+            )
+            .await
+            .0,
+            404
+        );
+    }
+    for path in [
+        "/live/_doc/x?require_alias=true&require_alias=false",
+        "/live/_doc/x?require_alias=2",
+    ] {
+        assert_eq!(
+            call(&api, "PUT", path, json!({"edition":"no"})).await.0,
+            400
+        );
+    }
+    assert_eq!(call(&api, "HEAD", "/live", "").await.0, 404);
+    assert!(!dir.path().join("index-live").exists());
+    drop(api);
+    std::fs::write(
+        dir.path().join(".aliases.json"),
+        r#"{"live":{"index":"import","is_write_index":true}}"#,
+    )
+    .unwrap();
+    assert!(app(dir.path()).is_err());
+}
+
+#[tokio::test]
+async fn concurrent_switches_and_scoped_bulk_keep_each_batch_on_one_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    setup(&api).await;
+    ok(&api, "POST", "/_aliases", flag("blue", true)).await;
+    let writer = api.clone();
+    let writes = tokio::spawn(async move {
+        let mut results = Vec::new();
+        for i in 0..8 {
+            let mut batch = String::new();
+            for j in 0..3 {
+                batch.push_str(&format!("{{\"index\":{{\"_id\":\"{i}-{j}\",\"_index\":\"live\"}}}}\n{{\"edition\":\"x\"}}\n"));
+            }
+            let result = ok(&writer, "POST", "/live/_bulk?require_alias=true", batch).await;
+            assert_eq!(result["errors"], false);
+            let name = result["items"][0]["index"]["_index"].as_str().unwrap();
+            assert!(matches!(name, "blue" | "green"));
+            assert!(
+                result["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|v| v["index"]["_index"] == name)
+            );
+            results.push(name.to_owned());
+        }
+        results
+    });
+    let mut previous = "blue";
+    for i in 0..16 {
+        let next = if i % 2 == 0 { "green" } else { "blue" };
+        ok(&api,"POST","/_aliases",json!({"actions":[{"remove":{"index":previous,"alias":"live"}},{"add":{"index":next,"alias":"live","is_write_index":true}}]})).await;
+        previous = next;
+    }
+    for (i, target) in writes.await.unwrap().iter().enumerate() {
+        let other = if target == "blue" { "green" } else { "blue" };
+        for j in 0..3 {
+            let path = format!("/_doc/{i}-{j}");
+            assert_eq!(
+                call(&api, "GET", &format!("/{target}{path}"), "").await.0,
+                200
+            );
+            assert_eq!(
+                call(&api, "GET", &format!("/{other}{path}"), "").await.0,
+                404
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn listings_return_every_binding_and_empty_index_without_expanding_patterns() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    for index in ["/blue", "/green"] {
+        ok(
+            &api,
+            "PUT",
+            index,
+            json!({"mappings":{"properties":{"sku":{"type":"keyword"}}}}),
+        )
+        .await;
+    }
+    ok(
+        &api,
+        "POST",
+        "/_aliases",
+        json!({"actions":[
+            {"add":{"index":"blue","alias":"a","is_write_index":true}},
+            {"add":{"index":"blue","alias":"b","is_write_index":false}}
+        ]}),
+    )
+    .await;
+    let both = json!({"aliases":{"a":{"is_write_index":true},"b":{"is_write_index":false}}});
+    for path in ["/_alias", "/_aliases"] {
+        assert_eq!(
+            ok(&api, "GET", path, "").await,
+            json!({"blue":both,"green":{"aliases":{}}})
+        );
+    }
+    assert_eq!(
+        ok(&api, "GET", "/blue/_alias/a", "").await,
+        json!({"blue":{"aliases":{"a":{"is_write_index":true}}}})
+    );
+    for path in ["/green/_alias/a", "/absent/_alias"] {
+        assert_eq!(call(&api, "HEAD", path, "").await.0, 404);
+    }
+    for path in [
+        "/_alias?expand_wildcards=all",
+        "/blue/_alias/a*",
+        "/blue,green/_alias",
+    ] {
+        assert_eq!(call(&api, "GET", path, "").await.0, 400);
+    }
 }

@@ -26,7 +26,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates deleteTemplate
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch getMultiSearch postMultiSearch getCount postCount postReindex changeAliases getAlias aliasExists getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex
+getSearch postSearch getMultiSearch postMultiSearch getCount postCount postReindex changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex
 """.split()
 
 
@@ -86,7 +86,7 @@ def call(port, method, url, body, media, token, compress):
 
 def check_operation(spec, port, tokens, path, method, operation, compress):
     name = operation["operationId"]
-    url = path.format(index="tickets", name="current", id=name if "CreateDocument" in name else "1")
+    url = path.format(index="tickets-copy" if name in ("getIndexAlias", "headGetIndexAlias") else "tickets", name="current", id=name if "CreateDocument" in name else "1")
 
     def check(schema, instance):
         Draft202012Validator({"components": spec["components"], **schema}).validate(instance)
@@ -145,7 +145,11 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
         entries = response["index_templates"]
         if len(entries) != 1 or entries[0]["name"] != "current" or entries[0]["index_template"]["priority"] != 2:
             raise AssertionError("Unexpected index template")
-    if name == "getAlias" and response != {"tickets-copy":{"aliases":{"current":{}}}}:
+    if name in ("listAliases","listAllAliases") and response["tickets-copy"]["aliases"] != {"current":{}}:
+        raise AssertionError("Unexpected alias inventory")
+    if name == "listIndexAliases" and response != {"tickets":{"aliases":{}}}:
+        raise AssertionError("Expected index without aliases")
+    if name in ("getIndexAlias","getAlias") and response != {"tickets-copy":{"aliases":{"current":{}}}}:
         raise AssertionError("Unexpected alias target")
     if name == "postReindex":
         if not response["created"] or response["total"] != response["created"] or response["failures"]:

@@ -32,7 +32,9 @@ fn cli_enforces_bearer_scopes() {
     let (reader, writer, admin) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
     fs::write(
         &file,
-        format!("{reader} read:catalog\n{writer} write:catalog read:other\n{admin} admin\n"),
+        format!(
+            "{reader} read:catalog\n{writer} write:catalog read:other write:other\n{admin} admin\n"
+        ),
     )
     .unwrap();
     fs::set_permissions(&file, Permissions::from_mode(0o600)).unwrap();
@@ -207,7 +209,17 @@ fn cli_enforces_bearer_scopes() {
         send(method, "/_stats/docs", &writer, "", "", 403);
         send(method, "/%6fther/_stats/docs", &reader, "", "", 403);
     }
-    send("GET", "/_alias/other", &reader, "", "", 403);
+    for route in [
+        "/_alias",
+        "/_aliases",
+        "/_alias/other",
+        "/catalog/_alias",
+        "/catalog/_alias/other",
+    ] {
+        send("GET", route, &reader, "", "", 403);
+        send("HEAD", route, &writer, "", "", 403);
+        send("GET", route, &admin, "", "", 200);
+    }
     send("GET", "/other/_doc/1", &reader, "", "", 403);
     send("GET", "/other/_doc/1", &writer, "", "", 200);
     send("GET", "/catalog/_doc/1", &writer, "", "", 403);
@@ -219,6 +231,46 @@ fn cli_enforces_bearer_scopes() {
         r#"{"actions":[{"remove":{"index":"catalog","alias":"other"}}]}"#,
         200,
     );
+    let add = r#"{"actions":[{"add":{"index":"catalog","alias":"other","is_write_index":true}}]}"#;
+    send("POST", "/_aliases", &admin, "", add, 200);
+    for (method, path, body) in [
+        ("PUT", "/other/_doc/new", r#"{"name":"new"}"#),
+        (
+            "POST",
+            "/other/_create/new?require_alias=true",
+            r#"{"name":"new"}"#,
+        ),
+        ("POST", "/other/_update/1", r#"{"doc":{"name":"new"}}"#),
+        ("DELETE", "/other/_doc/1", ""),
+        ("POST", "/other/_bulk", "{\"delete\":{\"_id\":\"1\"}}\n"),
+    ] {
+        send(method, path, &writer, "", body, 403);
+    }
+    send(
+        "PUT",
+        "/other/_doc/new?require_alias=true",
+        &admin,
+        "",
+        r#"{"name":"new"}"#,
+        201,
+    );
+    send(
+        "POST",
+        "/_aliases",
+        &admin,
+        "",
+        r#"{"actions":[{"remove":{"index":"catalog","alias":"other"}}]}"#,
+        200,
+    );
+    send(
+        "PUT",
+        "/other/_doc/new?require_alias=true",
+        &writer,
+        "",
+        r#"{"name":"new"}"#,
+        404,
+    );
+    send("GET", "/other", &admin, "", "", 404);
     send("DELETE", "/catalog", &writer, "", "", 403);
     send("DELETE", "/catalog", &admin, "", "", 200);
 }
