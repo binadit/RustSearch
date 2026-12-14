@@ -83,6 +83,63 @@ The control queries passed. The constrained write ended with SIGXFSZ and the scr
 
 ### Remaining work
 
-- Repeat on Linux. Test a real ENOSPC condition only on a small, quota-limited disposable volume. Include hard memory and CPU quotas and interruption during a transaction.
+- Repeat with an interruption during a transaction. The Linux volume check below exercises a failed new index write.
 - Repeat with an independently rebuilt index and a fixture database in a full host application. Compare readiness, hits, source text, latency and error rates before, during and after each fault. The current controls are another RustSearch instance and the counter-only passage probe.
 - Exercise power loss and process termination during schema expansion. The [HTTP tests](../server/tests/http.rs) cover concurrent additions, failed publication, stray staging directories and reopening. These simulated faults leave power-loss behavior to be measured separately.
+
+### Optional Linux test with an actual full volume
+
+Run [tmpfs.sh](../benchmarks/tmpfs.sh) only on a disposable native Linux
+machine with rootful local Podman, private cgroup v2 namespaces, Bash, file,
+nsenter and curl. Review the script and [helper](../benchmarks/tmpfs-fill.c)
+before using host privileges. Supply a trusted static Linux RustSearch
+binary matching the machine as `STAGING/rustsearch`. The
+[container preparation step](container.md) produces a suitable directory.
+
+```sh
+# Use a prepared local context. No registry or network connection is needed.
+sudo bash benchmarks/tmpfs.sh "$context"
+```
+
+By default the script builds the helper with the Linux host's `cc -static`.
+If the host lacks a static compiler, cross-compile it on a build machine,
+then include the verified binary in the staging directory. For example,
+for x86-64 Linux:
+
+```sh
+zig cc -target x86_64-linux-musl -static -Os -Wall -Wextra -Werror \
+  benchmarks/tmpfs-fill.c -o "$context/tmpfs-fill"
+```
+
+This optional probe uses a temporary image built from scratch, two
+non-root server processes and two separate network namespaces. No host
+directory is mounted or port published. The test enters the relevant
+network namespace only to issue loopback HTTP calls. It checks the
+container label before each request and helper invocation. The helper
+checks the run identifier, UID, CPU quota (one CPU), memory limit
+(512 MiB), separate tmpfs device (16 MiB) and catalog ownership. Only
+the trial helper can create its fixed, exclusive filler file.
+
+A pass requires an actual ENOSPC write failure with zero free blocks,
+a failed HTTP write to a new index, no published mapping for that index,
+and successful searches for the original documents in both containers.
+After releasing the filler, the identical write must succeed and the
+document must be readable. The control process must retain its distinct
+document throughout. Missing isolation controls fail the test. Cleanup
+removes the two disposable containers and temporary image tag.
+
+This tests a local memory-backed volume and a separate RustSearch control,
+without an external application or production database. It does not
+simulate a physical device failure or an out-of-memory kill. Retain the
+Linux architecture, Podman version and command output with the test result.
+
+### Linux run on December 14, 2026
+
+On native x86-64 with Podman 6.1.4, both containers reported one CPU,
+512 MiB of memory and a private 16 MiB tmpfs. The static server built
+from revision `73a8bdb` had SHA-256
+`f53c636bbef8e42c901c38ac6d62eeaa96895b9194abdfe8cc61a3518dab94be`.
+The filler reached ENOSPC after 16,740,352 bytes, with zero free blocks.
+The write returned HTTP 500 and the mapping stayed absent. Both original
+documents remained searchable. The retry succeeded after freeing space.
+The script exited with status 0.
