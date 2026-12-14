@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stage a Linux image offline from a populated Cargo cache, or smoke test it
-# with a local Linux Docker daemon. Neither command pulls a base image.
+# with a local Linux container engine. Neither command pulls a base image.
 set -euo pipefail
 
 prepare() {
@@ -27,9 +27,15 @@ prepare() {
   echo "$staging"
 }
 
-# Use only a local rootful Linux daemon. nsenter lets curl probe container
+# Use only a local rootful Linux engine. nsenter lets curl probe container
 # loopback without publishing a port or pulling a second image.
-engine() { docker --host unix:///var/run/docker.sock "$@"; }
+engine() {
+  case "${RUSTSEARCH_CONTAINER_ENGINE:-docker}" in
+    docker) docker --host unix:///var/run/docker.sock "$@" ;;
+    podman) podman --remote=false "$@" ;;
+    *) echo 'Expected docker or podman' >&2; return 2 ;;
+  esac
+}
 cleanup() {
   if [[ -n ${container:-} ]]; then engine rm -f "$container" >/dev/null; fi
   if [[ -n ${volume:-} ]]; then engine volume rm "$volume" >/dev/null; fi
@@ -53,7 +59,12 @@ check() {
   trap cleanup EXIT
   local tag
   tag="rustsearch-local-test:$(cat /proc/sys/kernel/random/uuid)"
-  engine build --network=none --pull=false -t "$tag" "$1"
+  if [[ ${RUSTSEARCH_CONTAINER_ENGINE:-docker} == podman ]]; then
+    tag="localhost/$tag"
+    engine build --network=none --pull=never --layers=false --format=docker -t "$tag" "$1"
+  else
+    engine build --network=none --pull=false -t "$tag" "$1"
+  fi
   image=$tag
   [[ $(engine image inspect --format '{{.Config.User}}' "$image") == 65532:65532 ]]
   volume=$(engine volume create)

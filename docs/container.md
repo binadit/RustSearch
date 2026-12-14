@@ -42,10 +42,13 @@ On native Linux, `--network=host` instead allows host processes to reach the loo
 
 ## Optional isolated smoke test
 
-On a disposable native Linux host with a local rootful Docker daemon, Bash, curl and `nsenter`, run the check against a prepared directory matching the host architecture. Review the script before invoking it with host privileges. The test enters the container's network namespace for HTTP requests. The search process itself runs without root privileges.
+On a disposable native Linux host with local rootful Docker or Podman, Bash, curl and `nsenter`, run the check against a prepared directory matching the host architecture. Review the script before invoking it with host privileges. The test enters the container's network namespace for HTTP requests. The search process itself runs without root privileges.
 
 ```sh
+# Docker
 sudo bash benchmarks/container.sh check "$context"
+# Podman
+sudo env RUSTSEARCH_CONTAINER_ENGINE=podman bash benchmarks/container.sh check "$context"
 ```
 
-The check uses a random local image tag and fresh volume, verifies the configured user, starts with networking disabled and a read-only root filesystem, writes a document, stops cleanly, restarts and searches for the saved document. It removes its own container, volume and image tag on exit. This test passed on ARM64 with Docker 26.1.5. The x86-64 binary was built and checked for static linking. An x86-64 container run remains unverified.
+The check uses a random local image tag and fresh volume, verifies the configured user, starts with networking disabled and a read-only root filesystem, writes a document, stops cleanly, restarts and searches for the saved document. It removes its own container, volume and image tag on exit. This test passed on ARM64 with Docker 26.1.5 and on native x86-64 Linux with Podman 6.1.4. The Podman test uses a local engine, disables pulls and builds a Docker-format image. Docker on x86-64 and Podman on ARM64 remain unverified.
