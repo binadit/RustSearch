@@ -742,6 +742,15 @@ async fn handle(
         let create_only = action == "_create" || auto_id;
         let explicit = action.is_empty() && method == Method::PUT;
         let mut indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
+        // Check before resolving aliases or streams and keep this guard
+        // through execution. No separate preflight can pin the physical name.
+        if headers.contains_key("x-rustsearch-physical-read") && !indices.contains_key(name) {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "security_exception",
+                "physical index required".into(),
+            ));
+        }
         let logical = name;
         let stream = catalog.streams.get(name)?;
         if writing && stream.as_ref().map(|s| s.uuid()) != observed_stream.as_deref() {

@@ -1,4 +1,6 @@
 //! CLI trust boundary. Grant exact paths and methods, never a URL prefix.
+#[path = "auth/physical.rs"]
+mod physical;
 use axum::{
     Router,
     extract::{Request, State},
@@ -217,6 +219,10 @@ async fn authorize(
             path,
             "/_dashboard" | "/_dashboard/app.css" | "/_dashboard/app.js"
         );
+    let physical = req.headers().contains_key(physical::HEADER);
+    if physical && (access.0.is_none() || public) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     if let Some(keys) = &access.0
         && !public
     {
@@ -233,6 +239,7 @@ async fn authorize(
                 .into_response();
         };
         if !key.permits(req.method(), path)
+            || (physical && !physical::allowed(&req, key))
             || (!key.admin
                 && req.uri().query().is_some()
                 && axum::extract::Query::<Vec<(String, String)>>::try_from_uri(req.uri())
@@ -253,6 +260,11 @@ async fn authorize(
     req.headers_mut().remove(header::AUTHORIZATION);
     req.headers_mut().remove(header::ORIGIN);
     let mut response = next.run(req).await;
+    if physical && response.status() == StatusCode::OK {
+        response
+            .headers_mut()
+            .insert(physical::HEADER, header::HeaderValue::from_static("v1"));
+    }
     if access.0.is_some() {
         response.headers_mut().insert(
             header::CACHE_CONTROL,

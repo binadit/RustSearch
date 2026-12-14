@@ -279,6 +279,14 @@ Open [the local dashboard](http://127.0.0.1:19264/_dashboard) at the demo port. 
 
 For scripted checks, use `GET /_cat/indices?format=json`, `GET /_nodes`, `GET /_nodes/_local` and `GET /_cluster/health`. Health describes local open readers. Check disk health and replication separately.
 
+## Connect an AI client with MCP
+
+The optional [read-only MCP bridge](docs/mcp.md) on main exposes
+`rustsearch_search` and `rustsearch_count` over stdio on Unix with Node.js 22+.
+Give it a dedicated read token for one physical index containing only data
+the client may see. Search returns at most ten hits including source fields.
+Run the matching local server and bridge from the same checkout.
+
 ## Control local access
 
 For Unix CLI deployments, supply `--auth-file PATH`. Use a private, regular file with mode `0600`, up to 64 KiB and 128 nonempty lines. Generate each unique token with `openssl rand -hex 32`. The following placeholders represent 64 lowercase hexadecimal characters each.

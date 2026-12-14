@@ -30,10 +30,11 @@ fn cli_enforces_bearer_scopes() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("keys");
     let (reader, writer, admin) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+    let physical = "d".repeat(64);
     fs::write(
         &file,
         format!(
-            "{reader} read:events read:catalog\n{writer} write:events write:catalog read:other write:other\n{admin} admin\n"
+            "{reader} read:events read:catalog\n{writer} write:events write:catalog read:other write:other\n{admin} admin\n{physical} read:events\n"
         ),
     )
     .unwrap();
@@ -64,7 +65,7 @@ fn cli_enforces_bearer_scopes() {
             response.starts_with(&format!("HTTP/1.1 {status} ")),
             "{method} {path} expected {status}, got {response}"
         );
-        for secret in [&reader, &writer, &admin] {
+        for secret in [&reader, &writer, &admin, &physical] {
             assert!(!response.contains(secret));
         }
     };
@@ -126,6 +127,11 @@ fn cli_enforces_bearer_scopes() {
     send("POST", "/events/_search", &writer, "", "{}", 403);
     send("POST", "/events/_search", &reader, "", "{}", 200);
     send("GET", "/.ds-events-000001/_mapping", &reader, "", "", 403);
+    let guard = "x-rustsearch-physical-read: v1\r\n";
+    for key in [&admin, &reader, &physical] {
+        send("POST", "/events/_count", key, guard, "{}", 403);
+    }
+    send("POST", "/events/_count", &physical, "", "{}", 200);
     let sort = r#"{"sort":[{"rank":"asc"},{"_id":"asc"},{"_index":"asc"}]}"#;
     send("POST", "/events/_search", &reader, "", sort, 200);
     send("POST", "/events/_search", &writer, "", sort, 403);

@@ -10,6 +10,7 @@ cargo audit --quiet
 cargo build --locked -p rustsearch-server
 bash benchmarks/isolation.sh
 node benchmarks/passages.mjs
+node benchmarks/mcp.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 scratch=$(mktemp -d)
 pid=
 cleanup() {

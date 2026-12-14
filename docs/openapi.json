@@ -1919,6 +1919,15 @@
                   ]
                 }
               }
+            },
+            "headers": {
+              "X-RustSearch-Physical-Read": {
+                "schema": {
+                  "type": "string",
+                  "const": "v1"
+                },
+                "description": "Only returned for confirmed physical reads."
+              }
             }
           },
           "400": {
@@ -2125,6 +2134,16 @@
                 "const": "healthz"
               }
             }
+          },
+          {
+            "name": "X-RustSearch-Physical-Read",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "type": "string"
+            },
+            "description": "Optional stricter local read mode for one existing physical index with exactly one matching read grant. No alias, stream, URL parameters or admin credential. Require confirmation in the response."
           }
         ]
       }
@@ -2243,6 +2262,15 @@
                   "$ref": "#/components/schemas/CountResponse"
                 }
               }
+            },
+            "headers": {
+              "X-RustSearch-Physical-Read": {
+                "schema": {
+                  "type": "string",
+                  "const": "v1"
+                },
+                "description": "Only returned for confirmed physical reads."
+              }
             }
           },
           "400": {
@@ -2299,6 +2327,16 @@
           },
           {
             "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "X-RustSearch-Physical-Read",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "type": "string"
+            },
+            "description": "Optional stricter local read mode for one existing physical index with exactly one matching read grant. No alias, stream, URL parameters or admin credential. Require confirmation in the response."
           }
         ],
         "x-multi-index-grant": "admin"
