@@ -52,7 +52,7 @@ impl Index {
         Ok((total, hits))
     }
 
-    /// Merge match-all pages for 2..16 physical indexes with distinct names.
+    /// Merge match-all pages for 1..16 physical indexes with distinct names.
     /// Each reader is pinned for the request, without a common commit boundary.
     /// Ties use ascending document ID and then ascending index name.
     pub fn multi_match_all<'a>(
@@ -65,9 +65,9 @@ impl Index {
         let cancel = Cancellation(Some(cancelled));
         cancel.check()?;
         let limit = from.saturating_add(size);
-        if !(2..=16).contains(&targets.len()) || limit > 1000 {
+        if !(1..=16).contains(&targets.len()) || limit > 1000 {
             return Err(Error::Invalid(
-                "expected 2 to 16 indexes and from + size <= 1000".into(),
+                "expected 1 to 16 indexes and from + size <= 1000".into(),
             ));
         }
         for (i, (name, index)) in targets.iter().enumerate() {

@@ -1,4 +1,4 @@
-//! Single-generation standalone streams. The backing entry never enters the
+//! Standalone streams. Only generation one can be opened from disk. The backing entry never enters the
 //! public physical-index map. Lock order: creating, indices, aliases, streams.
 use super::{
     ApiError, Catalog, Entry, Failure, Result, admission, generate_id, invalid, query,
@@ -38,11 +38,22 @@ struct Manifest {
     schema: query::Schema,
 }
 
+#[cfg(test)]
+mod tests;
+
+pub(super) struct Backing {
+    pub name: String,
+    pub entry: Entry,
+    number: u64,
+    uuid: String,
+}
+
+// One immutable catalog snapshot. Never expose the active target as the
+// complete read set. Only the active target accepts create actions.
 pub(super) struct Stream {
     pub name: String,
-    pub backing: String,
-    pub entry: Entry,
-    uuid: String,
+    sealed: Vec<Backing>,
+    pub active: Backing,
     template: String,
 }
 
@@ -96,21 +107,41 @@ impl Stream {
         entry.stream = true;
         Ok(Self {
             name: m.name,
-            backing: m.backing,
-            entry,
-            uuid: m.uuid,
+            sealed: Vec::new(),
+            active: Backing {
+                name: m.backing,
+                entry,
+                uuid: m.uuid,
+                number: m.generation,
+            },
             template: m.template,
         })
     }
 
     pub fn uuid(&self) -> &str {
-        &self.uuid
+        &self.active.uuid
+    }
+
+    pub fn len(&self) -> usize {
+        self.sealed.len() + 1
+    }
+
+    pub fn backings(&self) -> impl Iterator<Item = &Backing> {
+        self.sealed.iter().chain(std::iter::once(&self.active))
+    }
+
+    pub fn targets(&self) -> impl Iterator<Item = (&String, &Entry)> {
+        self.backings().map(|b| (&b.name, &b.entry))
     }
 
     fn describe(&self) -> Value {
+        let indices: Vec<_> = self
+            .backings()
+            .map(|b| json!({"index_name":b.name,"index_uuid":b.uuid}))
+            .collect();
         json!({"name":self.name,"timestamp_field":{"name":"@timestamp"},
-               "indices":[{"index_name":self.backing,"index_uuid":self.uuid}],
-               "generation":1,"status":"GREEN","template":self.template})
+               "indices":indices,
+               "generation":self.active.number,"status":"GREEN","template":self.template})
     }
 }
 
@@ -150,7 +181,12 @@ impl Registry {
         let entries = self.entries.read().map_err(|_| ApiError::internal())?;
         entries
             .get(name)
-            .map(|entry| entry.as_ref().map(|s| s.uuid.clone()).ok_or_else(reserved))
+            .map(|entry| {
+                entry
+                    .as_ref()
+                    .map(|s| s.uuid().to_owned())
+                    .ok_or_else(reserved)
+            })
             .transpose()
     }
     pub fn get(&self, name: &str) -> Result<Option<Arc<Stream>>> {
@@ -186,13 +222,15 @@ impl Catalog {
             .collect())
     }
     pub(super) fn capacity(&self, physical: usize) -> Result<usize> {
-        Ok(physical
-            + self
-                .streams
-                .entries
-                .read()
-                .map_err(|_| ApiError::internal())?
-                .len())
+        self.streams
+            .entries
+            .read()
+            .map_err(|_| ApiError::internal())?
+            .values()
+            .try_fold(physical, |n, slot| {
+                n.checked_add(slot.as_ref().ok_or_else(reserved)?.len())
+                    .ok_or_else(ApiError::internal)
+            })
     }
 }
 
@@ -302,6 +340,9 @@ fn retire(c: &Catalog, name: &str, headers: &HeaderMap) -> Result<Json<Value>> {
         let Some(slot) = slot else {
             return Ok(Json(json!({"acknowledged":true})));
         };
+        if slot.as_ref().is_some_and(|s| s.len() != 1) {
+            return Err(invalid("removal requires a single generation"));
+        }
         let owned = slot.take().ok_or_else(ApiError::internal)?;
         Arc::try_unwrap(owned).map_err(|busy| {
             *slot = Some(busy);
@@ -312,13 +353,15 @@ fn retire(c: &Catalog, name: &str, headers: &HeaderMap) -> Result<Json<Value>> {
             )
         })?
     };
-    let root = c.dir.join(format!("index-{}", stream.backing));
-    let retired = c.dir.join(format!(".retired-stream-{}", stream.uuid));
+    let root = c.dir.join(format!("index-{}", stream.active.name));
+    let retired = c
+        .dir
+        .join(format!(".retired-stream-{}", stream.active.uuid));
     let prepare = || -> Result<()> {
         let manifest = Manifest::read(&root)?;
-        if manifest.uuid != stream.uuid
+        if manifest.uuid != stream.active.uuid
             || manifest.template != stream.template
-            || manifest.schema != *stream.entry.read()?.index.schema()
+            || manifest.schema != *stream.active.entry.read()?.index.schema()
         {
             return Err(ApiError::internal());
         }
@@ -343,6 +386,7 @@ fn retire(c: &Catalog, name: &str, headers: &HeaderMap) -> Result<Json<Value>> {
     // Never delete files recursively. A failed drain keeps the name reserved
     // until restart rather than allowing a stale writer to touch its successor.
     stream
+        .active
         .entry
         .generation
         .into_inner()
@@ -431,15 +475,25 @@ async fn stats(
         let count = streams.len();
         let mut rows = Vec::with_capacity(count);
         let mut total = 0u64;
+        let mut shards = 0;
         for stream in streams {
-            let (bytes, maximum) = stream.entry.read()?.index.stream_stats(cancelled)?;
+            let mut maximum = 0;
+            let mut bytes = 0u64;
+            for backing in stream.backings() {
+                let (size, time) = backing.entry.read()?.index.stream_stats(cancelled)?;
+                maximum = maximum.max(time);
+                bytes = bytes.checked_add(size).ok_or_else(ApiError::internal)?;
+            }
+            shards += stream.len();
             total = total.checked_add(bytes).ok_or_else(ApiError::internal)?;
-            rows.push(json!({"data_stream":stream.name,"backing_indices":1,
-                "store_size_bytes":bytes,"maximum_timestamp":maximum}));
+            rows.push(
+                json!({"data_stream":stream.name,"backing_indices":stream.len(),
+                "store_size_bytes":bytes,"maximum_timestamp":maximum}),
+            );
         }
         Ok(Json(
-            json!({"_shards":{"total":count,"successful":count,"failed":0},
-            "data_stream_count":count,"backing_indices":count,
+            json!({"_shards":{"total":shards,"successful":shards,"failed":0},
+            "data_stream_count":count,"backing_indices":shards,
             "total_store_size_bytes":total,"data_streams":rows}),
         )
         .into_response())

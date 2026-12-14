@@ -101,7 +101,7 @@ async fn inventory(
         let mut total = 0;
         for (name, entry) in entries
             .iter()
-            .chain(streams.iter().map(|s| (&s.backing, &s.entry)))
+            .chain(streams.iter().flat_map(|s| s.targets()))
         {
             let count = entry.read()?.index.num_docs();
             total += count;
@@ -109,7 +109,7 @@ async fn inventory(
                 rows.push((name, count));
             }
         }
-        let count = entries.len() + streams.len();
+        let count = entries.len() + streams.iter().map(|s| s.len()).sum::<usize>();
         if cat {
             rows.sort_unstable_by_key(|row| row.0);
             return Ok(Json(Value::Array(

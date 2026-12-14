@@ -97,7 +97,7 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
             raise AssertionError("Could not install batch pipeline")
         url += "?pipeline=labels"
     if name == "createDataStream":
-        fixture = {"index_patterns":["audit-events"],"data_stream":{},"template":{"mappings":{"properties":{"@timestamp":{"type":"date"}}}}}
+        fixture = {"index_patterns":["audit-events"],"data_stream":{},"template":{"mappings":{"properties":{"@timestamp":{"type":"date"},"rank":{"type":"long"}}}}}
         status, _ = call(port,"PUT","/_index_template/events",json.dumps(fixture).encode(),"application/json",tokens["admin"],compress)
         if status != 200:
             raise AssertionError("Could not install stream template")
@@ -169,6 +169,20 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     response = json.loads(data)
     schema = operation["responses"][str(status)]["content"]["application/json"]["schema"]
     check(schema, response)
+    if name == "listStreamStats":
+        event={"@timestamp":"2026-03-19T13:45:00Z","rank":1}
+        status,data=call(port,"PUT","/audit-events/_create/evt",json.dumps(event).encode(),"application/json",tokens["admin"],compress)
+        check({"$ref":"#/components/schemas/WriteResponse"},json.loads(data))
+        if status != 201:
+            raise AssertionError("Could not append stream event")
+        for keys in [[],[{"rank":"asc"},{"_id":"asc"},{"_index":"asc"}]]:
+            body={"sort":keys} if keys else {}
+            status,data=call(port,"POST","/audit-events/_search",json.dumps(body).encode(),"application/json",tokens["admin"],compress)
+            result=json.loads(data)
+            check({"$ref":"#/components/schemas/"+("MultiIndexResponse" if keys else "SearchResponse")},result)
+            hit,=result["hits"]["hits"]
+            if status != 200 or hit["_index"] != ".ds-audit-events-000001" or (keys and hit["sort"] != [1,"evt",hit["_index"]]):
+                raise AssertionError("Unexpected stream backing")
     if name == "deleteDataStream":
         status, _ = call(port,"GET",url,None,None,tokens["admin"],compress)
         if status != 404 or response != {"acknowledged":True}:

@@ -85,18 +85,24 @@ fn cli_enforces_bearer_scopes() {
         "/_index_template/events",
         &admin,
         "",
-        r#"{"index_patterns":["events*"],"data_stream":{},"template":{"mappings":{"properties":{"@timestamp":{"type":"date"}}}}}"#,
+        r#"{"index_patterns":["events*"],"data_stream":{},"template":{"mappings":{"properties":{"@timestamp":{"type":"date"},"rank":{"type":"long"}}}}}"#,
         200,
     );
     send("PUT", "/_data_stream/events", &admin, "", "", 200);
     send("GET", "/_data_stream/_stats", &admin, "", "", 200);
     send("GET", "/_data_stream/events/_stats", &admin, "", "", 200);
-    let stamp = r#"{"@timestamp":"2026-03-19T13:45:00Z"}"#;
+    let stamp = r#"{"@timestamp":"2026-03-19T13:45:00Z","rank":1}"#;
     send("PUT", "/events/_create/a", &reader, "", stamp, 403);
     send("PUT", "/events/_create/a", &writer, "", stamp, 201);
     send("POST", "/events/_search", &writer, "", "{}", 403);
     send("POST", "/events/_search", &reader, "", "{}", 200);
     send("GET", "/.ds-events-000001/_mapping", &reader, "", "", 403);
+    let sort = r#"{"sort":[{"rank":"asc"},{"_id":"asc"},{"_index":"asc"}]}"#;
+    send("POST", "/events/_search", &reader, "", sort, 200);
+    send("POST", "/events/_search", &writer, "", sort, 403);
+    send("POST", "/events,other/_search", &reader, "", sort, 403);
+    send("POST", "/events,/_search", &admin, "", sort, 400);
+    send("POST", "/.ds-events-000001/_search", &reader, "", sort, 403);
     send("DELETE", "/_data_stream/events", &admin, "", "", 200);
     send("GET", "/_stats/docs", &reader, "", "", 403);
     let preview = "/_index_template/_simulate_index/catalog";

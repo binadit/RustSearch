@@ -26,10 +26,11 @@ pub(super) async fn global(
     worker(slot, move |cancelled| {
         let entries = catalog.indices.read().map_err(|_| ApiError::internal())?;
         let streams = catalog.streams.all()?;
-        let mut rows = Vec::with_capacity(entries.len() + streams.len());
+        let mut rows =
+            Vec::with_capacity(entries.len() + streams.iter().map(|s| s.len()).sum::<usize>());
         for (name, entry) in entries
             .iter()
-            .chain(streams.iter().map(|s| (&s.backing, &s.entry)))
+            .chain(streams.iter().flat_map(|s| s.targets()))
         {
             if cancelled() {
                 return Err(ApiError::internal());

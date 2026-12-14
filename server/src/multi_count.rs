@@ -59,10 +59,19 @@ pub(super) fn run(
             cancelled,
         );
     }
-    let shards = entries.len();
+    count(entries, &query, cancelled)
+}
+
+pub(super) fn count<'a>(
+    entries: impl IntoIterator<Item = &'a super::Entry>,
+    query: &rustsearch_core::Search,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value> {
+    let mut shards = 0usize;
     let mut count = 0usize;
     for entry in entries {
-        let result = entry.read()?.index.search_checked(&query, cancelled)?;
+        shards += 1;
+        let result = entry.read()?.index.search_checked(query, cancelled)?;
         count = count
             .checked_add(result.total)
             .ok_or_else(ApiError::internal)?;

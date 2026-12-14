@@ -459,3 +459,24 @@ async fn overlapping_append_never_survives_retirement() {
     );
     call(&api, "PUT", "/events/_create/concurrent", DOC, 201).await;
 }
+
+#[tokio::test]
+async fn stream_search_can_return_physical_tie_breaker() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let template = json!({"index_patterns":["events*"],"data_stream":{},"template":{"mappings":{"properties":{"@timestamp":{"type":"date"},"rank":{"type":"long"}}}}});
+    call(&api, "PUT", TEMPLATE, &template.to_string(), 200).await;
+    call(&api, "PUT", STREAM, "", 200).await;
+    call(
+        &api,
+        "PUT",
+        "/events/_create/a",
+        r#"{"@timestamp":"2026-01-02T03:04:05.123Z","rank":7}"#,
+        201,
+    )
+    .await;
+    let query =
+        r#"{"query":{"match_all":{}},"sort":[{"rank":"asc"},{"_id":"asc"},{"_index":"asc"}]}"#;
+    let page = call(&api, "POST", "/events/_search", query, 200).await;
+    assert_eq!(page["hits"]["hits"][0]["sort"], json!([7, "a", BACKING]));
+}

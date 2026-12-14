@@ -120,7 +120,7 @@ For [rollover](docs/rollover.md), preview with dry_run=true. Obtain explicit aut
 
 Direct alias mutations on main require admin access. Use one POST /_aliases request for a coordinated switch. Separate removal and creation leave a gap.
 
-Use [data streams](docs/streams.md) only in a dedicated disposable standalone catalog. Creation and removal require admin authority. Before removal, confirm intent and send the quoted current index_uuid via If-Match. Files stay on disk. Never blindly retry. Write through the stream name with create actions and RFC3339 timestamps. Never try to mutate its backing index. GET /_data_stream/{name}/_stats reports logical segment bytes. Do not treat these as disk usage or infer freshness from the maximum event time.
+Use [data streams](docs/streams.md) only in a dedicated disposable standalone catalog. Creation and removal require admin authority. Before removal, confirm intent and send the quoted current index_uuid via If-Match. Files stay on disk. Never blindly retry. Write through the stream name with create actions and RFC3339 timestamps. Use a long sort followed by ascending _id and _index to identify the physical source of a hit. Never try to mutate its backing index. GET /_data_stream/{name}/_stats reports logical segment bytes. Do not treat these as disk usage or infer freshness from the maximum event time.
 
 A [read alias](docs/aliases.md) can change physical targets. Authorize the logical name separately. Use physical names for scoped writes. Only with explicit administrator authority and a verified write alias, set require_alias=true on supported writes. Never retry a write across an alias switch without reconciling its original result. Confirm the current target before deciding whether to retry a switch.
 

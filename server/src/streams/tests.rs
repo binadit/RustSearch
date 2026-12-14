@@ -1,0 +1,152 @@
+use super::*;
+use axum::{
+    body::{Body, to_bytes},
+    http::Request,
+};
+use tower::ServiceExt;
+
+fn backing(dir: &Dir, number: u64) -> Backing {
+    let schema = BTreeMap::from([
+        ("@timestamp".to_owned(), FieldType::Date),
+        ("rank".to_owned(), FieldType::Long),
+    ]);
+    let index = Index::create(dir.join(number.to_string()), schema).unwrap();
+    let mut entry = Entry::new(index, None);
+    entry.stream = true;
+    Backing {
+        number,
+        name: format!(".ds-events-{number:06}"),
+        uuid: format!("{number:032x}"),
+        entry,
+    }
+}
+
+async fn call(api: &Router, method: &str, uri: &str, body: &str, expected: u16) -> Value {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_owned()))
+        .unwrap();
+    let response = api.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let value: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(status, expected, "{method} {uri}: {value}");
+    value
+}
+
+#[tokio::test]
+async fn all_routes_pin_the_complete_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = super::super::load_catalog(dir.path(), None, None, None).unwrap();
+    let first = backing(dir.path(), 1);
+    let second = backing(dir.path(), 2);
+    first
+        .entry
+        .read()
+        .ok()
+        .unwrap()
+        .index
+        .put("a", json!({"@timestamp":"2026-01-02T00:00:00Z","rank":7}))
+        .unwrap();
+    let a = first.name.clone();
+    let b = second.name.clone();
+    let stream = Stream {
+        name: "events".into(),
+        template: "template".into(),
+        sealed: vec![first],
+        active: second,
+    };
+    c.streams
+        .entries
+        .write()
+        .unwrap()
+        .insert("events".into(), Some(Arc::new(stream)));
+    assert_eq!(c.capacity(30).ok().unwrap(), 32);
+    let api = super::super::router(c);
+    let meta = call(&api, "GET", "/_data_stream/events", "", 200).await;
+    assert_eq!(meta["data_streams"][0]["generation"], 2);
+    assert_eq!(meta["data_streams"][0]["indices"][0]["index_name"], a);
+    assert_eq!(meta["data_streams"][0]["indices"][1]["index_name"], b);
+    let page = r#"{"sort":[{"rank":"asc"},{"_id":"asc"},{"_index":"asc"}]}"#;
+    let hits = call(&api, "POST", "/events/_search", page, 200).await;
+    assert_eq!(hits["hits"]["total"]["value"], 1);
+    assert_eq!(hits["hits"]["hits"][0]["_index"], a);
+    let event = r#"{"@timestamp":"2026-01-01T00:00:00Z","rank":7}"#;
+    assert_eq!(
+        call(&api, "PUT", "/events/_create/a", event, 201).await["_index"],
+        b
+    );
+    let hits = call(&api, "POST", "/events/_search", page, 200).await;
+    assert_eq!(hits["hits"]["total"]["value"], 2);
+    assert_eq!(hits["hits"]["hits"][0]["sort"], json!([7, "a", a]));
+    assert_eq!(hits["hits"]["hits"][1]["sort"], json!([7, "a", b]));
+    assert_eq!(
+        call(
+            &api,
+            "POST",
+            "/events/_count",
+            r#"{"query":{"term":{"rank":7}}}"#,
+            200
+        )
+        .await["count"],
+        2
+    );
+    assert_eq!(
+        call(&api, "GET", "/events/_mapping", "", 200)
+            .await
+            .as_object()
+            .unwrap()
+            .len(),
+        2
+    );
+    for route in ["/events/_stats/docs", "/_stats/docs"] {
+        let docs = call(&api, "GET", route, "", 200).await;
+        assert_eq!(docs["_all"]["total"]["docs"]["count"], 2);
+        assert_eq!(docs["indices"][&a]["total"]["docs"]["count"], 1);
+        assert_eq!(docs["indices"][&b]["total"]["docs"]["count"], 1);
+    }
+    for route in ["/_data_stream/_stats", "/_data_stream/events/_stats"] {
+        let stats = call(&api, "GET", route, "", 200).await;
+        assert_eq!(stats["data_stream_count"], 1);
+        assert_eq!(stats["backing_indices"], 2);
+        assert_eq!(stats["_shards"]["total"], 2);
+        assert_eq!(
+            stats["data_streams"][0]["maximum_timestamp"],
+            1767312000000i64
+        );
+        assert_eq!(
+            stats["data_streams"][0]["store_size_bytes"],
+            stats["total_store_size_bytes"]
+        );
+    }
+    assert_eq!(
+        call(&api, "GET", "/_cluster/health", "", 200).await["number_of_indices"],
+        2
+    );
+    assert_eq!(
+        call(&api, "GET", "/_nodes", "", 200).await["nodes"]["local"]["indices"]["docs"]["count"],
+        2
+    );
+    assert_eq!(
+        call(&api, "GET", "/_cat/indices", "", 200)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    for bad in [
+        "{}",
+        r#"{"query":{"term":{"rank":7}},"sort":[{"rank":"asc"}]}"#,
+        r#"{"sort":[{"rank":"asc"}],"size":1001}"#,
+    ] {
+        call(&api, "POST", "/events/_search", bad, 400).await;
+    }
+    call(&api, "DELETE", "/_data_stream/events", "", 400).await;
+    assert_eq!(
+        call(&api, "GET", "/events/_count", "", 200).await["count"],
+        2
+    );
+}

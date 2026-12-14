@@ -344,6 +344,15 @@ fn open_catalog(
     follow: Option<PathBuf>,
     identity: Option<Vec<u8>>,
 ) -> std::result::Result<Router, Failure> {
+    Ok(router(load_catalog(dir, publish, follow, identity)?))
+}
+
+fn load_catalog(
+    dir: &FsPath,
+    publish: Option<PathBuf>,
+    follow: Option<PathBuf>,
+    identity: Option<Vec<u8>>,
+) -> std::result::Result<Arc<Catalog>, Failure> {
     fs::create_dir_all(dir)?;
     let config = dir.join(".failover.json");
     let lock = File::options()
@@ -441,6 +450,10 @@ fn open_catalog(
         waiting: Semaphore::new(160),
     });
     replication::start(&catalog)?;
+    Ok(catalog)
+}
+
+fn router(catalog: Arc<Catalog>) -> Router {
     let router = Router::new()
         .route("/_bulk", post(global_bulk::handle).put(global_bulk::handle))
         .route("/_mget", get(mget::handle).post(mget::handle))
@@ -544,7 +557,7 @@ fn open_catalog(
         .merge(search_pipeline::routes())
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .with_state(catalog);
-    Ok(compression::wrap(encode::wrap(router)))
+    compression::wrap(encode::wrap(router))
 }
 
 // The HTTP future owns the receiver. A disconnect drops it, while the
@@ -767,7 +780,7 @@ async fn handle(
         }
         let name = stream
             .as_ref()
-            .map(|s| &s.backing)
+            .map(|s| &s.active.name)
             .or_else(|| pinned.as_ref().map(|(target, _)| target))
             .or(resolved.as_ref())
             .unwrap_or(name);
@@ -836,7 +849,7 @@ async fn handle(
             }
         }
         let entry = if let Some(stream) = &stream {
-            &stream.entry
+            &stream.active.entry
         } else {
             indices.get(name).ok_or_else(missing)?
         };
@@ -867,22 +880,50 @@ async fn handle(
             )?)
             .into_response());
         }
-        let active = entry.read()?;
-        let index = &active.index;
-        let result = match action {
-            "" | "_mapping" => {
-                let mut mapping = query::describe(index.schema());
+        let targets = || {
+            stream
+                .iter()
+                .flat_map(|s| s.targets())
+                .chain(stream.is_none().then_some((name, entry)))
+        };
+        if action.is_empty() || action == "_mapping" {
+            let mut mappings = serde_json::Map::new();
+            for (target, entry) in targets() {
+                let mut mapping = query::describe(entry.read()?.index.schema());
                 if let Some(id) = &entry.import_id {
                     mapping["_meta"] = json!({"rustsearch_import_id":id});
                 }
-                json!({name:{"mappings":mapping}})
+                mappings.insert(target.to_owned(), json!({"mappings":mapping}));
             }
-            "_stats" => {
-                if !bytes.is_empty() {
-                    return Err(invalid("document stats does not accept a body"));
-                }
-                stats::report([(name, index.doc_stats())])
+            return Ok(Json(mappings).into_response());
+        }
+        if action == "_stats" {
+            if !bytes.is_empty() {
+                return Err(invalid("document stats does not accept a body"));
             }
+            let mut rows = Vec::new();
+            for (target, entry) in targets() {
+                rows.push((target, entry.read()?.index.doc_stats()));
+            }
+            return Ok(Json(stats::report(rows)).into_response());
+        }
+        if action == "_count" {
+            let body = if bytes.is_empty() {
+                json!({})
+            } else {
+                parse_json(&bytes)?
+            };
+            let count = query::parse(&body, true)?.0;
+            return Ok(Json(multi_count::count(
+                targets().map(|(_, entry)| entry),
+                &count,
+                cancelled,
+            )?)
+            .into_response());
+        }
+        let active = entry.read()?;
+        let index = &active.index;
+        let result = match action {
             "_refresh" => {
                 index.refresh()?;
                 json!({"_shards":{"total":1,"successful":1,"failed":0}})
@@ -896,13 +937,29 @@ async fn handle(
                 )
             })?,
             "_mget" => return mget::multi_get(index, name, &bytes),
-            "_search" | "_count" => {
+            "_search" => {
                 let mut body = if bytes.is_empty() {
                     json!({})
                 } else {
                     parse_json(&bytes)?
                 };
-                if action == "_search" && body["query"].get("knn").is_some() {
+                if stream.as_ref().is_some_and(|s| {
+                    s.len() > 1 || body["sort"].as_array().is_some_and(|keys| keys.len() == 3)
+                }) {
+                    if typed_keys.is_some() || pipeline.is_some() {
+                        return Err(invalid("backing index search does not support URL options"));
+                    }
+                    drop(active);
+                    let (query, keys) = multi_search::parse(body)?;
+                    let entries = targets()
+                        .map(|(name, entry)| (name.as_str(), entry))
+                        .collect();
+                    return Ok(
+                        Json(multi_search::page(entries, query, keys, start, cancelled)?)
+                            .into_response(),
+                    );
+                }
+                if body["query"].get("knn").is_some() {
                     if pipeline.is_some() {
                         return Err(invalid("search pipelines do not support knn"));
                     }
@@ -916,12 +973,8 @@ async fn handle(
                     )?)
                     .into_response());
                 }
-                let highlight = if action == "_search" {
-                    highlight::take(index, &mut body)?
-                } else {
-                    None
-                };
-                let (mut query, mut terms) = query::parse(&body, action == "_count")?;
+                let highlight = highlight::take(index, &mut body)?;
+                let (mut query, mut terms) = query::parse(&body, false)?;
                 if let Some(pipeline) = pipeline {
                     pipeline.apply(&mut query, index.schema())?;
                 }
@@ -929,17 +982,13 @@ async fn handle(
                     query::type_keys(&mut query, &mut terms, index.schema())?;
                 }
                 let result = index.search_checked(&query, cancelled)?;
-                if action == "_count" {
-                    json!({"count":result.total,"_shards":shards()})
-                } else {
-                    let mut out =
-                        query::output(&query, name, result, terms, start.elapsed().as_millis())?;
-                    if let Some(highlight) = highlight {
-                        highlight.apply(index, &mut out, cancelled)?;
-                        out["took"] = json!(start.elapsed().as_millis());
-                    }
-                    out
+                let mut out =
+                    query::output(&query, name, result, terms, start.elapsed().as_millis())?;
+                if let Some(highlight) = highlight {
+                    highlight.apply(index, &mut out, cancelled)?;
+                    out["took"] = json!(start.elapsed().as_millis());
                 }
+                out
             }
             _ => return Err(invalid("unsupported operation")),
         };

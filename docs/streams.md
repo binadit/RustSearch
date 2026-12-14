@@ -131,3 +131,16 @@ checks conflicts, timestamp rejection, bulk item errors, reads, mapping,
 statistics before and after out-of-order events and internal byte totals,
 deletion, repeated deletion and recreation. It removes its active stream
 and template on both engines. RustSearch retains the retired files.
+
+## Show the backing index in sorted results
+
+For a stream with a mapped long field called `rank`, try this body on
+`POST /events/_search` with read access to `events`.
+
+```json
+{"query":{"match_all":{}},"sort":[{"rank":"asc"},{"_id":"asc"},{"_index":"asc"}]}
+```
+
+The third sort value identifies the physical backing. Use the stream name
+for requests. This form follows the [sorted page limits](multi-search.md)
+and accepts no query parameters. Only one generation is available on disk.

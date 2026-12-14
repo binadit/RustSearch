@@ -26,7 +26,7 @@ async function run(port) {
   const reference=(await call('GET','/')).version.distribution==='opensearch';
   const name='events-'+randomUUID(), stream='/_data_stream/'+name, template='/_index_template/'+name;
   const at='2026-03-19T13:45:00+01:00';
-  const event=kind=>({'@timestamp':at,kind});
+  const event=kind=>({'@timestamp':at,kind,rank:kind==='login'?2:1});
   async function stats(maximum) {
     for(const route of [stream+'/_stats','/_data_stream/_stats']) {
       const result=await call('GET',route);
@@ -48,7 +48,7 @@ async function run(port) {
   }
   assert.equal((await call('GET',stream+'/_stats',undefined,404)).error.type,'index_not_found_exception');
   let created=false;
-  await call('PUT',template,{index_patterns:[name+'*'],data_stream:{},template:{mappings:{properties:{'@timestamp':{type:'date'},kind:{type:'keyword'}}}}});
+  await call('PUT',template,{index_patterns:[name+'*'],data_stream:{},template:{mappings:{properties:{'@timestamp':{type:'date'},kind:{type:'keyword'},rank:{type:'long'}}}}});
   try {
     assert.equal((await call('PUT',stream)).acknowledged,true);
     created=true;
@@ -78,6 +78,10 @@ async function run(port) {
     const query={term:{kind:'login'}};
     assert.equal((await call('GET',path+'/_count')).count,3);
     assert.equal((await call('POST',path+'/_count',{query})).count,2);
+    const page=await call('POST',path+'/_search',{sort:[{rank:'asc'},{_id:'asc'},{_index:'asc'}]});
+    assert.equal(page.hits.total.value,3);
+    assert.deepEqual(page.hits.hits[0].sort,[1,'two',backing]);
+    assert.deepEqual(page.hits.hits.map(hit=>hit.sort[2]),[backing,backing,backing]);
     const hits=(await call('POST',path+'/_search',{query})).hits;
     assert.equal(hits.total.value,2);
     assert.equal(hits.hits.length,2);
