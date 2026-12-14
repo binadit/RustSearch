@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::time::Instant;
 
-type Row = [&'static str; 10];
+type Row<'a> = [&'a str; 10];
 type Counts = BTreeMap<String, BTreeMap<String, u64>>;
 
-fn load() -> Vec<Row> {
+fn load() -> Vec<Row<'static>> {
     include_str!("../passages.txt")
         .lines()
         .map(|line| line.split('|').collect::<Vec<_>>().try_into().unwrap())
@@ -26,13 +26,13 @@ fn facets(rows: &[Row]) -> Counts {
     counts.counts()
 }
 
-struct Results {
+struct Results<'a> {
     page: Counts,
     whole: Counts,
-    passages: Vec<(&'static str, &'static str, &'static str)>,
+    passages: Vec<(&'a str, &'a str, &'a str)>,
 }
 
-fn search(source: &[Row], offset: usize, size: usize) -> Results {
+fn search<'a>(source: &[Row<'a>], offset: usize, size: usize) -> Results<'a> {
     // All dates in this fixture are four-digit years with an exclusive upper bound.
     let hits: Vec<Row> = source
         .iter()
@@ -88,14 +88,43 @@ fn verify(rows: &[Row]) {
     );
 }
 
+// The private fixture uses one line per request. Tabs separate authorized
+// rows and pipes separate columns. There is no database driver in this host.
+fn verify_snapshot(input: &str) -> &'static str {
+    let rows: Vec<Row> = input
+        .split('\t')
+        .skip(1)
+        .map(|line| line.split('|').collect::<Vec<_>>().try_into().unwrap())
+        .collect();
+    if rows.is_empty() {
+        let result = search(&rows, 0, 2);
+        assert!(result.page.is_empty() && result.whole.is_empty() && result.passages.is_empty());
+        return "empty";
+    }
+    assert_eq!(rows.len(), 8);
+    assert!(
+        rows.iter()
+            .all(|row| row[2] == "demo" && row[3] == "public")
+    );
+    verify(&rows);
+    "verified"
+}
+
 fn main() -> io::Result<()> {
     let rows = load();
     let mut out = io::stdout().lock();
     for line in io::stdin().lock().lines() {
-        assert_eq!(line?, "probe");
+        let line = line?;
         let start = Instant::now();
-        verify(&rows);
-        writeln!(out, "ready {}", start.elapsed().as_micros())?;
+        let state = match line.split('\t').next() {
+            Some("probe") if line == "probe" => {
+                verify(&rows);
+                "ready"
+            }
+            Some("rows") => verify_snapshot(&line),
+            _ => panic!("invalid fixture request"),
+        };
+        writeln!(out, "{state} {}", start.elapsed().as_micros())?;
         out.flush()?;
     }
     Ok(())
@@ -104,4 +133,23 @@ fn main() -> io::Result<()> {
 #[test]
 fn authorized_passages() {
     verify(&load());
+}
+
+#[test]
+fn no_visible_rows() {
+    assert_eq!(verify_snapshot("rows"), "empty");
+}
+
+#[test]
+#[should_panic]
+fn do_not_fall_back_to_compiled_passages() {
+    let mut input = String::from("rows");
+    for row in load()
+        .into_iter()
+        .filter(|row| row[2] == "demo" && row[3] == "public")
+    {
+        input.push('\t');
+        input.push_str(&row.join("|"));
+    }
+    verify_snapshot(&input.replace("harbor is open", "harbor is closed"));
 }

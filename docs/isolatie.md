@@ -81,10 +81,58 @@ Each server process gets 30 CPU seconds, two Tokio workers, two Rayon workers an
 
 The control queries passed. The constrained write ended with SIGXFSZ and the script passed ShellCheck. After SIGKILL, a new process reopened the trial directory and found the acknowledged EAN `00002`. The control server still returned only `00001`. The interruption happened after acknowledgement.
 
+### Optional PostgreSQL host test
+
+Run as a non-root user with matching local PostgreSQL tools
+(`initdb`, `pg_ctl`, `psql` and the server binaries) on PATH. The ordinary
+isolation check still works without PostgreSQL.
+
+```sh
+cargo build --offline --locked -p rustsearch-server
+bash benchmarks/isolation.sh --postgres
+```
+
+The [fixture helper](../benchmarks/embedded/postgres.sh) initializes its
+own cluster inside a private directory under `/tmp`. The server has no TCP
+listener. Clients use an explicit Unix socket with private permissions,
+local trust and a clean environment. Run under a dedicated account when
+other processes share the machine. Processes with the same OS identity
+can also reach the socket. Cleanup stops the cluster before removing its
+directory. A failed stop preserves the directory for inspection.
+
+At baseline, after killing and restarting the trial, after the file limit
+failure, after the rejected build and after a clean PostgreSQL restart,
+the test records a committed checkpoint. It checks SQL connectivity,
+the absence of a TCP listener and the following two roles in separate
+read-only snapshots.
+
+- Row-level security lets the reader see eight public passages from one
+  tenant. The same embedded process reads fresh rows via the private pipe
+  and checks the five matching passages, exact text, page counts and
+  whole-result counts. PostgreSQL independently computes the hit count
+  and six buckets using `COUNT(DISTINCT ruling)`. Both must match the
+  fixed expected results.
+- A second role has SELECT permission without an applicable row policy.
+  SQL and the embedded host must return zero hits and no buckets, even
+  immediately after the authorized request.
+
+The fixture uses simple delimiters and synthetic plain text only. Database
+connections belong to the test harness. The Rust host continues to depend
+only on the counter. Its printed timings exclude SQL, process startup
+and pipe transport. SQL statements have a five-second timeout. The final
+check reads all six checkpoints in order and all ten source rows by count.
+
+On December 14, 2026 on macOS arm64 with PostgreSQL 16.15, both the default
+and database-backed probes passed. The file-size fault ended with
+SIGXFSZ. All twelve role checks and six committed checkpoints passed even
+with unusable inherited PostgreSQL connection settings. An embedded unit
+test changes one eligible passage and requires the host to reject the
+result, guarding against fallback to the compiled fixture.
+
 ### Remaining work
 
 - Repeat with an interruption during a transaction. The Linux volume check below exercises a failed new index write.
-- Repeat with an independently rebuilt index and a fixture database in a full host application. Compare readiness, hits, source text, latency and error rates before, during and after each fault. The current controls are another RustSearch instance and the counter-only passage probe.
+- Repeat with an independently rebuilt index and a database in a full host application. Compare readiness, hits, source text, latency and error rates before, during and after each fault. The synthetic SQL checks run at discrete points. They do not measure concurrent traffic, downstream REST or MCP authorization, or a full host index rebuild.
 - Exercise power loss and process termination during schema expansion. The [HTTP tests](../server/tests/http.rs) cover concurrent additions, failed publication, stray staging directories and reopening. These simulated faults leave power-loss behavior to be measured separately.
 
 ### Optional Linux test with an actual full volume

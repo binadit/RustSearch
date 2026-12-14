@@ -4,7 +4,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 binary="${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 [[ -x $binary ]] || { echo "Build rustsearch-server in the RustSearch workspace first." >&2; exit 1; }
-scratch=$(mktemp -d)
+postgres=false
+if [[ $# == 1 && $1 == --postgres ]]; then
+  [[ $EUID != 0 ]] || { echo 'Run the PostgreSQL fixture as a non-root user.' >&2; exit 1; }
+  postgres=true
+  # shellcheck source=benchmarks/embedded/postgres.sh
+  source benchmarks/embedded/postgres.sh
+elif [[ $# != 0 ]]; then
+  echo 'Usage: bash benchmarks/isolation.sh [--postgres]' >&2
+  exit 1
+fi
+# Keep the Unix socket path below the platform length limit.
+scratch=$(mktemp -d /tmp/rs-isolation.XXXXXXXX)
 control_pid=
 host_pid=
 trial_pid=
@@ -15,6 +26,7 @@ cleanup() {
       wait "$child" 2>/dev/null || true
     fi
   done
+  if $postgres; then pg_stop || exit 1; fi
   rm -rf "$scratch"
 }
 trap cleanup EXIT
@@ -54,13 +66,18 @@ mkfifo "$scratch/requests" "$scratch/replies"
 "$scratch/host-target/debug/passage-probe" <"$scratch/requests" >"$scratch/replies" &
 host_pid=$!
 exec 3>"$scratch/requests" 4<"$scratch/replies"
-probe_host() {
+host_request() {
   local state micros
-  printf 'probe\n' >&3
+  printf '%s\n' "$2" >&3
   read -r -t 5 state micros <&4
-  [[ $state == ready && $micros =~ ^[0-9]+$ ]]
+  [[ $state == "$3" && $micros =~ ^[0-9]+$ ]]
   printf 'Embedded host %s: OK (%s us)\n' "$1" "$micros"
 }
+probe_host() {
+  host_request "$1" probe ready
+  if $postgres; then pg_probe "$1"; fi
+}
+if $postgres; then pg_setup; fi
 probe_host baseline
 
 limited_server() {
@@ -175,6 +192,13 @@ fi
 grep -q '^error: isolated build failure' "$scratch/compiler.log"
 verify "$control_pid" "$control" 00001
 probe_host failed-build
+if $postgres; then
+  pg_stop
+  pg_start
+  probe_host db-restart
+  pg_verify
+  verify "$control_pid" "$control" 00001
+fi
 exec 3>&-
 wait "$host_pid"
 host_pid=
