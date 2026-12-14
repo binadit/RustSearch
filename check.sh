@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 node benchmarks/documentation.mjs
+bash benchmarks/installer.sh
 node benchmarks/assess.mjs
 node benchmarks/export-https.mjs
 node benchmarks/compare-exports.mjs

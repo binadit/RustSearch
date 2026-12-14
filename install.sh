@@ -8,7 +8,7 @@ case "$(uname -m)" in
   aarch64|arm64) arch=aarch64; expected='f49c089e7dcb62497e2ba9a421e27983f48f97224603807c2d899252889db18f' ;;
   *) echo "Unsupported CPU. Build from source." >&2; exit 1 ;;
 esac
-for tool in curl sha256sum tar mktemp install; do
+for tool in curl sha256sum tar gzip mktemp install cmp mkdir rm chmod mv; do
   command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 bin=${RUSTSEARCH_BIN_DIR:-"$HOME/.local/bin"}
