@@ -35,6 +35,8 @@ pub use minimum::minimum_should_match;
 mod nested;
 pub use metrics::{DateInterval, FilterAggregation, Metric, MetricKind};
 mod search;
+mod segments;
+pub use segments::SegmentStats;
 pub mod suggest;
 mod vectors;
 pub mod verify;

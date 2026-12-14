@@ -142,54 +142,28 @@ async fn indices(
     let columns = super::cat::Table::Indices.columns(&options)?;
     let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
     super::worker(slot, move |cancelled| {
-        // Keep the catalog stable and hold all selected stream generations
-        // until every count has been collected. Aliases never add global rows.
-        let entries = catalog.indices.read().map_err(|_| ApiError::internal())?;
-        let streams = if let Some(name) = &target {
-            catalog.streams.get(name)?.into_iter().collect()
-        } else {
-            catalog.streams.all()?
-        };
-        let mut readers = Vec::new();
-        if let Some(name) = target {
-            if streams.is_empty() {
-                if let Some(group) = catalog.aliases.members(&name, &entries)? {
-                    readers.extend(group);
-                } else {
-                    readers.push(entries.get_key_value(&name).ok_or_else(|| {
-                        ApiError(
-                            StatusCode::NOT_FOUND,
-                            "index_not_found_exception",
-                            "unknown index".into(),
-                        )
-                    })?);
+        super::multi_read::with_readers(&catalog, target.as_deref(), |readers| {
+            let mut rows = Vec::with_capacity(readers.len());
+            for (name, entry) in readers {
+                if cancelled() {
+                    return Err(ApiError::internal());
                 }
+                let count = entry.read()?.index.num_docs().to_string();
+                let mut row = serde_json::Map::new();
+                for &(label, kind) in &columns {
+                    let value = match kind {
+                        "index" => name.as_str(),
+                        "docs.count" => count.as_str(),
+                        "status" => "open",
+                        "health" => "green",
+                        _ => return Err(ApiError::internal()),
+                    };
+                    row.insert(label.to_owned(), Value::String(value.to_owned()));
+                }
+                rows.push(row);
             }
-        } else {
-            readers.extend(entries.iter());
-        }
-        readers.extend(streams.iter().flat_map(|s| s.targets()));
-        readers.sort_unstable_by_key(|row| row.0);
-        let mut rows = Vec::with_capacity(readers.len());
-        for (name, entry) in readers {
-            if cancelled() {
-                return Err(ApiError::internal());
-            }
-            let count = entry.read()?.index.num_docs().to_string();
-            let mut row = serde_json::Map::new();
-            for &(label, kind) in &columns {
-                let value = match kind {
-                    "index" => name.as_str(),
-                    "docs.count" => count.as_str(),
-                    "status" => "open",
-                    "health" => "green",
-                    _ => return Err(ApiError::internal()),
-                };
-                row.insert(label.to_owned(), Value::String(value.to_owned()));
-            }
-            rows.push(row);
-        }
-        Ok(Json(rows).into_response())
+            Ok(Json(rows).into_response())
+        })
     })
     .await
 }

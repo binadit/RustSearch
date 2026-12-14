@@ -24,7 +24,7 @@ putPipeline getPipeline listPipelines getInlineSimulation postInlineSimulation g
 putComponentTemplate postComponentTemplate componentTemplateExists getComponentTemplate listComponentTemplates
 putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexTemplate deleteTemplate deleteComponentTemplate
 createIndex getIndex indexExists getMapping getMappings globalMapping globalMappings getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
-putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists listNamedIndices postFlush getFlush postGlobalFlush getGlobalFlush postRefresh getRefresh postGlobalRefresh getGlobalRefresh
+putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists listNamedIndices getSegments getGlobalSegments postFlush getFlush postGlobalFlush getGlobalFlush postRefresh getRefresh postGlobalRefresh getGlobalRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
 getSearch postSearch catCount catIndexCount openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount getGlobalCount postGlobalCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
 """.split()
@@ -222,6 +222,11 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         stats=response["_shards"]
         if response["count"]<1 or not stats["total"] or stats["total"]!=stats["successful"]:
             raise AssertionError("Unexpected global count")
+    if name in ("getSegments","getGlobalSegments"):
+        reader,=response["indices"]["tickets"]["shards"]["0"]
+        segments=reader["segments"]
+        if not segments or reader["num_search_segments"]!=len(segments) or sum(row["num_docs"] for row in segments.values())<1:
+            raise AssertionError("Unexpected ticket segment statistics")
     if name == "listNamedIndices":
         row,=response
         if row["i"]!="tickets" or int(row["dc"])<1 or row["s"]!="open" or row["h"]!="green":

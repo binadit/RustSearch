@@ -48,7 +48,7 @@ async fn global_reads_reject_reserved_stream_slots() {
     let api = super::super::router(c);
     let failed = call(&api, "GET", "/_count", "", 503).await;
     assert!(failed.get("count").is_none());
-    for path in ["/_mapping", "/_mappings"] {
+    for path in ["/_mapping", "/_mappings", "/_segments", "/events/_segments"] {
         let response = call(&api, "GET", path, "", 503).await;
         assert!(response.get("error").is_some());
     }

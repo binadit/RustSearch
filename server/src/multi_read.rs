@@ -117,3 +117,39 @@ fn response_budget_covers_separators_and_closing_brace() {
     assert!(append(&mut over, "a", json!({})).is_err());
     assert_eq!(over.len(), MAX_BYTES - row);
 }
+
+pub(super) fn with_readers<T>(
+    catalog: &Catalog,
+    target: Option<&str>,
+    read: impl FnOnce(Vec<(&String, &Entry)>) -> Result<T>,
+) -> Result<T> {
+    // Keep the catalog stable and hold all selected stream generations
+    // until the inventory is complete. Aliases never add global rows.
+    let entries = catalog.indices.read().map_err(|_| ApiError::internal())?;
+    let streams = if let Some(name) = target {
+        catalog.streams.get(name)?.into_iter().collect()
+    } else {
+        catalog.streams.all()?
+    };
+    let mut readers = Vec::new();
+    if let Some(name) = target {
+        if streams.is_empty() {
+            if let Some(group) = catalog.aliases.members(name, &entries)? {
+                readers.extend(group);
+            } else {
+                readers.push(entries.get_key_value(name).ok_or_else(|| {
+                    ApiError(
+                        StatusCode::NOT_FOUND,
+                        "index_not_found_exception",
+                        "unknown index".into(),
+                    )
+                })?);
+            }
+        }
+    } else {
+        readers.extend(entries.iter());
+    }
+    readers.extend(streams.iter().flat_map(|s| s.targets()));
+    readers.sort_unstable_by_key(|row| row.0);
+    read(readers)
+}

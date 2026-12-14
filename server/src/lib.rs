@@ -29,6 +29,7 @@ mod refresh;
 mod reindex;
 mod replication;
 mod search_pipeline;
+mod segments;
 mod stats;
 mod streams;
 mod suggest;
@@ -603,6 +604,14 @@ fn router(catalog: Arc<Catalog>) -> Router {
             get(analyze::handle)
                 .post(analyze::handle)
                 .layer(DefaultBodyLimit::max(65536)),
+        )
+        .route(
+            "/_segments",
+            get(segments::handle).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/{index}/_segments",
+            get(segments::handle).layer(DefaultBodyLimit::max(1024)),
         )
         .route(
             "/_flush",
