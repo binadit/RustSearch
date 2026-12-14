@@ -3502,6 +3502,154 @@
           }
         ]
       }
+    },
+    "/_bulk": {
+      "put": {
+        "operationId": "putGlobalBulk",
+        "summary": "Write to multiple existing indexes",
+        "x-required-grant": "admin",
+        "description": "Admin only. Validate target names before writing. There is no cross-index transaction. Check every item before retrying.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Refresh"
+          },
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-ndjson": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalBulkRequest"
+              },
+              "example": "{\"index\":{\"_index\":\"tickets\",\"_id\":\"global\"}}\n{\"subject\":\"Printer online\",\"open\":false}\n{\"index\":{\"_index\":\"tickets-copy\",\"_id\":\"global\"}}\n{\"subject\":\"Printer online\",\"open\":false}\n"
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postGlobalBulk",
+        "summary": "Write to multiple existing indexes",
+        "x-required-grant": "admin",
+        "description": "Admin only. Validate target names before writing. There is no cross-index transaction. Check every item before retrying.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Refresh"
+          },
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-ndjson": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalBulkRequest"
+              },
+              "example": "{\"index\":{\"_index\":\"tickets\",\"_id\":\"global\"}}\n{\"subject\":\"Printer online\",\"open\":false}\n{\"index\":{\"_index\":\"tickets-copy\",\"_id\":\"global\"}}\n{\"subject\":\"Printer online\",\"open\":false}\n"
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6204,6 +6352,10 @@
         "required": [
           "docs"
         ]
+      },
+      "GlobalBulkRequest": {
+        "type": "string",
+        "description": "1 to 10000 NDJSON actions targeting existing physical indexes. Each action needs its own _index. Use each index/ID combination once. The scoped BulkRequest revision and external version conditions apply."
       }
     }
   }

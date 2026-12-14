@@ -39,6 +39,14 @@ call -X PUT "$p/books/_doc/b?version=88&version_type=external" -d '{"title":"Tra
 until_count 2
 call "$r/books/_doc/b" | jq -e '._version==88'
 call "$r/books/_source/b" | jq -e '.year==2024'
+# Global bulk must reject replica writes and publish primary commits.
+batch=$'{"create":{"_index":"books","_id":"extra"}}\n{"title":"Index"}\n'
+[[ $(curl --noproxy '*' -sS --max-time 4 -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/x-ndjson' --data-binary "$batch" "$r/_bulk") == 403 ]]
+curl --noproxy '*' -fsS --max-time 4 -H 'Content-Type: application/x-ndjson' --data-binary "$batch" "$p/_bulk" | jq -e '.items[0].create.status==201'
+until_count 3
+call "$r/books/_source/extra" | jq -e '.title=="Index"'
+call -X DELETE "$p/books/_doc/extra" >/dev/null
 call -X DELETE "$p/books/_doc/a" >/dev/null
 until_count 1
 kill -INT "$primary"

@@ -464,7 +464,7 @@ POST /_aliases	indices.update_aliases.0	1.0	partial	benchmarks/aliases.mjs
 POST /_aliases/{name}	indices.put_alias.3	1.0	unverified	-
 POST /_analyze	indices.analyze.1	1.0	unverified	-
 POST /_blockcache/prune	block_cache.prune.0	3.7	unverified	-
-POST /_bulk	bulk.0	1.0	unverified	-
+POST /_bulk	bulk.0	1.0	partial	benchmarks/global-bulk.mjs
 POST /_bulk/stream	bulk_stream.0	2.17	unverified	-
 POST /_cache/clear	indices.clear_cache.0	1.0	unverified	-
 POST /_close	indices.close.1	1.0	unverified	-
@@ -689,7 +689,7 @@ POST /{index}/ingestion/_resume	ingestion.resume.0	3.1	unverified	-
 PUT /_alias	indices.put_alias.0	1.0	unverified	-
 PUT /_alias/{name}	indices.put_alias.2	1.0	unverified	-
 PUT /_aliases/{name}	indices.put_alias.4	1.0	unverified	-
-PUT /_bulk	bulk.1	1.0	unverified	-
+PUT /_bulk	bulk.1	1.0	partial	benchmarks/global-bulk.mjs
 PUT /_bulk/stream	bulk_stream.1	2.17	unverified	-
 PUT /_cluster/decommission/awareness/{awareness_attribute_name}/{awareness_attribute_value}	cluster.put_decommission_awareness.0	1.0	unverified	-
 PUT /_cluster/routing/awareness/{attribute}/weights	cluster.put_weighted_routing.0	1.0	unverified	-

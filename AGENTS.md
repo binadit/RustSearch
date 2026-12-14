@@ -29,6 +29,7 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 | Create exactly once | PUT /{index}/_create/{id} | Use a stable ID. A 409 means the document exists. Compare its source before deciding what to do. |
 | Change selected fields | POST /{index}/_update/{id} with `{"doc":{"open":false}}` | Objects merge and lists replace. Re-read the affected document. |
 | Replace the entire document | PUT /{index}/_doc/{id} | Requires explicit write intent. Omitting fields removes them. |
+| Write across existing indexes (main only) | PUT or POST [/_bulk](docs/global-bulk.md) | Explicit admin authority only. Supply _index per action. Reconcile every target separately after a failure. |
 | Import documents | POST /{index}/_bulk | Send newline-terminated NDJSON. Check both errors and every item status even on HTTP 200. |
 
 ## Prevent lost updates (main only)

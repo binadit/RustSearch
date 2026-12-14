@@ -27,6 +27,7 @@ aliases = ['POST /_aliases','HEAD /_alias/{name}','GET /_alias/{name}']
 copies = ['POST /_reindex']
 explanations = ['GET /{index}/_explain/{id}','POST /{index}/_explain/{id}']
 analysis = ['GET /{index}/_analyze','POST /{index}/_analyze']
+global_bulk = ['PUT /_bulk', 'POST /_bulk']
 global_get = ['GET /_mget', 'POST /_mget']
 global_multi = ['GET /_msearch','POST /_msearch']
 multi = ['GET /{index}/_msearch', 'POST /{index}/_msearch']
@@ -49,12 +50,13 @@ register = routes.sort.map do |method, path, operation, version|
   evidence = 'benchmarks/analyze.mjs' if analysis.include?(key)
   evidence = 'benchmarks/global-msearch.mjs' if global_multi.include?(key)
   evidence = 'benchmarks/global-mget.mjs' if global_get.include?(key)
+  evidence = 'benchmarks/global-bulk.mjs' if global_bulk.include?(key)
   evidence = 'benchmarks/msearch.mjs' if multi.include?(key)
   evidence = 'benchmarks/parity.mjs' if parity.include?(key)
   { route: key, operation: operation, added: version,
     status: evidence ? 'partial' : 'unverified', evidence: evidence }
 end
-missing = (compared + writes + dynamic + client + multi + global_multi + global_get + parity + copies + analysis + aliases + explanations + templates) - register.map { |row| row.fetch(:route) }
+missing = (compared + writes + dynamic + client + multi + global_multi + global_get + global_bulk + parity + copies + analysis + aliases + explanations + templates) - register.map { |row| row.fetch(:route) }
 abort "Reference routes changed: #{missing.join(', ')}" unless missing.empty?
 if ARGV[1] == '--tsv'
   puts "route\toperation\tadded\tstatus\tevidence"

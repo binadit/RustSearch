@@ -23,7 +23,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates deleteTemplate
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch getMultiSearch postMultiSearch getCount postCount postReindex changeAliases getAlias aliasExists getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet deleteDocument deleteIndex
+getSearch postSearch getMultiSearch postMultiSearch getCount postCount postReindex changeAliases getAlias aliasExists getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex
 """.split()
 
 
@@ -161,6 +161,12 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
             raise AssertionError("Unexpected multi-get result")
         if unknown["error"]["type"] != "index_not_found_exception":
             raise AssertionError("Missing index must return an item error")
+    if "GlobalBulk" in name:
+        items = [row["index"] for row in response["items"]]
+        expected_status = 201 if name == "putGlobalBulk" else 200
+        if [item["_index"] for item in items] != ["tickets", "tickets-copy"] or any(
+                item["status"] != expected_status or item["_id"] != "global" for item in items):
+            raise AssertionError("Unexpected global bulk targets, order or status")
     if "Bulk" in name and response["errors"]:
         raise AssertionError(f"{name}: bulk example returned item errors")
 

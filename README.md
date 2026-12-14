@@ -160,7 +160,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | Analysis (main) | GET or POST `/_analyze` | Read grant. Use one text string with either a text or keyword field or a supported analyzer. Offsets are UTF-16 code units. |
 | Refresh (main) | GET or POST `/_refresh` | Write permission. Reopen the committed local reader. Writes already refresh synchronously. A follower stays on its current snapshot. |
 | Retrieval | GET or HEAD `/_source/{id}`, GET or POST `/_mget` | Up to 256 IDs and 16 MiB per multi-get response. [Global multi-get](docs/global-mget.md) on main requires admin access and one target per ID. |
-| Bulk | PUT or POST `/_bulk` | NDJSON, one index, up to 10,000 actions. Use `index`, `create` or `delete` once per ID. Only delete always requires `_id`. |
+| Bulk | PUT or POST `/_bulk` | NDJSON, up to 10,000 actions. [Global bulk](docs/global-bulk.md) on main requires admin access and existing physical indexes. Use `index`, `create` or `delete` once per ID. Only delete always requires `_id`. |
 | Search and count | GET or POST `/_search` and `/_count` with JSON | `match_all`, `match`, `multi_match`, `match_phrase`, `prefix`, `wildcard`, `term`, `terms`, `ids`, `range` and `bool`. One sort key. |
 | Aggregations | `aggs` or `aggregations` in `/_search` | Terms buckets with optional distinct keyword counts. Numeric metrics require main. |
 | Multi-search (main only) | GET or POST `/_msearch` | 1 to 32 searches per NDJSON request. [Global multi-search](docs/global-msearch.md) requires admin access and one index or alias per header. Inspect every result. |
@@ -183,7 +183,7 @@ On main, the HTTP server also tracks a per-document `_version` starting at 1. A 
 
 **Choose IDs for retries.** An automatically generated ID changes on every request. To prevent duplicate imports after a network failure, supply a stable ID. A bulk `create` collision returns status 409 on that item and keeps the existing document.
 
-**Check bulk responses even on HTTP 200.** A first batch creates the entire index atomically. Later batches report validation failures in `errors` and `items`, committing accepted rows together. Malformed JSON, invalid action structure or duplicate IDs reject the entire request. The [Rust library](core) exposes atomic `bulk` and per-item `bulk_partial`.
+**Check bulk responses even on HTTP 200.** A first index-scoped batch creates the entire index atomically. Later batches report validation failures in `errors` and `items`, committing accepted rows together per index. Malformed JSON, invalid action structure or duplicate IDs reject the entire request. The [Rust library](core) exposes atomic `bulk` and per-item `bulk_partial`.
 
 **Can I reuse my OpenSearch data directory?** Keep it intact. Import a copy of the original JSON into a fresh RustSearch directory. Compare IDs, result ordering, counts and failed writes before changing your application.
 

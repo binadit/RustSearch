@@ -5,6 +5,7 @@ mod compression;
 mod dashboard;
 mod encode;
 mod explain;
+mod global_bulk;
 mod infer;
 mod mget;
 mod msearch;
@@ -374,6 +375,7 @@ fn open_catalog(
     });
     replication::start(&catalog)?;
     let router = Router::new()
+        .route("/_bulk", post(global_bulk::handle).put(global_bulk::handle))
         .route("/_mget", get(mget::handle).post(mget::handle))
         .route(
             "/_msearch",
@@ -1026,14 +1028,33 @@ fn create(
 }
 
 fn parse_bulk(name: &str, bytes: &[u8]) -> Result<Vec<BulkItem>> {
-    let data = std::str::from_utf8(bytes).map_err(|_| invalid("expected UTF-8 NDJSON"))?;
-    let mut lines = data.lines();
     let mut changes = Vec::new();
     let mut seen = HashSet::new();
+    parse_bulk_items(bytes, |target, item| {
+        if target.is_some_and(|target| target != name) {
+            return Err(invalid("different target index"));
+        }
+        if !seen.insert(item.id.clone()) {
+            return Err(invalid("duplicate id in batch"));
+        }
+        changes.push(item);
+        Ok(())
+    })?;
+    Ok(changes)
+}
+
+fn parse_bulk_items(
+    bytes: &[u8],
+    mut append: impl FnMut(Option<&str>, BulkItem) -> Result<()>,
+) -> Result<()> {
+    let data = std::str::from_utf8(bytes).map_err(|_| invalid("expected UTF-8 NDJSON"))?;
+    let mut lines = data.lines();
+    let mut count = 0;
     while let Some(line) = lines.next() {
-        if changes.len() >= 10000 {
+        if count >= 10000 {
             return Err(invalid("at most 10000 bulk items"));
         }
+        count += 1;
         let meta = parse_json(line.as_bytes())?;
         let (op, info) = query::single(&meta)?;
         let info = query::object(
@@ -1068,19 +1089,13 @@ fn parse_bulk(name: &str, bytes: &[u8]) -> Result<Vec<BulkItem>> {
                 "bulk conditions require index or delete with a stable _id",
             ));
         }
-        if let Some(target) = info.get("_index")
-            && query::string(target)? != name
-        {
-            return Err(invalid("different target index"));
-        }
+        let target = info.get("_index").map(query::string).transpose()?;
         let id = match info.get("_id") {
             Some(id) => query::string(id)?.to_owned(),
             None if matches!(op, "index" | "create") => generate_id()?,
             None => return Err(invalid("missing _id")),
         };
-        if !seen.insert(id.clone()) {
-            return Err(invalid("duplicate id in batch"));
-        }
+        rustsearch_core::validate_id(&id)?;
         let value = match op {
             "index" | "create" => Some(parse_json(
                 lines
@@ -1091,18 +1106,21 @@ fn parse_bulk(name: &str, bytes: &[u8]) -> Result<Vec<BulkItem>> {
             "delete" => None,
             _ => return Err(invalid("expected index, create or delete action")),
         };
-        changes.push(BulkItem {
-            id,
-            value,
-            create_only: op == "create",
-            generated: !info.contains_key("_id"),
-            guard,
-        });
+        append(
+            target,
+            BulkItem {
+                id,
+                value,
+                create_only: op == "create",
+                generated: !info.contains_key("_id"),
+                guard,
+            },
+        )?;
     }
-    if changes.is_empty() {
+    if count == 0 {
         return Err(invalid("empty bulk request"));
     }
-    Ok(changes)
+    Ok(())
 }
 
 fn bulk_conflict(name: &str, id: &str, op: &str, reason: &str) -> Value {
@@ -1117,6 +1135,22 @@ fn bulk(
     start: Instant,
     initial: bool,
 ) -> Result<Value> {
+    let (errors, items) = bulk_items(entry, name, batch, initial)?;
+    Ok(bulk_result(start, errors, items))
+}
+
+fn bulk_result(start: Instant, errors: bool, items: Vec<Value>) -> Value {
+    let mut result = json!({"took":start.elapsed().as_millis(),"errors":errors});
+    result["items"] = Value::Array(items);
+    result
+}
+
+fn bulk_items(
+    entry: &Entry,
+    name: &str,
+    batch: Vec<BulkItem>,
+    initial: bool,
+) -> Result<(bool, Vec<Value>)> {
     let active = entry.read()?;
     let mut items = Vec::with_capacity(batch.len());
     let mut changes = Vec::with_capacity(batch.len());
@@ -1216,7 +1250,7 @@ fn bulk(
             .checked_sub(1)
             .map(|seq_no| Revision { seq_no, ..current });
     }
-    Ok(json!({"took":start.elapsed().as_millis(),"errors":errors,"items":items}))
+    Ok((errors, items))
 }
 
 // Never queue bulk writes behind searches or retain large bodies while waiting.
