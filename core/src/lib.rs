@@ -37,6 +37,7 @@ pub use metrics::{DateInterval, FilterAggregation, Metric, MetricKind};
 mod search;
 pub mod suggest;
 mod vectors;
+pub mod verify;
 pub use mapping::{validate_mapping, visit_values};
 pub use vectors::Knn;
 

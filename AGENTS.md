@@ -112,6 +112,8 @@ Validate the [OpenAPI contract against the built CLI](README.md#validate-the-ope
 
 For code changes, reproduce a failure first. Run `./check.sh` on local hardware. Update the OpenAPI contract and examples alongside implementation changes. Use ASCII hyphens in documentation. Never enable hosted CI or commit secrets, build output or private data. Commit and push verified changes, then check the remote revision.
 
+For a stopped local catalog on main, [verify one physical index](docs/verify-index.md) with rustsearch --data DIRECTORY --verify-index NAME. Treat a failed check as inconclusive until the path, lock and data have been inspected. Never delete or rebuild data automatically.
+
 Upgrade snapshot readers before publishers. Current readers accept rs1 and rs2. Verify the generation and error status on both sides. Refresh concurrency tokens after restore.
 
 For [ordered changes](docs/versions.md), use strictly increasing source versions with stable IDs. Never switch to external_gte to bypass a conflict. Persist source ordering outside the index across retention expiry and snapshot restore.

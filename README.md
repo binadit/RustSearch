@@ -309,6 +309,8 @@ Send `Authorization: Bearer <token>`. Restart the process after changes. A write
 
 A single writer can publish snapshots with `--publish DIRECTORY`. A read-only process can follow that directory with `--follow DIRECTORY`. Keep each data directory separate from the feed. Monitor `GET /_rustsearch/replication` for the role and latest snapshot status. A follower can lag behind the publisher.
 
+On main, use `rustsearch --data DIRECTORY --verify-index NAME` on a stopped local catalog to [check active segment files](docs/verify-index.md). The check performs no repair.
+
 For offline recovery, run `rustsearch --data NEW_DIRECTORY --restore FILE` with a trusted snapshot and a destination that does not exist. This command exits after rebuilding the indexes. Start the server separately and compare IDs, document counts and representative queries before switching applications. See [replication and recovery](docs/replication.md).
 
 **Local failover (main only).** Use `--failover` for an active and standby process sharing the same local data directory, fixed bind address and port, and required `--auth-file`. This protects against process failure on one machine. It cannot recover a failed disk or host. The option excludes `--publish`, `--follow` and `--restore`. See [the operating procedure](docs/replication.md).

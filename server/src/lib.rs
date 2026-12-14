@@ -31,6 +31,7 @@ mod streams;
 mod suggest;
 mod templates;
 mod vectors;
+mod verify;
 mod versions;
 pub use aliases::ScopedGrant;
 use axum::{
@@ -53,6 +54,7 @@ use std::{
     time::Instant,
 };
 use tokio::sync::Semaphore;
+pub use verify::verify_index;
 use versions::Guard;
 
 type Result<T> = std::result::Result<T, ApiError>;
@@ -181,8 +183,9 @@ impl Entry {
     }
 
     fn open(root: &FsPath) -> Result<Self> {
-        let marker = root.join("CURRENT");
-        if !marker.try_exists()? {
+        if let Some(path) = Self::active_generation(root)? {
+            Ok(Self::new(Index::open(&path)?, Some(path)))
+        } else {
             let mut entry = Self::new(Index::open(root)?, None);
             let path = root.join(IMPORT_MARKER);
             match path.symlink_metadata() {
@@ -196,9 +199,17 @@ impl Entry {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
                 _ => return Err(ApiError::internal()),
             }
-            return Ok(entry);
+            Ok(entry)
         }
-        let info = marker.symlink_metadata()?;
+    }
+
+    fn active_generation(root: &FsPath) -> Result<Option<PathBuf>> {
+        let marker = root.join("CURRENT");
+        let info = match marker.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
         if !info.is_file() || info.len() > 128 {
             return Err(ApiError::internal());
         }
@@ -213,7 +224,7 @@ impl Entry {
         if !path.symlink_metadata()?.is_dir() {
             return Err(ApiError::internal());
         }
-        Ok(Self::new(Index::open(&path)?, Some(path)))
+        Ok(Some(path))
     }
 
     fn read(&self) -> Result<std::sync::RwLockReadGuard<'_, Generation>> {

@@ -11,6 +11,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut follow = None;
     let mut failover = false;
     let mut restore = None;
+    let mut verify = None;
+    let mut bind_set = false;
     let mut bind: SocketAddr = "127.0.0.1:9200".parse()?;
     while let Some(arg) = args.next() {
         let mut value = || {
@@ -21,7 +23,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         match arg.as_str() {
             "--failover" if !failover => failover = true,
             "--data" if data.is_none() => data = Some(PathBuf::from(value()?)),
-            "--bind" => bind = value()?.parse()?,
+            "--bind" => {
+                bind = value()?.parse()?;
+                bind_set = true;
+            }
+            "--verify-index" if verify.is_none() => verify = Some(value()?),
             "--auth-file" if auth_file.is_none() => auth_file = Some(PathBuf::from(value()?)),
             "--publish" if publish.is_none() => publish = Some(PathBuf::from(value()?)),
             "--restore" if restore.is_none() => restore = Some(PathBuf::from(value()?)),
@@ -32,7 +38,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH] [--failover | --publish DIRECTORY | --follow DIRECTORY | --restore FILE]"
+                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH] [--failover | --publish DIRECTORY | --follow DIRECTORY | --restore FILE]\n       rustsearch --data DIRECTORY --verify-index NAME"
                 );
                 return Ok(());
             }
@@ -46,6 +52,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         return Err("only loopback addresses are supported".into());
     }
     let path = data.ok_or("specify --data DIRECTORY")?;
+    if let Some(name) = verify {
+        if bind_set
+            || failover
+            || restore.is_some()
+            || publish.is_some()
+            || follow.is_some()
+            || auth_file.is_some()
+        {
+            return Err(
+                "verify-index is an offline operation, use only --data and --verify-index".into(),
+            );
+        }
+        let report = rustsearch_server::verify_index(&path, &name)?;
+        println!("{}", serde_json::to_string(&report)?);
+        return Ok(());
+    }
     if failover
         && (bind.port() == 0
             || auth_file.is_none()
