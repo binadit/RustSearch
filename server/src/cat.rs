@@ -1,0 +1,83 @@
+//! Strict JSON column selection shared by the count and alias tables.
+use super::{Result, invalid};
+
+pub(super) enum Table {
+    Count,
+    Aliases,
+}
+
+impl Table {
+    /// Each column starts with its default spelling. Alternate spellings
+    /// retain the requested JSON key, even when selecting the same value.
+    fn schema(&self) -> &'static [&'static [&'static str]] {
+        match self {
+            Self::Count => &[
+                &["epoch", "t", "time"],
+                &["timestamp", "ts", "hms", "hhmmss"],
+                &["count", "dc", "docs.count", "docsCount"],
+            ],
+            Self::Aliases => &[
+                &["alias", "a"],
+                &["index", "i", "idx"],
+                &["filter", "f", "fi"],
+                &["routing.index", "ri", "routingIndex"],
+                &["routing.search", "rs", "routingSearch"],
+                &["is_write_index", "w", "isWriteIndex"],
+            ],
+        }
+    }
+
+    pub(super) fn columns(
+        &self,
+        options: &[(String, String)],
+    ) -> Result<Vec<(&'static str, &'static str)>> {
+        let mut format = false;
+        let mut columns = None;
+        let mut timestamps = None;
+        for (key, value) in options {
+            match key.as_str() {
+                "format" if !format && value == "json" => format = true,
+                "h" if columns.is_none() => columns = Some(value.as_str()),
+                "ts" if matches!(self, Self::Count) && timestamps.is_none() => {
+                    timestamps = Some(
+                        value
+                            .parse::<bool>()
+                            .map_err(|_| invalid("expected boolean ts"))?,
+                    );
+                }
+                _ => return Err(invalid("unsupported or repeated CAT parameter")),
+            }
+        }
+        if !format {
+            return Err(invalid("CAT requires format=json"));
+        }
+        let mut selected = Vec::new();
+        if let Some(list) = columns {
+            for column in list.split(',') {
+                if selected.iter().any(|(key, _)| *key == column) {
+                    return Err(invalid("duplicate CAT column"));
+                }
+                let pair = self
+                    .schema()
+                    .iter()
+                    .find_map(|names| {
+                        names
+                            .iter()
+                            .find(|&&name| name == column)
+                            .map(|&name| (name, names[0]))
+                    })
+                    .ok_or_else(|| invalid("unsupported CAT column"))?;
+                selected.push(pair);
+            }
+        } else {
+            selected.extend(self.schema().iter().map(|names| (names[0], names[0])));
+        }
+        if timestamps == Some(false) {
+            selected.retain(|&(_, kind)| kind == "count");
+        }
+        if selected.is_empty() {
+            return Err(invalid("no visible CAT columns"));
+        }
+        Ok(selected)
+    }
+}

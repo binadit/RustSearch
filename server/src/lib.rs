@@ -1,6 +1,7 @@
 //! Single-node, loopback-only subset of the OpenSearch HTTP API.
 mod aliases;
 mod analyze;
+mod cat;
 mod compression;
 mod dashboard;
 mod encode;
@@ -535,6 +536,8 @@ fn router(catalog: Arc<Catalog>) -> Router {
         )
         .route("/{index}/_refresh", get(handle).post(handle))
         .route("/{index}/_mapping", get(handle))
+        .route("/_cat/aliases", get(aliases::cat_aliases))
+        .route("/_cat/aliases/{name}", get(aliases::cat_aliases))
         .route("/_cat/count", get(stats::cat_count))
         .route("/_cat/count/{index}", get(stats::cat_count))
         .route("/_stats/docs", get(stats::global))

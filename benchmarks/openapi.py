@@ -26,7 +26,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexT
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch catCount catIndexCount openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
+getSearch postSearch catCount catIndexCount openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
 """.split()
 
 
@@ -92,6 +92,8 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
 
     if name in ("createDataStream", "getDataStream", "getStreamStats", "deleteDataStream", "streamRetention"):
         url = path.format(name="audit-events")
+    if name in ("catAliases","catNamedAlias"):
+        url+="?format=json" if name=="catAliases" else "?format=json&h=a,i,w"
     if name in ("catCount","catIndexCount"):
         url += "?format=json" if name=="catCount" else "?format=json&h=count"
     if name == "postGlobalBulk":
@@ -210,6 +212,11 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     response = json.loads(data)
     schema = operation["responses"][str(status)]["content"]["application/json"]["schema"]
     check(schema, response)
+    if name in ("catAliases","catNamedAlias"):
+        keys=["alias","index","is_write_index"] if name=="catAliases" else ["a","i","w"]
+        row,=response
+        if [row[k] for k in keys] != ["current","tickets-copy","true"]:
+            raise AssertionError("Unexpected alias binding")
     if name in ("catCount","catIndexCount"):
         row,=response
         if name=="catCount":

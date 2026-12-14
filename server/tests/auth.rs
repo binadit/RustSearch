@@ -70,6 +70,8 @@ fn cli_enforces_bearer_scopes() {
     };
     for (method, path) in [
         ("POST", "/_rustsearch/streams/events/retention"),
+        ("GET", "/_cat/aliases?format=json"),
+        ("GET", "/_cat/aliases/events?format=json"),
         ("GET", "/_cat/count?format=json"),
         ("GET", "/_cat/count/events?format=json"),
         ("GET", "/_data_stream"),
@@ -102,7 +104,12 @@ fn cli_enforces_bearer_scopes() {
         200,
     );
     send("GET", "/_data_stream/events/_stats", &admin, "", "", 200);
-    for path in ["/_cat/count?format=json", "/_cat/count/events?format=json"] {
+    for path in [
+        "/_cat/aliases?format=json",
+        "/_cat/aliases/events?format=json",
+        "/_cat/count?format=json",
+        "/_cat/count/events?format=json",
+    ] {
         send("GET", path, &admin, "", "", 200);
         send(
             "GET",

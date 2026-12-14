@@ -641,3 +641,67 @@ async fn named_alias_access_and_wire_limits() {
         ok(&api, "DELETE", path, "").await;
     }
 }
+
+#[tokio::test]
+async fn cat_aliases_reports_only_exact_bindings_and_explicit_write_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let all = "/_cat/aliases?format=json";
+    assert_eq!(ok(&api, "GET", all, "").await, json!([]));
+    setup(&api).await;
+    for (name, flag) in [("readonly", false), ("writer", true)] {
+        ok(
+            &api,
+            "PUT",
+            &format!("/blue/_alias/{name}"),
+            json!({"is_write_index":flag}),
+        )
+        .await;
+    }
+    assert_eq!(
+        ok(&api, "GET", "/_cat/aliases?format=json&h=a,i,w", "").await,
+        json!([{"a":"live","i":"blue","w":"-"},{"a":"readonly","i":"blue","w":"false"},{"a":"writer","i":"blue","w":"true"}])
+    );
+    let live = "/_cat/aliases/live?format=json";
+    assert_eq!(
+        ok(&api, "GET", live, "").await,
+        json!([{"alias":"live","index":"blue","filter":"-","routing.index":"-","routing.search":"-","is_write_index":"-"}])
+    );
+    ok(&api,"POST","/_aliases",json!({"actions":[{"remove":{"index":"blue","alias":"live"}},{"add":{"index":"green","alias":"live"}}]})).await;
+    assert_eq!(ok(&api, "GET", live, "").await[0]["index"], "green");
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    assert_eq!(
+        ok(
+            &api,
+            "GET",
+            "/_cat/aliases/writer?format=json&h=isWriteIndex",
+            ""
+        )
+        .await,
+        json!([{"isWriteIndex":"true"}])
+    );
+    ok(&api, "DELETE", "/green/_alias/live", "").await;
+    assert_eq!(ok(&api, "GET", live, "").await, json!([]));
+    assert_eq!(
+        ok(&api, "GET", "/_cat/aliases/blue?format=json", "").await,
+        json!([])
+    );
+    assert_eq!(call(&api, "GET", all, "{}").await.0, 400);
+    for suffix in [
+        "",
+        "?format=csv",
+        "/live,writer?format=json",
+        "/*?format=json",
+        "?format=json&ts=false",
+        "?format=json&h=index,index",
+        "?format=json&h=bad",
+        "?format=json&h=",
+        "?format=json&h=a&h=i",
+        "?format=json&format=json",
+        "?format=json&s=index",
+    ] {
+        let path = format!("/_cat/aliases{suffix}");
+        assert_eq!(call(&api, "GET", &path, "").await.0, 400, "{path}");
+    }
+}

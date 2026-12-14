@@ -15,6 +15,7 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 
 | Intent | Request | What to check |
 | --- | --- | --- |
+| Inspect alias bindings as admin (main only) | [CAT aliases](docs/cat-aliases.md) | Request format=json. Treat an empty array as no binding. |
 | Inspect live counts as admin on main | [CAT count](docs/cat-count.md) | Request format=json and h=count. Read the count as a decimal string. |
 | Inspect document counts on main | [GET /{index}/_stats/docs](docs/stats.md) | Compare docs.count to expected live records. Deleted rows can disappear during merges. |
 | Retrieve authoritative JSON | GET /{index}/_source/{id} | Use the returned field values verbatim. Missing documents return 404. |

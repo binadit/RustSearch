@@ -8,7 +8,7 @@ use super::{
 use axum::{
     Extension, Json,
     body::Bytes,
-    extract::{Path, RawQuery, State},
+    extract::{Path, Query, RawQuery, State},
     http::{HeaderMap, Method, StatusCode},
 };
 use serde_json::{Value, json};
@@ -157,6 +157,55 @@ impl Aliases {
         }
         Ok(())
     }
+}
+
+pub(super) async fn cat_aliases(
+    State(c): State<Arc<Catalog>>,
+    Path(mut path): Path<BTreeMap<String, String>>,
+    Query(options): Query<Vec<(String, String)>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    let name = path.remove("name");
+    if headers.contains_key("origin")
+        || !body.is_empty()
+        || name.as_deref().is_some_and(|s| !valid_name(s))
+    {
+        return Err(invalid(
+            "expected local CAT aliases with at most one exact name and no body",
+        ));
+    }
+    let columns = super::cat::Table::Aliases.columns(&options)?;
+    let slot = admission(&c.slots, &c.waiting, false).await?;
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        let aliases = c.aliases.read()?;
+        let mut rows = Vec::new();
+        for (alias, binding) in &aliases.0 {
+            if name.as_ref().is_some_and(|n| n != alias) {
+                continue;
+            }
+            let mut row = serde_json::Map::new();
+            for &(key, column) in &columns {
+                let value = match column {
+                    "alias" => alias.as_str(),
+                    "index" => binding.index.as_str(),
+                    "is_write_index" => match binding.write {
+                        Some(true) => "true",
+                        Some(false) => "false",
+                        None => "-",
+                    },
+                    // Filters and routing are not supported on creation.
+                    _ => "-",
+                };
+                row.insert(key.to_owned(), Value::String(value.to_owned()));
+            }
+            rows.push(Value::Object(row));
+        }
+        Ok(Json(Value::Array(rows)))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
 }
 
 pub(super) async fn lookup(

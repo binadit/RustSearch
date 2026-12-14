@@ -80,45 +80,7 @@ pub(super) async fn cat_count(
             "expected local CAT count with at most one exact target and no body",
         ));
     }
-    let mut format = false;
-    let mut columns = None;
-    let mut timestamps = None;
-    for (key, value) in &options {
-        match key.as_str() {
-            "format" if !format && value == "json" => format = true,
-            "h" if columns.is_none() => columns = Some(value.as_str()),
-            "ts" if timestamps.is_none() => {
-                timestamps = Some(
-                    value
-                        .parse::<bool>()
-                        .map_err(|_| invalid("expected boolean ts"))?,
-                )
-            }
-            _ => return Err(invalid("unsupported or repeated CAT count parameter")),
-        }
-    }
-    if !format {
-        return Err(invalid("CAT count requires format=json"));
-    }
-    let mut selected = Vec::new();
-    for column in columns.unwrap_or("epoch,timestamp,count").split(',') {
-        if selected.iter().any(|(key, _)| key == column) {
-            return Err(invalid("duplicate CAT count column"));
-        }
-        let kind = match column {
-            "epoch" | "t" | "time" => "epoch",
-            "timestamp" | "ts" | "hms" | "hhmmss" => "timestamp",
-            "count" | "dc" | "docs.count" | "docsCount" => "count",
-            _ => return Err(invalid("unsupported CAT count column")),
-        };
-        selected.push((column.to_owned(), kind));
-    }
-    if timestamps == Some(false) {
-        selected.retain(|(_, kind)| *kind == "count");
-    }
-    if selected.is_empty() {
-        return Err(invalid("no visible CAT count columns"));
-    }
+    let selected = super::cat::Table::Count.columns(&options)?;
     let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
     worker(slot, move |cancelled| {
         let count = live_count(&catalog, target.as_deref(), cancelled)?.to_string();
@@ -140,7 +102,7 @@ pub(super) async fn cat_count(
                 "timestamp" => &timestamp,
                 _ => &count,
             };
-            row.insert(key, Value::String(value.clone()));
+            row.insert(key.to_owned(), Value::String(value.clone()));
         }
         Ok(Json([row]).into_response())
     })

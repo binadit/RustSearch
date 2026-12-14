@@ -7427,6 +7427,132 @@
           }
         }
       }
+    },
+    "/_cat/aliases": {
+      "get": {
+        "operationId": "catAliases",
+        "summary": "Show alias bindings as JSON rows",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use format=json. Optional single exact alias name. Absent aliases return an empty array.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatAliases"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated alias columns. Default keys are alias, index, filter, routing.index, routing.search and is_write_index."
+          }
+        ]
+      }
+    },
+    "/_cat/aliases/{name}": {
+      "get": {
+        "operationId": "catNamedAlias",
+        "summary": "Show alias bindings as JSON rows",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use format=json. Optional single exact alias name. Absent aliases return an empty array.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatAliases"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated alias columns. Default keys are alias, index, filter, routing.index, routing.search and is_write_index."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -12858,6 +12984,67 @@
           "action"
         ],
         "additionalProperties": false
+      },
+      "CatAliases": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "alias": {
+              "type": "string"
+            },
+            "a": {
+              "type": "string"
+            },
+            "index": {
+              "type": "string"
+            },
+            "i": {
+              "type": "string"
+            },
+            "idx": {
+              "type": "string"
+            },
+            "filter": {
+              "type": "string"
+            },
+            "f": {
+              "type": "string"
+            },
+            "fi": {
+              "type": "string"
+            },
+            "routing.index": {
+              "type": "string"
+            },
+            "ri": {
+              "type": "string"
+            },
+            "routingIndex": {
+              "type": "string"
+            },
+            "routing.search": {
+              "type": "string"
+            },
+            "rs": {
+              "type": "string"
+            },
+            "routingSearch": {
+              "type": "string"
+            },
+            "is_write_index": {
+              "type": "string"
+            },
+            "w": {
+              "type": "string"
+            },
+            "isWriteIndex": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
       }
     }
   }

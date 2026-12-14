@@ -77,8 +77,8 @@ GET /_alias/{name}	indices.get_alias.1	1.0	partial	benchmarks/aliases.mjs
 GET /_aliases	indices.get_alias.4	1.0	partial	benchmarks/aliases.mjs
 GET /_analyze	indices.analyze.0	1.0	partial	benchmarks/analyze.mjs
 GET /_cat	cat.help.0	1.0	unverified	-
-GET /_cat/aliases	cat.aliases.0	1.0	unverified	-
-GET /_cat/aliases/{name}	cat.aliases.1	1.0	unverified	-
+GET /_cat/aliases	cat.aliases.0	1.0	partial	benchmarks/cat-aliases.mjs
+GET /_cat/aliases/{name}	cat.aliases.1	1.0	partial	benchmarks/cat-aliases.mjs
 GET /_cat/allocation	cat.allocation.0	1.0	unverified	-
 GET /_cat/allocation/{node_id}	cat.allocation.1	1.0	unverified	-
 GET /_cat/cluster_manager	cat.cluster_manager.0	2.0	unverified	-
