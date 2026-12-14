@@ -1,5 +1,6 @@
 //! Local ingest definitions. A single immutable definition is pinned per request.
 mod convert;
+mod labels;
 use super::{
     ApiError, Catalog, Result, admission, invalid, parse_json,
     pipelines::{self, Definition},
@@ -27,6 +28,7 @@ struct Step {
     op: Op,
 }
 enum Op {
+    Labels(labels::Labels, Option<String>),
     Trim,
     Lower,
     Upper,
@@ -67,6 +69,8 @@ impl Definition for Pipeline {
         for processor in processors {
             let (name, params) = query::single(processor)?;
             let keys: &[&str] = match name {
+                "split" => &["field", "separator", "target_field", "ignore_missing"],
+                "join" => &["field", "separator", "target_field"],
                 "convert" => &["field", "type", "target_field", "ignore_missing"],
                 "rename" => &["field", "target_field", "ignore_missing"],
                 "set" => &["field", "value"],
@@ -82,6 +86,10 @@ impl Definition for Pipeline {
             let op = match name {
                 "convert" => Op::Convert(
                     convert::Kind::parse(&params["type"])?,
+                    args.get("target_field").map(field).transpose()?,
+                ),
+                "split" | "join" => Op::Labels(
+                    labels::Labels::parse(name, &params["separator"])?,
                     args.get("target_field").map(field).transpose()?,
                 ),
                 "trim" => Op::Trim,
@@ -136,6 +144,7 @@ impl Pipeline {
         let doc = source
             .as_object_mut()
             .ok_or_else(|| invalid("expected object source"))?;
+        let mut label_budget = labels::Budget::default();
         let mut budget = convert::Budget::default();
         for Step {
             field,
@@ -151,6 +160,14 @@ impl Pipeline {
                 && (!doc.contains_key(field)
                     || (doc[field].is_null() && !matches!(op, Op::Remove | Op::Rename(_))))
             {
+                continue;
+            }
+            if let Op::Labels(labels, target) = op {
+                let input = doc
+                    .get(field)
+                    .ok_or_else(|| invalid("missing processor field"))?;
+                let output = labels.apply(input, &mut label_budget)?;
+                doc.insert(target.as_ref().unwrap_or(field).clone(), output);
                 continue;
             }
             if let Op::Convert(kind, target) = op {

@@ -10183,6 +10183,81 @@
                     "convert"
                   ],
                   "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "split": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "pattern": "^(?:@timestamp|[A-Za-z0-9][A-Za-z0-9_-]{0,127})$"
+                        },
+                        "ignore_missing": {
+                          "type": "boolean"
+                        },
+                        "target_field": {
+                          "type": "string",
+                          "pattern": "^(?:@timestamp|[A-Za-z0-9][A-Za-z0-9_-]{0,127})$"
+                        },
+                        "separator": {
+                          "enum": [
+                            ",",
+                            ";",
+                            ":",
+                            "/",
+                            "-",
+                            " ",
+                            "\t"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "separator"
+                      ],
+                      "additionalProperties": false,
+                      "description": "Literal separators only. Join requires strings and a separator of at most 32 UTF-8 bytes. Shared 1024 elements and 64 KiB across split inputs and join outputs."
+                    }
+                  },
+                  "required": [
+                    "split"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "join": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "pattern": "^(?:@timestamp|[A-Za-z0-9][A-Za-z0-9_-]{0,127})$"
+                        },
+                        "target_field": {
+                          "type": "string",
+                          "pattern": "^(?:@timestamp|[A-Za-z0-9][A-Za-z0-9_-]{0,127})$"
+                        },
+                        "separator": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 32
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "separator"
+                      ],
+                      "additionalProperties": false,
+                      "description": "Literal separators only. Join requires strings and a separator of at most 32 UTF-8 bytes. Shared 1024 elements and 64 KiB across split inputs and join outputs."
+                    }
+                  },
+                  "required": [
+                    "join"
+                  ],
+                  "additionalProperties": false
                 }
               ]
             }

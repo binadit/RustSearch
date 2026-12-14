@@ -34,6 +34,16 @@ async function probe(port) {
     });
   }
   const at = '2026-03-19T13:45:00+01:00';
+  const split = {split:{field:'tags',separator:',',target_field:'parts'}};
+  const join = {join:{field:'parts',separator:' / ',target_field:'title'}};
+  const tags = ['red,,café,',',blue','',',,',' a ',null,42];
+  const preview=await call('POST',base+'/_simulate',{pipeline:{processors:[split,join]},docs:tags.map(tags=>({_source:{tags}}))});
+  const arrays=[['red','','café'],['','blue'],[''],[],[' a ']];
+  assert.equal(preview.docs.length,tags.length);
+  for(const [i,parts] of arrays.entries()){
+    assert.deepEqual(preview.docs[i].doc._source,{tags:tags[i],parts,title:parts.join(' / ')});
+  }
+  for(const row of preview.docs.slice(arrays.length)) assert.ok(row.error);
   const stamped = await call('POST',base+'/_simulate',{
     pipeline:{processors:[{rename:{field:'observed',target_field:'@timestamp'}},{trim:{field:'@timestamp'}}]},
     docs:[{_source:{observed:' '+at+' '}},{_source:{observed:at,'@timestamp':at}}]
@@ -102,7 +112,7 @@ async function probe(port) {
     finally { await call('DELETE',path); }
   }
   await call('GET',path,undefined,404);
-  console.log(port,'Ingest CRUD, inline and named simulations, stored source, mixed bulk, timestamp rename, convert and failed replacement passed');
+  console.log(port,'Ingest CRUD, inline and named simulations, stored source, mixed bulk, timestamp rename, split, join, convert and failed replacement passed');
 }
 assert.ok(process.argv.length>2);
 for(const port of process.argv.slice(2)) await probe(port);
