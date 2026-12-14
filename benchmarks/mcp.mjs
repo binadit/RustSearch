@@ -56,13 +56,18 @@ async function invoke(port,messages,file='reader',invalid=false) {
 // Invalid messages have no usable request ID. The MCP schema permits
 // omission of id on errors but rejects a literal null.
 async function protocolErrors() {
-  const replies=await invoke(1,['{','x'.repeat(20000),{},rpc(null,'ping'),rpc('ok','ping')]);
-  assert.equal(replies.length,5);
+  const replies=await invoke(1,['{','x'.repeat(20000),{},rpc(null,'ping'),rpc('ok','ping'),
+    {...rpc(9,'ping'),extra:true},rpc('bad-method',42),{...rpc(0,'ping'),jsonrpc:'1.0'},
+    {...rpc(reader,'ping'),extra:true},rpc('a'.repeat(129),42),rpc(false,42)]);
+  assert.equal(replies.length,11);
   for(const [i,code] of [-32700,-32600,-32600,-32600].entries()) {
     assert.equal(replies[i].error.code,code);
     assert.equal(Object.hasOwn(replies[i],'id'),false,'unexpected id on an uncorrelated error');
   }
   assert.equal(replies[4].id,'ok');
+  assert.deepEqual(replies.slice(5,8).map(r=>r.id),[9,'bad-method',0]);
+  for(const reply of replies.slice(5)) assert.equal(reply.error.code,-32600);
+  for(const reply of replies.slice(8)) assert.equal(Object.hasOwn(reply,'id'),false);
   if(sdk) {
     const {JSONRPCMessageSchema}=await import(new URL('types.js',sdk));
     for(const reply of replies) JSONRPCMessageSchema.parse(reply);

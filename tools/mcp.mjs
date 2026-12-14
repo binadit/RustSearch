@@ -104,16 +104,17 @@ const error=(id,code,message)=>({jsonrpc:'2.0',id,error:{code,message}});
 function session(config) {
   let phase='new';
   return async msg=>{
-    if(!only(msg,['jsonrpc','id','method','params']) || msg.jsonrpc!=='2.0'||typeof msg.method!=='string') {
-      return error(undefined,-32600,'Invalid request');
+    const id=object(msg)?msg.id:undefined;
+    if(id!==undefined && !Number.isSafeInteger(id) && !(typeof id==='string' && id.length<=128 && !id.includes(config.key))) {
+      return error(undefined,-32600,'Invalid id');
     }
-    const {id,method,params={}}=msg;
+    if(!only(msg,['jsonrpc','id','method','params']) || msg.jsonrpc!=='2.0'||typeof msg.method!=='string') {
+      return error(id,-32600,'Invalid request');
+    }
+    const {method,params={}}=msg;
     if(id===undefined) {
       if(method==='notifications/initialized' && phase==='pending') phase='ready';
       return;
-    }
-    if(!Number.isSafeInteger(id) && !(typeof id==='string' && id.length<=128 && !id.includes(config.key))) {
-      return error(undefined,-32600,'Invalid id');
     }
     const reply=result=>({jsonrpc:'2.0',id,result});
     const invalid=()=>error(id,-32602,'Invalid parameters');
