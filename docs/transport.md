@@ -4,7 +4,7 @@ The [transport probe](../benchmarks/transport.py) uses the official synchronous 
 
 ## Run the probe
 
-Use the current `main` build and Python 3.11 or later on Unix. The tested versions are Python 3.14.7, `opensearch-py` 3.2.0 and `aiohttp` 3.14.5. The asynchronous client needs the optional `async` dependencies. These packages are only used by the test. From the repository root:
+Use the current `main` build and Python 3.11 or later on Unix. The tested versions are Python 3.14.7, `opensearch-py` 3.2.0 and `aiohttp` 3.14.5. The asynchronous client needs the optional `async` dependencies. These packages are only used by the test. Run these commands from the repository root.
 
 ```sh
 cargo build --locked -p rustsearch-server
@@ -19,11 +19,19 @@ The Python probe is optional and separate from the default Rust checks. The [sta
 
 | Operation | Expected result |
 | --- | --- |
-| Write an actual gzip-compressed JSON body using `http_compress=True` | HTTP 400, `RequestError`, `illegal_argument_exception` with reason `malformed JSON`. A follow-up existence check finds no document. |
+| Label plain JSON as gzip | Without credentials the CLI returns 401. A valid read token on the write path returns 403. An authorized writer receives 400. No index is created. |
+| Request an unsupported encoding (`br`) | HTTP 415. |
+| Enable `http_compress=True` | A compressed write preserves the source exactly. Compressed JSON search and NDJSON multi-search each find one document. |
 | Search with an unsupported query | HTTP 400, `RequestError` with the structured type `illegal_argument_exception`. |
 | Send a two-item multi-search with a valid query followed by a sort on an unknown field | The client returns the batch normally. The two item statuses are 200 and 400. The second item carries an error object. |
 
-Leave request compression disabled. The gzip check demonstrates rejection of a compressed body by the JSON parser. It does not establish explicit handling of `Content-Encoding`, a 415 response, response compression or negotiation of other encodings.
+## Request compression on main
+
+The CLI authenticates API requests before decoding. Send a single gzip member with `Content-Encoding: gzip`. Missing encoding and `identity` use the ordinary request path. Repeated headers, stacked encodings and unsupported encodings return HTTP 415. Truncated gzip, checksum failures, appended bytes and concatenated members return HTTP 400. Keep gzip disabled with the published `0.2.0-beta.1` binary. The server does not compress responses.
+
+Both the wire body and expanded payload must fit the route limit. Oversize requests return HTTP 413. The limits are 16 KiB for `/_reindex`, 64 KiB for index analysis, 128 KiB for `/_aliases`, 1 KiB for `/_alias/{name}`, 1 MiB for multi-search and 8 MiB for ordinary document, bulk and search requests.
+
+Each router permits four gzip uploads or decompressions at a time. A fifth simultaneous request receives HTTP 429 immediately. A gzip upload has 30 seconds to supply the compressed body, otherwise HTTP 408. The server verifies the stream in a blocking worker before dispatching to the normal handler. These limits are separate from the query queue and do not impose an execution deadline on searches.
 
 ## Interruption points
 

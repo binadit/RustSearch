@@ -1,0 +1,126 @@
+//! Single-member request gzip. CLI authorization wraps this layer. Plain bodies
+//! keep the existing Axum extraction path and do not consume decoder capacity.
+use super::{ApiError, Result, invalid};
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    extract::{Request, State},
+    http::{StatusCode, header},
+    middleware::{Next, from_fn_with_state},
+    response::Response,
+};
+use flate2::bufread::GzDecoder;
+use std::{io::Read, sync::Arc, time::Duration};
+use tokio::sync::Semaphore;
+
+pub(super) fn wrap(router: Router) -> Router {
+    router.layer(from_fn_with_state(Arc::new(Semaphore::new(4)), decode))
+}
+
+fn too_large() -> ApiError {
+    ApiError(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "content_too_long_exception",
+        "compressed or expanded request exceeds route limit".into(),
+    )
+}
+
+fn unsupported() -> ApiError {
+    ApiError(
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "unsupported_content_encoding",
+        "expected a single gzip or identity encoding".into(),
+    )
+}
+
+// Apply the route's limit to the wire body and during inflation, before the
+// existing DefaultBodyLimit layers independently check the final body.
+fn limit(path: &str) -> usize {
+    match path {
+        "/_reindex" => 16 * 1024,
+        "/_aliases" => 128 * 1024,
+        _ if path.starts_with("/_alias/") => 1024,
+        _ => match path.split('/').nth(2) {
+            Some("_analyze") => 65536,
+            Some("_msearch") => 1024 * 1024,
+            _ => 8 * 1024 * 1024,
+        },
+    }
+}
+
+fn inflate(bytes: &[u8], max: usize) -> Result<Vec<u8>> {
+    let bad_gzip = || invalid("invalid gzip body or trailing data");
+    let mut decoder = GzDecoder::new(bytes);
+    // Never allocate from the untrusted gzip trailer's declared size. Read
+    // through EOF even at the exact limit to verify the checksum and length.
+    let mut output = Vec::new();
+    decoder
+        .by_ref()
+        .take(max as u64)
+        .read_to_end(&mut output)
+        .map_err(|_| bad_gzip())?;
+    if decoder.read(&mut [0]).map_err(|_| bad_gzip())? != 0 {
+        return Err(too_large());
+    }
+    if !decoder.into_inner().is_empty() {
+        return Err(bad_gzip());
+    }
+    Ok(output)
+}
+
+async fn decode(
+    State(slots): State<Arc<Semaphore>>,
+    request: Request,
+    next: Next,
+) -> Result<Response> {
+    let mut headers = request.headers().get_all(header::CONTENT_ENCODING).iter();
+    let Some(encoding) = headers.next() else {
+        return Ok(next.run(request).await);
+    };
+    if headers.next().is_some() {
+        return Err(unsupported());
+    }
+    if encoding.as_bytes().eq_ignore_ascii_case(b"identity") {
+        return Ok(next.run(request).await);
+    }
+    if !encoding.as_bytes().eq_ignore_ascii_case(b"gzip")
+        || request.uri().path().starts_with("/_dashboard")
+    {
+        return Err(unsupported());
+    }
+
+    // Isolate upload/decoder pressure from the normal query admission limit.
+    let permit = slots.try_acquire_owned().map_err(|_| {
+        ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "busy",
+            "all gzip decoders busy".into(),
+        )
+    })?;
+    let (mut parts, body) = request.into_parts();
+    let max = limit(parts.uri.path());
+    let bytes = tokio::time::timeout(Duration::from_secs(30), to_bytes(body, max))
+        .await
+        .map_err(|_| {
+            ApiError(
+                StatusCode::REQUEST_TIMEOUT,
+                "request_timeout",
+                "gzip upload timeout".into(),
+            )
+        })?
+        .map_err(|_| too_large())?;
+    let output = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        inflate(&bytes, max)
+    })
+    .await
+    .map_err(|_| ApiError::internal())??;
+    parts.headers.remove(header::CONTENT_ENCODING);
+    parts.headers.remove(header::TRANSFER_ENCODING);
+    parts
+        .headers
+        .insert(header::CONTENT_LENGTH, output.len().into());
+    Ok(next
+        .run(Request::from_parts(parts, Body::from(output)))
+        .await)
+}

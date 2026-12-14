@@ -1,6 +1,7 @@
 //! Single-node, loopback-only subset of the OpenSearch HTTP API.
 mod aliases;
 mod analyze;
+mod compression;
 mod dashboard;
 mod explain;
 mod infer;
@@ -340,7 +341,7 @@ fn open_catalog(
         waiting: Semaphore::new(160),
     });
     replication::start(&catalog)?;
-    Ok(Router::new()
+    let router = Router::new()
         .route(
             "/_aliases",
             post(aliases::change).layer(DefaultBodyLimit::max(128 * 1024)),
@@ -388,7 +389,8 @@ fn open_catalog(
         .route("/{index}/_count", post(handle).get(handle))
         .merge(dashboard::routes())
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
-        .with_state(catalog))
+        .with_state(catalog);
+    Ok(compression::wrap(router))
 }
 
 async fn handle(

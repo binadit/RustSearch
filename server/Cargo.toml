@@ -10,6 +10,7 @@ name = "rustsearch"
 path = "src/main.rs"
 
 [dependencies]
+flate2 = "1.1.11"
 getrandom = "0.4"
 crc32fast = "1.5"
 subtle = "2.6"

@@ -7,7 +7,7 @@
       "name": "Apache 2.0",
       "identifier": "Apache-2.0"
     },
-    "description": "Development contract for main. The published 0.2.0-beta.1 binary lacks _refresh, _msearch, top-level numeric metrics and conditional document writes. Loopback only. Authentication is optional at startup. When --auth-file is enabled every JSON request requires a bearer token. Admin includes all index grants. Replicas reject writes. Up to 32 indexes, 8 MiB per body and 16 active tasks. Up to 160 search, multi-search or count requests of at most 64 KiB may wait for 250 ms. Other requests can receive immediate HTTP 429. Use POST when a client cannot send a JSON body with GET."
+    "description": "Development contract for main. The published 0.2.0-beta.1 binary lacks _refresh, _msearch, top-level numeric metrics and conditional document writes. Loopback only. Authentication is optional at startup. When --auth-file is enabled every JSON request requires a bearer token. Admin includes all index grants. Replicas reject writes. Up to 32 indexes, 8 MiB per body and 16 active tasks. Up to 160 search, multi-search, explain or count requests of at most 64 KiB may wait for 250 ms. Other requests can receive immediate HTTP 429. Use POST when a client cannot send a JSON body with GET. Request examples show decoded bodies. On main, Content-Encoding gzip is optional for JSON and NDJSON. Responses are uncompressed."
   },
   "servers": [
     {
@@ -312,6 +312,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "requestBody": {
@@ -338,7 +344,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
       },
       "delete": {
         "operationId": "deleteIndex",
@@ -761,6 +772,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "parameters": [
@@ -772,6 +789,9 @@
           },
           {
             "$ref": "#/components/parameters/IfPrimaryTerm"
+          },
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
           }
         ],
         "requestBody": {
@@ -832,11 +852,20 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "parameters": [
           {
             "$ref": "#/components/parameters/Refresh"
+          },
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
           }
         ],
         "requestBody": {
@@ -903,6 +932,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "parameters": [
@@ -914,6 +949,9 @@
           },
           {
             "$ref": "#/components/parameters/IfPrimaryTerm"
+          },
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
           }
         ],
         "requestBody": {
@@ -981,6 +1019,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "parameters": [
@@ -989,6 +1033,9 @@
           },
           {
             "$ref": "#/components/parameters/ImportId"
+          },
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
           }
         ],
         "requestBody": {
@@ -1045,6 +1092,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "parameters": [
@@ -1053,6 +1106,9 @@
           },
           {
             "$ref": "#/components/parameters/ImportId"
+          },
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
           }
         ],
         "requestBody": {
@@ -1116,6 +1172,12 @@
           },
           "409": {
             "$ref": "#/components/responses/Error409"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "parameters": [
@@ -1124,6 +1186,9 @@
           },
           {
             "$ref": "#/components/parameters/ImportId"
+          },
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
           }
         ],
         "requestBody": {
@@ -1177,6 +1242,12 @@
           },
           "409": {
             "$ref": "#/components/responses/Error409"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "parameters": [
@@ -1185,6 +1256,9 @@
           },
           {
             "$ref": "#/components/parameters/ImportId"
+          },
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
           }
         ],
         "requestBody": {
@@ -1242,6 +1316,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "requestBody": {
@@ -1259,7 +1339,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
       },
       "post": {
         "operationId": "postMultiGet",
@@ -1297,6 +1382,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "requestBody": {
@@ -1314,7 +1405,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
       }
     },
     "/{index}/_search": {
@@ -1367,6 +1463,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "requestBody": {
@@ -1404,7 +1506,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
       },
       "post": {
         "operationId": "postSearch",
@@ -1442,6 +1549,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "requestBody": {
@@ -1509,7 +1622,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
       }
     },
     "/{index}/_count": {
@@ -1554,6 +1672,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "requestBody": {
@@ -1572,7 +1696,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
       },
       "post": {
         "operationId": "postCount",
@@ -1610,6 +1739,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "requestBody": {
@@ -1628,7 +1763,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
       }
     },
     "/{index}/_msearch": {
@@ -1672,6 +1812,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "requestBody": {
@@ -1685,7 +1831,12 @@
             }
           }
         },
-        "x-required-grant": "read:{index}"
+        "x-required-grant": "read:{index}",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
       },
       "post": {
         "operationId": "postMultiSearch",
@@ -1722,6 +1873,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "requestBody": {
@@ -1735,7 +1892,12 @@
             }
           }
         },
-        "x-required-grant": "read:{index}"
+        "x-required-grant": "read:{index}",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
       }
     },
     "/{index}/_refresh": {
@@ -1883,6 +2045,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "requestBody": {
@@ -1898,7 +2066,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
       },
       "post": {
         "operationId": "postAnalyze",
@@ -1936,6 +2109,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "requestBody": {
@@ -1951,7 +2130,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
       }
     },
     "/_reindex": {
@@ -1991,6 +2175,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "requestBody": {
@@ -2025,6 +2215,9 @@
             "schema": {
               "const": true
             }
+          },
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
           }
         ]
       }
@@ -2066,6 +2259,12 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "requestBody": {
@@ -2087,7 +2286,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
       }
     },
     "/_alias/{name}": {
@@ -2244,6 +2448,15 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "requestBody": {
@@ -2262,7 +2475,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
       },
       "post": {
         "operationId": "postExplain",
@@ -2327,6 +2545,15 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "requestBody": {
@@ -2345,7 +2572,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
       }
     }
   },
@@ -2435,6 +2667,19 @@
           "$ref": "#/components/schemas/ImportId"
         },
         "description": "Require the index to exist and match the original import marker. Otherwise the server rejects the entire write with HTTP 409. This is separate from authentication."
+      },
+      "ContentEncoding": {
+        "name": "Content-Encoding",
+        "in": "header",
+        "required": false,
+        "description": "Use a single gzip member or identity. Wire and decoded sizes must each fit the route limit.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "identity",
+            "gzip"
+          ]
+        }
       }
     },
     "responses": {
@@ -2475,10 +2720,10 @@
         }
       },
       "Error413": {
-        "description": "Request body exceeds 8 MiB."
+        "description": "Compressed or decoded body exceeds the route limit."
       },
       "Error429": {
-        "description": "No worker available within the queue limit.",
+        "description": "No worker available within the queue limit or all four gzip decoders busy.",
         "content": {
           "application/json": {
             "schema": {
@@ -2499,6 +2744,26 @@
       },
       "RevisionConflict": {
         "description": "The supplied revision does not match the document, or that document is missing from an existing index. Read the document again before deciding whether to retry.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Error408": {
+        "description": "Compressed upload exceeded 30 seconds.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Error415": {
+        "description": "Unsupported or repeated Content-Encoding.",
         "content": {
           "application/json": {
             "schema": {

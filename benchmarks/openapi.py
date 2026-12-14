@@ -1,6 +1,7 @@
 """Validate the checked-in OpenAPI contract against a disposable local RustSearch CLI."""
 
 import argparse
+import gzip
 from contextlib import closing, contextmanager
 from http.client import HTTPConnection
 import json
@@ -58,8 +59,11 @@ def local_server(binary):
                     server.wait()
 
 
-def call(port, method, url, body, media, token):
+def call(port, method, url, body, media, token, compress):
     headers = {"Content-Type": media} if media else {}
+    if compress and body is not None:
+        headers["Content-Encoding"] = "gzip"
+        body = gzip.compress(body)
     if token:
         headers["Authorization"] = "Bearer " + token
     with closing(HTTPConnection("127.0.0.1", port, timeout=10)) as client:
@@ -68,7 +72,7 @@ def call(port, method, url, body, media, token):
         return response.status, response.read()
 
 
-def check_operation(spec, port, tokens, path, method, operation):
+def check_operation(spec, port, tokens, path, method, operation, compress):
     name = operation["operationId"]
     url = path.format(index="tickets", name="current", id=name if "CreateDocument" in name else "1")
 
@@ -93,12 +97,12 @@ def check_operation(spec, port, tokens, path, method, operation):
     for grant in [None, *tokens]:
         if grant in ("admin", required):
             continue
-        status, _ = call(port, method, url, body, media, tokens.get(grant))
+        status, _ = call(port, method, url, body, media, tokens.get(grant), compress)
         expected = 403 if grant else 401
         if status != expected or str(status) not in operation["responses"]:
             raise AssertionError(f"{name} with grant {grant}: expected {expected}, got {status}")
 
-    status, data = call(port, method, url, body, media, tokens[required])
+    status, data = call(port, method, url, body, media, tokens[required], compress)
     if status not in (200, 201) or str(status) not in operation["responses"]:
         raise AssertionError(f"{name} with {required}: unexpected HTTP {status}")
     if method == "HEAD":
@@ -142,6 +146,7 @@ def check_operation(spec, port, tokens, path, method, operation):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Local RustSearch CLI executable")
+    parser.add_argument("--gzip", action="store_true", help="Compress request examples")
     args = parser.parse_args()
     spec = json.loads(SPEC.read_text(encoding="utf-8"))
     validate(spec)
@@ -155,7 +160,7 @@ def main():
         raise AssertionError(f"Update the operation sequence: {sorted(missing)}")
     with local_server(args.binary.resolve(strict=True)) as (port, tokens):
         for name in ORDER:
-            check_operation(spec, port, tokens, *operations[name])
+            check_operation(spec, port, tokens, *operations[name], args.gzip)
     print(f"Validated OpenAPI and {len(ORDER)} operations, examples, grants and responses")
 
 

@@ -9,7 +9,13 @@ from unittest import TestCase
 from uuid import uuid4
 
 from opensearchpy import AsyncOpenSearch, OpenSearch
-from opensearchpy.exceptions import ConnectionTimeout, RequestError
+from opensearchpy.exceptions import (
+    AuthenticationException,
+    AuthorizationException,
+    ConnectionTimeout,
+    RequestError,
+    TransportError,
+)
 
 from client import client, local_server
 
@@ -93,21 +99,39 @@ async def interrupt(port, token, index, *, cancel):
 
 async def run(binary):
     index = "transport-" + uuid4().hex
-    with local_server(binary, index) as (port, admin, _), client(port, admin) as api:
-        api.index(index=index, id="first", body={"subject": "first"})
+    with local_server(binary, index) as (port, admin, reader), client(port, admin) as api:
+        # A corrupt stream would fail with HTTP 400 if decoded before authorization.
+        with client(port) as anonymous, client(port, reader) as scoped:
+            for caller, error, status in (
+                (anonymous, AuthenticationException, 401),
+                (scoped, AuthorizationException, 403),
+                (api, RequestError, 400),
+            ):
+                with check.assertRaises(error) as failure:
+                    caller.index(index=index, id="bad", body={"subject": "invalid"},
+                                 headers={"content-encoding": "gzip"})
+                check.assertEqual(failure.exception.status_code, status)
+        with check.assertRaises(TransportError) as unsupported:
+            api.index(index=index, id="bad", body={"subject": "invalid"},
+                      headers={"content-encoding": "br"})
+        check.assertEqual(unsupported.exception.status_code, 415)
+        check.assertFalse(api.indices.exists(index=index))
+        print("Authorization before gzip decoding and unsupported encoding verified")
+
         with OpenSearch(
             hosts=[{"host": HOST, "port": port}],
             headers={"Authorization": "Bearer " + admin},
             http_compress=True,
             max_retries=0,
         ) as compressed:
-            with check.assertRaises(RequestError) as gzip_error:
-                compressed.index(index=index, id="gzip", body={"subject": "compressed"})
-            check.assertEqual(gzip_error.exception.status_code, 400)
-            check.assertEqual(gzip_error.exception.error, "illegal_argument_exception")
-            check.assertEqual(gzip_error.exception.info["error"]["reason"], "malformed JSON")
-        check.assertFalse(api.exists(index=index, id="gzip"))
-        print("Gzip write rejected with HTTP 400, document absent")
+            document = {"subject": "first"}
+            compressed.index(index=index, id="first", body=document)
+            check.assertEqual(api.get_source(index=index, id="first"), document)
+            result = compressed.search(index=index, body={"query": {"match_all": {}}})
+            check.assertEqual(result["hits"]["total"]["value"], 1)
+            batch = compressed.msearch(index=index, body=[{}, {"size": 0}])
+            check.assertEqual(batch["responses"][0]["hits"]["total"]["value"], 1)
+        print("Gzip write, JSON search and NDJSON multi-search passed")
 
         with check.assertRaises(RequestError) as invalid:
             api.search(index=index, body={"query": {"unsupported": {}}})

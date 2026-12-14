@@ -164,6 +164,8 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | Aggregations | `aggs` or `aggregations` in `/_search` | Terms buckets with optional distinct keyword counts. Numeric metrics require main. |
 | Multi-search (main only) | GET or POST `/_msearch` | One index, 1 to 32 searches per NDJSON request. Inspect every result. |
 
+**Compress uploads (main only).** Set `http_compress=True` in the Python client for [gzip requests](docs/transport.md). Both compressed and decoded bytes must fit the route limit. Responses remain uncompressed.
+
 **Check the tokenizer (main only).** Try `POST /tickets/_analyze` with `{"field":"subject","text":"Printer OFFLINE"}`. The two tokens are `printer` and `offline`. The standard analyzer uses the Tantivy index tokenizer. Punctuation and Unicode boundaries can differ from Lucene. Text tokens of 40 UTF-8 bytes or longer are skipped. The limits are 16 KiB of input text and 4,096 tokens.
 
 **Copy an index (main only).** On an authorized local writer, send `POST /_reindex` with `{"source":{"index":"tickets"},"dest":{"index":"tickets-copy"}}`. Requires admin when authentication is enabled. This copies one committed snapshot to a new name, preserving IDs, JSON and mapping mode. Revisions start afresh. Stop upstream writes if you need a consistent cutover. Check the returned counts, verify the destination and retain the original. The copy is synchronous and limited to 100,000 documents and 256 MiB of IDs and encoded JSON. Existing targets, remote sources, scripts, filters and asynchronous jobs are rejected.
@@ -309,6 +311,7 @@ cargo build --locked -p rustsearch-server
 python3 -m venv target/openapienv
 target/openapienv/bin/python -m pip install 'jsonschema==4.26.0' 'openapi-spec-validator==0.9.0'
 target/openapienv/bin/python benchmarks/openapi.py target/debug/rustsearch
+target/openapienv/bin/python benchmarks/openapi.py --gzip target/debug/rustsearch
 ```
 
 The test validates the OpenAPI 3.1 file, starts the supplied binary on a temporary loopback port and checks every documented operation. It generates private test tokens, verifies missing and incorrect grants, sends request examples and checks actual responses against their schemas. It deletes its temporary data on exit. No existing server or credentials are needed.
