@@ -38,7 +38,7 @@ floating-point boundary and formatting differences.
   and average, and `bucket_metric_value#` for minimum and maximum. Keep
   the original histogram name in the request path.
 
-## Limits
+## Sibling limits
 
 Only a top-level sibling numeric histogram is accepted. Its name must use
 1 to 128 ASCII letters, digits, hyphens or underscores. The sole option is
@@ -46,8 +46,47 @@ a string `buckets_path` ending in `>_count`. Missing targets, chained
 pipelines, date histograms, scripts, formatting and gap policies are rejected.
 
 The request limit of 16 top-level aggregations includes the source and all
-pipelines. Each reduction visits at most 1,024 buckets and performs no
+sibling pipelines. Each reduction visits at most 1,024 buckets and performs no
 additional index scan.
+
+## Running totals and changes between bands
+
+To return metrics inside each bucket, put them under the numeric histogram.
+For example, send this body to `POST /products/_search`.
+
+```json
+{
+  "size": 0,
+  "aggs": {
+    "bands": {
+      "histogram": {"field": "price_cents", "interval": 1000},
+      "aggs": {
+        "running": {"cumulative_sum": {"buckets_path": "_count"}},
+        "change": {"derivative": {"buckets_path": "_count"}}
+      }
+    }
+  }
+}
+```
+
+For counts 2, 0 and 2, the running totals are 2, 2 and 4. The first bucket
+omits `change` because it has no predecessor. The next two changes are -2
+and 2. These are raw differences in count. The interval width does not
+scale them. With typed keys the output names are `simple_value#running`
+and `derivative#change`.
+
+- Omit `min_doc_count` or set it to zero. Empty buckets count as zero,
+  including those added by `extended_bounds`.
+- Use `aggs` or `aggregations` with one or both metrics, once each.
+  Each accepts only `{"buckets_path":"_count"}`. Child names must use
+  1 to 128 ASCII letters, digits, hyphens or underscores. The names
+  `key`, `key_as_string` and `doc_count` are reserved.
+- Filter and histogram children share a request limit of 16 metrics.
+  Repeated child labels count towards the 16 MiB bucket label budget.
+  Both metrics share one pass over at most 1,024 buckets per histogram
+  without rereading documents.
+
+## Verification
 
 Run `node benchmarks/bucket-pipeline.mjs PORT [SECOND_PORT]` on disposable
 loopback servers to compare fixed expectations with and without typed keys.

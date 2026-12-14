@@ -171,7 +171,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Minimum matches](docs/minimum-match.md) (main only) | bool and text match | Signed counts, percentages and conditional rules. |
 | [Filtered metrics](docs/filter-aggregation.md) (main only) | One exact keyword term | Count matching documents and compute numeric metrics before pagination. |
 | [Date histograms](docs/date-histogram.md) (main only) | Calendar or fixed intervals in UTC or a fixed offset | Up to 1,024 positions with millisecond keys. No daylight saving transitions. |
-| [Bucket pipelines](docs/bucket-pipeline.md) (main only) | Sum, average, minimum or maximum over numeric histogram counts | Includes empty buckets when present and returns all tied extrema. |
+| [Bucket pipelines](docs/bucket-pipeline.md) (main only) | Summaries, cumulative sums and differences over numeric histogram counts | Includes empty buckets when present and returns all tied extrema. |
 | [Numeric histograms](docs/histogram.md) (main only) | Top-level histogram over long or double fields | Up to 1,024 positions, counting a document once per bucket. |
 | [Exact vector search](docs/vectors.md) (main only) | knn on one mapped field | Squared L2 with one optional term filter. No approximate graph or embedding generation. |
 | [Field weights](docs/field-boost.md) (main only) | multi_match with title^3 | Add weighted matches per token. All query tokens must match. |

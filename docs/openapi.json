@@ -2041,6 +2041,18 @@
                         "min": 0,
                         "max": 20
                       }
+                    },
+                    "aggs": {
+                      "running": {
+                        "cumulative_sum": {
+                          "buckets_path": "_count"
+                        }
+                      },
+                      "change": {
+                        "derivative": {
+                          "buckets_path": "_count"
+                        }
+                      }
                     }
                   },
                   "printers": {
@@ -11294,12 +11306,166 @@
                 }
               }
             }
+          },
+          "aggs": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 2,
+            "propertyNames": {
+              "pattern": "^[A-Za-z0-9_-]{1,128}$",
+              "not": {
+                "enum": [
+                  "key",
+                  "doc_count",
+                  "key_as_string"
+                ]
+              }
+            },
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "cumulative_sum": {
+                      "type": "object",
+                      "properties": {
+                        "buckets_path": {
+                          "const": "_count"
+                        }
+                      },
+                      "required": [
+                        "buckets_path"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "cumulative_sum"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "derivative": {
+                      "type": "object",
+                      "properties": {
+                        "buckets_path": {
+                          "const": "_count"
+                        }
+                      },
+                      "required": [
+                        "buckets_path"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "derivative"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "description": "One of each type at most. Requires zero min_doc_count."
+          },
+          "aggregations": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 2,
+            "propertyNames": {
+              "pattern": "^[A-Za-z0-9_-]{1,128}$",
+              "not": {
+                "enum": [
+                  "key",
+                  "doc_count",
+                  "key_as_string"
+                ]
+              }
+            },
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "cumulative_sum": {
+                      "type": "object",
+                      "properties": {
+                        "buckets_path": {
+                          "const": "_count"
+                        }
+                      },
+                      "required": [
+                        "buckets_path"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "cumulative_sum"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "derivative": {
+                      "type": "object",
+                      "properties": {
+                        "buckets_path": {
+                          "const": "_count"
+                        }
+                      },
+                      "required": [
+                        "buckets_path"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "derivative"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "description": "One of each type at most. Requires zero min_doc_count."
           }
         },
         "required": [
           "histogram"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "not": {
+          "required": [
+            "aggs",
+            "aggregations"
+          ]
+        },
+        "dependentSchemas": {
+          "aggs": {
+            "properties": {
+              "histogram": {
+                "properties": {
+                  "min_doc_count": {
+                    "const": 0
+                  }
+                }
+              }
+            }
+          },
+          "aggregations": {
+            "properties": {
+              "histogram": {
+                "properties": {
+                  "min_doc_count": {
+                    "const": 0
+                  }
+                }
+              }
+            }
+          }
+        }
       },
       "HistogramResult": {
         "type": "object",
@@ -11327,7 +11493,19 @@
                 "key",
                 "doc_count"
               ],
-              "additionalProperties": false
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "value"
+                ],
+                "additionalProperties": false
+              },
+              "maxProperties": 4
             }
           }
         },

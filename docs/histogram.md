@@ -52,8 +52,8 @@ counted before pagination, with no sampling.
   ±(2^53 - 1) are rejected. Absolute bucket ordinals must be below 2^52.
   Division underflow to zero and nonfinite keys are rejected.
 - No date histograms, time zones, offsets, hard bounds, keyed output,
-  scripts, per-bucket metrics or custom ordering. Unsupported options fail
-  validation.
+  scripts or custom ordering. The supported child metrics are
+  [running totals and changes](bucket-pipeline.md) over bucket counts.
 
 Run `node benchmarks/histogram.mjs RUST_PORT REFERENCE_PORT` on disposable
 loopback servers. The fixture checks ten expected results and two invalid

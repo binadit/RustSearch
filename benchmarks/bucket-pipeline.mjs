@@ -1,4 +1,4 @@
-// Fixed expectations for pipeline metrics over sibling histogram counts.
+// Fixed expectations for pipeline metrics over numeric histogram counts.
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 
@@ -58,7 +58,33 @@ async function probe(port) {
         assert.deepEqual(values[extrema+'max'],{value:max[0],keys:max[1]});
       }
     }
-    console.log(port, trials.length * 2, 'histogram pipeline checks passed');
+    const series = [
+      [group,cents,[1,2,0,1,1,0,2]],
+      [none,cents,[]],
+      [none,{...cents,min_doc_count:0,extended_bounds:{min:-1,max:10}},[0,0,0]],
+      [group,{field:'reading',interval:1.25},[2,2,0,2]]
+    ];
+    const aggregations = {
+      running:{cumulative_sum:{buckets_path:'_count'}},
+      difference:{derivative:{buckets_path:'_count'}}
+    };
+    for (const [query,histogram,counts] of series) {
+      const aggs = {bands:{histogram,aggregations}};
+      for (const typed of [false,true]) {
+        const response = await call('POST','/_search?typed_keys=' + typed,{size:1,from:1,query,aggs});
+        const rows = response.aggregations[typed ? 'histogram#bands' : 'bands'].buckets;
+        assert.deepEqual(rows.map(row => row.doc_count),counts);
+        for (const [i,row] of rows.entries()) {
+          const total = counts.slice(0,i+1).reduce((a,b) => a+b,0);
+          assert.deepEqual(row[typed ? 'simple_value#running' : 'running'],{value:total});
+          assert.deepEqual(row[typed ? 'derivative#difference' : 'difference'],
+            i === 0 ? undefined : {value:counts[i]-counts[i-1]});
+        }
+      }
+    }
+    const bands = {histogram:{...cents,min_doc_count:1},aggregations};
+    await call('POST','/_search',{size:0,aggs:{bands}},400);
+    console.log(port, (trials.length + series.length) * 2 + 1, 'histogram pipeline checks passed');
   } finally {
     await call('DELETE','');
   }

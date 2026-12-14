@@ -315,6 +315,9 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         bands = [(b["key"], b["doc_count"]) for b in metrics["bands"]["buckets"]]
         if bands != [(0, 1), (10, 1), (20, 0)]:
             raise AssertionError("Unexpected histogram counts")
+        buckets=metrics["bands"]["buckets"]
+        if [b["running"]["value"] for b in buckets] != [1,2,2] or "change" in buckets[0] or [b["change"]["value"] for b in buckets[1:]] != [0,-1]:
+            raise AssertionError("Unexpected cumulative sum or derivative")
         for kind, expected_bucket in [("sum",{"value":2}),("avg",{"value":2/3}),("min",{"value":0,"keys":["20.0"]}),("max",{"value":1,"keys":["0.0","10.0"]})]:
             if metrics[kind+"_bucket_result"] != expected_bucket:
                 raise AssertionError("Unexpected histogram pipeline result")

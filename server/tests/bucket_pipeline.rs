@@ -106,3 +106,96 @@ async fn reject_chains_paths_options_and_excess_aggregations() {
     }
     call(&api, "POST", "_search", body, 400).await;
 }
+
+fn series() -> Value {
+    json!({"size":0,"aggs":{"bands":{
+ "histogram":{"field":"price","interval":10},
+ "aggs":{"running":{"cumulative_sum":{"buckets_path":"_count"}},"change":{"derivative":{"buckets_path":"_count"}}}
+ },"total":{"sum_bucket":{"buckets_path":"bands>_count"}}}})
+}
+
+#[tokio::test]
+async fn local_series_counts_previous_bucket_including_zero_and_preserves_siblings() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    call(&api, "PUT", "_doc/a", json!({"price":[-10,-9,10,30]}), 201).await;
+    call(&api, "PUT", "_doc/b", json!({"price":10}), 201).await;
+    let result = call(&api, "POST", "_search?typed_keys=true", series(), 200).await;
+    let values = &result["aggregations"];
+    assert_eq!(values["simple_value#total"]["value"], 4.);
+    let rows = values["histogram#bands"]["buckets"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    for (row, (total, change)) in rows.iter().zip([
+        (1., None),
+        (1., Some(-1.)),
+        (3., Some(2.)),
+        (3., Some(-2.)),
+        (4., Some(1.)),
+    ]) {
+        assert_eq!(row["simple_value#running"], json!({"value":total}));
+        assert_eq!(
+            row.get("derivative#change").cloned(),
+            change.map(|n| json!({"value":n}))
+        );
+    }
+}
+
+#[tokio::test]
+async fn series_bounded_independently_of_hits_and_shares_filter_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    call(&api, "PUT", "_doc/a", json!({"price":0,"kind":"a"}), 201).await;
+    let mut body = series();
+    body["aggs"]["bands"]["histogram"]["extended_bounds"] = json!({"min":0,"max":10230});
+    body["aggs"]["bands"]["aggregations"] =
+        json!({"change":{"derivative":{"buckets_path":"_count"}}});
+    call(&api, "POST", "_search", body.clone(), 400).await;
+    body["aggs"]["bands"]
+        .as_object_mut()
+        .unwrap()
+        .remove("aggs");
+    let response = call(&api, "GET", "_search", body, 200).await;
+    let rows = response["aggregations"]["bands"]["buckets"]
+        .as_array()
+        .unwrap();
+    assert_eq!(rows.len(), 1024);
+    assert!(rows[0].get("change").is_none());
+    assert_eq!(rows[1]["change"]["value"], -1.);
+    assert_eq!(rows[1023]["change"]["value"], 0.);
+    let mut body = series();
+    for i in 1..8 {
+        body["aggs"][format!("more{i}")] = series()["aggs"]["bands"].take();
+    }
+    call(&api, "POST", "_search", body.clone(), 200).await;
+    body["aggs"]["filtered"] =
+        json!({"filter":{"term":{"kind.keyword":"a"}},"aggs":{"x":{"sum":{"field":"price"}}}});
+    call(&api, "POST", "_search", body, 400).await;
+}
+
+#[tokio::test]
+async fn series_rejects_bad_names_paths_options_and_gaps() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    call(&api, "PUT", "_doc/a", json!({"price":0}), 201).await;
+    let running = json!({"cumulative_sum":{"buckets_path":"_count"}});
+    for children in [
+        json!({}),
+        json!({"x":running,"y":running}),
+        json!({"key":running}),
+        json!({"key_as_string":running}),
+        json!({"doc_count":running}),
+        json!({("x".repeat(129)):running}),
+        json!({"a.b":running}),
+        json!({"x":{"derivative":{"buckets_path":"other"}}}),
+        json!({"x":{"derivative":{"buckets_path":"_count","unit":"1h"}}}),
+        json!({"x":{"cumulative_sum":{"buckets_path":"_count","script":"x"}}}),
+        json!({"x":{"sum":{"field":"price"}}}),
+    ] {
+        let mut body = series();
+        body["aggs"]["bands"]["aggs"] = children;
+        call(&api, "POST", "_search", body, 400).await;
+    }
+    let mut body = series();
+    body["aggs"]["bands"]["histogram"]["min_doc_count"] = json!(1);
+    call(&api, "POST", "_search", body, 400).await;
+}

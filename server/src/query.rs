@@ -414,6 +414,7 @@ mod bucket;
 pub enum Projection {
     Terms(Terms),
     Pipeline(bucket::Pipeline),
+    Series(bucket::Series),
 }
 pub struct Terms {
     pub name: String,
@@ -486,7 +487,7 @@ fn filter_aggregation(
             .ok_or_else(|| invalid("expected child metrics"))?;
         *remaining = remaining
             .checked_sub(children.len())
-            .ok_or_else(|| invalid("at most 16 metrics across filter aggregations"))?;
+            .ok_or_else(|| invalid("at most 16 filter and histogram child metrics combined"))?;
         for (name, child) in children {
             if name.trim().is_empty() || name == "doc_count" {
                 return Err(invalid("invalid filter child name"));
@@ -746,7 +747,25 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Projection>)> {
                 continue;
             }
             if agg.get("terms").is_none() {
-                let (kind, options) = single(agg)?;
+                let (kind, options) = if let Some(options) = agg.get("histogram") {
+                    let spec = object(agg, &["histogram", "aggs", "aggregations"])?;
+                    if let Some(children) = aggregations(spec)? {
+                        if options
+                            .get("min_doc_count")
+                            .is_some_and(|v| v.as_u64() != Some(0))
+                        {
+                            return Err(invalid("histogram pipelines require min_doc_count zero"));
+                        }
+                        projections.push(Projection::Series(bucket::Series::parse(
+                            name,
+                            children,
+                            &mut remaining,
+                        )?));
+                    }
+                    ("histogram", options)
+                } else {
+                    single(agg)?
+                };
                 if let Some(pipeline) = bucket::Pipeline::parse(name, kind, options, aggs)? {
                     projections.push(Projection::Pipeline(pipeline));
                     continue;
@@ -794,6 +813,7 @@ pub fn type_keys(
     for projection in projections {
         match projection {
             Projection::Pipeline(pipeline) => pipeline.type_keys(),
+            Projection::Series(series) => series.type_keys(),
             Projection::Terms(term) => {
                 if schema.get(&term.field) != Some(&FieldType::Keyword) {
                     return Err(invalid("typed terms require a keyword field"));
@@ -875,6 +895,10 @@ pub fn output(
             let term = match projection {
                 Projection::Pipeline(pipeline) => {
                     pipeline.append(&mut aggs)?;
+                    continue;
+                }
+                Projection::Series(series) => {
+                    series.append(&mut aggs, &mut label_budget)?;
                     continue;
                 }
                 Projection::Terms(term) => term,
