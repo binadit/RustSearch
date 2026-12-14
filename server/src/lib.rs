@@ -6,6 +6,7 @@ mod compression;
 mod dashboard;
 mod encode;
 mod explain;
+mod field_mapping;
 mod flush;
 mod global_bulk;
 mod highlight;
@@ -641,6 +642,10 @@ fn router(catalog: Arc<Catalog>) -> Router {
             get(multi_read::global).layer(DefaultBodyLimit::max(1024)),
         )
         .route("/{index}/_mapping", get(handle))
+        .route(
+            "/{index}/_mapping/field/{fields}",
+            get(field_mapping::handle),
+        )
         .route("/{index}/_mappings", get(handle))
         .route("/_cat/aliases", get(aliases::cat_aliases))
         .route("/_cat/aliases/{name}", get(aliases::cat_aliases))

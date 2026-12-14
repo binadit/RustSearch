@@ -23,7 +23,7 @@ putSearchPipeline getSearchPipeline listSearchPipelines deleteSearchPipeline
 putPipeline getPipeline listPipelines getInlineSimulation postInlineSimulation getIngestSimulation postIngestSimulation deletePipeline
 putComponentTemplate postComponentTemplate componentTemplateExists getComponentTemplate listComponentTemplates
 putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexTemplate deleteTemplate deleteComponentTemplate
-createIndex getIndex indexExists getMapping getMappings globalMapping globalMappings getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
+createIndex getIndex indexExists getMapping getFieldMapping getMappings globalMapping globalMappings getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists listNamedIndices getSegments getGlobalSegments postFlush getFlush postGlobalFlush getGlobalFlush postRefresh getRefresh postGlobalRefresh getGlobalRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
 getSearch postSearch catCount catIndexCount openPit getPitPage postPitPage closePit getScrollPage postScrollPage clearScroll getMultiSearch postMultiSearch getCount postCount getGlobalCount postGlobalCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
@@ -88,7 +88,7 @@ def call(port, method, url, body, media, token, compress, extra=None):
 
 def check_operation(spec, port, tokens, path, method, operation, compress, state):
     name = operation["operationId"]
-    url = path.format(alias="current", new_index="tickets-fresh", index="tickets-copy" if name in ("getIndexAlias", "headGetIndexAlias") else "tickets", name="current", id=name if "CreateDocument" in name else "1")
+    url = path.format(fields="subject,open,absent", alias="current", new_index="tickets-fresh", index="tickets-copy" if name in ("getIndexAlias", "headGetIndexAlias") else "tickets", name="current", id=name if "CreateDocument" in name else "1")
 
     if name in ("createDataStream", "getDataStream", "getStreamStats", "deleteDataStream", "streamRetention"):
         url = path.format(name="audit-events")
@@ -237,6 +237,11 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     check(schema, response)
     if name == "getMapping":
         state["mapping"]=response
+    if name == "getFieldMapping":
+        props = state["mapping"]["tickets"]["mappings"]["properties"]
+        fields = {f: {"full_name": f, "mapping": {f: props[f]}} for f in ("subject", "open")}
+        if response != {"tickets": {"mappings": fields}}:
+            raise AssertionError("Unexpected selection of field mappings")
     if name in ("globalMapping","globalMappings","getMappings") and response.get("tickets")!=state["mapping"]["tickets"]:
         raise AssertionError("Unexpected ticket mapping")
     if name in ("postGlobalCount","getGlobalCount"):

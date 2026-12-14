@@ -26,6 +26,7 @@ components = ['GET /_component_template','POST /_index_template/_simulate_index/
 refresh = ['GET /_refresh','POST /_refresh']
 cat_indices = ['GET /_cat/indices/{index}']
 global_count = ['GET /_count','POST /_count']
+field_mapping = ['GET /{index}/_mapping/field/{fields}']
 global_mapping = ['GET /_mapping','GET /_mappings','GET /{index}/_mappings']
 segments = ['GET /_segments','GET /{index}/_segments']
 flush = ['GET /_flush','POST /_flush','GET /{index}/_flush','POST /{index}/_flush']
@@ -66,6 +67,7 @@ register = routes.sort.map do |method, path, operation, version|
   evidence = 'benchmarks/refresh.mjs' if refresh.include?(key)
   evidence = 'benchmarks/cat-indices.mjs' if cat_indices.include?(key)
   evidence = 'benchmarks/global-count.mjs' if global_count.include?(key)
+  evidence = 'benchmarks/field-mapping.mjs' if field_mapping.include?(key)
   evidence = 'benchmarks/global-mapping.mjs' if global_mapping.include?(key)
   evidence = 'benchmarks/segments.mjs' if segments.include?(key)
   evidence = 'benchmarks/flush.mjs' if flush.include?(key)
@@ -92,7 +94,7 @@ register = routes.sort.map do |method, path, operation, version|
   { route: key, operation: operation, added: version,
     status: evidence ? 'partial' : 'unverified', evidence: evidence }
 end
-missing = (compared + writes + dynamic + client + multi + global_multi + global_get + global_bulk + ingest + search_pipelines + parity + copies + analysis + aliases + explanations + templates + components + refresh + cat_indices + global_count + global_mapping + segments + flush + cat_aliases + cat_count + stats + scroll + pit + rollover + direct + streams) - register.map { |row| row.fetch(:route) }
+missing = (compared + writes + dynamic + client + multi + global_multi + global_get + global_bulk + ingest + search_pipelines + parity + copies + analysis + aliases + explanations + templates + components + refresh + cat_indices + global_count + global_mapping + field_mapping + segments + flush + cat_aliases + cat_count + stats + scroll + pit + rollover + direct + streams) - register.map { |row| row.fetch(:route) }
 abort "Reference routes changed: #{missing.join(', ')}" unless missing.empty?
 if ARGV[1] == '--tsv'
   puts "route\toperation\tadded\tstatus\tevidence"

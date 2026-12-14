@@ -594,6 +594,114 @@
         ]
       }
     },
+    "/{index}/_mapping/field/{fields}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getFieldMapping",
+        "summary": "Read named leaf mappings on one physical index",
+        "x-required-grant": "read:{index}",
+        "description": "Requires read:{index} when authenticated. Omit unknown leaves and containers. No aliases, metadata, patterns, query options or request body.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "maxProperties": 1,
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "mappings": {
+                        "type": "object",
+                        "minProperties": 0,
+                        "maxProperties": 64,
+                        "additionalProperties": {
+                          "type": "object",
+                          "properties": {
+                            "full_name": {
+                              "type": "string"
+                            },
+                            "mapping": {
+                              "type": "object",
+                              "minProperties": 1,
+                              "maxProperties": 1,
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type"
+                                ]
+                              }
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "full_name",
+                            "mapping"
+                          ]
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "mappings"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "fields",
+            "required": true,
+            "description": "One to 64 distinct comma-separated field paths, each up to 128 UTF-8 bytes and 16 segments.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8255
+            },
+            "example": "subject,open",
+            "in": "path"
+          }
+        ]
+      }
+    },
     "/{index}/_source/{id}": {
       "parameters": [
         {

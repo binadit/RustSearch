@@ -447,6 +447,30 @@ fn cli_enforces_bearer_scopes() {
     send("POST", "/_aliases", &reader, "", add, 403);
     send("POST", "/_aliases", &writer, "", add, 403);
     send("POST", "/_aliases", &admin, "", add, 200);
+    let fields = "/catalog/_mapping/field/title%2Cprice";
+    send("GET", fields, &reader, "", "", 200);
+    send("GET", fields, &writer, "", "", 403);
+    send("GET", fields, &admin, "", "", 200);
+    send("GET", "/other/_mapping/field/name", &writer, "", "", 404);
+    send("GET", "/other/_mapping/field/name", &reader, "", "", 403);
+    send(
+        "GET",
+        "/%63atalog/_mapping/field/name",
+        &reader,
+        "",
+        "",
+        403,
+    );
+    send(
+        "GET",
+        "/catalog%2Cother/_mapping/field/name",
+        &reader,
+        "",
+        "",
+        403,
+    );
+    send("GET", "/catalog/_mapping/field/a/b", &reader, "", "", 403);
+    send("GET", fields, &reader, guard, "", 403);
     for method in ["GET", "HEAD"] {
         send(method, "/catalog/_stats/docs", &reader, "", "", 200);
         send(method, "/other/_stats/docs", &reader, "", "", 403);

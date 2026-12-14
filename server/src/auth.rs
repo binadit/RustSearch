@@ -158,7 +158,11 @@ impl Role {
             return false;
         }
         let route = (segments.next(), segments.next(), segments.next());
+        if segments.next().is_some() {
+            return false;
+        }
         let grants = match (method, route) {
+            (&Method::GET, (Some("_mapping"), Some("field"), Some(_))) => read,
             (&Method::GET | &Method::HEAD, (None | Some("_mapping" | "_mappings"), None, None))
             | (&Method::GET | &Method::HEAD, (Some("_stats"), Some("docs"), None))
             | (&Method::GET | &Method::HEAD | &Method::POST, (Some("_explain"), Some(_), None))

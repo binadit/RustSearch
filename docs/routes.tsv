@@ -406,7 +406,7 @@ GET /{index}/_field_caps	field_caps.2	1.0	unverified	-
 GET /{index}/_flush	indices.flush.2	1.0	partial	benchmarks/flush.mjs
 GET /{index}/_flush/synced	indices.synced_flush.2	1.0	unverified	-
 GET /{index}/_mapping	indices.get_mapping.1	1.0	partial	benchmarks/parity.mjs
-GET /{index}/_mapping/field/{fields}	indices.get_field_mapping.1	1.0	unverified	-
+GET /{index}/_mapping/field/{fields}	indices.get_field_mapping.1	1.0	partial	benchmarks/field-mapping.mjs
 GET /{index}/_mappings	indices.get_mapping.3	1.0	partial	benchmarks/global-mapping.mjs
 GET /{index}/_mget	mget.2	1.0	partial	benchmarks/parity.mjs
 GET /{index}/_msearch	msearch.2	1.0	partial	benchmarks/msearch.mjs

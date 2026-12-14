@@ -45,7 +45,7 @@ pub use segments::SegmentStats;
 pub mod suggest;
 mod vectors;
 pub mod verify;
-pub use mapping::{validate_mapping, visit_values};
+pub use mapping::{validate_mapping, validate_name as validate_field_name, visit_values};
 pub use vectors::Knn;
 
 #[derive(Debug, thiserror::Error)]

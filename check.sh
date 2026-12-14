@@ -64,6 +64,7 @@ node benchmarks/refresh.mjs "$port"
 node benchmarks/cat-indices.mjs "$port"
 node benchmarks/multi-alias.mjs "$port"
 node benchmarks/global-count.mjs "$port"
+node --check benchmarks/field-mapping.mjs
 node benchmarks/global-mapping.mjs "$port"
 node benchmarks/segments.mjs "$port"
 node benchmarks/flush.mjs "$port"

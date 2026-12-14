@@ -2,7 +2,8 @@ use super::{BTreeMap, Error, FieldType, Index, Result, Value};
 
 pub(crate) const MAX_KEYWORD_BYTES: usize = 8192;
 
-fn validate_name(name: &str) -> Result<()> {
+/// Validate one explicit field path using the same rules as schema creation.
+pub fn validate_name(name: &str) -> Result<()> {
     if name.len() > 128
         || name.split('.').count() > 16
         || name.split('.').any(|part| {
