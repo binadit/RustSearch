@@ -137,3 +137,5 @@ empty export, writes 259 synthetic documents, deletes one, verifies all
 A separate loopback fixture simulates redirects, partial responses,
 malformed JSON, duplicate keys and IDs, shard errors, oversized records
 and PIT cleanup failure. No credentials or external data are required.
+
+See the [isolated Security plugin test](export-security.md) for a reproducible HTTPS export with a scoped reader and explicit checks for denied reads and writes.
