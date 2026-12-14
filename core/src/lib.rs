@@ -23,6 +23,7 @@ mod cursor;
 mod deletes;
 mod dictionary;
 mod fuzzy;
+pub mod pit;
 mod proximity;
 pub use fuzzy::Fuzzy;
 mod mapping;

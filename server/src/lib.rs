@@ -13,6 +13,8 @@ mod ingest;
 mod mget;
 mod msearch;
 mod pipelines;
+mod pit;
+pub use pit::PitOwner;
 mod query;
 mod reindex;
 mod replication;
@@ -275,6 +277,7 @@ fn publish(staging: tempfile::TempDir) -> Result<PathBuf> {
     Ok(staging.keep())
 }
 struct Catalog {
+    pits: pit::Registry,
     ingest: ingest::Pipelines,
     search_pipelines: search_pipeline::Pipelines,
     templates: templates::Templates,
@@ -373,6 +376,7 @@ fn open_catalog(
     }
     let mirror = replication::Mirror::open(dir, publish, follow, !indices.is_empty())?;
     let catalog = Arc::new(Catalog {
+        pits: Default::default(),
         ingest: ingest::Pipelines::load(dir)?,
         search_pipelines: search_pipeline::Pipelines::load(dir)?,
         templates: templates::Templates::load(dir)?,
@@ -395,6 +399,7 @@ fn open_catalog(
                 .post(msearch::global)
                 .layer(DefaultBodyLimit::max(1024 * 1024)),
         )
+        .merge(pit::routes())
         .merge(templates::routes())
         .route(
             "/_aliases",
@@ -601,6 +606,7 @@ async fn handle(
                 catalog.dir.join(format!("index-{name}")),
                 trash.path().join("old"),
             )?;
+            catalog.pits.invalidate(name);
             indices.remove(name);
             drop(indices);
             // The namespace change already committed. Files in a failed cleanup

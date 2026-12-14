@@ -46,7 +46,7 @@ set on each request, including documents before the boundary.
 - The server retains no cursor state. Keep the same physical index, query
   and sort. Each page uses a fresh reader. Updates, deletions, additions
   or alias switches between requests can change results or cause skips
-  or repeats. Point-in-time readers and scroll are unsupported.
+  or repeats. For a stable match-all export, use the separate [point-in-time API](pit.md). Scroll is unsupported.
 - Each request scans all matches. The collector keeps at most one page
   of segment candidates and one merged page at once. Aggregations have
   their own budgets. The ordinary single-field sort remains unchanged.

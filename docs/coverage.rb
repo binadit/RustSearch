@@ -24,6 +24,7 @@ dynamic = ['PUT /{index}/_doc/{id}', 'POST /{index}/_mget', 'GET /{index}/_sourc
 client = ['GET /{index}/_count', 'HEAD /{index}', 'PUT /{index}/_bulk', 'POST /{index}/_update/{id}']
 components = ['GET /_component_template','POST /_index_template/_simulate_index/{name}'] + %w[GET HEAD PUT POST DELETE].map { |method| "#{method} /_component_template/{name}" }
 stats = ['GET /_stats/{metric}', 'GET /{index}/_stats/{metric}']
+pit = ['POST /{index}/_search/point_in_time','GET /_search','POST /_search','DELETE /_search/point_in_time']
 templates = ['GET /_index_template'] + %w[GET HEAD PUT POST DELETE].map { |method| "#{method} /_index_template/{name}" }
 aliases = ['GET /_alias','GET /_aliases','GET /{index}/_alias','HEAD /{index}/_alias','GET /{index}/_alias/{name}','HEAD /{index}/_alias/{name}','POST /_aliases','HEAD /_alias/{name}','GET /_alias/{name}']
 copies = ['POST /_reindex']
@@ -51,6 +52,7 @@ register = routes.sort.map do |method, path, operation, version|
   evidence = 'benchmarks/client.cjs' if client.include?(key)
   evidence = 'benchmarks/components.mjs' if components.include?(key)
   evidence = 'benchmarks/stats.mjs' if stats.include?(key)
+  evidence = 'benchmarks/pit.mjs' if pit.include?(key)
   evidence = 'benchmarks/templates.mjs' if templates.include?(key)
   evidence = 'benchmarks/aliases.mjs' if aliases.include?(key)
   evidence = 'benchmarks/reindex.mjs' if copies.include?(key)
@@ -66,7 +68,7 @@ register = routes.sort.map do |method, path, operation, version|
   { route: key, operation: operation, added: version,
     status: evidence ? 'partial' : 'unverified', evidence: evidence }
 end
-missing = (compared + writes + dynamic + client + multi + global_multi + global_get + global_bulk + ingest + search_pipelines + parity + copies + analysis + aliases + explanations + templates + components + stats) - register.map { |row| row.fetch(:route) }
+missing = (compared + writes + dynamic + client + multi + global_multi + global_get + global_bulk + ingest + search_pipelines + parity + copies + analysis + aliases + explanations + templates + components + stats + pit) - register.map { |row| row.fetch(:route) }
 abort "Reference routes changed: #{missing.join(', ')}" unless missing.empty?
 if ARGV[1] == '--tsv'
   puts "route\toperation\tadded\tstatus\tevidence"

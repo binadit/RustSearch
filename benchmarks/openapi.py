@@ -26,7 +26,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexT
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch getMultiSearch postMultiSearch getCount postCount postReindex changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex
+getSearch postSearch openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex
 """.split()
 
 
@@ -84,10 +84,12 @@ def call(port, method, url, body, media, token, compress):
         return response.status, data
 
 
-def check_operation(spec, port, tokens, path, method, operation, compress):
+def check_operation(spec, port, tokens, path, method, operation, compress, state):
     name = operation["operationId"]
     url = path.format(index="tickets-copy" if name in ("getIndexAlias", "headGetIndexAlias") else "tickets", name="current", id=name if "CreateDocument" in name else "1")
 
+    if name == "openPit":
+        url += "?keep_alive=30s"
     if name == "simulateIndexTemplate":
         url = path.format(name="orders-test")
     def check(schema, instance):
@@ -97,6 +99,10 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
     if "requestBody" in operation:
         (media, content), = operation["requestBody"]["content"].items()
         example = content["example"]
+        if name in ("getPitPage","postPitPage"):
+            example = {**example, "pit":{"id":state["pit"]}}
+        if name == "closePit":
+            example = {"pit_id":[state["pit"]]}
         check(content["schema"], example)
         text = example if media == "application/x-ndjson" else json.dumps(example)
         if "MultiSearch" in name:
@@ -126,6 +132,13 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
     response = json.loads(data)
     schema = operation["responses"][str(status)]["content"]["application/json"]["schema"]
     check(schema, response)
+    if name == "openPit":
+        state["pit"] = response["pit_id"]
+    if name in ("getPitPage","postPitPage"):
+        if response["pit_id"] != state["pit"] or response["hits"]["hits"][0]["sort"] != [5,"1"]:
+            raise AssertionError("Unexpected PIT page")
+    if name == "closePit" and response["pits"][0]["pit_id"] != state.pop("pit"):
+        raise AssertionError("Unexpected PIT close")
     # The bulk examples index one ticket with minutes [5, 15, 15].
     expected = {"count": 3, "min": 5, "max": 15, "sum": 35, "avg": 35 / 3}
     if name in ("getExplain", "postExplain"):
@@ -260,8 +273,9 @@ def main():
     if missing or len(ORDER) != len(operations):
         raise AssertionError(f"Update the operation sequence: {sorted(missing)}")
     with local_server(args.binary.resolve(strict=True)) as (port, tokens):
+        state = {}
         for name in ORDER:
-            check_operation(spec, port, tokens, *operations[name], args.gzip)
+            check_operation(spec, port, tokens, *operations[name], args.gzip, state)
         nested_examples(spec, port, tokens, args.gzip)
         vector_examples(spec, port, tokens, args.gzip)
     print(f"Validated OpenAPI and {len(ORDER)} operations, examples, grants and responses")

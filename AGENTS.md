@@ -24,6 +24,7 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 | Complete a search (main only) | [match_bool_prefix](docs/autocomplete.md) | Preserve trailing spaces. Treat approximate hits as suggestions. Ask for more input if a prefix is too broad. |
 | Allow a gap between words (main only) | [match_phrase with slop](docs/phrase.md) | Positive slop supports two tokens. Verify the source before quoting. |
 | Suggest spelling candidates (main only) | [fuzzy](docs/fuzzy.md) with explicit fuzziness | Results marked _rustsearch.approximate need independent exact verification. Never substitute them for identifier matches. |
+| Export a small frozen index (main only) | [Point in time](docs/pit.md) | Admin only. Match all, sort by long and ascending _id. Reuse the returned private ID and close it promptly. Never log the ID. |
 | Continue a long-field sort (main only) | [search_after](docs/search-after.md) | Reuse both sort values exactly. The next page can reflect intervening writes. |
 | Require all words (main only) | [match operator](docs/minimum-match.md) | Set operator to and. A plain text match now defaults to or. Review must_not when migrating. |
 | Show matched text (main only) | [highlight](docs/highlight.md) with one string match | Preserve HTML escaping. Use _source for evidence or quotations. |

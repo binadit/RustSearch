@@ -222,9 +222,10 @@ async fn authorize(
     {
         let key = bearer(req.headers()).and_then(|token| {
             keys.iter()
-                .find(|k| bool::from(k.token.as_slice().ct_eq(token)))
+                .enumerate()
+                .find(|(_, k)| bool::from(k.token.as_slice().ct_eq(token)))
         });
-        let Some(key) = key else {
+        let Some((ordinal, key)) = key else {
             return (
                 StatusCode::UNAUTHORIZED,
                 [(header::WWW_AUTHENTICATE, "Bearer")],
@@ -243,6 +244,8 @@ async fn authorize(
         {
             return StatusCode::FORBIDDEN.into_response();
         }
+        req.extensions_mut()
+            .insert(rustsearch_server::PitOwner(ordinal));
         if !key.admin {
             req.extensions_mut().insert(rustsearch_server::ScopedGrant);
         }

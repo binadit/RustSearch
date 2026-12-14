@@ -5595,6 +5595,265 @@
           }
         ]
       }
+    },
+    "/{index}/_search/point_in_time": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "post": {
+        "operationId": "openPit",
+        "summary": "Capture a small local index",
+        "x-required-grant": "admin",
+        "description": "Local admin only. One physical index, fixed expiry, same credential throughout. No followers, filters, aliases, aggregation or renewal. Close promptly.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PitCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "in": "query",
+            "name": "keep_alive",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0?[1-9]|[1-5][0-9]|60)s$"
+            }
+          }
+        ]
+      }
+    },
+    "/_search/point_in_time": {
+      "delete": {
+        "operationId": "closePit",
+        "summary": "Close one point in time",
+        "x-required-grant": "admin",
+        "description": "Local admin only. One physical index, fixed expiry, same credential throughout. No followers, filters, aliases, aggregation or renewal. Close promptly.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PitClosed"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PitClose"
+              },
+              "example": {
+                "pit_id": [
+                  "00000000000000000000000000000000"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/_search": {
+      "get": {
+        "operationId": "getPitPage",
+        "summary": "Page through a local snapshot",
+        "x-required-grant": "admin",
+        "description": "Local admin only. One physical index, fixed expiry, same credential throughout. No followers, filters, aliases, aggregation or renewal. Close promptly.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PitResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PitPage"
+              },
+              "example": {
+                "pit": {
+                  "id": "00000000000000000000000000000000"
+                },
+                "sort": [
+                  {
+                    "minutes": "asc"
+                  },
+                  {
+                    "_id": "asc"
+                  }
+                ],
+                "size": 1
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postPitPage",
+        "summary": "Page through a local snapshot",
+        "x-required-grant": "admin",
+        "description": "Local admin only. One physical index, fixed expiry, same credential throughout. No followers, filters, aliases, aggregation or renewal. Close promptly.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PitResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PitPage"
+              },
+              "example": {
+                "pit": {
+                  "id": "00000000000000000000000000000000"
+                },
+                "sort": [
+                  {
+                    "minutes": "asc"
+                  },
+                  {
+                    "_id": "asc"
+                  }
+                ],
+                "size": 1
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -9689,6 +9948,248 @@
             "additionalProperties": false
           }
         ]
+      },
+      "PitCreated": {
+        "type": "object",
+        "properties": {
+          "pit_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "creation_time": {
+            "type": "integer"
+          },
+          "_shards": {
+            "$ref": "#/components/schemas/ShardSummary"
+          }
+        },
+        "required": [
+          "pit_id",
+          "creation_time",
+          "_shards"
+        ],
+        "additionalProperties": false
+      },
+      "PitClosed": {
+        "type": "object",
+        "properties": {
+          "pits": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "pit_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                },
+                "successful": {
+                  "const": true
+                }
+              },
+              "required": [
+                "pit_id",
+                "successful"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "pits"
+        ],
+        "additionalProperties": false
+      },
+      "PitClose": {
+        "type": "object",
+        "properties": {
+          "pit_id": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        },
+        "required": [
+          "pit_id"
+        ],
+        "additionalProperties": false
+      },
+      "PitResults": {
+        "type": "object",
+        "properties": {
+          "took": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timed_out": {
+            "type": "boolean"
+          },
+          "hits": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "relation": {
+                    "type": "string",
+                    "enum": [
+                      "eq"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "relation"
+                ]
+              },
+              "hits": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Hit"
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "total",
+              "hits"
+            ]
+          },
+          "aggregations": {
+            "type": "object",
+            "minProperties": 0,
+            "maxProperties": 16,
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TermsResult"
+                },
+                {
+                  "$ref": "#/components/schemas/MetricResult"
+                },
+                {
+                  "$ref": "#/components/schemas/StatsResult"
+                },
+                {
+                  "$ref": "#/components/schemas/HistogramResult"
+                }
+              ]
+            }
+          },
+          "_shards": {
+            "$ref": "#/components/schemas/ShardSummary"
+          },
+          "_rustsearch": {
+            "type": "object",
+            "properties": {
+              "approximate": {
+                "const": true
+              }
+            },
+            "required": [
+              "approximate"
+            ],
+            "additionalProperties": false
+          },
+          "pit_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "took",
+          "timed_out",
+          "hits",
+          "pit_id"
+        ]
+      },
+      "PitPage": {
+        "type": "object",
+        "properties": {
+          "pit": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          "query": {
+            "const": {
+              "match_all": {}
+            }
+          },
+          "sort": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 1,
+                "additionalProperties": {
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ]
+                }
+              },
+              {
+                "const": {
+                  "_id": "asc"
+                }
+              }
+            ]
+          },
+          "from": {
+            "const": 0
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "default": 10
+          },
+          "search_after": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              },
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            ]
+          }
+        },
+        "required": [
+          "pit",
+          "sort"
+        ],
+        "additionalProperties": false
       }
     }
   }

@@ -169,6 +169,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Numeric histograms](docs/histogram.md) (main only) | Top-level histogram over long or double fields | Up to 1,024 positions, counting a document once per bucket. |
 | [Exact vector search](docs/vectors.md) (main only) | knn on one mapped field | Squared L2 with one optional term filter. No approximate graph or embedding generation. |
 | [Autocomplete](docs/autocomplete.md) (main only) | One match_bool_prefix clause | Up to 128 distinct completions. A trailing space completes the last text token. |
+| [Point in time](docs/pit.md) (main only) | Stable match-all exports for admins | One physical index, up to 20,000 documents and 8 MiB of source and IDs. Fixed lifetime up to 60 seconds. |
 | [Highlights](docs/highlight.md) (main only) | Whole text values for a single string match | HTML-escaped output with fixed em tags. Use _source for original text. |
 | [Phrase proximity](docs/phrase.md) (main only) | Two text tokens with slop 1 to 8 | Each match must occur in a single value. Local scoring differs from Lucene. |
 | [Typo tolerance](docs/fuzzy.md) (main only) | One explicit fuzzy clause | Up to two edits. Search responses mark approximate candidates. |
