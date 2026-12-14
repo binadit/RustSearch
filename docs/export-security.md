@@ -42,9 +42,10 @@ interruption.
 A fixture administrator creates two single-document indexes. A separate
 reader gets read permissions for `visible`. The following checks run.
 
-- HTTPS mapping access on `visible` succeeds.
-- Mapping and document reads on `denied` return HTTP 403.
+- HTTPS mapping and settings access on `visible` succeeds. The test role also grants `indices:monitor/settings/get` for that index.
+- Mapping, settings and document reads on `denied` return HTTP 403.
 - An attempt to replace the document on `visible` returns HTTP 403.
+- The [metadata assessment](assess-https.md) confirms the keyword field and settings on the permitted index. It exits 1 without a report on the denied index.
 - The [exporter](export.md) runs with `--https` and a private reader
   configuration. Its permitted export passes the v1 integrity checks and
   contains the expected document and source. Its denied run exits 1 and

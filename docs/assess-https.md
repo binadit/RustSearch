@@ -62,3 +62,5 @@ compares full and partial results with the offline CLI, and checks
 access denial, response limits, physical-name validation, redirects
 and redaction on a loopback TLS fixture. It does not certify the scope
 of a real account or discover metadata silently filtered by a server.
+
+See the [isolated OpenSearch Security test](export-security.md) for a native example with separate allowed and denied indexes.

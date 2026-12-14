@@ -17,6 +17,7 @@ const [minimal,bundle]=process.argv.slice(2);
 assert.ok(process.argv.length===4 && process.env.OPENSEARCH_JAVA_HOME && !process.env.NODE_DEBUG);
 assert.ok(existsSync(join(minimal,'lib','opensearch-3.9.0.jar')));
 const plugin='opensearch-security';
+const assessor=fileURLToPath(new URL('../tools/assess-https.mjs',import.meta.url));
 const exporter=fileURLToPath(new URL('../tools/export.mjs',import.meta.url));
 process.umask(0o077);
 const work=mkdtempSync(join(tmpdir(),'rs-security-'));
@@ -122,7 +123,7 @@ export_visible:
   cluster_permissions: ["cluster_composite_ops_ro"]
   index_permissions:
     - index_patterns: ["visible"]
-      allowed_actions: ["read", "indices:admin/mappings/get", "indices:data/read/point_in_time/*"]
+      allowed_actions: ["read", "indices:admin/mappings/get", "indices:monitor/settings/get", "indices:data/read/point_in_time/*"]
 `);
   writeFileSync(join(security,'config.yml'),`_meta:
   type: config
@@ -171,12 +172,37 @@ async function run() {
     assert.equal(await call(admin,'PUT','/'+index+'/_doc/a?refresh=true',{tag:index}),201);
   }
   assert.equal(await call(reader,'GET','/visible/_mapping'),200);
+  assert.equal(await call(reader,'GET','/visible/_settings'),200);
   assert.equal(await call(reader,'GET','/denied/_mapping'),403);
+  assert.equal(await call(reader,'GET','/denied/_settings'),403);
   assert.equal(await call(reader,'GET','/denied/_doc/a'),403);
   assert.equal(await call(reader,'PUT','/visible/_doc/a',{tag:'changed'}),403);
   const auth=join(work,'reader.json');
   writeFileSync(auth,JSON.stringify({username:reader,password:passwords.get(reader),ca}),{mode:0o600});
   for (const index of ['visible','denied']) {
+    const assessment=spawnSync(process.execPath,[assessor,String(port),index,auth],
+      {encoding:'utf8',env:{},timeout:30000});
+    assert.equal(assessment.status,index==='visible'?0:1);
+    // Check redaction before any diagnostic could print captured output.
+    for (const hidden of [reader,passwords.get(reader),auth,ca,index,'tag']) {
+      assert.ok(!(assessment.stdout+assessment.stderr).includes(hidden));
+    }
+    if (index==='visible') {
+      assert.equal(assessment.stderr,'');
+      const report=JSON.parse(assessment.stdout);
+      assert.equal(report.format,'rustsearch-assessment-v1');
+      assert.deepEqual(report.coverage,{mappings:'inspected',settings:'inspected'});
+      assert.equal(report.indices.length,1);
+      const [row]=report.indices;
+      assert.equal(row.fields,1);
+      assert.deepEqual(row.types,{keyword:1});
+      assert.ok(row.settings.topology>=1 && row.settings.generated>=1);
+      assert.equal(report.plugins,null);
+      assert.equal(report.scripts,null);
+    } else {
+      assert.equal(assessment.stdout,'');
+      assert.equal(assessment.stderr,'Source metadata assessment unavailable\n');
+    }
     const file=join(work,index+'.ndjson');
     const result=spawnSync(process.execPath,[exporter,String(port),index,file,'--https',auth],
       {encoding:'utf8',env:{},timeout:30000});
@@ -189,6 +215,7 @@ async function run() {
       assert.deepEqual(JSON.parse(rows[0].source),{tag:'visible'});
     } else assert.ok(!existsSync(file));
   }
+  console.log('Scoped mapping and settings assessment, redaction and denied metadata verified');
   console.log('Authenticated OpenSearch export, denied index and write refusal verified');
 }
 try { await run(); }
