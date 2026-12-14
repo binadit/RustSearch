@@ -1,6 +1,6 @@
 //! Translate the supported request shapes. An ignored condition would silently broaden results.
 use super::{ApiError, Result, invalid};
-use rustsearch_core::{Boolean, Clause, FieldType, Search, SearchResult, Sort};
+use rustsearch_core::{Boolean, Clause, FieldType, Metric, Search, SearchResult, Sort};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -291,8 +291,17 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Terms>)> {
         let aggs = aggs
             .as_object()
             .filter(|v| v.len() <= 16)
-            .ok_or_else(|| invalid("expected at most 16 terms aggregations"))?;
+            .ok_or_else(|| invalid("expected at most 16 aggregations"))?;
         for (name, agg) in aggs {
+            if agg.get("terms").is_none() {
+                let (kind, options) = single(agg)?;
+                let kind = serde_json::from_value(Value::String(kind.into()))
+                    .map_err(|_| invalid("unsupported aggregation"))?;
+                object(options, &["field"])?;
+                let field = string(&options["field"])?.to_owned();
+                search.metrics.insert(name.clone(), Metric { field, kind });
+                continue;
+            }
             let definition = object(agg, &["terms", "aggs", "aggregations"])?;
             let cardinality_name = cardinality(definition, &mut search)?;
             let opts = object(&agg["terms"], &["field", "size"])?;
@@ -327,13 +336,14 @@ pub fn output(
         .map(|h| json!({"_index":index,"_id":h.id,"_score":h.score,"_source":h.source}))
         .collect();
     let mut out = json!({"took":took,"timed_out":false,"hits":{"total":{"value":result.total,"relation":"eq"},"hits":hits}});
-    if !terms.is_empty() {
-        let mut aggs = Object::new();
+    if !terms.is_empty() || !result.metrics.is_empty() {
+        let mut aggs: Object = result.metrics.into_iter().collect();
         let counts = if terms.iter().any(|term| term.cardinality_name.is_some()) {
             &result.variant_facets
         } else {
             &result.facets
         };
+        let mut label_budget = 16usize * 1024 * 1024;
         for term in terms {
             let mut buckets: Vec<_> = counts
                 .get(&term.field)
@@ -343,6 +353,14 @@ pub fn output(
             let grouped = result.facets.get(&term.field).ok_or(ApiError::internal())?;
             buckets.sort_unstable_by(|(a, ac), (b, bc)| bc.cmp(ac).then(a.cmp(b)));
             let other: u64 = buckets.iter().skip(term.size).map(|(_, n)| **n).sum();
+            // A field may be requested repeatedly and the sub-aggregation name
+            // appears in every emitted bucket. Bound both before cloning.
+            let child_bytes = term.cardinality_name.as_ref().map_or(0, String::len);
+            for (key, _) in buckets.iter().take(term.size) {
+                label_budget = label_budget
+                    .checked_sub(key.len() + child_bytes)
+                    .ok_or_else(|| invalid("bucket labels exceed 16 MiB, request fewer buckets"))?;
+            }
             let buckets: Vec<_> = buckets
                 .into_iter()
                 .take(term.size)

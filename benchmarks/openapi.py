@@ -1,0 +1,152 @@
+"""Validate the checked-in OpenAPI contract against a disposable local RustSearch CLI."""
+
+import argparse
+from contextlib import closing, contextmanager
+from http.client import HTTPConnection
+import json
+from pathlib import Path
+import re
+import secrets
+from selectors import DefaultSelector, EVENT_READ
+import subprocess
+from tempfile import TemporaryDirectory
+
+from jsonschema import Draft202012Validator
+from openapi_spec_validator import validate
+
+SPEC = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
+# Examples share the tickets index. Read after creating, before deleting.
+ORDER = """
+getServer health clusterHealth listIndices nodes localNode replicationStatus
+createIndex getIndex indexExists getMapping indexDocument addDocument
+putCreateDocument postCreateDocument getDocument getSource documentExists
+getMultiGet postMultiGet updateDocument putBulk postBulk
+getSearch postSearch getMultiSearch postMultiSearch getCount postCount deleteDocument deleteIndex
+""".split()
+
+
+@contextmanager
+def local_server(binary):
+    with TemporaryDirectory(prefix="rustsearch-contract-") as directory:
+        root = Path(directory)
+        auth = root / "tokens"
+        tokens = {grant: secrets.token_hex(32) for grant in
+                  ("admin", "read:{index}", "write:{index}", "read:other", "write:other")}
+        auth.touch(mode=0o600)
+        auth.write_text("".join(
+            f"{token} {grant.format(index='tickets')}\n" for grant, token in tokens.items()
+        ), encoding="ascii")
+        command = [binary, "--auth-file", auth, "--data", root / "data",
+                   "--bind", "127.0.0.1:0"]
+        with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as server:
+            try:
+                with DefaultSelector() as selector:
+                    selector.register(server.stdout, EVENT_READ)
+                    if not selector.select(timeout=10):
+                        raise TimeoutError("RustSearch startup timed out")
+                line = server.stdout.readline().strip()
+                address = re.fullmatch(r"RustSearch listening on http://127\.0\.0\.1:(\d+)", line)
+                if not address:
+                    raise RuntimeError("Expected a loopback listener on an ephemeral port")
+                yield int(address[1]), tokens
+            finally:
+                server.terminate()
+                try:
+                    server.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                    server.wait()
+
+
+def call(port, method, url, body, media, token):
+    headers = {"Content-Type": media} if media else {}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    with closing(HTTPConnection("127.0.0.1", port, timeout=10)) as client:
+        client.request(method, url, body, headers)
+        response = client.getresponse()
+        return response.status, response.read()
+
+
+def check_operation(spec, port, tokens, path, method, operation):
+    name = operation["operationId"]
+    url = path.format(index="tickets", id=name if "CreateDocument" in name else "1")
+
+    def check(schema, instance):
+        Draft202012Validator({"components": spec["components"], **schema}).validate(instance)
+
+    body = media = None
+    if "requestBody" in operation:
+        (media, content), = operation["requestBody"]["content"].items()
+        example = content["example"]
+        check(content["schema"], example)
+        text = example if media == "application/x-ndjson" else json.dumps(example)
+        if "MultiSearch" in name:
+            lines = text.splitlines()
+            if not text.endswith("\n") or len(lines) % 2:
+                raise AssertionError(f"{name}: expected newline-terminated header/body pairs")
+            for line in lines[1::2]:
+                check(spec["components"]["schemas"]["SearchRequest"], json.loads(line))
+        body = text.encode("utf-8")
+
+    required = operation["x-required-grant"]
+    for grant in [None, *tokens]:
+        if grant in ("admin", required):
+            continue
+        status, _ = call(port, method, url, body, media, tokens.get(grant))
+        expected = 403 if grant else 401
+        if status != expected or str(status) not in operation["responses"]:
+            raise AssertionError(f"{name} with grant {grant}: expected {expected}, got {status}")
+
+    status, data = call(port, method, url, body, media, tokens[required])
+    if status not in (200, 201) or str(status) not in operation["responses"]:
+        raise AssertionError(f"{name} with {required}: unexpected HTTP {status}")
+    if method == "HEAD":
+        if data:
+            raise AssertionError(f"{name}: HEAD returned a body")
+        return
+    response = json.loads(data)
+    schema = operation["responses"][str(status)]["content"]["application/json"]["schema"]
+    check(schema, response)
+    # The bulk examples index one ticket with minutes [5, 15, 15].
+    expected = {"count": 3, "min": 5, "max": 15, "sum": 35, "avg": 35 / 3}
+    if name == "postSearch":
+        metrics = response["aggregations"]
+        if metrics["stats_minutes"] != expected:
+            raise AssertionError("Unexpected ticket duration statistics")
+        for key, value in expected.items():
+            field = "value_count" if key == "count" else key
+            if metrics[field + "_minutes"]["value"] != value:
+                raise AssertionError(f"Incorrect {field} metric")
+    if "MultiSearch" in name:
+        items = response["responses"]
+        if [item["status"] for item in items] != [200, 200]:
+            raise AssertionError(f"{name}: expected two successful searches")
+        if items[1]["aggregations"]["duration"] != expected:
+            raise AssertionError(f"{name}: missing or incorrect ticket statistics")
+    if "Bulk" in name and response["errors"]:
+        raise AssertionError(f"{name}: bulk example returned item errors")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path, help="Local RustSearch CLI executable")
+    args = parser.parse_args()
+    spec = json.loads(SPEC.read_text(encoding="utf-8"))
+    validate(spec)
+    operations = {
+        op["operationId"]: (path, method.upper(), op)
+        for path, entry in spec["paths"].items()
+        for method, op in entry.items() if method != "parameters"
+    }
+    missing = set(operations).symmetric_difference(ORDER)
+    if missing or len(ORDER) != len(operations):
+        raise AssertionError(f"Update the operation sequence: {sorted(missing)}")
+    with local_server(args.binary.resolve(strict=True)) as (port, tokens):
+        for name in ORDER:
+            check_operation(spec, port, tokens, *operations[name])
+    print(f"Validated OpenAPI and {len(ORDER)} operations, examples, grants and responses")
+
+
+if __name__ == "__main__":
+    main()

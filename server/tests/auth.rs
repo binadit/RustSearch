@@ -142,6 +142,18 @@ fn cli_enforces_bearer_scopes() {
         send(method, path, &reader, "", "{}", 403);
         send(method, path, &writer, "", r#"{"name":"new"}"#, 201);
     }
+    for method in ["GET", "POST"] {
+        send(method, "/catalog/_msearch", &reader, "", "{}\n{}\n", 200);
+        send(method, "/catalog/_msearch", &writer, "", "{}\n{}\n", 403);
+        send(
+            method,
+            "/catalog/_msearch",
+            &reader,
+            "",
+            "{\"index\":\"other\"}\n{}\n",
+            403,
+        );
+    }
     send("DELETE", "/catalog", &writer, "", "", 403);
     send("DELETE", "/catalog", &admin, "", "", 200);
 }

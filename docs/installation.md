@@ -1,6 +1,6 @@
 # Install RustSearch on macOS or Linux
 
-RustSearch is a local HTTP search engine. You need Git, Rust with Cargo and a native linker to build it. The resulting executable runs without a JVM, Docker or a separate database. Use a trusted local machine. This preview has no authentication or TLS.
+RustSearch is a local HTTP search engine. You need Git, Rust with Cargo and a native linker to build it. The resulting executable runs without a JVM, Docker or a separate database. Use a trusted local machine. The CLI supports [optional bearer tokens](../README.md#control-local-access). The listener uses plaintext HTTP on loopback.
 
 ## Install the 0.2.0-beta.1 prerelease
 
@@ -28,6 +28,7 @@ For a reviewable installation, download [the script](https://github.com/binadit/
 
 ### Build from source
 
+The example pins the published beta. For multi-search, numeric metrics and local active/passive failover, stay on `main` by omitting the `git switch --detach` line below. Build in the checkout to keep the released installation intact. Use a disposable data directory when trying development builds.
 
 On macOS install Apple Command Line Tools with `xcode-select --install` if missing. On Debian or Ubuntu use `sudo apt-get install build-essential git curl ca-certificates`. On other Linux distributions install the equivalent C/C++ toolchain, Git and curl.
 

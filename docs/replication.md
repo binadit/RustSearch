@@ -36,7 +36,7 @@ A write can succeed before it reaches the feed. Poll for the document you wrote 
 - The publisher takes an exclusive writer lock on the feed. Use a new dedicated feed for each dataset. Never reuse an existing feed with a different primary. A publisher replaces the feed snapshot on startup.
 - A background thread polls for changes at one-second intervals. Each changed generation requires a full export and reader rebuild. Budget disk space for both generations plus the feed. A snapshot is consistent per index. Separate indexes can reflect different instants.
 - The follower verifies record structure and CRC32 before switching its local indexes together. CRC32 detects accidental damage. Only read trusted files. A corrupt new snapshot leaves the running follower on its last good generation and triggers retries.
-- If the publisher stops, a running follower may keep returning stale data. A follower restarting from scratch needs a valid snapshot. There is no automatic failover. Never start multiple writers against the same dataset.
+- If the publisher stops, a running follower may keep returning stale data. A follower restarting from scratch needs a valid snapshot. Followers never promote automatically. Never start multiple writers against the same dataset.
 
 ## Restore to a new primary
 
@@ -52,3 +52,18 @@ rustsearch --data recovered-01 --bind 127.0.0.1:19266
 The destination must not exist. Recovery validates the snapshot, rebuilds indexes in a temporary directory, checks that they reopen and then moves them into place. It preserves dynamic and explicit mapping modes. Verify counts, document IDs, field types and searches. Replay any missing writes before switching traffic. Keep the old data and server binary for rollback. To resume replication, stop the old publisher and use a new feed directory for the recovered instance.
 
 Run `bash benchmarks/replication.sh /path/to/rustsearch` for the local failure and restore test.
+
+## Local process failover (main only)
+
+Use a dedicated local directory, a fixed loopback port and an [auth file](installation.md). Run this command in two terminals as the same user, starting the second after the first reports readiness.
+
+```sh
+rustsearch --failover --data "$HOME/.local/share/rustsearch/ha" \
+  --bind 127.0.0.1:19264 --auth-file "$HOME/.config/rustsearch/keys"
+```
+
+The first process serves requests. The second prints a waiting message and blocks on the same exclusive filesystem lock as the writer. On exit or crash of the writer, the kernel releases the lock. The standby reopens the indexes, reloads the auth file and binds the port. It reports standalone mode. Check authenticated health and a known document, then start a replacement standby. Allow for a connection gap and verify uncertain writes by ID before retrying.
+
+The first run pins the address and canonical credential file path in `.failover.json` without storing credentials there. Keep that path stable. Stop both processes before changing configuration. To leave this mode, stop the standby first, stop the writer, back up the directory and move the marker outside the directory before restarting with explicit authentication. Older binaries ignore this marker. Never edit or remove lock files.
+
+A hung process can retain the lock. There is no host, disk or network failover, quorum or live copying in this mode. Use only a trusted local filesystem. Do not combine with publishing, following or restoring. Run `bash benchmarks/failover.sh target/debug/rustsearch` for the disposable crash and credential reload test.

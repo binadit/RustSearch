@@ -829,7 +829,7 @@ version = "0.2.0-beta.1"
 
 [[package]]
 name = "rustsearch-server"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.1+main"
 dependencies = [
  "axum",
  "crc32fast",

@@ -29,9 +29,13 @@ read -r line <"$scratch/listen"
 port=${line##*:}
 bash server/demo.sh "$port"
 node benchmarks/catalog.mjs "$port"
+node benchmarks/parity.mjs "$port"
+node benchmarks/metrics.mjs "$port"
+node benchmarks/msearch.mjs "$port"
 node benchmarks/write.mjs "$port"
 node benchmarks/dynamic.mjs "$port"
 bash benchmarks/agent.sh "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
+bash benchmarks/failover.sh "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 bash benchmarks/replication.sh "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 if grep -n "$(printf '\342\200\224')" ./*.md docs/*.md docs/*.json; then
   echo 'Use ASCII hyphens in documentation.' >&2

@@ -16,6 +16,8 @@ use time::{
 };
 
 mod mapping;
+mod metrics;
+pub use metrics::{Metric, MetricKind};
 mod search;
 pub use mapping::{validate_mapping, visit_values};
 
@@ -75,6 +77,7 @@ pub struct Search {
     pub fields: Vec<String>,
     pub filters: BTreeMap<String, Value>,
     pub facets: Vec<String>,
+    pub metrics: BTreeMap<String, Metric>,
     /// Count a single group identifier per hit. Reject hits missing this identifier.
     pub distinct_by: Option<String>,
     /// Count each distinct keyword in the bucket, skipping absent values.
@@ -92,6 +95,7 @@ impl Default for Search {
             fields: Vec::new(),
             filters: BTreeMap::new(),
             facets: Vec::new(),
+            metrics: BTreeMap::new(),
             distinct_by: None,
             cardinality: None,
             sort: None,
@@ -123,6 +127,8 @@ pub struct SearchResult {
     pub total: usize,
     pub hits: Vec<Hit>,
     pub facets: FacetCounts,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub metrics: BTreeMap<String, Value>,
     /// Original variant counts when grouped facets were requested.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub variant_facets: FacetCounts,
@@ -236,7 +242,7 @@ impl Index {
         for (segment, reader) in searcher.segment_readers().iter().enumerate() {
             for id in reader.doc_ids_alive() {
                 let address = tantivy::DocAddress::new(segment as u32, id);
-                let hit = self.hit(&searcher, address, 0.0)?;
+                let hit = self.hit(&searcher, address, 0.0, None)?;
                 f(hit.id, hit.source)?;
             }
         }
@@ -380,7 +386,7 @@ impl Index {
         let searcher = self.reader.searcher();
         let docs = searcher.search(&query, &TopDocs::with_limit(1).order_by_score())?;
         docs.first()
-            .map(|(_, addr)| self.hit(&searcher, *addr, 0.0).map(|h| h.source))
+            .map(|(_, addr)| self.hit(&searcher, *addr, 0.0, None).map(|h| h.source))
             .transpose()
     }
 
@@ -389,6 +395,7 @@ impl Index {
         searcher: &tantivy::Searcher,
         addr: tantivy::DocAddress,
         score: f32,
+        source_budget: Option<&mut usize>,
     ) -> Result<Hit> {
         let doc: TantivyDocument = searcher.doc(addr)?;
         let id = doc
@@ -400,6 +407,11 @@ impl Index {
             .get_first(self.source)
             .and_then(|v| v.as_bytes())
             .ok_or(Error::Corrupt)?;
+        if let Some(remaining) = source_budget {
+            *remaining = remaining.checked_sub(bytes.len()).ok_or_else(|| {
+                Error::Invalid("page sources exceed 16 MiB, request fewer hits".into())
+            })?;
+        }
         let source = serde_json::from_slice(bytes).map_err(|_| Error::Corrupt)?;
         Ok(Hit { id, source, score })
     }

@@ -6,6 +6,8 @@ Search JSON documents with a single native binary, a directory on disk and a fam
 
 **0.2.0-beta.1** runs on loopback. Start with disposable copies of your data on a trusted machine. The CLI supports optional [bearer tokens](#control-local-access). Authentication is off by default. Keep the HTTP listener private.
 
+**Which version do I need?** The downloads below are for `0.2.0-beta.1`. Multi-search, numeric metrics and local active/passive failover are available only in the [main branch](docs/installation.md#build-from-source). Use the [beta.1 contract](https://github.com/binadit/RustSearch/blob/v0.2.0-beta.1/docs/openapi.json) with the published binary.
+
 ## Why build another search engine?
 
 We wanted to answer “Which invoices mention freight?” without first answering “How much heap should I give the JVM?” RustSearch puts the index next to your application. The garbage collector is welcome to take the afternoon off.
@@ -156,7 +158,8 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | Retrieval | GET `/_source/{id}`, GET or POST `/_mget` | Up to 256 IDs and 16 MiB per multi-get response. |
 | Bulk | PUT or POST `/_bulk` | NDJSON, one index, up to 10,000 actions. Use `index`, `create` or `delete` once per ID. Only delete always requires `_id`. |
 | Search and count | GET or POST `/_search` and `/_count` with JSON | `match_all`, `match`, `multi_match`, `match_phrase`, `prefix`, `wildcard`, `term`, `terms`, `ids`, `range` and `bool`. One sort key. |
-| Aggregations | `aggs` or `aggregations` in `/_search` | Terms buckets with optional distinct keyword counts. |
+| Aggregations | `aggs` or `aggregations` in `/_search` | Terms buckets with optional distinct keyword counts. Numeric metrics require main. |
+| Multi-search (main only) | GET or POST `/_msearch` | One index, 1 to 32 searches per NDJSON request. Inspect every result. |
 
 **Choose IDs for retries.** An automatically generated ID changes on every request. To prevent duplicate imports after a network failure, supply a stable ID. A bulk `create` collision returns status 409 on that item and keeps the existing document.
 
@@ -186,6 +189,23 @@ A `match` requires all words. A phrase also requires their order and positions. 
 
 Each of `must`, `filter`, `must_not` and `should` accepts a single leaf or a nonempty array. Nested Boolean groups are unsupported. When a query has `should` clauses and no `must` or `filter`, at least one must match. Otherwise the default is zero.
 
+### Run multiple searches and calculate prices (main only)
+
+With the three shoes above, look up an EAN and summarize prices in a single request. Send each header and search body on separate lines, including a final newline.
+
+```sh
+curl -fsS "$base/shoes/_msearch" -H 'Content-Type: application/x-ndjson' --data-binary @- <<'NDJSON'
+{}
+{"query":{"term":{"ean":"0042"}}}
+{"index":"shoes"}
+{"size":0,"aggs":{"prices":{"stats":{"field":"cents"}}}}
+NDJSON
+```
+
+Check `responses` in order. The first entry finds variant `a`. The second returns `aggregations.prices` with count 3, min 7500, max 9100, sum 25500 and avg 8500. Each result has its own `status`. A malformed batch fails before execution. A header may contain only the same index as the URL. A different target returns HTTP 403. Concurrent writes can become visible between searches in a batch.
+
+Use the same aggregation in a single `/_search`. Top-level `stats`, `value_count`, `min`, `max`, `sum` and `avg` accept a `long` or `double` field. Single metrics return `value`. Every non-null array element counts, including duplicates. With no values, count and sum are zero and the other metrics are null. Long sums and extrema use signed 64-bit integers. A sum overflow in `sum` or `stats` returns HTTP 400. Averages and double metrics use floating-point arithmetic.
+
 ### Limits
 
 | Resource | Limit |
@@ -194,7 +214,9 @@ Each of `must`, `filter`, `must_not` and `should` accepts a single leaf or a non
 | Exact strings | 8,192 UTF-8 bytes. Longer virtual keywords are skipped while the text remains available. Oversized explicit keywords fail validation. |
 | Query | 32 leaf clauses including up to four prefix or wildcard patterns of 128 bytes each. Up to 256 match fields in total, 4,096 bytes and 64 tokens per text query. |
 | Filters and results | 4,096 values per `terms` or `ids` filter. Use string IDs. Use `term` or `range` for dates. Maximum `from + size` is 10,000. |
-| Aggregations | 16 facets, 100,000 matched documents and a bounded counting budget |
+| Aggregations | 16 aggregations, 100,000 matched documents and a shared accounting budget of 64,000,000 bytes |
+| Search output (main only) | 16 MiB of raw hit sources per page and a separate 16 MiB for bucket keys plus repeated cardinality names. These limits exclude the rest of the JSON envelope. Exceeding either returns HTTP 400. |
+| Multi-search (main only) | 1 MiB request, 16 MiB combined response. Reduce the batch or page size on HTTP 413. |
 | Local server | 32 indexes, 8 MiB request body, 16 active tasks |
 
 During a burst, up to 160 search or count requests with bodies of at most 64 KiB can wait up to 250 ms for an execution slot. This timeout covers queueing only. When all slots are busy, writes and larger requests receive HTTP 429 immediately. Limit concurrent imports at the client.
@@ -221,6 +243,8 @@ Send `Authorization: Bearer <token>`. Restart the process after changes. A write
 A single writer can publish snapshots with `--publish DIRECTORY`. A read-only process can follow that directory with `--follow DIRECTORY`. Keep each data directory separate from the feed. Monitor `GET /_rustsearch/replication` for the role and latest snapshot status. A follower can lag behind the publisher.
 
 For offline recovery, run `rustsearch --data NEW_DIRECTORY --restore FILE` with a trusted snapshot and a destination that does not exist. This command exits after rebuilding the indexes. Start the server separately and compare IDs, document counts and representative queries before switching applications. See [replication and recovery](docs/replication.md).
+
+**Local failover (main only).** Use `--failover` for an active and standby process sharing the same local data directory, fixed bind address and port, and required `--auth-file`. This protects against process failure on one machine. It cannot recover a failed disk or host. The option excludes `--publish`, `--follow` and `--restore`. See [the operating procedure](docs/replication.md).
 
 ## Measure it yourself
 
@@ -260,6 +284,19 @@ cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
+
+### Validate the OpenAPI contract (main only)
+
+The optional [contract test](benchmarks/openapi.py) needs Python 3.11+ on Unix, `jsonschema` and `openapi-spec-validator`. Run it against a trusted CLI built from the same checkout.
+
+```sh
+cargo build --locked -p rustsearch-server
+python3 -m venv target/openapienv
+target/openapienv/bin/python -m pip install 'jsonschema==4.26.0' 'openapi-spec-validator==0.9.0'
+target/openapienv/bin/python benchmarks/openapi.py target/debug/rustsearch
+```
+
+The test validates the OpenAPI 3.1 file, starts the supplied binary on a temporary loopback port and checks every documented operation. It generates private test tokens, verifies missing and incorrect grants, sends request examples and checks actual responses against their schemas. It deletes its temporary data on exit. No existing server or credentials are needed.
 
 Run `./check.sh` for the wider suite including dependency auditing, [process isolation](docs/isolatie.md) and local comparisons. Generate the route inventory with Ruby 3 and a checkout of the [pinned OpenSearch specification](https://github.com/opensearch-project/opensearch-api-specification/tree/1687111aaf6d3983811be203b021bfb3fbd814b6).
 

@@ -1,0 +1,199 @@
+//! Numeric aggregations read fast fields, independently of stored source and pagination.
+use super::{BTreeMap, Error, FieldType, Index, Result, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tantivy::{DocAddress, Searcher};
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetricKind {
+    Avg,
+    Min,
+    Max,
+    Sum,
+    ValueCount,
+    Stats,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Metric {
+    pub field: String,
+    pub kind: MetricKind,
+}
+
+enum Accumulator {
+    Long {
+        min: i64,
+        max: i64,
+        sum: i128,
+    },
+    Double {
+        min: f64,
+        max: f64,
+        sum: f64,
+        correction: f64,
+    },
+}
+
+struct Stats {
+    count: u64,
+    values: Accumulator,
+}
+
+impl Stats {
+    fn new(kind: FieldType) -> Result<Self> {
+        let values = match kind {
+            FieldType::Long => Accumulator::Long {
+                min: i64::MAX,
+                max: i64::MIN,
+                sum: 0,
+            },
+            FieldType::Double => Accumulator::Double {
+                min: f64::INFINITY,
+                max: f64::NEG_INFINITY,
+                sum: 0.,
+                correction: 0.,
+            },
+            _ => {
+                return Err(Error::Invalid(
+                    "metrics require a long or double field".into(),
+                ));
+            }
+        };
+        Ok(Self { count: 0, values })
+    }
+
+    fn collect(
+        &mut self,
+        searcher: &Searcher,
+        field: &str,
+        addresses: &[DocAddress],
+        remaining: &mut usize,
+    ) -> Result<()> {
+        for docs in addresses.chunk_by(|a, b| a.segment_ord == b.segment_ord) {
+            let fast = searcher.segment_reader(docs[0].segment_ord).fast_fields();
+            let mut record = || -> Result<()> {
+                *remaining = remaining.checked_sub(8).ok_or_else(|| {
+                    Error::Invalid("too many metric values, narrow the query".into())
+                })?;
+                self.count += 1;
+                Ok(())
+            };
+            match &mut self.values {
+                Accumulator::Long { min, max, sum } => {
+                    let column = fast.i64(field)?;
+                    for v in docs
+                        .iter()
+                        .flat_map(|doc| column.values_for_doc(doc.doc_id))
+                    {
+                        record()?;
+                        *min = (*min).min(v);
+                        *max = (*max).max(v);
+                        // The accounting limit bounds the sum to fewer than 2^23 i64 values.
+                        *sum += i128::from(v);
+                    }
+                }
+                Accumulator::Double {
+                    min,
+                    max,
+                    sum,
+                    correction,
+                } => {
+                    let column = fast.f64(field)?;
+                    for v in docs
+                        .iter()
+                        .flat_map(|doc| column.values_for_doc(doc.doc_id))
+                    {
+                        record()?;
+                        *min = min.min(v);
+                        *max = max.max(v);
+                        // Neumaier summation retains small residuals across cancellation.
+                        let next = *sum + v;
+                        *correction += if sum.abs() >= v.abs() {
+                            (*sum - next) + v
+                        } else {
+                            (v - next) + *sum
+                        };
+                        *sum = next;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn output(&self, kind: MetricKind) -> Result<Value> {
+        use MetricKind::*;
+        let overflow = || Error::Invalid("numeric aggregation overflow".into());
+        let count = self.count;
+        let (min, max, floating_sum, sum) = match self.values {
+            Accumulator::Long { min, max, sum } => (
+                json!(min),
+                json!(max),
+                sum as f64,
+                i64::try_from(sum).ok().map(Value::from),
+            ),
+            Accumulator::Double {
+                min,
+                max,
+                sum,
+                correction,
+            } => {
+                let total = sum + correction;
+                (
+                    json!(min),
+                    json!(max),
+                    total,
+                    total.is_finite().then(|| Value::from(total)),
+                )
+            }
+        };
+        let present = |v: Value| if count == 0 { Value::Null } else { v };
+        let average = || -> Result<Value> {
+            if count == 0 {
+                return Ok(Value::Null);
+            }
+            if !floating_sum.is_finite() {
+                return Err(overflow());
+            }
+            Ok(Value::from(floating_sum / count as f64))
+        };
+        Ok(match kind {
+            ValueCount => json!({"value":count}),
+            Min => json!({"value":present(min)}),
+            Max => json!({"value":present(max)}),
+            Avg => json!({"value":average()?}),
+            Sum => json!({"value":sum.ok_or_else(overflow)?}),
+            Stats => {
+                json!({"count":count,"min":present(min),"max":present(max),"sum":sum.ok_or_else(overflow)?,"avg":average()?})
+            }
+        })
+    }
+}
+
+impl Index {
+    pub(super) fn metrics(
+        &self,
+        metrics: &BTreeMap<String, Metric>,
+        searcher: &Searcher,
+        addresses: &[DocAddress],
+        remaining: &mut usize,
+    ) -> Result<BTreeMap<String, Value>> {
+        let mut fields = BTreeMap::new();
+        let mut output = BTreeMap::new();
+        for (name, metric) in metrics {
+            let field = metric.field.as_str();
+            let stats = match fields.entry(field) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    let mut stats = Stats::new(self.field(field)?.1)?;
+                    stats.collect(searcher, field, addresses, remaining)?;
+                    slot.insert(stats)
+                }
+                std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
+            };
+            output.insert(name.clone(), stats.output(metric.kind)?);
+        }
+        Ok(output)
+    }
+}

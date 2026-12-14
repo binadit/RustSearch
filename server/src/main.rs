@@ -9,6 +9,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut auth_file = None;
     let mut publish = None;
     let mut follow = None;
+    let mut failover = false;
     let mut restore = None;
     let mut bind: SocketAddr = "127.0.0.1:9200".parse()?;
     while let Some(arg) = args.next() {
@@ -18,6 +19,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .ok_or("missing option value")
         };
         match arg.as_str() {
+            "--failover" if !failover => failover = true,
             "--data" if data.is_none() => data = Some(PathBuf::from(value()?)),
             "--bind" => bind = value()?.parse()?,
             "--auth-file" if auth_file.is_none() => auth_file = Some(PathBuf::from(value()?)),
@@ -30,7 +32,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH] [--publish DIRECTORY | --follow DIRECTORY | --restore FILE]"
+                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH] [--failover | --publish DIRECTORY | --follow DIRECTORY | --restore FILE]"
                 );
                 return Ok(());
             }
@@ -44,6 +46,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         return Err("only loopback addresses are supported".into());
     }
     let path = data.ok_or("specify --data DIRECTORY")?;
+    if failover
+        && (bind.port() == 0
+            || auth_file.is_none()
+            || publish.is_some()
+            || follow.is_some()
+            || restore.is_some())
+    {
+        return Err(
+            "--failover requires a fixed port, --auth-file and no replication or restore flags"
+                .into(),
+        );
+    }
     if let Some(snapshot) = restore {
         if publish.is_some() || follow.is_some() || auth_file.is_some() {
             return Err("restore is an offline operation".into());
@@ -52,9 +66,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         println!("Snapshot restored into a new data directory.");
         return Ok(());
     }
-    let access = auth::Access::load(auth_file.as_deref())?;
+    let mut access = auth::Access::load(auth_file.as_deref())?;
+    let pending = if failover {
+        let app = rustsearch_server::failover_app(
+            &path,
+            bind,
+            auth_file.as_deref().ok_or("missing auth file")?,
+        )?;
+        access = auth::Access::load(auth_file.as_deref())?;
+        Some(app)
+    } else {
+        None
+    };
     let listener = TcpListener::bind(bind).await?;
-    let app = rustsearch_server::replicated_app(&path, publish, follow)?;
+    let app = match pending {
+        Some(app) => app,
+        None => rustsearch_server::replicated_app(&path, publish, follow)?,
+    };
     let app = access.protect(app, listener.local_addr()?);
     println!("RustSearch listening on http://{}", listener.local_addr()?);
     axum::serve(listener, app)

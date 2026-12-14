@@ -1,6 +1,7 @@
 //! Single-node, loopback-only subset of the OpenSearch HTTP API.
 mod dashboard;
 mod infer;
+mod msearch;
 mod query;
 mod replication;
 use axum::{
@@ -220,12 +221,54 @@ pub fn replicated_app(
     publish: Option<PathBuf>,
     follow: Option<PathBuf>,
 ) -> std::result::Result<Router, Failure> {
+    open_catalog(dir, publish, follow, None)
+}
+
+/// Wait for exclusive ownership of an authenticated local service.
+/// The CLI must reload credentials after this returns, before binding.
+pub fn failover_app(
+    dir: &FsPath,
+    bind: std::net::SocketAddr,
+    auth: &FsPath,
+) -> std::result::Result<Router, Failure> {
+    let identity = serde_json::to_vec(&(bind, auth.canonicalize()?))?;
+    open_catalog(dir, None, None, Some(identity))
+}
+
+fn open_catalog(
+    dir: &FsPath,
+    publish: Option<PathBuf>,
+    follow: Option<PathBuf>,
+    identity: Option<Vec<u8>>,
+) -> std::result::Result<Router, Failure> {
     fs::create_dir_all(dir)?;
+    let config = dir.join(".failover.json");
     let lock = File::options()
         .create(true)
         .append(true)
         .open(dir.join(".rustsearch.lock"))?;
-    lock.try_lock()?;
+    match lock.try_lock() {
+        Ok(()) => (),
+        Err(std::fs::TryLockError::WouldBlock) if identity.is_some() => {
+            if fs::read(&config).ok().as_ref() != identity.as_ref() {
+                return Err("active service has no matching failover configuration".into());
+            }
+            println!("RustSearch waiting for local failover");
+            lock.lock()?;
+        }
+        Err(e) => return Err(e.into()),
+    }
+    match (identity, config.try_exists()?) {
+        (Some(id), false) => {
+            let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+            tmp.write_all(&id)?;
+            tmp.as_file().sync_all()?;
+            tmp.persist_noclobber(&config)?;
+        }
+        (Some(id), true) if fs::read(config)? == id => (),
+        (None, false) => (),
+        _ => return Err("directory requires matching --failover, address and auth file".into()),
+    }
     let mut indices = HashMap::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -264,6 +307,12 @@ pub fn replicated_app(
         .route("/{index}", put(handle).get(handle).delete(handle))
         .route("/{index}/_mapping", get(handle))
         .route("/{index}/_source/{id}", get(handle))
+        .route(
+            "/{index}/_msearch",
+            get(msearch::handle)
+                .post(msearch::handle)
+                .layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
         .route("/{index}/_mget", post(handle).get(handle))
         .route("/{index}/_doc", post(handle))
         .route("/{index}/_create/{id}", post(handle).put(handle))

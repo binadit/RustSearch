@@ -10,7 +10,28 @@ Start with OpenSearch 3.9.0 as the comparison baseline. Record the exact server 
 2. **API compatibility.** The existing client passes all agreed scenarios after changing only its endpoint and credentials. Document any conversion or reindexing separately.
 3. **Platform compatibility.** Operations, access controls, fault recovery, dashboards, connectors and every inventoried extension have passed tests for the specified version. Keep missing behavior, unknown differences and external Java dependencies visible.
 
-Import the [API specification](https://github.com/opensearch-project/opensearch-api-specification) at a pinned revision using [coverage.rb](coverage.rb). Supplement the inventory with [settings and behavior](https://docs.opensearch.org/latest/api-reference/), [plugins](https://docs.opensearch.org/latest/install-and-configure/plugins/) and customer scenarios. Compare each new upstream version. The current script identifies 14 partially compared method/path pairs. It makes no claim that every option on those routes works.
+Import the [API specification](https://github.com/opensearch-project/opensearch-api-specification) at a pinned revision using [coverage.rb](coverage.rb). Supplement the inventory with [settings and behavior](https://docs.opensearch.org/latest/api-reference/), [plugins](https://docs.opensearch.org/latest/install-and-configure/plugins/) and customer scenarios. Compare each new upstream version. The [route inventory](routes.tsv) covers 783 method/path pairs from [revision 1687111](https://github.com/opensearch-project/opensearch-api-specification/tree/1687111aaf6d3983811be203b021bfb3fbd814b6). On main, 28 pairs have partial comparison evidence and 755 are unverified. No route has a claim of full parity. This upstream snapshot spans multiple versions and plugins. Filter each target by actual availability on the reference installation before evaluating compatibility.
+
+Regenerate the inventory from that revision with `ruby docs/coverage.rb /path/to/spec-repo --tsv > docs/routes.tsv`. The default output is JSON. A partial row links to one reproducible probe. Retain the exact version, options, expected failures and known differences before promoting a row.
+
+### Implementation order and exit tests
+
+| Order | Work | Evidence required to advance |
+| --- | --- | --- |
+| 1 | RS-04 to RS-08, RS-15 to RS-17. Common client requests, mapping changes, optimistic concurrency, aliases and reindexing | Replay create, conflicting update, bulk retry, alias switch, rollback and restart with the same client. Compare individual failures and stored documents. |
+| 2 | RS-10 to RS-14. Query DSL, analysis, aggregations, paging, nested and vector retrieval | Compare hits, order, bucket counts, empty values, cursor continuity and error responses. Measure vector recall against exhaustive search. |
+| 3 | RS-19 to RS-23. Permissions, durability, distributed shards, elections and recovery | Prove access boundaries, interrupt a writer during commit, isolate a minority partition and restore a quorum. Verify all acknowledged writes and prevent dual writers. |
+| 4 | RS-18 and RS-24 through RS-30. Connectors, clients, dashboards, extensions, packaging and migration | Run the inventory against each supported version, record every exception, repeat upgrades and rollback on fresh machines and obtain independent pilot results. |
+
+Run RS-02, RS-03 and RS-09 alongside affected integrations. Keep external exposure disabled until the security checks pass. The local process takeover test does not qualify as a distributed election test.
+
+### Development evidence after beta.1
+
+On disposable single-node RustSearch and OpenSearch 3.9.0 instances, run `node benchmarks/NAME.mjs RUST_PORT REFERENCE_PORT` for each of `catalog`, `dynamic`, `write`, `metrics`, `msearch` and `parity`. Use `node benchmarks/client.cjs RUST_PORT REFERENCE_PORT` with the official JS client installed separately. The probes create and remove temporary indexes. Use isolated instances only.
+
+- RS-13. Both servers passed 48 numeric checks across four filtered queries. Top-level numeric metrics only. Histogram, pipeline and per-bucket numeric metrics remain open.
+- RS-15. Both passed ten scoped multi-search checks, including invalid requests. Global multi-search and cross-index headers remain open.
+- RS-21. The local crash test checks credential reload, a committed document and a new write after takeover. It shares one disk and one host.
 
 Track each item's ID, version, method and path or feature, parameters, expected output and failure behavior, owner, dependencies, tests, evidence, deviations, intended integration and rollback. Record progress from open through implemented, tested and released. Publish exact counts and retain excluded or untested items. A different API can qualify for workflow coverage only.
 

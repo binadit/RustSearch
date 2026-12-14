@@ -281,9 +281,11 @@ impl Index {
     }
 
     pub fn search(&self, request: &Search) -> Result<SearchResult> {
-        if request.from.saturating_add(request.size) > 10_000 || request.facets.len() > 16 {
+        if request.from.saturating_add(request.size) > 10_000
+            || request.facets.len() + request.metrics.len() > 16
+        {
             return Err(Error::Invalid(
-                "maximum result window 10000 and 16 facets".into(),
+                "maximum result window 10000 and 16 aggregations".into(),
             ));
         }
         if let Some(key) = &request.cardinality {
@@ -375,35 +377,38 @@ impl Index {
                     .collect(),
             )
         };
+        let mut source_budget = 16 * 1024 * 1024;
         let hits = addresses
             .into_iter()
             .take(request.size)
-            .map(|(score, addr)| self.hit(&searcher, addr, score))
+            .map(|(score, addr)| self.hit(&searcher, addr, score, Some(&mut source_budget)))
             .collect::<Result<_>>()?;
-        let (facets, variant_facets) = self.facets(request, &searcher, &query, total)?;
+        let (facets, variant_facets, metrics) =
+            self.aggregate(request, &searcher, &query, total)?;
         Ok(SearchResult {
             hits,
             total,
             facets,
             variant_facets,
+            metrics,
         })
     }
 
-    fn facets(
+    fn aggregate(
         &self,
         request: &Search,
         searcher: &Searcher,
         query: &dyn Query,
         total: usize,
-    ) -> Result<(FacetCounts, FacetCounts)> {
-        if request.facets.is_empty() {
-            return Ok((BTreeMap::new(), BTreeMap::new()));
+    ) -> Result<(FacetCounts, FacetCounts, BTreeMap<String, Value>)> {
+        if request.facets.is_empty() && request.metrics.is_empty() {
+            return Ok(Default::default());
         }
         // Count on the same reader generation as the hits. Bound the exact distinct set
         // before collecting document addresses, and never return sampled counts.
         if total > 100_000 {
             return Err(Error::Invalid(
-                "narrow the query to 100000 matches for exact facets".into(),
+                "narrow the query to 100000 matches for aggregations".into(),
             ));
         }
         let grouped = request.distinct_by.is_some() || request.cardinality.is_some();
@@ -416,8 +421,12 @@ impl Index {
             .collect();
         // Keep compressed document blocks hot while reading the matching variants.
         addresses.sort_unstable();
+        let metrics = self.metrics(&request.metrics, searcher, &addresses, &mut bytes_remaining)?;
+        if request.facets.is_empty() {
+            return Ok((BTreeMap::new(), BTreeMap::new(), metrics));
+        }
         for addr in addresses {
-            let hit = self.hit(searcher, addr, 0.0)?;
+            let hit = self.hit(searcher, addr, 0.0, None)?;
             let mut fields = BTreeMap::<&str, Vec<&Value>>::new();
             self.mapped_values(&hit.source, |name, value, multi| {
                 if multi && request.distinct_by.as_deref() == Some(name) {
@@ -480,7 +489,7 @@ impl Index {
             raw.entry(field.clone()).or_default();
         }
         if !grouped {
-            return Ok((raw, BTreeMap::new()));
+            return Ok((raw, BTreeMap::new(), metrics));
         }
         let mut distinct = groups.counts();
         for (field, buckets) in &raw {
@@ -489,7 +498,7 @@ impl Index {
                 counts.entry(label.clone()).or_default();
             }
         }
-        Ok((distinct, raw))
+        Ok((distinct, raw, metrics))
     }
 }
 

@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RustSearch local HTTP API",
-    "version": "0.2.0-beta.1",
+    "version": "0.2.0-beta.1+main",
     "license": {
       "name": "Apache 2.0",
       "identifier": "Apache-2.0"
     },
-    "description": "Loopback only. Authentication is optional at startup. When --auth-file is enabled every JSON request requires a bearer token. Admin includes all index grants. Replicas reject writes. Up to 32 indexes, 8 MiB per body and 16 active tasks. Up to 160 search or count requests of at most 64 KiB may wait for 250 ms. Other requests can receive immediate HTTP 429. Use POST when a client cannot send a JSON body with GET."
+    "description": "Development contract for main. The published 0.2.0-beta.1 binary lacks _msearch and top-level numeric metrics. Loopback only. Authentication is optional at startup. When --auth-file is enabled every JSON request requires a bearer token. Admin includes all index grants. Replicas reject writes. Up to 32 indexes, 8 MiB per body and 16 active tasks. Up to 160 search, multi-search or count requests of at most 64 KiB may wait for 250 ms. Other requests can receive immediate HTTP 429. Use POST when a client cannot send a JSON body with GET."
   },
   "servers": [
     {
@@ -300,6 +300,9 @@
                     },
                     "open": {
                       "type": "boolean"
+                    },
+                    "minutes": {
+                      "type": "long"
                     }
                   }
                 }
@@ -1033,7 +1036,7 @@
               "schema": {
                 "$ref": "#/components/schemas/BulkRequest"
               },
-              "example": "{\"index\":{\"_id\":\"1\"}}\n{\"subject\":\"Printer offline\",\"open\":true}\n{\"create\":{}}\n{\"subject\":\"Scanner offline\",\"open\":true}\n"
+              "example": "{\"index\":{\"_id\":\"1\"}}\n{\"subject\":\"Printer offline\",\"open\":true,\"minutes\":[5,15,15]}\n{\"create\":{}}\n{\"subject\":\"Scanner offline\",\"open\":true}\n"
             }
           }
         }
@@ -1088,7 +1091,7 @@
               "schema": {
                 "$ref": "#/components/schemas/BulkRequest"
               },
-              "example": "{\"index\":{\"_id\":\"1\"}}\n{\"subject\":\"Printer offline\",\"open\":true}\n{\"create\":{}}\n{\"subject\":\"Scanner offline\",\"open\":true}\n"
+              "example": "{\"index\":{\"_id\":\"1\"}}\n{\"subject\":\"Printer offline\",\"open\":true,\"minutes\":[5,15,15]}\n{\"create\":{}}\n{\"subject\":\"Scanner offline\",\"open\":true}\n"
             }
           }
         }
@@ -1360,6 +1363,36 @@
                     "terms": {
                       "field": "open"
                     }
+                  },
+                  "stats_minutes": {
+                    "stats": {
+                      "field": "minutes"
+                    }
+                  },
+                  "value_count_minutes": {
+                    "value_count": {
+                      "field": "minutes"
+                    }
+                  },
+                  "min_minutes": {
+                    "min": {
+                      "field": "minutes"
+                    }
+                  },
+                  "max_minutes": {
+                    "max": {
+                      "field": "minutes"
+                    }
+                  },
+                  "sum_minutes": {
+                    "sum": {
+                      "field": "minutes"
+                    }
+                  },
+                  "avg_minutes": {
+                    "avg": {
+                      "field": "minutes"
+                    }
                   }
                 }
               }
@@ -1485,6 +1518,113 @@
             }
           }
         }
+      }
+    },
+    "/{index}/_msearch": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getMultiSearch",
+        "summary": "Run multiple searches on one index (main only)",
+        "description": "Required grant when authentication is enabled: read:{index}. Invalid framing, JSON or unsupported syntax rejects the request with HTTP 400. A different index in a header returns HTTP 403. Execution errors appear in individual results. Prefer POST when clients cannot send a GET body.",
+        "responses": {
+          "200": {
+            "description": "Results in input order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-ndjson": {
+              "schema": {
+                "$ref": "#/components/schemas/MultiSearchRequest"
+              },
+              "example": "{}\n{\"query\":{\"match\":{\"subject\":\"printer\"}}}\n{\"index\":\"tickets\"}\n{\"size\":0,\"aggs\":{\"duration\":{\"stats\":{\"field\":\"minutes\"}}}}\n"
+            }
+          }
+        },
+        "x-required-grant": "read:{index}"
+      },
+      "post": {
+        "operationId": "postMultiSearch",
+        "summary": "Run multiple searches on one index (main only)",
+        "description": "Required grant when authentication is enabled: read:{index}. Invalid framing, JSON or unsupported syntax rejects the request with HTTP 400. A different index in a header returns HTTP 403. Execution errors appear in individual results. Prefer POST when clients cannot send a GET body.",
+        "responses": {
+          "200": {
+            "description": "Results in input order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-ndjson": {
+              "schema": {
+                "$ref": "#/components/schemas/MultiSearchRequest"
+              },
+              "example": "{}\n{\"query\":{\"match\":{\"subject\":\"printer\"}}}\n{\"index\":\"tickets\"}\n{\"size\":0,\"aggs\":{\"duration\":{\"stats\":{\"field\":\"minutes\"}}}}\n"
+            }
+          }
+        },
+        "x-required-grant": "read:{index}"
       }
     }
   },
@@ -2633,46 +2773,14 @@
         "description": "All subaggregations in a request must share one keyword field. Missing values are skipped and duplicate values count once."
       },
       "Aggregation": {
-        "type": "object",
-        "properties": {
-          "terms": {
-            "type": "object",
-            "properties": {
-              "field": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128,
-                "description": "Mapped field path, up to 128 UTF-8 bytes and 16 dot-separated segments."
-              },
-              "size": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 10000,
-                "default": 10
-              }
-            },
-            "additionalProperties": false,
-            "required": [
-              "field"
-            ]
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TermsAggregation"
           },
-          "aggs": {
-            "$ref": "#/components/schemas/Cardinality"
-          },
-          "aggregations": {
-            "$ref": "#/components/schemas/Cardinality"
+          {
+            "$ref": "#/components/schemas/MetricAggregation"
           }
-        },
-        "additionalProperties": false,
-        "required": [
-          "terms"
-        ],
-        "not": {
-          "required": [
-            "aggs",
-            "aggregations"
-          ]
-        }
+        ]
       },
       "Aggregations": {
         "type": "object",
@@ -2681,7 +2789,7 @@
         "additionalProperties": {
           "$ref": "#/components/schemas/Aggregation"
         },
-        "description": "Exact counts across at most 100000 hits before pagination, subject to a 64000000-byte accounting budget."
+        "description": "At most 16 top-level aggregations across up to 100000 hits before pagination, sharing a 64000000-byte accounting budget. Numeric metrics require main."
       },
       "SearchRequest": {
         "type": "object",
@@ -2730,7 +2838,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "The sum of from and size must be at most 10000. Use one sort key.",
+        "description": "The sum of from and size must be at most 10000. Use one sort key. On main, the page has separate 16 MiB limits for raw hit sources and for bucket keys plus repeated cardinality names. Exceeding either limit returns HTTP 400.",
         "not": {
           "required": [
             "aggs",
@@ -2872,23 +2980,16 @@
             "minProperties": 0,
             "maxProperties": 16,
             "additionalProperties": {
-              "type": "object",
-              "properties": {
-                "buckets": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Bucket"
-                  }
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TermsResult"
                 },
-                "sum_other_doc_count": {
-                  "type": "integer",
-                  "minimum": 0
+                {
+                  "$ref": "#/components/schemas/MetricResult"
+                },
+                {
+                  "$ref": "#/components/schemas/StatsResult"
                 }
-              },
-              "additionalProperties": false,
-              "required": [
-                "buckets",
-                "sum_other_doc_count"
               ]
             }
           }
@@ -2899,6 +3000,276 @@
           "timed_out",
           "hits"
         ]
+      },
+      "TermsAggregation": {
+        "type": "object",
+        "properties": {
+          "terms": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Mapped field path, up to 128 UTF-8 bytes and 16 dot-separated segments."
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000,
+                "default": 10
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "field"
+            ]
+          },
+          "aggs": {
+            "$ref": "#/components/schemas/Cardinality"
+          },
+          "aggregations": {
+            "$ref": "#/components/schemas/Cardinality"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "terms"
+        ],
+        "not": {
+          "required": [
+            "aggs",
+            "aggregations"
+          ]
+        }
+      },
+      "MetricField": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Mapped field path, up to 128 UTF-8 bytes and 16 dot-separated segments."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "field"
+        ],
+        "description": "Main only. A long or double field. Counts include each non-null value in arrays, including repetitions."
+      },
+      "MetricAggregation": {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "stats": {
+            "$ref": "#/components/schemas/MetricField"
+          },
+          "value_count": {
+            "$ref": "#/components/schemas/MetricField"
+          },
+          "min": {
+            "$ref": "#/components/schemas/MetricField"
+          },
+          "max": {
+            "$ref": "#/components/schemas/MetricField"
+          },
+          "sum": {
+            "$ref": "#/components/schemas/MetricField"
+          },
+          "avg": {
+            "$ref": "#/components/schemas/MetricField"
+          }
+        }
+      },
+      "StatsResult": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "min": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "max": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "avg": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "sum": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "count",
+          "min",
+          "max",
+          "avg",
+          "sum"
+        ],
+        "description": "Missing values contribute nothing. Empty input yields count and sum zero and null extrema and average. Long sums and extrema are signed integers. Averages and double metrics are floating point."
+      },
+      "MetricResult": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "value"
+        ]
+      },
+      "TermsResult": {
+        "type": "object",
+        "properties": {
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Bucket"
+            }
+          },
+          "sum_other_doc_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "buckets",
+          "sum_other_doc_count"
+        ]
+      },
+      "MultiSearchRequest": {
+        "type": "string",
+        "maxLength": 1048576,
+        "description": "Main only. UTF-8 NDJSON up to 1 MiB. Send 1 to 32 pairs of header and SearchRequest lines followed by a final newline. The header must be {} or contain only index matching the URL index."
+      },
+      "MultiSearchSuccess": {
+        "type": "object",
+        "properties": {
+          "took": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timed_out": {
+            "type": "boolean"
+          },
+          "hits": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "relation": {
+                    "type": "string",
+                    "enum": [
+                      "eq"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "relation"
+                ]
+              },
+              "hits": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Hit"
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "total",
+              "hits"
+            ]
+          },
+          "aggregations": {
+            "type": "object",
+            "minProperties": 0,
+            "maxProperties": 16,
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TermsResult"
+                },
+                {
+                  "$ref": "#/components/schemas/MetricResult"
+                },
+                {
+                  "$ref": "#/components/schemas/StatsResult"
+                }
+              ]
+            }
+          },
+          "status": {
+            "type": "integer",
+            "const": 200
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "took",
+          "timed_out",
+          "hits",
+          "status"
+        ]
+      },
+      "MultiSearchResponse": {
+        "type": "object",
+        "properties": {
+          "took": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "responses": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/MultiSearchSuccess"
+                },
+                {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "took",
+          "responses"
+        ],
+        "description": "One result per search in request order. Inspect each status even on HTTP 200. Response limit 16 MiB."
       }
     }
   }
