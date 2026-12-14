@@ -3110,7 +3110,7 @@
       "Document": {
         "type": "object",
         "additionalProperties": true,
-        "description": "Original JSON object. Maximum depth 32. Object arrays are flattened, so filters can match across array items. Nulls and empty containers introduce no fields."
+        "description": "Original JSON object. Maximum depth 32. Ordinary object arrays flatten across items. Explicit nested paths preserve same-object matching. Nulls and empty containers introduce no fields."
       },
       "FieldMapping": {
         "oneOf": [
@@ -3189,6 +3189,41 @@
             "required": [
               "properties"
             ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "nested"
+              },
+              "properties": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 16,
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "keyword",
+                        "long",
+                        "boolean"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "type"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "properties"
+            ],
+            "description": "Top-level path only. Up to 16 nested child fields across the index and up to 32 objects per path."
           }
         ]
       },
@@ -3793,7 +3828,33 @@
             "$ref": "#/components/schemas/Clauses"
           },
           "filter": {
-            "$ref": "#/components/schemas/Clauses"
+            "oneOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LeafQuery"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NestedQuery"
+                  }
+                ]
+              },
+              {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/LeafQuery"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NestedQuery"
+                    }
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 32
+              }
+            ]
           },
           "should": {
             "$ref": "#/components/schemas/Clauses"
@@ -3808,7 +3869,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Up to 32 leaf clauses including at most four prefix or wildcard clauses. No nested bool. minimum_should_match cannot exceed the number of should clauses. At least one should clause is required when should is present without must or filter. Otherwise the default is zero. Match and multi_match together allow 256 field references."
+        "description": "Up to 32 leaf clauses including at most four prefix or wildcard clauses. A nested query may appear in filter and use its own bool.filter. minimum_should_match cannot exceed the number of should clauses. At least one should clause is required when should is present without must or filter. Otherwise the default is zero. Match and multi_match together allow 256 field references."
       },
       "Query": {
         "oneOf": [
@@ -3826,6 +3887,9 @@
             "required": [
               "bool"
             ]
+          },
+          {
+            "$ref": "#/components/schemas/NestedQuery"
           }
         ]
       },
@@ -4898,6 +4962,127 @@
             "$ref": "#/components/schemas/ScoreExplanation"
           }
         }
+      },
+      "NestedPredicate": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "term": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 1,
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "integer",
+                    "boolean"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "term"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "range": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 1,
+                "additionalProperties": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Range"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "range"
+            ]
+          }
+        ]
+      },
+      "NestedQuery": {
+        "type": "object",
+        "properties": {
+          "nested": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "score_mode": {
+                "const": "none"
+              },
+              "query": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/NestedPredicate"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "bool": {
+                        "type": "object",
+                        "properties": {
+                          "filter": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/NestedPredicate"
+                              },
+                              {
+                                "type": "array",
+                                "items": {
+                                  "$ref": "#/components/schemas/NestedPredicate"
+                                },
+                                "minItems": 1,
+                                "maxItems": 8
+                              }
+                            ]
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "filter"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "bool"
+                    ]
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "score_mode",
+              "query"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "nested"
+        ],
+        "description": "Filter one explicitly mapped object. Use full paths in each predicate. Ranges require long fields."
       }
     }
   }

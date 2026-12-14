@@ -20,6 +20,7 @@ pub mod analyze;
 mod deletes;
 mod mapping;
 mod metrics;
+mod nested;
 pub use metrics::{Metric, MetricKind};
 mod search;
 pub use mapping::{validate_mapping, visit_values};
@@ -50,6 +51,7 @@ pub enum FieldType {
     Double,
     Boolean,
     Date,
+    Nested,
 }
 
 /// A bounded, single level of Boolean composition. Filters never contribute score.
@@ -67,6 +69,7 @@ pub struct Boolean {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Clause {
     All,
+    Nested { path: String, filter: Vec<Clause> },
     Match(Vec<String>, String),
     Condition(String, Value),
     Phrase(String, String),
@@ -216,6 +219,7 @@ pub struct Index {
     engine: tantivy::Index,
     reader: IndexReader,
     writer: Mutex<Option<Writer>>,
+    nested: nested::Fields,
     types: BTreeMap<String, FieldType>,
     id: Field,
     source: Field,
@@ -246,8 +250,10 @@ impl Index {
         let mut builder = Schema::builder();
         builder.add_text_field("_id", STRING | STORED | FAST);
         builder.add_bytes_field("_source", STORED);
+        nested::add_slots(&mut builder, &types)?;
         for (name, kind) in types {
             match kind {
+                FieldType::Nested => builder.add_bytes_field(&name, INDEXED),
                 FieldType::Text => builder.add_text_field(&name, TEXT),
                 FieldType::Keyword => builder.add_text_field(&name, STRING | FAST),
                 FieldType::Long => builder.add_i64_field(&name, INDEXED | FAST),
@@ -277,7 +283,7 @@ impl Index {
         let source = schema.get_field("_source")?;
         let mut types = BTreeMap::new();
         for (field, entry) in schema.fields() {
-            if field == id || field == source {
+            if field == id || field == source || entry.name().starts_with(nested::PREFIX) {
                 continue;
             }
             let kind = match entry.field_type() {
@@ -286,11 +292,14 @@ impl Index {
                 Kind::I64(_) => FieldType::Long,
                 Kind::F64(_) => FieldType::Double,
                 Kind::Bool(_) => FieldType::Boolean,
+                Kind::Bytes(_) if entry.is_indexed() && !entry.is_stored() => FieldType::Nested,
                 Kind::Date(_) => FieldType::Date,
                 _ => return Err(Error::Corrupt),
             };
             types.insert(entry.name().to_owned(), kind);
         }
+        validate_mapping(&types)?;
+        let nested = nested::slots(&schema, &types)?;
         let writer = engine.writer_with_num_threads(1, 16_000_000)?;
         let (clock, deleted) = match engine.load_metas()?.payload {
             Some(data) => deletes::load(&data, deletes::now_ms()?)?,
@@ -310,6 +319,7 @@ impl Index {
                 can_restore,
                 deleted,
             })),
+            nested,
             types,
             id,
             source,
@@ -466,30 +476,45 @@ impl Index {
             .types
             .get(name)
             .ok_or_else(|| Error::Invalid(format!("unknown field {name}")))?;
+        if *kind == FieldType::Nested || self.nested.contains_key(name) {
+            return Err(Error::Invalid("field requires a nested query".into()));
+        }
         Ok((self.engine.schema().get_field(name)?, *kind))
+    }
+
+    fn add_value(
+        doc: &mut TantivyDocument,
+        field: Field,
+        kind: FieldType,
+        name: &str,
+        value: &Value,
+    ) -> Result<()> {
+        let invalid = || Error::Invalid(format!("invalid {kind:?} value for {name}"));
+        match kind {
+            FieldType::Nested => return Err(invalid()),
+            FieldType::Text => doc.add_text(field, value.as_str().ok_or_else(invalid)?),
+            FieldType::Keyword => doc.add_text(
+                field,
+                value
+                    .as_str()
+                    .filter(|s| s.len() <= mapping::MAX_KEYWORD_BYTES)
+                    .ok_or_else(invalid)?,
+            ),
+            FieldType::Long => doc.add_i64(field, value.as_i64().ok_or_else(invalid)?),
+            FieldType::Double => doc.add_f64(field, value.as_f64().ok_or_else(invalid)?),
+            FieldType::Boolean => doc.add_bool(field, value.as_bool().ok_or_else(invalid)?),
+            FieldType::Date => doc.add_date(field, date(value).ok_or_else(invalid)?),
+        }
+        Ok(())
     }
 
     fn document(&self, id: &str, source: Value) -> Result<TantivyDocument> {
         let mut doc = TantivyDocument::default();
         doc.add_text(self.id, id);
+        self.index_nested(&mut doc, &source)?;
         self.mapped_values(&source, |name, value, _| {
             let (field, kind) = self.field(name)?;
-            let invalid = || Error::Invalid(format!("invalid {kind:?} value for {name}"));
-            match kind {
-                FieldType::Text => doc.add_text(field, value.as_str().ok_or_else(invalid)?),
-                FieldType::Keyword => doc.add_text(
-                    field,
-                    value
-                        .as_str()
-                        .filter(|s| s.len() <= mapping::MAX_KEYWORD_BYTES)
-                        .ok_or_else(invalid)?,
-                ),
-                FieldType::Long => doc.add_i64(field, value.as_i64().ok_or_else(invalid)?),
-                FieldType::Double => doc.add_f64(field, value.as_f64().ok_or_else(invalid)?),
-                FieldType::Boolean => doc.add_bool(field, value.as_bool().ok_or_else(invalid)?),
-                FieldType::Date => doc.add_date(field, date(value).ok_or_else(invalid)?),
-            }
-            Ok(())
+            Self::add_value(&mut doc, field, kind, name, value)
         })?;
         doc.add_bytes(
             self.source,

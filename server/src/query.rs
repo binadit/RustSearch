@@ -59,7 +59,38 @@ fn add_properties(schema: &mut Schema, prefix: &str, properties: &Value) -> Resu
         if path.len() > 128 || path.split('.').count() > 16 || name.is_empty() {
             return Err(invalid("invalid property path"));
         }
-        if spec.get("properties").is_some() {
+        // A dotted sibling must not inject extra fields into a nested mapping.
+        if name.split_once('.').is_some_and(|(first, _)| {
+            fields
+                .get(first)
+                .is_some_and(|parent| parent["type"] == "nested")
+        }) {
+            return Err(invalid("declare nested children under properties"));
+        }
+        if spec["type"] == "nested" {
+            object(spec, &["type", "properties"])?;
+            if !prefix.is_empty() || name.contains('.') {
+                return Err(invalid("nested paths must be top-level fields"));
+            }
+            let children = spec["properties"]
+                .as_object()
+                .filter(|items| (1..=16).contains(&items.len()))
+                .ok_or_else(|| invalid("expected 1 to 16 nested properties"))?;
+            for (child, definition) in children {
+                if child.contains('.')
+                    || !matches!(
+                        definition["type"].as_str(),
+                        Some("keyword" | "long" | "boolean")
+                    )
+                {
+                    return Err(invalid(
+                        "expected direct keyword, long or boolean nested fields",
+                    ));
+                }
+            }
+            schema.insert(path.clone(), FieldType::Nested);
+            add_properties(schema, &format!("{path}."), &spec["properties"])?;
+        } else if spec.get("properties").is_some() {
             let item = object(spec, &["type", "properties"])?;
             if item.get("type").is_some_and(|v| v != "object") {
                 return Err(invalid("expected object mapping"));
@@ -92,7 +123,7 @@ pub fn describe(schema: &Schema) -> Value {
         let mut current = &mut mapping;
         let mut path = name.split('.').peekable();
         while let Some(part) = path.next() {
-            let branch = if current.get("type").is_some() {
+            let branch = if current["type"] == "text" {
                 "fields"
             } else {
                 "properties"
@@ -157,7 +188,69 @@ fn leaf(clause: &Value) -> Result<Clause> {
     Ok(Clause::Condition(name.into(), value.clone()))
 }
 
+fn filter_clause(clause: &Value) -> Result<Clause> {
+    let Some(body) = clause.get("nested") else {
+        return leaf(clause);
+    };
+    object(clause, &["nested"])?;
+    object(body, &["path", "score_mode", "query"])?;
+    let path = string(&body["path"])?;
+    if path.contains('.') || path.len() > 128 || body["score_mode"] != "none" {
+        return Err(invalid(
+            "expected a top-level nested path and score_mode none",
+        ));
+    }
+    let predicate = |item: &Value| -> Result<Clause> {
+        let (kind, condition) = single(item)?;
+        let (field, value) = single(condition)?;
+        if !matches!(field.split_once('.'), Some((parent, child)) if parent == path && !child.is_empty() && !child.contains('.'))
+        {
+            return Err(invalid(
+                "nested filters require a direct field under the selected path",
+            ));
+        }
+        match kind {
+            "term" if value.is_string() || value.is_boolean() || value.is_i64() => (),
+            "range" => {
+                let bounds = object(value, &["gt", "gte", "lt", "lte"])?;
+                if bounds.is_empty() || !bounds.values().all(Value::is_i64) {
+                    return Err(invalid("expected integer range bounds"));
+                }
+            }
+            _ => {
+                return Err(invalid(
+                    "nested filters support term and integer range only",
+                ));
+            }
+        }
+        Ok(Clause::Condition(field.into(), value.clone()))
+    };
+    let filter = match single(&body["query"])? {
+        ("bool", options) => {
+            object(options, &["filter"])?;
+            match &options["filter"] {
+                Value::Array(items) if (1..=8).contains(&items.len()) => {
+                    items.iter().map(predicate).collect::<Result<_>>()?
+                }
+                Value::Array(_) => return Err(invalid("expected 1 to 8 nested filters")),
+                item => vec![predicate(item)?],
+            }
+        }
+        _ => vec![predicate(&body["query"])?],
+    };
+    Ok(Clause::Nested {
+        path: path.into(),
+        filter,
+    })
+}
+
 fn boolean(q: &Value) -> Result<Boolean> {
+    if q.get("nested").is_some() {
+        return Ok(Boolean {
+            filter: vec![filter_clause(q)?],
+            ..Boolean::default()
+        });
+    }
     let ("bool", body) = single(q)? else {
         return Ok(Boolean {
             must: vec![leaf(q)?],
@@ -175,13 +268,18 @@ fn boolean(q: &Value) -> Result<Boolean> {
         ],
     )?;
     let group = |name: &str| -> Result<Vec<Clause>> {
+        let parse = if name == "filter" {
+            filter_clause
+        } else {
+            leaf
+        };
         match body.get(name) {
             None => Ok(Vec::new()),
             Some(Value::Array(items)) if (1..=32).contains(&items.len()) => {
-                items.iter().map(leaf).collect()
+                items.iter().map(parse).collect()
             }
             Some(Value::Array(_)) => Err(invalid("expected 1 to 32 clauses")),
-            Some(item) => Ok(vec![leaf(item)?]),
+            Some(item) => Ok(vec![parse(item)?]),
         }
     };
     Ok(Boolean {

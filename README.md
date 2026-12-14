@@ -96,7 +96,7 @@ The update keeps `owner.team`, adds `owner.city` and creates a numeric `priority
 - **Automatic mapping.** A first document or bulk write creates an index. RustSearch infers `text` with an exact `.keyword` subfield for strings and `boolean`, `long` or `double` for other scalar values. Mixed integer and fractional values for a new field in one batch produce a double. Nulls, empty arrays and empty objects supply no type. A first write needs at least one typed field.
 - **New fields.** Each write that adds fields rebuilds the index once from live documents. Readers can use the previous generation until the new one commits. Writers to that index wait. Allow disk space for both generations and batch new fields together on large imports. Existing types remain fixed.
 - **Strict mapping.** Creating the index explicitly fixes the schema. Older indexes without generation metadata also stay strict. Declare dates explicitly. Use a new index and reimport the original JSON to change a type.
-- **Object arrays.** Paths are flattened. Two filters can match different elements in the same array. The server rejects `nested` mappings. Use separate documents when fields must match the same item.
+- **Object arrays.** Ordinary object paths flatten across items. On main, use an explicit [nested mapping](docs/nested.md) to require color, size and availability on the same variant. Keep one document per variant for individual SKU hits.
 
 ## Search products by EAN and count distinct models
 
@@ -204,7 +204,7 @@ curl -fsS "$base/tickets/_search" -H 'Content-Type: application/json' -d '{
 
 A `match` requires all words. A phrase also requires their order and positions. Prefix and wildcard queries compare case-sensitive indexed terms. Use `.keyword` for an entire original string. Wildcards must start with a literal and can use up to three `*` or `?` operators without backslash escapes.
 
-Each of `must`, `filter`, `must_not` and `should` accepts a single leaf or a nonempty array. Nested Boolean groups are unsupported. When a query has `should` clauses and no `must` or `filter`, at least one must match. Otherwise the default is zero.
+Each of `must`, `filter`, `must_not` and `should` accepts a single leaf or a nonempty array. An explicit nested path accepts its own bounded bool.filter. Other nested Boolean groups are unsupported. When a query has `should` clauses and no `must` or `filter`, at least one must match. Otherwise the default is zero.
 
 ### Run multiple searches and calculate prices (main only)
 

@@ -28,7 +28,7 @@ fn exact(field: Field, kind: FieldType, value: &Value) -> Result<Term> {
         FieldType::Double => Term::from_field_f64(field, value.as_f64().ok_or_else(bad)?),
         FieldType::Boolean => Term::from_field_bool(field, value.as_bool().ok_or_else(bad)?),
         FieldType::Date => Term::from_field_date(field, date(value).ok_or_else(bad)?),
-        FieldType::Text => {
+        FieldType::Nested | FieldType::Text => {
             return Err(Error::Invalid(
                 "exact filters require a keyword or scalar field".into(),
             ));
@@ -36,7 +36,7 @@ fn exact(field: Field, kind: FieldType, value: &Value) -> Result<Term> {
     })
 }
 
-fn filter(field: Field, kind: FieldType, value: &Value) -> Result<Box<dyn Query>> {
+pub(super) fn filter(field: Field, kind: FieldType, value: &Value) -> Result<Box<dyn Query>> {
     if let Some(options) = value.as_array() {
         if options.is_empty() {
             return Ok(Box::new(EmptyQuery));
@@ -93,7 +93,12 @@ impl Index {
         let mut options: Vec<Box<dyn Query>> = Vec::new();
         let mut text_fields = Vec::new();
         let selected = if fields.is_empty() {
-            self.types.keys().collect::<Vec<_>>()
+            self.types
+                .iter()
+                .filter_map(|(name, kind)| {
+                    (*kind != FieldType::Nested && !self.nested.contains_key(name)).then_some(name)
+                })
+                .collect::<Vec<_>>()
         } else {
             fields.iter().collect()
         };
@@ -138,6 +143,7 @@ impl Index {
 
     fn clause(&self, clause: &Clause) -> Result<Box<dyn Query>> {
         match clause {
+            Clause::Nested { path, filter } => self.nested_query(path, filter),
             Clause::All => Ok(Box::new(AllQuery)),
             Clause::Match(fields, q) => self.text_query(q, fields),
             Clause::Condition(name, value) => self.condition(name, value),
@@ -212,6 +218,15 @@ impl Index {
     }
 
     fn condition(&self, name: &str, value: &Value) -> Result<Box<dyn Query>> {
+        // An exact child term in the root context cannot match a parent.
+        // Validate the term without accidentally querying the private slots.
+        if let Some(fields) = self.nested.get(name)
+            && !value.is_array()
+            && !value.is_object()
+        {
+            exact(fields[0], self.types[name], value)?;
+            return Ok(Box::new(EmptyQuery));
+        }
         let (field, kind) = if name == "_id" {
             (self.id, FieldType::Keyword)
         } else {

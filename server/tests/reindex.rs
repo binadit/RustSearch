@@ -150,3 +150,45 @@ async fn rejects_follower_even_with_valid_source() {
     assert_eq!(error["error"]["reason"], "read-only replica");
     send(&api, "GET", "/new", "", 404).await;
 }
+
+#[tokio::test]
+async fn nested_pairs_survive_copy_and_snapshot_recovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let feed = dir.path().join("feed");
+    let api = app(&data).unwrap();
+    send(&api,"PUT","/old",json!({"mappings":{"properties":{
+        "brand":{"type":"keyword"},
+        "variants":{"type":"nested","properties":{"size":{"type":"long"},"color":{"type":"keyword"}}}
+    }}}),200).await;
+    send(&api,"PUT","/old/_doc/1",json!({"brand":"test","variants":[{"size":42,"color":"black"},{"size":43,"color":"white"}]}),201).await;
+    send(&api, "POST", "/_reindex", copy(), 200).await;
+    drop(api);
+    let _writer = replicated_app(&data, Some(feed.clone()), None).unwrap();
+    let restored = dir.path().join("restored");
+    rustsearch_server::restore_snapshot(&feed.join("current.rsnap"), &restored).unwrap();
+    let api = app(&restored).unwrap();
+    for index in ["old", "new"] {
+        for (size, expected) in [(42, 1), (43, 0)] {
+            let query = json!({"nested":{"path":"variants","score_mode":"none","query":{"bool":{"filter":[
+                {"term":{"variants.size":size}},{"term":{"variants.color":"black"}}
+            ]}}}});
+            let response = send(
+                &api,
+                "POST",
+                &format!("/{index}/_search"),
+                json!({"query":query,"size":0,"aggs":{"brands":{"terms":{"field":"brand"}}}}),
+                200,
+            )
+            .await;
+            assert_eq!(response["hits"]["total"]["value"], expected);
+            assert_eq!(
+                response["aggregations"]["brands"]["buckets"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                expected
+            );
+        }
+    }
+}

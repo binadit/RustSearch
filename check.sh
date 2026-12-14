@@ -29,6 +29,7 @@ read -r line <"$scratch/listen"
 port=${line##*:}
 bash server/demo.sh "$port"
 node benchmarks/catalog.mjs "$port"
+node benchmarks/nested.mjs --require-nested "$port"
 node benchmarks/parity.mjs "$port"
 node benchmarks/analyze.mjs "$port"
 node benchmarks/aliases.mjs "$port"

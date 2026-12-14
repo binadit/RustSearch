@@ -143,6 +143,28 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
         raise AssertionError(f"{name}: bulk example returned item errors")
 
 
+def nested_examples(spec, port, tokens, compress):
+    mapping = {"mappings":{"properties":{"variants":{"type":"nested","properties":{
+        "color":{"type":"keyword"}, "size":{"type":"long"}}}}}}
+    document = {"variants":[{"color":"black","size":42},{"color":"white","size":43}]}
+    def send(method, path, body, schema, status, grant):
+        Draft202012Validator({"components":spec["components"], "$ref":"#/components/schemas/"+schema}).validate(body)
+        code, data = call(port, method, "/variants"+path, json.dumps(body).encode(),
+                          "application/json", tokens[grant], compress)
+        if code != status:
+            raise AssertionError(f"Unexpected nested HTTP {code}")
+        return json.loads(data)
+    send("PUT", "", mapping, "CreateIndex", 200, "admin")
+    send("PUT", "/_doc/a", document, "Document", 201, "admin")
+    for size, expected in [(42,1),(43,0)]:
+        clause = {"nested":{"path":"variants","score_mode":"none","query":{"bool":{"filter":[
+            {"term":{"variants.color":"black"}},{"range":{"variants.size":{"gte":size}}}]}}}}
+        for query in [clause, {"bool":{"filter":[clause]}}]:
+            reply = send("POST", "/_count", {"query":query}, "CountRequest", 200, "admin")
+            if reply["count"] != expected:
+                raise AssertionError("Nested conditions matched different objects")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Local RustSearch CLI executable")
@@ -161,6 +183,7 @@ def main():
     with local_server(args.binary.resolve(strict=True)) as (port, tokens):
         for name in ORDER:
             check_operation(spec, port, tokens, *operations[name], args.gzip)
+        nested_examples(spec, port, tokens, args.gzip)
     print(f"Validated OpenAPI and {len(ORDER)} operations, examples, grants and responses")
 
 

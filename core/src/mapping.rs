@@ -22,8 +22,37 @@ pub fn validate_mapping(types: &BTreeMap<String, FieldType>) -> Result<()> {
     if types.is_empty() || types.len() > 256 {
         return Err(Error::Invalid("expected 1–256 fields".into()));
     }
+    let mut children = 0;
     for (name, kind) in types {
         validate_name(name)?;
+        if *kind == FieldType::Nested {
+            let prefix = format!("{name}.");
+            if name.contains('.')
+                || !types
+                    .range(prefix.clone()..)
+                    .next()
+                    .is_some_and(|(k, _)| k.starts_with(&prefix))
+            {
+                return Err(Error::Invalid(
+                    "nested requires a top-level path with children".into(),
+                ));
+            }
+        }
+        if super::nested::child(types, name) {
+            children += 1;
+            if children > 16
+                || name.matches('.').count() != 1
+                || !matches!(
+                    kind,
+                    FieldType::Keyword | FieldType::Long | FieldType::Boolean
+                )
+            {
+                return Err(Error::Invalid(
+                    "expected up to 16 direct keyword, long or boolean nested fields".into(),
+                ));
+            }
+            continue;
+        }
         for (i, _) in name.match_indices('.') {
             if let Some(parent) = types.get(&name[..i])
                 && !(*parent == FieldType::Text
@@ -104,6 +133,9 @@ impl Index {
         mut f: impl FnMut(&'a str, &'b Value, bool) -> Result<()>,
     ) -> Result<()> {
         walk(source, &mut |path, value, multi| {
+            if self.nested.contains_key(path) {
+                return Ok(());
+            }
             let (name, kind) = self
                 .types
                 .get_key_value(path)

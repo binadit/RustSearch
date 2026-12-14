@@ -16,6 +16,7 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 | Retrieve authoritative JSON | GET /{index}/_source/{id} | Use the returned field values verbatim. Missing documents return 404. |
 | Read known IDs | POST /{index}/_mget with `{"ids":["a","b"]}` | Check each `found`, including duplicates. Maximum 256 IDs and 16 MiB response. |
 | Explain a score (main only) | POST /{index}/_explain/{id} with a query | Use [matched](docs/explain.md) to check inclusion. Descriptions can contain query terms. Keep them private. |
+| Match one variant (main only) | POST /{index}/_search with [one nested clause](docs/nested.md) | Verify the explicit nested mapping. Put all child predicates in one bool.filter with score_mode none. Hits count parents. |
 | Search natural language | POST /{index}/_search with a match or match_phrase query | Use a text field. A score measures relevance, not factual certainty. |
 | Run several queries (main only) | POST /{index}/_msearch | Use a read grant. Send 1 to 32 newline-terminated NDJSON header/body pairs with `{}` headers. Inspect every status in response order. Searches may see different generations. |
 | Summarize numbers (main only) | Top-level stats, min, max, avg, sum or value_count in /{index}/_search | Only long and double fields. Count every non-null value including array duplicates. An empty average is null. |
@@ -65,7 +66,7 @@ Return the index, ID and supporting fields for each selected hit. If there are n
 - On main, [gzip](docs/transport.md) accepts one member per JSON or NDJSON request. On 408 check write state before retrying. On 415 inspect the Content-Encoding header.
 - 413: for multi-search on main, stay within 1 MiB of input and 16 MiB of output. For bulk, split large batches below 8 MiB and 10,000 actions. A single oversized document needs a different representation.
 - 429 or transient 5xx: retry reads at most three times with jittered exponential backoff and a total deadline. On a write timeout check the stored result before retrying. Never blindly replay a POST with an automatically generated ID.
-- No silent fallbacks for unavailable vector queries, nested queries, plugins, point-in-time cursors or cross-node transactions. Confirm the capability on the running version.
+- No silent fallbacks for unavailable vector queries, nested scoring, plugins, point-in-time cursors or cross-node transactions. Confirm the capability on the running version.
 
 ## Executable check and contributor rules
 
