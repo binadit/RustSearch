@@ -6,7 +6,7 @@ use tantivy::{
     collector::{Collector, Count, DocSetCollector, TopDocs},
     query::{
         AllQuery, BooleanQuery, ConstScoreQuery, EmptyQuery, EnableScoring, Occur, PhraseQuery,
-        Query, RangeQuery, RegexQuery, TermQuery,
+        Query, RangeQuery, TermQuery,
     },
     schema::{Field, IndexRecordOption},
 };
@@ -321,23 +321,7 @@ impl Index {
                         "expected a literal start, at most three wildcards and no escapes".into(),
                     ));
                 }
-                // Encode all literals, including regex syntax. The automaton matches entire terms.
-                use std::fmt::Write;
-                let mut regex = String::from("(?s)");
-                for ch in pattern.chars() {
-                    match ch {
-                        '*' if wildcard => regex.push_str(".*"),
-                        '?' if wildcard => regex.push('.'),
-                        _ => write!(regex, "\\x{{{:x}}}", ch as u32)
-                            .map_err(|_| Error::Invalid("invalid pattern".into()))?,
-                    }
-                }
-                if !wildcard {
-                    regex.push_str(".*");
-                }
-                Ok(Box::new(RegexQuery::from_pattern(&regex, field).map_err(
-                    |_| Error::Invalid("pattern exceeds automaton limits".into()),
-                )?))
+                super::regexp::term_pattern(field, pattern, wildcard, searcher, cancel)
             }
         }
     }

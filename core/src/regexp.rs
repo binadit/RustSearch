@@ -4,19 +4,20 @@ use super::{Error, FieldType, Index, Result, cancel::Cancellation, dictionary::v
 use std::collections::{BTreeMap, BTreeSet};
 use tantivy::{
     Searcher, Term,
-    query::{ConstScoreQuery, EmptyQuery, Query, TermSetQuery},
+    query::{ConstScoreQuery, EmptyQuery, Query, TermQuery, TermSetQuery},
+    schema::{Field, IndexRecordOption},
 };
 
 #[derive(Default)]
 struct Pattern {
-    literal: BTreeMap<char, u64>,
-    digit: u64,
-    lower: u64,
-    upper: u64,
-    any: u64,
-    repeat: u64,
-    star: u64,
-    accept: u64,
+    literal: BTreeMap<char, u128>,
+    digit: u128,
+    lower: u128,
+    upper: u128,
+    any: u128,
+    repeat: u128,
+    star: u128,
+    accept: u128,
 }
 
 fn literal(c: char) -> bool {
@@ -35,7 +36,7 @@ impl Pattern {
             ));
         }
         let mut out = Self::default();
-        let mut state = 1u64;
+        let mut state = 1u128;
         let mut rest = pattern;
         while let Some(c) = rest.chars().next() {
             if state == 1 << 63 {
@@ -78,8 +79,37 @@ impl Pattern {
         Ok((out, prefix))
     }
 
+    // The leading literal was already consumed by the dictionary scan.
+    // Collapse adjacent stars so one epsilon step suffices at each position.
+    fn wildcard(suffix: &str) -> Result<Self> {
+        let mut out = Self::default();
+        let mut state = 1u128;
+        let mut after_star = false;
+        for c in suffix.chars() {
+            if after_star && c == '*' {
+                continue;
+            }
+            if state == 1 << 127 {
+                return Err(Error::Invalid("wildcard exceeds 128 states".into()));
+            }
+            match c {
+                '*' => {
+                    out.any |= state;
+                    out.star |= state;
+                    out.repeat |= state;
+                }
+                '?' => out.any |= state,
+                _ => *out.literal.entry(c).or_default() |= state,
+            }
+            after_star = c == '*';
+            state <<= 1;
+        }
+        out.accept = state;
+        Ok(out)
+    }
+
     fn matches(&self, word: &str, cancel: Cancellation<'_>) -> Result<bool> {
-        let mut active = 1u64;
+        let mut active = 1u128 | ((1 & self.star) << 1);
         for (i, c) in word.chars().enumerate() {
             if i.is_multiple_of(256) {
                 cancel.check()?;
@@ -96,7 +126,7 @@ impl Pattern {
             }
             // Matched atoms advance. Repeating atoms may also stay in place.
             active = (matched << 1) | (matched & self.repeat);
-            // Only .* can consume zero characters, and it occurs at most once.
+            // Stars may consume nothing. No adjacent stars remain.
             active |= (active & self.star) << 1;
         }
         Ok(active & self.accept != 0)
@@ -116,25 +146,59 @@ impl Index {
             return Err(Error::Invalid("regexp requires a keyword field".into()));
         }
         let (pattern, prefix) = Pattern::compile(raw)?;
-        let mut found = BTreeSet::new();
-        visit_prefix(searcher, field, prefix, cancel, |word, _| {
-            if pattern.matches(word, cancel)? {
-                found.insert(Term::from_field_text(field, word));
-                if found.len() > 128 {
-                    return Err(Error::Invalid(
-                        "regexp exceeds 128 distinct matching terms".into(),
-                    ));
-                }
-            }
-            Ok(())
-        })?;
-        cancel.check()?;
-        if found.is_empty() {
-            return Ok(Box::new(EmptyQuery));
-        }
-        Ok(Box::new(ConstScoreQuery::new(
-            Box::new(TermSetQuery::new(found)),
-            1.0,
-        )))
+        expand(searcher, field, prefix, cancel, |word, _| {
+            pattern.matches(word, cancel)
+        })
     }
+}
+
+pub(super) fn term_pattern(
+    field: Field,
+    raw: &str,
+    wildcard: bool,
+    searcher: &Searcher,
+    cancel: Cancellation<'_>,
+) -> Result<Box<dyn Query>> {
+    if !wildcard {
+        return expand(searcher, field, raw, cancel, |_, _| Ok(true));
+    }
+    let Some(offset) = raw.find(['*', '?']) else {
+        // A completely literal wildcard must not scan unrelated descendants.
+        let term = TermQuery::new(Term::from_field_text(field, raw), IndexRecordOption::Basic);
+        return Ok(Box::new(ConstScoreQuery::new(Box::new(term), 1.0)));
+    };
+    let (prefix, suffix) = raw.split_at(offset);
+    let pattern = Pattern::wildcard(suffix)?;
+    expand(searcher, field, prefix, cancel, |_, tail| {
+        pattern.matches(tail, cancel)
+    })
+}
+
+fn expand(
+    searcher: &Searcher,
+    field: Field,
+    prefix: &str,
+    cancel: Cancellation<'_>,
+    matches: impl Fn(&str, &str) -> Result<bool>,
+) -> Result<Box<dyn Query>> {
+    let mut found = BTreeSet::new();
+    visit_prefix(searcher, field, prefix, cancel, |word, tail| {
+        if matches(word, tail)? {
+            found.insert(Term::from_field_text(field, word));
+            if found.len() > 128 {
+                return Err(Error::Invalid(
+                    "pattern exceeds 128 distinct matching terms".into(),
+                ));
+            }
+        }
+        Ok(())
+    })?;
+    cancel.check()?;
+    if found.is_empty() {
+        return Ok(Box::new(EmptyQuery));
+    }
+    Ok(Box::new(ConstScoreQuery::new(
+        Box::new(TermSetQuery::new(found)),
+        1.0,
+    )))
 }

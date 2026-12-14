@@ -180,6 +180,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Multi-index search](docs/multi-search.md) (main only) | GET or POST /first,second/_search | Admin only. Match all or filter by one exact keyword term, sort by a long field. No score merging or aggregations. |
 | [Multi-index counts](docs/multi-count.md) (main only) | GET or POST /first,second/_count | Admin only. Up to 16 physical indexes. A missing target fails the request. |
 | [Spelling suggestions](docs/suggest.md) (main only) | One missing word on a text field | Returns at most ten candidates with live document frequencies, separate from hits. |
+| [Prefix and wildcard](docs/patterns.md) (main only) | Up to four patterns | Broad expansions can now return HTTP 400. Narrow the literal prefix. |
 | [Keyword patterns](docs/regexp.md) (main only) | One bounded regexp | Two literal characters first, 128 matched terms at most. |
 | [Autocomplete](docs/autocomplete.md) (main only) | One match_bool_prefix clause | Up to 128 distinct completions. A trailing space completes the last text token. |
 | [Point in time](docs/pit.md) (main only) | Stable match-all exports for admins | One physical index, up to 20,000 documents and 8 MiB of source and IDs. Fixed lifetime up to 60 seconds. |

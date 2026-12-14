@@ -33,6 +33,7 @@ For [MCP on main](docs/mcp.md), use the optional local stdio bridge with one ded
 | Page across indexes (main only) | [multi-index search](docs/multi-search.md) | Admin only. Use match_all or one exact keyword term and a shared long sort. Ascending ID and index break ties. |
 | Count across indexes (main only) | [multi-index count](docs/multi-count.md) | Requires admin access and 2 through 16 distinct physical names. Never escalate a scoped grant. |
 | Suggest a spelling (main only) | [Term suggestions](docs/suggest.md) | Use one word on a text field. Treat every option as approximate. Never correct an identifier automatically. |
+| Find candidates by prefix (main only) | [Prefix and wildcard](docs/patterns.md) | Narrow the literal prefix on overflow. Always verify the full ID with term, even without an approximate marker. |
 | Find a code format (main only) | [regexp](docs/regexp.md) on a keyword | Match the entire value. Narrow broad prefixes. Confirm individual identifiers with term. |
 | Complete a search (main only) | [match_bool_prefix](docs/autocomplete.md) | Preserve trailing spaces. Treat approximate hits as suggestions. Ask for more input if a prefix is too broad. |
 | Allow a gap between words (main only) | [match_phrase with slop](docs/phrase.md) | Positive slop supports two tokens. Verify the source before quoting. |

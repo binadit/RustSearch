@@ -9338,7 +9338,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Up to 32 leaf clauses including at most four prefix or wildcard clauses. A nested query may appear in filter and use its own bool.filter. An impossible minimum on a nonempty disjunction produces no matches. At least one should clause is required when should is present without must or filter. Otherwise the default is zero. Match and multi_match together allow 256 field references."
+        "description": "Up to 32 leaf clauses including at most four pattern clauses. Each prefix or wildcard expansion visits at most 4096 terms and 512 KiB, matching at most 128 distinct terms. Broader patterns return HTTP 400 without partial hits. A nested query may appear in filter and use its own bool.filter. An impossible minimum on a nonempty disjunction produces no matches. At least one should clause is required when should is present without must or filter. Otherwise the default is zero. Match and multi_match together allow 256 field references."
       },
       "Query": {
         "oneOf": [

@@ -36,7 +36,7 @@ Any one matching value in an array selects its document once. Use a
   existing limit of four pattern clauses.
 
 RustSearch scans the literal prefix on the pinned reader and runs a
-64-bit state machine without recursion or backtracking. It visits at most
+64-state automaton without recursion or backtracking. It visits at most
 4,096 terms totaling at most 512 KiB, including duplicates across segments
 and terms retained pending merges. It permits at most 128 distinct matching
 terms. These are dictionary limits, independent of page size, result count
