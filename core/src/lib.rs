@@ -94,6 +94,13 @@ pub enum Clause {
         all: bool,
     },
     MatchMinimum(String, String, Value),
+    /// Single-field match with explicit token semantics. Existing Match stays conjunctive.
+    MatchOperator {
+        field: String,
+        query: String,
+        all: bool,
+        minimum: Option<Value>,
+    },
     Condition(String, Value),
     Phrase(String, String),
     Proximity(String, String, u8),

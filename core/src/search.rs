@@ -90,6 +90,7 @@ impl Index {
         q: &str,
         fields: &[String],
         minimum: Option<&Value>,
+        all: bool,
     ) -> Result<Box<dyn Query>> {
         let q = q.trim();
         if q.len() > 4096 || fields.len() > 256 {
@@ -144,16 +145,25 @@ impl Index {
                     .collect();
                 words.push(Box::new(BooleanQuery::new_multiterms_query(terms)) as Box<dyn Query>);
             }
-            if let Some(rule) = minimum {
-                let needed = super::minimum_should_match(rule, words.len())?.max(1);
-                // OpenSearch rewrites a single analyzed token to a term query
-                // before applying a minimum to the remaining Boolean queries.
+            if !all || minimum.is_some() {
+                // A minimum only counts optional tokens. With AND there are
+                // none, so a positive absolute minimum is unsatisfiable.
+                let optional = if all { 0 } else { words.len() };
+                let needed = minimum
+                    .map(|rule| super::minimum_should_match(rule, optional))
+                    .transpose()?
+                    .unwrap_or(0);
+                // OpenSearch rewrites one token to a term before applying a minimum.
                 if words.len() == 1 {
                     return words.pop().ok_or(Error::Corrupt);
                 }
-                if needed > words.len() {
+                if words.is_empty() || needed > optional {
                     return Ok(Box::new(EmptyQuery));
                 }
+                if all {
+                    return Ok(Box::new(BooleanQuery::intersection(words)));
+                }
+                let needed = needed.max(1);
                 let clauses = words
                     .into_iter()
                     .map(|word| (Occur::Should, word))
@@ -185,9 +195,34 @@ impl Index {
             Clause::MatchBoolPrefix { field, query, all } => {
                 self.autocomplete_query(field, query, *all, searcher, cancel)
             }
-            Clause::Match(fields, q) => self.text_query(q, fields, None),
+            Clause::Match(fields, q) => self.text_query(q, fields, None, true),
             Clause::MatchMinimum(field, q, minimum) => {
-                self.text_query(q, std::slice::from_ref(field), Some(minimum))
+                self.text_query(q, std::slice::from_ref(field), Some(minimum), false)
+            }
+            Clause::MatchOperator {
+                field,
+                query,
+                all,
+                minimum,
+            } => {
+                if query.trim().is_empty() || query.len() > 4096 {
+                    return Err(Error::Invalid(
+                        "expected a nonblank query through 4096 bytes".into(),
+                    ));
+                }
+                if let Some(FieldType::Keyword) = self.types.get(field) {
+                    // Raw keyword terms preserve whitespace and case. A single
+                    // term still validates the rule but never applies a threshold.
+                    if let Some(rule) = minimum {
+                        super::minimum_should_match(rule, 1)?;
+                    }
+                    let (key, _) = self.field(field)?;
+                    return Ok(Box::new(TermQuery::new(
+                        Term::from_field_text(key, query),
+                        IndexRecordOption::Basic,
+                    )));
+                }
+                self.text_query(query, std::slice::from_ref(field), minimum.as_ref(), *all)
             }
             Clause::Condition(name, value) => self.condition(name, value),
             Clause::Phrase(name, text) | Clause::Proximity(name, text, _) => {
@@ -331,7 +366,9 @@ impl Index {
         for clause in all {
             let count = match clause {
                 Clause::Match(fields, _) => fields.len(),
-                Clause::MatchMinimum(..) | Clause::MatchBoolPrefix { .. } => 1,
+                Clause::MatchMinimum(..)
+                | Clause::MatchBoolPrefix { .. }
+                | Clause::MatchOperator { .. } => 1,
                 _ => continue,
             };
             if count == 0 || count > field_budget {
@@ -394,7 +431,7 @@ impl Index {
             }
             self.boolean(boolean, searcher, cancel)
         } else {
-            let mut parts = vec![self.text_query(&request.q, &request.fields, None)?];
+            let mut parts = vec![self.text_query(&request.q, &request.fields, None, true)?];
             for (name, value) in &request.filters {
                 parts.push(Box::new(ConstScoreQuery::new(
                     self.condition(name, value)?,

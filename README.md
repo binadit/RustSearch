@@ -220,7 +220,7 @@ curl -fsS "$base/tickets/_search" -H 'Content-Type: application/json' -d '{
 }'
 ```
 
-A `match` requires all words. A phrase also requires their order and positions. Prefix and wildcard queries compare case-sensitive indexed terms. Use `.keyword` for an entire original string. Wildcards must start with a literal and can use up to three `*` or `?` operators without backslash escapes.
+**HTTP query migration on main.** A text `match` now accepts any word by default. To preserve the earlier all-word behavior use `{"match":{"title":{"query":"boat blue","operator":"and"}}}`. Also review exclusions in `must_not`. The published beta.1 still requires all words and lacks the operator option. See [migration examples](docs/minimum-match.md). A phrase also requires their order and positions. Prefix and wildcard queries compare case-sensitive indexed terms. Use `.keyword` for an entire original string. Wildcards must start with a literal and can use up to three `*` or `?` operators without backslash escapes.
 
 Each of `must`, `filter`, `must_not` and `should` accepts a single leaf or a nonempty array. An explicit nested path accepts its own bounded bool.filter. Other nested Boolean groups are unsupported. When a query has `should` clauses and no `must` or `filter`, at least one must match. Otherwise the default is zero.
 

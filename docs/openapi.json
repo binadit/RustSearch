@@ -6215,16 +6215,21 @@
                     },
                     "minimum_should_match": {
                       "$ref": "#/components/schemas/MinimumMatches"
+                    },
+                    "operator": {
+                      "type": "string",
+                      "pattern": "^([Aa][Nn][Dd]|[Oo][Rr])$",
+                      "default": "or"
                     }
                   },
                   "required": [
-                    "query",
-                    "minimum_should_match"
+                    "query"
                   ],
                   "additionalProperties": false
                 }
               ]
-            }
+            },
+            "description": "HTTP match on text defaults to OR on main. Specify operator and to require every token. Keyword fields preserve case and whitespace."
           },
           "multi_match": {
             "type": "object",

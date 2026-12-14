@@ -171,19 +171,40 @@ fn leaf(clause: &Value) -> Result<Clause> {
     }
     let (field, value) = single(body)?;
     match kind {
-        "match_bool_prefix" => {
-            let (query, all) = if value.is_object() {
-                let options = object(value, &["query", "operator"])?;
+        "match_bool_prefix" | "match" => {
+            let (query, all, minimum) = if value.is_object() {
+                let allowed: &[&str] = if kind == "match" {
+                    &["query", "operator", "minimum_should_match"]
+                } else {
+                    &["query", "operator"]
+                };
+                let options = object(value, allowed)?;
                 let all = match options.get("operator").map(string).transpose()? {
                     None => false,
                     Some(op) if op.eq_ignore_ascii_case("or") => false,
                     Some(op) if op.eq_ignore_ascii_case("and") => true,
                     _ => return Err(invalid("operator must be AND or OR")),
                 };
-                (string(&value["query"])?, all)
+                (
+                    string(&value["query"])?,
+                    all,
+                    options.get("minimum_should_match"),
+                )
             } else {
-                (string(value)?, false)
+                (string(value)?, false, None)
             };
+            if kind == "match" {
+                if let Some(rule) = minimum {
+                    // Validate syntax before execution of a multi-search.
+                    rustsearch_core::minimum_should_match(rule, 64)?;
+                }
+                return Ok(Clause::MatchOperator {
+                    field: field.to_owned(),
+                    query: query.to_owned(),
+                    all,
+                    minimum: minimum.cloned(),
+                });
+            }
             if query.len() > 256 {
                 return Err(invalid("autocomplete exceeds 256 bytes"));
             }
@@ -230,20 +251,6 @@ fn leaf(clause: &Value) -> Result<Clause> {
             spec.validate()?;
             return Ok(Clause::Fuzzy(field.to_owned(), spec));
         }
-        "match" if value.is_object() => {
-            object(value, &["query", "minimum_should_match"])?;
-            let text = string(&value["query"])?;
-            let rule = &value["minimum_should_match"];
-            // Check syntax before executing a multi-search. The actual count
-            // depends on the field analyzer and is resolved by the index.
-            rustsearch_core::minimum_should_match(rule, 64)?;
-            return Ok(Clause::MatchMinimum(
-                field.into(),
-                text.into(),
-                rule.clone(),
-            ));
-        }
-        "match" => return Ok(Clause::Match(vec![field.into()], string(value)?.into())),
         "match_phrase" if value.is_object() => {
             let options = object(value, &["query", "slop"])?;
             let text = string(&value["query"])?;
