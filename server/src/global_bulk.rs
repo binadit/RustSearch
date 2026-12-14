@@ -1,8 +1,8 @@
 //! Admin-only multi-index bulk. Validate all targets before taking the first
 //! writer lock. Each index commits independently, never as a distributed transaction.
 use super::{
-    ApiError, BulkItem, Catalog, Result, admission, bulk_items, bulk_result, invalid,
-    parse_bulk_items, precondition, valid_name, worker,
+    ApiError, BULK_OUTPUT_LIMIT, BulkItem, Catalog, Prepared, Result, admission, bulk_items,
+    bulk_result, invalid, parse_bulk_items, precondition, valid_name, worker,
 };
 use axum::{
     Json,
@@ -27,7 +27,7 @@ struct Batch {
 
 pub(super) async fn handle(
     State(catalog): State<Arc<Catalog>>,
-    Query(options): Query<Vec<(String, String)>>,
+    Query(mut options): Query<Vec<(String, String)>>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response> {
@@ -39,17 +39,36 @@ pub(super) async fn handle(
     let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
     worker(slot, move |_| {
         catalog.mirror.require_writer()?;
+        let id = options
+            .iter()
+            .position(|(key, _)| key == "pipeline")
+            .map(|pos| options.remove(pos).1);
         precondition(&options, true, false, false)?;
+        let pipeline = id.map(|id| catalog.ingest.resolve(&id)).transpose()?;
+        let mut remaining = BULK_OUTPUT_LIMIT;
+        let mut errors = false;
         let start = Instant::now();
         let mut batches = BTreeMap::<String, Batch>::new();
         let mut items = Vec::new();
-        parse_bulk_items(&bytes, |target, item| {
+        parse_bulk_items(&bytes, |target, mut item| {
             let name = target
                 .filter(|name| valid_name(name))
                 .ok_or_else(|| invalid("global bulk requires an explicit physical _index"))?;
             let batch = batches.entry(name.to_owned()).or_default();
             if !batch.ids.insert(item.id.clone()) {
                 return Err(invalid("duplicate id in batch"));
+            }
+            // Register every target and ID, even if all its processors fail.
+            // Charge the entire transformation budget before the first commit.
+            if let Some(p) = pipeline.as_deref() {
+                item = match item.prepare(name, p, &mut remaining)? {
+                    Prepared::Ready(item) => item,
+                    Prepared::Rejected(error) => {
+                        errors = true;
+                        items.push(error);
+                        return Ok(());
+                    }
+                };
             }
             batch.positions.push(items.len());
             batch.changes.push(item);
@@ -76,16 +95,20 @@ pub(super) async fn handle(
             if entry.import_id.is_some() {
                 return Err(invalid("use scoped bulk for an import index"));
             }
-            targets.push((name, entry, batch.positions, batch.changes));
+            if !batch.changes.is_empty() {
+                targets.push((name, entry, batch.positions, batch.changes));
+            }
         }
 
-        let _mark = catalog.mirror.write_guard(true)?;
-        let mut errors = false;
+        let _mark = catalog.mirror.write_guard(!targets.is_empty())?;
         for (name, entry, positions, changes) in targets {
             let (failed, results) = {
                 let _guard = entry.writes.lock().map_err(|_| ApiError::internal())?;
                 bulk_items(entry, &name, changes, false, None)?
             };
+            if results.len() != positions.len() {
+                return Err(ApiError::internal());
+            }
             errors |= failed;
             for (position, result) in positions.into_iter().zip(results) {
                 items[position] = result;

@@ -22,18 +22,40 @@ async function probe(port) {
     return JSON.parse(text);
   }
 
-  async function batch(method, entries) {
+  const reference = (await send('GET', '/')).version.distribution === 'opensearch';
+  async function batch(method, entries, pipeline = '') {
     const lines = [];
     for (const [action, _index, _id, doc] of entries) {
       lines.push(JSON.stringify({[action]: {_index, _id}}));
       if (doc !== null) lines.push(JSON.stringify(doc));
     }
-    const result = await send(method, '/_bulk?refresh=true', lines.join('\n') + '\n');
+    const result = await send(method, '/_bulk?refresh=true' + (pipeline ? '&pipeline=' + pipeline : ''), lines.join('\n') + '\n');
     assert.ok(Number.isFinite(result.took) && result.took >= 0);
     assert.equal(result.errors, entries.some(row => row[4] >= 400));
     assert.equal(result.items.length, entries.length);
+    // OpenSearch 3.9.0 can swap processor errors from different indexes.
+    // Require every response exactly once and keep every other position strict.
+    const rejected = new Map();
+    if (reference && pipeline) {
+      for (const [i, entry] of entries.entries()) {
+        if (entry[4] !== 400) continue;
+        const row = result.items[i];
+        const [item] = Object.values(row);
+        const key = JSON.stringify([item._index, item._id]);
+        assert.equal(rejected.has(key), false);
+        rejected.set(key, i);
+      }
+    }
     for (const [i, [action, index, id, , status, outcome]] of entries.entries()) {
-      const row = result.items[i];
+      const key = JSON.stringify([index, id]);
+      let position = i;
+      if (reference && pipeline && status === 400) {
+        assert.ok(rejected.has(key), 'Missing processor failure for ' + key);
+        position = rejected.get(key);
+        rejected.delete(key);
+        if (position !== i) console.log(port, 'OpenSearch processor error for', key, 'expected at', i, 'received at', position);
+      }
+      const row = result.items[position];
       assert.deepEqual(Object.keys(row), [action]);
       const item = row[action];
       assert.deepEqual([item._index, item._id, item.status], [index, id, status]);
@@ -46,6 +68,7 @@ async function probe(port) {
         assert.equal(item.result, outcome);
       }
     }
+    assert.equal(rejected.size, 0);
   }
 
   async function verify(index, id, source) {
@@ -85,7 +108,30 @@ async function probe(port) {
     await verify(west, '2');
     await verify(east, '3', {units: 13});
     await verify(west, '3', {units: 23});
-    console.log(port, 'Global bulk passed: 10 ordered operations, 10 document checks');
+    const pipeline = 'convert-' + randomUUID();
+    const path = '/_ingest/pipeline/' + pipeline;
+    await send('PUT', path, {processors: [{convert: {field: 'units', type: 'long'}}]});
+    try {
+      await batch('POST', [
+        ['index', west, '1', {units: 'invalid'}, 400, 'illegal_argument_exception'],
+        ['create', east, '4', {units: '42'}, 201, 'created'],
+        ['delete', west, '3', null, 200, 'deleted'],
+        ['create', east, '5', {}, 400, 'illegal_argument_exception'],
+        ['index', west, '4', {units: '0043'}, 201, 'created']
+      ], pipeline);
+      await batch('PUT', [
+        ['index', east, '4', {units: '44'}, 200, 'updated'],
+        ['index', west, '4', {units: '45'}, 200, 'updated']
+      ], pipeline);
+      await verify(west, '1', {units: 31});
+      await verify(east, '4', {units: 44});
+      await verify(west, '3');
+      await verify(east, '5');
+      await verify(west, '4', {units: 45});
+    } finally {
+      await send('DELETE', path);
+    }
+    console.log(port, 'Global bulk passed: 17 checked actions, 15 document checks, one pipeline across two indexes');
   } finally {
     const cleanup = await Promise.allSettled(own.map(index => send('DELETE', '/' + index)));
     assert.ok(cleanup.every(row => row.status === 'fulfilled'), 'Test index cleanup failed');

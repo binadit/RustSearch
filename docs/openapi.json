@@ -3838,6 +3838,14 @@
           },
           {
             "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "in": "query",
+            "name": "pipeline",
+            "description": "Select one local ingest pipeline for every index and create action on existing physical targets. Deletes bypass processing. The 8 MiB transformed source budget spans all targets.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -3911,6 +3919,14 @@
           },
           {
             "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "in": "query",
+            "name": "pipeline",
+            "description": "Select one local ingest pipeline for every index and create action on existing physical targets. Deletes bypass processing. The 8 MiB transformed source budget spans all targets.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {

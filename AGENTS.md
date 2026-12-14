@@ -105,7 +105,7 @@ Use the [PostgreSQL change feed](docs/postgres-outbox.md) only in a dedicated te
 
 For a resumable load, use the [import tool](docs/import.md) with an exclusive fresh index and a private checkpoint. Never invent or copy a `rustsearch_import_id` to bypass a mismatch. A 409 on an import header means the destination must be checked before any retry.
 
-Only with explicit admin authority on main, [simulate ingest](docs/ingest.md) before passing a pipeline on an individual or index-scoped bulk write. Inspect each document error. Processing changes the stored source. Keep EANs and other identifiers as strings. Convert only typed values such as stock counts after checking ranges and destination fields.
+Only with explicit admin authority on main, [simulate ingest](docs/ingest.md) before passing a pipeline on an individual, index-scoped bulk or global bulk write. Inspect each document error. Processing changes the stored source. Keep EANs and other identifiers as strings. Convert only typed values such as stock counts after checking ranges and destination fields.
 
 A named [search pipeline](docs/search-pipeline.md) requires admin authority. It is optional and cannot enforce access control.
 

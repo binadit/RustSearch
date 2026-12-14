@@ -90,6 +90,12 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
 
     if name in ("createDataStream", "getDataStream"):
         url = path.format(name="audit-events")
+    if name == "postGlobalBulk":
+        pipeline = {"processors":[{"uppercase":{"field":"subject"}}]}
+        status, _ = call(port,"PUT","/_ingest/pipeline/labels",json.dumps(pipeline).encode(),"application/json",tokens["admin"],compress)
+        if status != 200:
+            raise AssertionError("Could not install batch pipeline")
+        url += "?pipeline=labels"
     if name == "createDataStream":
         fixture = {"index_patterns":["audit-events"],"data_stream":{},"template":{"mappings":{"properties":{"@timestamp":{"type":"date"}}}}}
         status, _ = call(port,"PUT","/_index_template/events",json.dumps(fixture).encode(),"application/json",tokens["admin"],compress)
@@ -232,6 +238,11 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
             expected["@timestamp"] = "2026-03-19T13:45:00+01:00"
         if first["doc"]["_source"] != expected or "error" not in second:
             raise AssertionError("Unexpected ingest simulation")
+    if name == "postGlobalBulk":
+        for target in ("tickets","tickets-copy"):
+            status, source = call(port,"GET",f"/{target}/_source/global",None,None,tokens["admin"],compress)
+            if status != 200 or json.loads(source)["subject"] != "PRINTER ONLINE":
+                raise AssertionError("Expected transformed subject in each index")
     if "GlobalBulk" in name:
         items = [row["index"] for row in response["items"]]
         expected_status = 201 if name == "putGlobalBulk" else 200

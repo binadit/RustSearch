@@ -213,3 +213,158 @@ async fn replica_refuses_global_writes_before_target_lookup() {
         assert_eq!(error["error"]["type"], "cluster_block_exception");
     }
 }
+
+#[tokio::test]
+async fn one_pipeline_keeps_positions_and_skips_failed_items_without_deleting() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    setup(&api).await;
+    call(
+        &api,
+        "PUT",
+        "/_ingest/pipeline/clean",
+        r#"{"processors":[{"convert":{"field":"n","type":"long"}}]}"#,
+        200,
+    )
+    .await;
+    for name in ["blue", "green"] {
+        call(
+            &api,
+            "PUT",
+            &format!("/{name}/_doc/existing"),
+            r#"{"n":99}"#,
+            201,
+        )
+        .await;
+    }
+    let body = concat!(
+        "{\"create\":{\"_index\":\"green\",\"_id\":\"bad\"}}\n{\"n\":\"x\"}\n",
+        "{\"index\":{\"_index\":\"blue\",\"_id\":\"a\"}}\n{\"n\":\"1\"}\n",
+        "{\"index\":{\"_index\":\"green\",\"_id\":\"existing\"}}\n{}\n",
+        "{\"delete\":{\"_index\":\"blue\",\"_id\":\"existing\"}}\n",
+        "{\"create\":{\"_index\":\"green\",\"_id\":\"a\"}}\n{\"n\":\"2\"}\n",
+    );
+    let path = "/_bulk?refresh=wait_for&pipeline=clean";
+    let result = call(&api, "POST", path, body, 200).await;
+    assert_eq!(result["errors"], true);
+    let rows = result["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    for (row, (op, status)) in rows.iter().zip([
+        ("create", 400),
+        ("index", 201),
+        ("index", 400),
+        ("delete", 200),
+        ("create", 201),
+    ]) {
+        assert_eq!(row[op]["status"], status);
+        if status == 400 {
+            assert!(row[op]["error"].is_object());
+            assert!(row[op].get("_seq_no").is_none());
+        }
+    }
+    for (name, n) in [("blue", 1), ("green", 2)] {
+        assert_eq!(
+            call(&api, "GET", &format!("/{name}/_doc/a"), "", 200).await["_source"]["n"],
+            n
+        );
+    }
+    assert_eq!(
+        call(&api, "GET", "/green/_doc/existing", "", 200).await["_source"]["n"],
+        99
+    );
+    call(&api, "GET", "/blue/_doc/existing", "", 404).await;
+    call(&api, "GET", "/green/_doc/bad", "", 404).await;
+    // Both targets fail, but the result must still include both errors.
+    let all_bad = concat!(
+        "{\"index\":{\"_index\":\"blue\",\"_id\":\"x\"}}\n{}\n",
+        "{\"create\":{\"_index\":\"green\",\"_id\":\"x\"}}\n{}\n",
+    );
+    let failed = call(&api, "PUT", path, all_bad, 200).await;
+    assert_eq!(failed["errors"], true);
+    assert_eq!(failed["items"].as_array().unwrap().len(), 2);
+    assert_eq!(failed["items"][0]["index"]["status"], 400);
+    assert_eq!(failed["items"][1]["create"]["status"], 400);
+}
+
+#[tokio::test]
+async fn global_pipeline_checks_all_targets_even_when_their_processors_fail() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    setup(&api).await;
+    call(
+        &api,
+        "PUT",
+        "/_ingest/pipeline/clean",
+        r#"{"processors":[{"convert":{"field":"n","type":"long"}}]}"#,
+        200,
+    )
+    .await;
+    call(
+        &api,
+        "PUT",
+        "/blue/_alias/live",
+        r#"{"is_write_index":true}"#,
+        200,
+    )
+    .await;
+    call(&api,"PUT","/_index_template/feed",r#"{"index_patterns":["events*"],"data_stream":{},"template":{"mappings":{"properties":{"@timestamp":{"type":"date"}}}}}"#,200).await;
+    call(&api, "PUT", "/_data_stream/events", "", 200).await;
+    let mapping = json!({"mappings":{"_meta":{"rustsearch_import_id":"a".repeat(64)},"properties":{"n":{"type":"long"}}}});
+    call(&api, "PUT", "/owned", &mapping.to_string(), 200).await;
+    let prefix = "{\"index\":{\"_index\":\"blue\",\"_id\":\"1\"}}\n{\"n\":\"1\"}\n";
+    let path = "/_bulk?pipeline=clean";
+    for (name, expected) in [
+        ("events", 400),
+        ("live", 400),
+        ("owned", 400),
+        ("absent", 404),
+        ("blue", 400),
+    ] {
+        let row = json!({"create":{"_index":name,"_id":"1"}});
+        call(
+            &api,
+            "PUT",
+            path,
+            &format!("{prefix}{row}\n{{}}\n"),
+            expected,
+        )
+        .await;
+    }
+    for suffix in ["&pipeline=clean", "&refresh=invalid", "&unknown=1"] {
+        call(&api, "POST", &format!("{path}{suffix}"), prefix, 400).await;
+    }
+    let bad = json!({"index":{"_index":"green","_id":"b","pipeline":"clean"}});
+    call(&api, "PUT", path, &format!("{prefix}{bad}\n{{}}\n"), 400).await;
+    call(&api, "GET", "/blue/_doc/1", "", 404).await;
+}
+
+#[tokio::test]
+async fn expanded_request_limit_is_shared_before_any_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    setup(&api).await;
+    call(&api, "PUT", "/blue/_doc/keep", r#"{"n":1}"#, 201).await;
+    let steps: Vec<_> = (0..12)
+        .map(|i| json!({"set":{"field":format!("x{i}"),"value":"x".repeat(900)}}))
+        .collect();
+    call(
+        &api,
+        "PUT",
+        "/_ingest/pipeline/grow",
+        &json!({"processors":steps}).to_string(),
+        200,
+    )
+    .await;
+    let mut batch = String::from("{\"delete\":{\"_index\":\"blue\",\"_id\":\"keep\"}}\n");
+    for name in ["blue", "green"] {
+        for n in 0..400 {
+            let item = json!({"index":{"_index":name,"_id":n.to_string()}});
+            batch.push_str(&format!("{item}\n{{}}\n"));
+        }
+    }
+    call(&api, "POST", "/_bulk?pipeline=grow", &batch, 413).await;
+    assert_eq!(
+        call(&api, "GET", "/blue/_doc/keep", "", 200).await["_source"]["n"],
+        1
+    );
+}

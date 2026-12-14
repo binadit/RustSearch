@@ -1368,6 +1368,38 @@ fn bulk_result(start: Instant, errors: bool, items: Vec<Value>) -> Value {
     result
 }
 
+const BULK_OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
+
+// A failed processor must not turn a write into a delete or consume a revision.
+// Fatal errors, including the shared request limit, abort before publication.
+enum Prepared {
+    Ready(BulkItem),
+    Rejected(Value),
+}
+
+impl BulkItem {
+    fn prepare(
+        mut self,
+        name: &str,
+        pipeline: &ingest::Pipeline,
+        remaining: &mut usize,
+    ) -> Result<Prepared> {
+        if let Some(source) = self.value.take() {
+            match pipeline.bulk_source(source, remaining) {
+                Ok(doc) => self.value = Some(doc),
+                Err(ApiError(StatusCode::BAD_REQUEST, kind, reason)) => {
+                    let op = if self.create_only { "create" } else { "index" };
+                    return Ok(Prepared::Rejected(json!({op:{
+                        "_index":name,"_id":self.id,"status":400,"error":{"type":kind,"reason":reason}
+                    }})));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Prepared::Ready(self))
+    }
+}
+
 fn bulk_items(
     entry: &Entry,
     name: &str,
@@ -1382,35 +1414,30 @@ fn bulk_items(
     {
         return Err(invalid("data stream bulk accepts only create actions"));
     }
-    let mut remaining = 8 * 1024 * 1024usize;
+    let mut remaining = BULK_OUTPUT_LIMIT;
     let active = entry.read()?;
     let mut items = Vec::with_capacity(batch.len());
     let mut changes = Vec::with_capacity(batch.len());
     let mut positions = Vec::with_capacity(batch.len());
     let mut errors = false;
-    for BulkItem {
-        id,
-        value,
-        create_only,
-        generated,
-        guard,
-    } in batch
-    {
-        // Transform before revision checks and schema inference. Reject a
-        // processor failure at its input position without consuming a version.
-        let value = match (pipeline, value) {
-            (Some(p), Some(source)) => match p.bulk_source(source, &mut remaining) {
-                Ok(doc) => Some(doc),
-                Err(ApiError(StatusCode::BAD_REQUEST, kind, reason)) => {
-                    let op = if create_only { "create" } else { "index" };
-                    items.push(json!({op:{"_index":name,"_id":id,"status":400,"error":{"type":kind,"reason":reason}}}));
+    for mut item in batch {
+        if let Some(p) = pipeline {
+            item = match item.prepare(name, p, &mut remaining)? {
+                Prepared::Ready(item) => item,
+                Prepared::Rejected(error) => {
+                    items.push(error);
                     errors = true;
                     continue;
                 }
-                Err(error) => return Err(error),
-            },
-            (_, value) => value,
-        };
+            };
+        }
+        let BulkItem {
+            id,
+            value,
+            create_only,
+            generated,
+            guard,
+        } = item;
         if entry.stream && !value.as_ref().is_some_and(streams::timestamp) {
             errors = true;
             items.push(json!({"create":{"_index":name,"_id":id,"status":400,"error":{"type":"mapper_parsing_exception","reason":"stream requires a single RFC3339 @timestamp"}}}));
