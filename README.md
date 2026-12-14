@@ -161,6 +161,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | Refresh (main) | GET or POST `/_refresh` | Write permission. Reopen the committed local reader. Writes already refresh synchronously. A follower stays on its current snapshot. |
 | Retrieval | GET or HEAD `/_source/{id}`, GET or POST `/_mget` | Up to 256 IDs and 16 MiB per multi-get response. [Global multi-get](docs/global-mget.md) on main requires admin access and one target per ID. |
 | [Ingest pipelines](docs/ingest.md) (main only) | Admin CRUD and simulation | Six processors on explicit single-document writes. Definitions stay local. |
+| [Minimum matches](docs/minimum-match.md) (main only) | bool and text match | Signed counts, percentages and conditional rules. |
 | Bulk | PUT or POST `/_bulk` | NDJSON, up to 10,000 actions. [Global bulk](docs/global-bulk.md) on main requires admin access and existing physical indexes. Use `index`, `create` or `delete` once per ID. Only delete always requires `_id`. |
 | Search and count | GET or POST `/_search` and `/_count` with JSON | `match_all`, `match`, `multi_match`, `match_phrase`, `prefix`, `wildcard`, `term`, `terms`, `ids`, `range` and `bool`. One sort key. |
 | Aggregations | `aggs` or `aggregations` in `/_search` | Terms buckets with optional distinct keyword counts. Numeric metrics require main. |

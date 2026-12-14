@@ -21,6 +21,8 @@ mod cancel;
 mod deletes;
 mod mapping;
 mod metrics;
+mod minimum;
+pub use minimum::minimum_should_match;
 mod nested;
 pub use metrics::{Metric, MetricKind};
 mod search;
@@ -74,6 +76,7 @@ pub enum Clause {
     All,
     Nested { path: String, filter: Vec<Clause> },
     Match(Vec<String>, String),
+    MatchMinimum(String, String, Value),
     Condition(String, Value),
     Phrase(String, String),
     Prefix(String, String),

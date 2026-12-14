@@ -67,7 +67,7 @@ Track each item's ID, version, method and path or feature, parameters, expected 
 
 ## 2. Search quality and relevance
 
-- [ ] **RS-10** - Configure language analysis, accents, compound words, synonyms, stemming, exact terms, phrases and proximity. Add field boosts, BM25 controls, Boolean combinations, minimum matches, score functions and per-hit explanations.
+- [ ] **RS-10** - Configure language analysis, accents, compound words, synonyms, stemming, exact terms, phrases and proximity. Add field boosts, BM25 controls, Boolean combinations, minimum matches, score functions and per-hit explanations. [Minimum matches](minimum-match.md) supports signed counts, percentages and conditional rules for bool and text match on main.
 - [ ] **RS-11** - Provide bounded prefix search, autocomplete, typo tolerance, wildcards, regular expressions and suggestions. Keep approximate candidates separate from verified identifiers.
 - [ ] **RS-12** - Cover nested and parent-child queries, geospatial search, highlighting, grouping, inner hits, stable pagination, point-in-time readers, scroll, templates, saved searches and percolation. Check highlights against original source passages.
 - [ ] **RS-13** - Implement statistics, distinct counts, histograms, time zones, composite and nested aggregations and pipeline calculations. Publish approximation bounds. The beta supports exact terms and per-bucket cardinality within limits. [Aggregation reference](https://docs.opensearch.org/latest/aggregations/)

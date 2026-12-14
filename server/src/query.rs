@@ -159,6 +159,19 @@ fn leaf(clause: &Value) -> Result<Clause> {
     }
     let (field, value) = single(body)?;
     match kind {
+        "match" if value.is_object() => {
+            object(value, &["query", "minimum_should_match"])?;
+            let text = string(&value["query"])?;
+            let rule = &value["minimum_should_match"];
+            // Check syntax before executing a multi-search. The actual count
+            // depends on the field analyzer and is resolved by the index.
+            rustsearch_core::minimum_should_match(rule, 64)?;
+            return Ok(Clause::MatchMinimum(
+                field.into(),
+                text.into(),
+                rule.clone(),
+            ));
+        }
         "match" => return Ok(Clause::Match(vec![field.into()], string(value)?.into())),
         "match_phrase" | "prefix" | "wildcard" => {
             let key = if kind == "match_phrase" {
@@ -282,12 +295,17 @@ fn boolean(q: &Value) -> Result<Boolean> {
             Some(item) => Ok(vec![parse(item)?]),
         }
     };
+    let should = group("should")?;
+    let minimum_should_match = body
+        .get("minimum_should_match")
+        .map(|rule| rustsearch_core::minimum_should_match(rule, should.len()))
+        .transpose()?;
     Ok(Boolean {
         must: group("must")?,
         filter: group("filter")?,
-        should: group("should")?,
+        should,
         must_not: group("must_not")?,
-        minimum_should_match: body.get("minimum_should_match").map(number).transpose()?,
+        minimum_should_match,
     })
 }
 

@@ -85,7 +85,12 @@ pub(super) fn filter(field: Field, kind: FieldType, value: &Value) -> Result<Box
 }
 
 impl Index {
-    fn text_query(&self, q: &str, fields: &[String]) -> Result<Box<dyn Query>> {
+    fn text_query(
+        &self,
+        q: &str,
+        fields: &[String],
+        minimum: Option<&Value>,
+    ) -> Result<Box<dyn Query>> {
         let q = q.trim();
         if q.len() > 4096 || fields.len() > 256 {
             return Err(Error::Invalid("query too large".into()));
@@ -104,6 +109,9 @@ impl Index {
         };
         for name in selected {
             let (field, kind) = self.field(name)?;
+            if minimum.is_some() && kind != FieldType::Text {
+                return Err(Error::Invalid("match minimum requires a text field".into()));
+            }
             match kind {
                 FieldType::Keyword => options.push(Box::new(TermQuery::new(
                     Term::from_field_text(field, q),
@@ -115,6 +123,9 @@ impl Index {
             }
         }
         if q.is_empty() {
+            if minimum.is_some() {
+                return Err(Error::Invalid("expected a non-empty query".into()));
+            }
             return Ok(Box::new(AllQuery));
         }
         if let Some(&first) = text_fields.first() {
@@ -131,6 +142,24 @@ impl Index {
                     .collect();
                 words.push(Box::new(BooleanQuery::new_multiterms_query(terms)) as Box<dyn Query>);
             }
+            if let Some(rule) = minimum {
+                let needed = super::minimum_should_match(rule, words.len())?.max(1);
+                // OpenSearch rewrites a single analyzed token to a term query
+                // before applying a minimum to the remaining Boolean queries.
+                if words.len() == 1 {
+                    return words.pop().ok_or(Error::Corrupt);
+                }
+                if needed > words.len() {
+                    return Ok(Box::new(EmptyQuery));
+                }
+                let clauses = words
+                    .into_iter()
+                    .map(|word| (Occur::Should, word))
+                    .collect();
+                return Ok(Box::new(BooleanQuery::with_minimum_required_clauses(
+                    clauses, needed,
+                )));
+            }
             if !words.is_empty() {
                 options.push(Box::new(BooleanQuery::intersection(words)));
             }
@@ -145,7 +174,10 @@ impl Index {
         match clause {
             Clause::Nested { path, filter } => self.nested_query(path, filter),
             Clause::All => Ok(Box::new(AllQuery)),
-            Clause::Match(fields, q) => self.text_query(q, fields),
+            Clause::Match(fields, q) => self.text_query(q, fields, None),
+            Clause::MatchMinimum(field, q, minimum) => {
+                self.text_query(q, std::slice::from_ref(field), Some(minimum))
+            }
             Clause::Condition(name, value) => self.condition(name, value),
             Clause::Phrase(name, text) => {
                 let (field, kind) = self.field(name)?;
@@ -255,24 +287,25 @@ impl Index {
         }
         let mut field_budget = 256;
         for clause in all {
-            if let Clause::Match(fields, _) = clause {
-                if fields.is_empty() || fields.len() > field_budget {
-                    return Err(Error::Invalid(
-                        "expected 1 to 256 total match fields".into(),
-                    ));
-                }
-                field_budget -= fields.len();
+            let count = match clause {
+                Clause::Match(fields, _) => fields.len(),
+                Clause::MatchMinimum(..) => 1,
+                _ => continue,
+            };
+            if count == 0 || count > field_budget {
+                return Err(Error::Invalid(
+                    "expected 1 to 256 total match fields".into(),
+                ));
             }
+            field_budget -= count;
         }
         let required = b.must.is_empty() && b.filter.is_empty();
         let minimum = b
             .minimum_should_match
             .unwrap_or(0)
             .max(usize::from(required && !b.should.is_empty()));
-        if minimum > b.should.len() {
-            return Err(Error::Invalid(
-                "minimum_should_match exceeds number of should clauses".into(),
-            ));
+        if required && b.should.is_empty() && b.must_not.is_empty() {
+            return Ok(BooleanQuery::intersection(vec![Box::new(AllQuery)]));
         }
         let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
         if required && b.should.is_empty() {
@@ -293,6 +326,10 @@ impl Index {
                 clauses.push((occur, self.clause(item)?));
             }
         }
+        // Validate every clause before rewriting an impossible disjunction.
+        if minimum > b.should.len() {
+            return Ok(BooleanQuery::intersection(vec![Box::new(EmptyQuery)]));
+        }
         Ok(BooleanQuery::with_minimum_required_clauses(
             clauses, minimum,
         ))
@@ -307,7 +344,7 @@ impl Index {
             }
             self.boolean(boolean)
         } else {
-            let mut parts = vec![self.text_query(&request.q, &request.fields)?];
+            let mut parts = vec![self.text_query(&request.q, &request.fields, None)?];
             for (name, value) in &request.filters {
                 parts.push(Box::new(ConstScoreQuery::new(
                     self.condition(name, value)?,

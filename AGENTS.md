@@ -18,6 +18,7 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 | Read known IDs | POST /{index}/_mget with `{"ids":["a","b"]}` | Check each `found`, including duplicates. Maximum 256 IDs and 16 MiB response. |
 | Explain a score (main only) | POST /{index}/_explain/{id} with a query | Use [matched](docs/explain.md) to check inclusion. Descriptions can contain query terms. Keep them private. |
 | Match one variant (main only) | POST /{index}/_search with [one nested clause](docs/nested.md) | Verify the explicit nested mapping. Put all child predicates in one bool.filter with score_mode none. Hits count parents. |
+| Require a subset of terms (main only) | [minimum_should_match](docs/minimum-match.md) in bool or text match | Keep mandatory criteria in a filter. Use exact keyword terms for identifiers. |
 | Search natural language | POST /{index}/_search with a match or match_phrase query | Use a text field. A score measures relevance, not factual certainty. |
 | Run several queries (main only) | POST /{index}/_msearch | Use a read grant. Send 1 to 32 newline-terminated NDJSON header/body pairs with `{}` headers. Inspect every status in response order. Searches may see different generations. |
 | Summarize numbers (main only) | Top-level stats, min, max, avg, sum or value_count in /{index}/_search | Only long and double fields. Count every non-null value including array duplicates. An empty average is null. |

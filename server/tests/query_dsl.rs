@@ -145,8 +145,7 @@ async fn reject_unsupported_or_expensive_queries() {
         json!({"bool":{"should":[]}}),
         json!({"bool":{"should":vec![json!({"prefix":{"title":"bo"}});5]}}),
         json!({"bool":{"filter":vec![json!({"match_all":{}});33]}}),
-        json!({"bool":{"should":{"match_all":{}},"minimum_should_match":2}}),
-        json!({"bool":{"should":{"match_all":{}},"minimum_should_match":"25%"}}),
+        json!({"bool":{"should":{"match_all":{}},"minimum_should_match":"25%%"}}),
         json!({"bool":{"must_not":{"bool":{"must":{"match_all":{}}}}}}),
     ] {
         request(
@@ -156,5 +155,122 @@ async fn reject_unsupported_or_expensive_queries() {
             400,
         )
         .await;
+    }
+}
+
+#[tokio::test]
+async fn minimum_should_match_uses_analyzed_tokens_or_optional_clauses() {
+    let (_dir, api) = data().await;
+    let should =
+        ["blue", "boat", "speed", "ship", "car"].map(|term| json!({"match":{"title":term}}));
+    for (rule, expected) in [
+        (json!("75%"), vec!["c"]),
+        (json!("-25%"), vec![]),
+        (json!("2<-60% 9<-3"), vec!["a", "b", "c"]),
+        (json!(-2), vec!["c"]),
+        (json!("2"), vec!["a", "b", "c"]),
+        (json!("0%"), vec!["a", "b", "c", "d"]),
+    ] {
+        check(
+            &api,
+            json!({"bool":{"should":should,"minimum_should_match":rule}}),
+            &expected,
+        )
+        .await;
+        check(&api,json!({"match":{"title":{"query":"BLUE, boat speed ship car","minimum_should_match":rule}}}),&expected).await;
+    }
+    check(&api,json!({"bool":{"filter":{"term":{"live":true}},"should":[{"match":{"title":"car"}}],"minimum_should_match":"0%"}}),&["a","c","d"]).await;
+    check(
+        &api,
+        json!({"match":{"title":{"query":"blue ship","minimum_should_match":"100%"}}}),
+        &[],
+    )
+    .await;
+    check(
+        &api,
+        json!({"match":{"title":{"query":"...","minimum_should_match":"50%"}}}),
+        &[],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn reject_unsafe_or_malformed_minimums() {
+    let (_dir, api) = data().await;
+    for rule in [
+        json!(false),
+        json!(null),
+        json!(0.5),
+        json!(""),
+        json!("3.2%"),
+        json!("3%3"),
+        json!("101%"),
+        json!("-101%"),
+        json!("1<50% 1<90%"),
+        json!("2<75% 1<-1"),
+        json!("1<2<3"),
+        json!("2<75% 3<bad"),
+        json!("1".repeat(129)),
+    ] {
+        for query in [
+            json!({"bool":{"should":{"match_all":{}},"minimum_should_match":rule}}),
+            json!({"match":{"title":{"query":"a","minimum_should_match":rule}}}),
+        ] {
+            request(
+                &api,
+                "/boats/_search",
+                json!({"query":query}).to_string(),
+                400,
+            )
+            .await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn impossible_thresholds_follow_boolean_and_single_token_behavior() {
+    let (_dir, api) = data().await;
+    check(
+        &api,
+        json!({"bool":{"should":{"match_all":{}},"minimum_should_match":2}}),
+        &[],
+    )
+    .await;
+    check(
+        &api,
+        json!({"bool":{"filter":{"match_all":{}},"minimum_should_match":1}}),
+        &[],
+    )
+    .await;
+    check(
+        &api,
+        json!({"bool":{"minimum_should_match":2}}),
+        &["a", "b", "c", "d"],
+    )
+    .await;
+    check(
+        &api,
+        json!({"match":{"title":{"query":"blue boat","minimum_should_match":3}}}),
+        &[],
+    )
+    .await;
+    check(
+        &api,
+        json!({"match":{"title":{"query":"blue","minimum_should_match":2}}}),
+        &["a", "b", "c"],
+    )
+    .await;
+    for (id, matched) in [("a", false), ("c", true)] {
+        let body = json!({"query":{"match":{"title":{"query":"blue speed boat","minimum_should_match":"100%"}}}});
+        assert_eq!(
+            request(
+                &api,
+                &format!("/boats/_explain/{id}"),
+                body.to_string(),
+                200
+            )
+            .await["matched"],
+            matched
+        );
     }
 }

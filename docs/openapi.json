@@ -1804,7 +1804,10 @@
                   "bool": {
                     "must": {
                       "match": {
-                        "subject": "printer"
+                        "subject": {
+                          "query": "printer offline missing",
+                          "minimum_should_match": "-1"
+                        }
                       }
                     },
                     "filter": [
@@ -5359,11 +5362,35 @@
             "minProperties": 1,
             "maxProperties": 1,
             "additionalProperties": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S",
-              "maxLength": 4096,
-              "description": "Up to 4096 UTF-8 bytes and 64 tokens."
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S",
+                  "maxLength": 4096,
+                  "description": "Up to 4096 UTF-8 bytes and 64 tokens."
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "\\S",
+                      "maxLength": 4096,
+                      "description": "Up to 4096 UTF-8 bytes and 64 tokens."
+                    },
+                    "minimum_should_match": {
+                      "$ref": "#/components/schemas/MinimumMatches"
+                    }
+                  },
+                  "required": [
+                    "query",
+                    "minimum_should_match"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
             }
           },
           "multi_match": {
@@ -5604,13 +5631,11 @@
             "$ref": "#/components/schemas/Clauses"
           },
           "minimum_should_match": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 32
+            "$ref": "#/components/schemas/MinimumMatches"
           }
         },
         "additionalProperties": false,
-        "description": "Up to 32 leaf clauses including at most four prefix or wildcard clauses. A nested query may appear in filter and use its own bool.filter. minimum_should_match cannot exceed the number of should clauses. At least one should clause is required when should is present without must or filter. Otherwise the default is zero. Match and multi_match together allow 256 field references."
+        "description": "Up to 32 leaf clauses including at most four prefix or wildcard clauses. A nested query may appear in filter and use its own bool.filter. An impossible minimum on a nonempty disjunction produces no matches. At least one should clause is required when should is present without must or filter. Otherwise the default is zero. Match and multi_match together allow 256 field references."
       },
       "Query": {
         "oneOf": [
@@ -7328,6 +7353,22 @@
           "docs"
         ],
         "additionalProperties": false
+      },
+      "MinimumMatches": {
+        "description": "Signed count, signed percentage from -100% to 100%, or one or more increasing N<rule conditions. Up to 128 UTF-8 bytes. Magnitudes up to 2147483647.",
+        "oneOf": [
+          {
+            "type": "integer",
+            "minimum": -2147483647,
+            "maximum": 2147483647
+          },
+          {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^\\s*(?:-?[0-9]+%?|[0-9]+<-?[0-9]+%?(?:\\s+[0-9]+<-?[0-9]+%?)*)\\s*$"
+          }
+        ]
       }
     }
   }
