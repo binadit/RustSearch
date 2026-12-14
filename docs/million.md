@@ -1,0 +1,126 @@
+# A sequential million-product comparison
+
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
+This local benchmark runs RustSearch and OpenSearch one at a time on the same
+host. Use a disposable development machine with Node.js 22.13+, a Rust
+toolchain, JDK 21, `nice` and a trusted unpacked OpenSearch 3.9.0 distribution.
+Do not use a production installation. The script runs local executables and
+starts temporary unauthenticated loopback listeners. It accepts no server
+address or existing data path.
+
+## Reproduce
+
+From the checkout root, with Cargo dependencies cached locally:
+
+```sh
+export OPENSEARCH_DIST=/path/to/unpacked/opensearch-3.9.0
+export OPENSEARCH_JAVA_HOME=/path/to/jdk-21
+CARGO_BUILD_JOBS=2 nice -n 10 cargo build --locked --offline --release -p rustsearch-server
+nice -n 10 node benchmarks/million.mjs --smoke > smoke.jsonl
+nice -n 10 node benchmarks/million.mjs > million.jsonl
+```
+
+Check exit status before using results. The smoke test uses 10,000 products
+and 25 queries per pass. The full run uses 1,000,000 products and 500 queries
+per pass. Progress goes to stderr. JSON lines on stdout include raw successful
+response times in milliseconds. Errors include incorrect results. Any failed
+pass stops the run and five errors abort it early.
+
+The runner creates a private directory under the OS temporary directory.
+Only `bin`, `lib`, `agent` and `modules` are copied from the OpenSearch
+distribution. It supplies its own settings, logs, temporary files, empty
+plugins directory and data roots. OpenSearch uses one primary, no replicas,
+single-node discovery, a 1 GiB heap and two JVM-visible processors. Both
+servers run at reduced scheduling priority, one request at a time. This
+does not impose a strict CPU quota or provide exclusive use of hardware.
+
+Checks before startup, each batch and each query pass require over 25 GiB
+of available space beyond 10% of the filesystem's total size. OpenSearch
+disk thresholds are unchanged. A periodic 4 GiB data-directory check runs
+every ten batches and again after the writer exits. These checks are
+sampled safeguards, not filesystem quotas. The runner stops each child,
+then removes only its own temporary data. A forced kill may leave temporary
+files. No system cache is evicted.
+
+## What is measured
+
+- One deterministic generator extends the 100,000-variant load probe to
+  10,000 series of 100 variants. Each product has a name, EAN with check
+  digit, size, color and price. All four builds must have the same SHA-256
+  across the exact bulk request bodies. No prebuilt input file is required.
+- Each fresh build times index creation through an exact count check and
+  explicit flush. This includes generation, hashing, HTTP, response parsing
+  and validation. Bulk time covers just the 200 sequential 5,000-document
+  bulk calls, each with `refresh=true`, including HTTP and JSON parsing.
+  Startup is measured separately. Rebuild means replay into fresh empty
+  storage. It does not measure live reindexing or an alias swap.
+- Stopped data size sums file lengths under the engine's data root after
+  shutdown, excluding the executable and logs. A separate inventory after
+  queries records the engine-reported searchable segment count and bytes.
+  These logical measures differ from allocated filesystem blocks and peak
+  temporary disk use.
+- The first pass follows a full process restart after import. Only readiness
+  checks precede it. The first request starts with a cold process query
+  path. Later requests in that pass progressively warm the engine. The
+  operating system may cache recently written pages throughout. This is
+  not a disk-cold test. Three warm passes repeat the identical sequence
+  with native caches and JVM compilation enabled.
+- Each pass cycles equally through EAN lookup, full-text series match,
+  series plus exact color and size, filtered price sort and color terms
+  aggregation. The fixture verifies exact totals, returned sources, ID
+  uniqueness, sort values and bucket counts where applicable. Equal-score
+  series hits need not have identical IDs between engines.
+- Percentiles use nearest ranks on successful HTTP requests including
+  JSON serialization and parsing. Throughput divides verified successes
+  by elapsed wall time including client checks. These are single-client
+  observations. High concurrency, cold storage reads, resource accounting,
+  larger data sets and performance under live writes require separate runs.
+
+## Local observations
+
+Apple M4 Pro, 64 GiB, macOS 27.0.1 arm64, Rust 1.98.1 release build and
+OpenJDK 21.0.13. RustSearch ran first. Hardware was shared with other work.
+
+| Engine | Phase | Build s | Bulk s | Docs/s | Stopped data MiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| rustsearch | import | 27.59 | 26.80 | 36242 | 55.2 |
+| rustsearch | rebuild | 24.19 | 23.57 | 41345 | 55.1 |
+| opensearch | import | 16.19 | 15.22 | 61750 | 43.3 |
+| opensearch | rebuild | 16.52 | 15.53 | 60537 | 43.4 |
+
+| Engine | Pass | p50 ms | p95 ms | p99 ms | Errors | Queries/s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| rustsearch | first_pass | 1.83 | 2.24 | 2.90 | 0 | 536.3 |
+| rustsearch | warm_1 | 1.71 | 1.95 | 2.05 | 0 | 580.2 |
+| rustsearch | warm_2 | 1.79 | 2.08 | 2.19 | 0 | 559.6 |
+| rustsearch | warm_3 | 1.79 | 2.11 | 3.17 | 0 | 553.2 |
+| opensearch | first_pass | 3.84 | 5.28 | 13.33 | 0 | 244.9 |
+| opensearch | warm_1 | 2.95 | 3.63 | 3.91 | 0 | 335.8 |
+| opensearch | warm_2 | 2.71 | 3.41 | 3.66 | 0 | 364.1 |
+| opensearch | warm_3 | 2.58 | 3.26 | 3.50 | 0 | 379.5 |
+
+Each build consumed 121,377,890 bytes of NDJSON with SHA-256
+`0c38467d9c5d354abb7a06937e4886940ed15d4eb5845112d61664b66a61ac78`.
+The first five HTTP requests after restart took 0.95, 2.42, 2.09, 3.50
+and 2.14 ms on RustSearch and 44.69, 13.33, 20.87, 16.41 and 29.07 ms
+on OpenSearch. The searchable inventory contained 11 RustSearch segments
+(57,806,159 logical bytes) and 9 OpenSearch segments (45,383,001 logical
+bytes).
+
+RustSearch answered this serial workload faster on this host. OpenSearch
+built the index faster and used less storage. Build times include different
+commit and refresh implementations. The repeated query set benefits from
+caching and OpenSearch was still getting faster between warm passes.
+These results do not predict performance on a different deployment.
+
+## Repeat on the same host
+
+A second run from a fresh release build of revision `0fabe8d` returned exit
+code 0. All four input digests matched the one above. All 4,000 requests
+passed. Warm p95 was 1.73 to 1.78 ms for RustSearch and 3.01 to 3.40 ms for
+OpenSearch. Import and rebuild took 49.89 and 39.65 seconds for RustSearch,
+19.84 and 16.55 seconds for OpenSearch. Concurrent local builds make
+absolute timings noisy. The original run above has complete result rows
+but its wrapper lost the exit status after measurement. The repeat
+captured both the rows and the exit status.
