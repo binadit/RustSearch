@@ -21,6 +21,7 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 | Require a subset of terms (main only) | [minimum_should_match](docs/minimum-match.md) in bool or text match | Keep mandatory criteria in a filter. Use exact keyword terms for identifiers. |
 | Search natural language | POST /{index}/_search with a match or match_phrase query | Use a text field. A score measures relevance, not factual certainty. |
 | Run several queries (main only) | POST /{index}/_msearch | Use a read grant. Send 1 to 32 newline-terminated NDJSON header/body pairs with `{}` headers. Inspect every status in response order. Searches may see different generations. |
+| Count documents in numeric bands (main only) | [histogram](docs/histogram.md) in /{index}/_search | Set a positive interval. A document can appear in more than one bucket. |
 | Summarize numbers (main only) | Top-level stats, min, max, avg, sum or value_count in /{index}/_search | Only long and double fields. Count every non-null value including array duplicates. An empty average is null. |
 | Match a code or named entity | term or terms filter | Inspect mapping first. Use a keyword field or its virtual .keyword subfield. Preserve case and leading zeros. |
 | Filter numeric or time values | range filter with gt, gte, lt or lte | Use numeric values for numbers and mapped dates for dates. Store money in minor units. |

@@ -141,6 +141,9 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
             raise AssertionError("Reindex did not copy every document")
     if name == "postSearch":
         metrics = response["aggregations"]
+        bands = [(b["key"], b["doc_count"]) for b in metrics["bands"]["buckets"]]
+        if bands != [(0, 1), (10, 1), (20, 0)]:
+            raise AssertionError("Unexpected histogram counts")
         if metrics["stats_minutes"] != expected:
             raise AssertionError("Unexpected ticket duration statistics")
         for key, value in expected.items():

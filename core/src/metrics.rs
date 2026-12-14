@@ -1,11 +1,12 @@
 //! Numeric aggregations read fast fields, independently of stored source and pagination.
+mod histogram;
 use super::{BTreeMap, Error, FieldType, Index, Result, Value, cancel::Cancellation};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tantivy::{DocAddress, Searcher};
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum MetricKind {
     Avg,
     Min,
@@ -13,6 +14,13 @@ pub enum MetricKind {
     Sum,
     ValueCount,
     Stats,
+    Histogram {
+        interval: f64,
+        #[serde(default)]
+        min_doc_count: u64,
+        #[serde(default)]
+        extended_bounds: Option<[f64; 2]>,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -165,6 +173,7 @@ impl Stats {
             Ok(Value::from(floating_sum / count as f64))
         };
         Ok(match kind {
+            Histogram { .. } => return Err(Error::Invalid("expected a scalar metric".into())),
             ValueCount => json!({"value":count}),
             Min => json!({"value":present(min)}),
             Max => json!({"value":present(max)}),
@@ -190,6 +199,25 @@ impl Index {
         let mut output = BTreeMap::new();
         for (name, metric) in metrics {
             let field = metric.field.as_str();
+            if let MetricKind::Histogram {
+                interval,
+                min_doc_count,
+                extended_bounds,
+            } = metric.kind
+            {
+                let mut histogram =
+                    histogram::Histogram::new(interval, min_doc_count, extended_bounds)?;
+                let result = histogram.collect(
+                    field,
+                    self.field(field)?.1,
+                    searcher,
+                    addresses,
+                    remaining,
+                    cancel,
+                )?;
+                output.insert(name.clone(), result);
+                continue;
+            }
             let stats = match fields.entry(field) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
                     let mut stats = Stats::new(self.field(field)?.1)?;

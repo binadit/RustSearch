@@ -1,0 +1,136 @@
+//! Numeric document histograms over the same fast fields and snapshot as stats.
+use super::{BTreeMap, Cancellation, DocAddress, Error, FieldType, Result, Searcher, Value, json};
+
+const LIMIT: i64 = 1024;
+const MAX_LONG: u64 = (1 << 53) - 1;
+
+pub(super) struct Histogram {
+    interval: f64,
+    min_doc_count: u64,
+    span: Option<(i64, i64)>,
+    counts: BTreeMap<i64, (u64, Option<DocAddress>)>,
+}
+
+impl Histogram {
+    pub(super) fn new(interval: f64, min_doc_count: u64, bounds: Option<[f64; 2]>) -> Result<Self> {
+        if !interval.is_finite() || interval <= 0.0 || min_doc_count > i64::MAX as u64 {
+            return Err(Error::Invalid(
+                "invalid histogram interval or minimum count".into(),
+            ));
+        }
+        let mut hist = Self {
+            interval,
+            min_doc_count,
+            span: None,
+            counts: BTreeMap::new(),
+        };
+        if let Some([min, max]) = bounds {
+            if min > max || min_doc_count != 0 {
+                return Err(Error::Invalid(
+                    "extended_bounds require min <= max and min_doc_count zero".into(),
+                ));
+            }
+            hist.include(min)?;
+            hist.include(max)?;
+        }
+        Ok(hist)
+    }
+
+    fn include(&mut self, value: f64) -> Result<i64> {
+        let quotient = value / self.interval;
+        let ordinal = quotient.floor();
+        // Keep adjacent keys distinct and span arithmetic safe even for tiny intervals.
+        if !ordinal.is_finite()
+            || ordinal.abs() >= (1_u64 << 52) as f64
+            || (quotient == 0.0 && value != 0.0)
+            || !(ordinal * self.interval).is_finite()
+        {
+            return Err(Error::Invalid("histogram key out of range".into()));
+        }
+        let bin = ordinal as i64;
+        let (lo, hi) = self.span.get_or_insert((bin, bin));
+        *lo = (*lo).min(bin);
+        *hi = (*hi).max(bin);
+        if *hi - *lo >= LIMIT {
+            return Err(Error::Invalid(
+                "histogram spans more than 1024 buckets".into(),
+            ));
+        }
+        Ok(bin)
+    }
+
+    pub(super) fn collect(
+        &mut self,
+        field: &str,
+        kind: FieldType,
+        searcher: &Searcher,
+        addresses: &[DocAddress],
+        remaining: &mut usize,
+        cancel: Cancellation<'_>,
+    ) -> Result<Value> {
+        if !matches!(kind, FieldType::Long | FieldType::Double) {
+            return Err(Error::Invalid(
+                "histograms require a long or double field".into(),
+            ));
+        }
+        for docs in addresses.chunk_by(|a, b| a.segment_ord == b.segment_ord) {
+            cancel.check()?;
+            let fast = searcher.segment_reader(docs[0].segment_ord).fast_fields();
+            let longs = (kind == FieldType::Long)
+                .then(|| fast.i64(field))
+                .transpose()?;
+            let doubles = (kind == FieldType::Double)
+                .then(|| fast.f64(field))
+                .transpose()?;
+            for (i, &doc) in docs.iter().enumerate() {
+                if i.is_multiple_of(256) {
+                    cancel.check()?;
+                }
+                // All values of one document are visited together. Remember one
+                // address per bucket, regardless of array length or element order.
+                let mut record = |value: f64| -> Result<()> {
+                    if remaining.is_multiple_of(2048) {
+                        cancel.check()?;
+                    }
+                    *remaining = remaining.checked_sub(8).ok_or_else(|| {
+                        Error::Invalid("too many histogram values, narrow the query".into())
+                    })?;
+                    let key = self.include(value)?;
+                    let (count, last) = self.counts.entry(key).or_default();
+                    if *last != Some(doc) {
+                        *count += 1;
+                        *last = Some(doc);
+                    }
+                    Ok(())
+                };
+                if let Some(column) = &longs {
+                    for value in column.values_for_doc(doc.doc_id) {
+                        if value.unsigned_abs() > MAX_LONG {
+                            return Err(Error::Invalid(
+                                "histogram long exceeds exact double range".into(),
+                            ));
+                        }
+                        record(value as f64)?;
+                    }
+                }
+                if let Some(column) = &doubles {
+                    for value in column.values_for_doc(doc.doc_id) {
+                        record(value)?;
+                    }
+                }
+            }
+        }
+        let mut buckets = Vec::new();
+        if let Some((lo, hi)) = self.span {
+            for bin in lo..=hi {
+                let count = self.counts.get(&bin).map_or(0, |v| v.0);
+                if count >= self.min_doc_count {
+                    buckets.push(json!({"key":bin as f64*self.interval,"doc_count":count}));
+                }
+            }
+        }
+        let mut result = json!({});
+        result["buckets"] = Value::Array(buckets);
+        Ok(result)
+    }
+}

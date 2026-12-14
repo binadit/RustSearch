@@ -124,7 +124,13 @@ fn large_arrays_can_stop_during_metric_and_facet_processing() {
         facets: vec!["k".into()],
         ..Default::default()
     };
-    for q in [metric, facet] {
+    let mut histogram = metric.clone();
+    histogram.metrics.get_mut("stats").unwrap().kind = MetricKind::Histogram {
+        interval: 1.0,
+        min_doc_count: 0,
+        extended_bounds: None,
+    };
+    for q in [metric, facet, histogram] {
         let probes = Cell::new(0);
         let result = index.search_checked(&q, &|| after(&probes, 30));
         assert!(matches!(result, Err(Error::Cancelled)));

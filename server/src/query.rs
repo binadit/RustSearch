@@ -349,6 +349,42 @@ fn cardinality(agg: &Object, search: &mut Search) -> Result<Option<String>> {
     Ok(Some(name.to_owned()))
 }
 
+fn histogram(options: &Value) -> Result<MetricKind> {
+    let opts = object(
+        options,
+        &["field", "interval", "min_doc_count", "extended_bounds"],
+    )?;
+    let numeric = |value: &Value| {
+        value
+            .as_f64()
+            .filter(|_| {
+                value.is_f64() || value.as_i64().is_some_and(|n| n.unsigned_abs() < (1 << 53))
+            })
+            .ok_or_else(|| invalid("expected a histogram number within precision limits"))
+    };
+    let interval = numeric(&options["interval"])?;
+    let min_doc_count = opts
+        .get("min_doc_count")
+        .map(|v| {
+            v.as_u64()
+                .ok_or_else(|| invalid("expected an unsigned minimum document count"))
+        })
+        .transpose()?
+        .unwrap_or(0);
+    let extended_bounds = opts
+        .get("extended_bounds")
+        .map(|v| -> Result<_> {
+            object(v, &["min", "max"])?;
+            Ok([numeric(&v["min"])?, numeric(&v["max"])?])
+        })
+        .transpose()?;
+    Ok(MetricKind::Histogram {
+        interval,
+        min_doc_count,
+        extended_bounds,
+    })
+}
+
 pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Terms>)> {
     let allowed: &[&str] = if count {
         &["query"]
@@ -411,9 +447,13 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Terms>)> {
         for (name, agg) in aggs {
             if agg.get("terms").is_none() {
                 let (kind, options) = single(agg)?;
-                let kind = serde_json::from_value(Value::String(kind.into()))
-                    .map_err(|_| invalid("unsupported aggregation"))?;
-                object(options, &["field"])?;
+                let kind = if kind == "histogram" {
+                    histogram(options)?
+                } else {
+                    object(options, &["field"])?;
+                    serde_json::from_value(Value::String(kind.into()))
+                        .map_err(|_| invalid("unsupported aggregation"))?
+                };
                 let field = string(&options["field"])?.to_owned();
                 search.metrics.insert(name.clone(), Metric { field, kind });
                 continue;
@@ -465,6 +505,7 @@ pub fn type_keys(search: &mut Search, terms: &mut [Terms], schema: &Schema) -> R
                 MetricKind::Sum => "sum#",
                 MetricKind::ValueCount => "value_count#",
                 MetricKind::Stats => "stats#",
+                MetricKind::Histogram { .. } => "histogram#",
             };
             name.insert_str(0, prefix);
             (name, metric)

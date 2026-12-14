@@ -1855,6 +1855,16 @@
                     "avg": {
                       "field": "minutes"
                     }
+                  },
+                  "bands": {
+                    "histogram": {
+                      "field": "minutes",
+                      "interval": 10,
+                      "extended_bounds": {
+                        "min": 0,
+                        "max": 20
+                      }
+                    }
                   }
                 }
               }
@@ -5728,6 +5738,9 @@
           },
           {
             "$ref": "#/components/schemas/MetricAggregation"
+          },
+          {
+            "$ref": "#/components/schemas/HistogramAggregation"
           }
         ]
       },
@@ -5941,6 +5954,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/StatsResult"
+                },
+                {
+                  "$ref": "#/components/schemas/HistogramResult"
                 }
               ]
             }
@@ -7369,6 +7385,95 @@
             "pattern": "^\\s*(?:-?[0-9]+%?|[0-9]+<-?[0-9]+%?(?:\\s+[0-9]+<-?[0-9]+%?)*)\\s*$"
           }
         ]
+      },
+      "HistogramAggregation": {
+        "type": "object",
+        "properties": {
+          "histogram": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Mapped field path, up to 128 UTF-8 bytes and 16 dot-separated segments."
+              },
+              "interval": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "min_doc_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9223372036854775807
+              },
+              "extended_bounds": {
+                "type": "object",
+                "properties": {
+                  "min": {
+                    "type": "number"
+                  },
+                  "max": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "min",
+                  "max"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "field",
+              "interval"
+            ],
+            "additionalProperties": false,
+            "dependentSchemas": {
+              "extended_bounds": {
+                "properties": {
+                  "min_doc_count": {
+                    "const": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "histogram"
+        ],
+        "additionalProperties": false
+      },
+      "HistogramResult": {
+        "type": "object",
+        "properties": {
+          "buckets": {
+            "type": "array",
+            "maxItems": 1024,
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "number"
+                },
+                "doc_count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "key",
+                "doc_count"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "buckets"
+        ],
+        "additionalProperties": false
       }
     }
   }
