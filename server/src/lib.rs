@@ -80,6 +80,11 @@ impl From<rustsearch_core::Error> for ApiError {
     fn from(e: rustsearch_core::Error) -> Self {
         match e {
             rustsearch_core::Error::Invalid(reason) => invalid(&reason),
+            rustsearch_core::Error::PublicationUncertain => ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "publication_uncertain",
+                "write may have committed, reopen and verify all affected IDs and revisions before retrying".into(),
+            ),
             rustsearch_core::Error::DeleteCapacity => ApiError(
                 StatusCode::TOO_MANY_REQUESTS,
                 "busy",
@@ -89,6 +94,15 @@ impl From<rustsearch_core::Error> for ApiError {
         }
     }
 }
+
+#[test]
+fn uncertain_commit_is_a_request_level_error() {
+    let error = ApiError::from(rustsearch_core::Error::PublicationUncertain);
+    assert_eq!(error.0, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(error.1, "publication_uncertain");
+    assert!(error.2.contains("verify"));
+}
+
 impl From<std::io::Error> for ApiError {
     fn from(_: std::io::Error) -> Self {
         Self::internal()

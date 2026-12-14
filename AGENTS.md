@@ -102,6 +102,7 @@ Return the index, ID and supporting fields for each selected hit. If there are n
 - On main, [gzip](docs/transport.md) accepts one member per JSON or NDJSON request. On 408 check write state before retrying. On 415 inspect the Content-Encoding header. For replies allow gzip and identity. Check whether your client already decompresses responses.
 - 406: check the request Content-Type. Use application/json or application/x-ndjson. Never infer compatibility from an accepted version header.
 - 413: for multi-search on main, stay within 1 MiB of input and 16 MiB of output. For bulk, split large batches below 8 MiB and 10,000 actions. A single oversized document needs a different representation.
+- On [publication_uncertain](docs/commit-durability.md), stop. An HTTP 500 can follow a published write. Ask the operator to resolve storage errors and reopen the writer. Compare IDs, versions, deletions and sources before reconciling individual changes. A stale search result does not prove that the write failed.
 - 429 or transient 5xx: retry reads at most three times with jittered exponential backoff and a total deadline. On a write timeout check the stored result before retrying. Never blindly replay a POST with an automatically generated ID.
 - No silent fallbacks for unavailable vector queries, nested scoring, plugins, point-in-time cursors or cross-node transactions. Confirm the capability on the running version.
 

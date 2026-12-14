@@ -8423,7 +8423,7 @@
         }
       },
       "Error500": {
-        "description": "Storage or index failure.",
+        "description": "Storage or index failure. On publication_uncertain a write may already have taken effect. Resolve storage errors, reopen the writer and reconcile individual revisions before retrying.",
         "content": {
           "application/json": {
             "schema": {

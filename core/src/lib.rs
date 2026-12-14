@@ -55,6 +55,8 @@ pub enum Error {
     Corrupt,
     #[error("writer unavailable, reopen the index")]
     WriterUnavailable,
+    #[error("commit outcome uncertain, reopen the index and verify revisions before retrying")]
+    PublicationUncertain,
     #[error("delete history full, retry after entries expire")]
     DeleteCapacity,
 }
@@ -770,8 +772,17 @@ impl Index {
     fn commit_clock(writer: &mut IndexWriter, payload: &str) -> Result<()> {
         let mut prepared = writer.prepare_commit()?;
         prepared.set_payload(payload);
-        prepared.commit()?;
-        Ok(())
+        // An error from the publication step need not imply the old metadata
+        // is still current. Do not recover by replaying the old writer clock.
+        prepared.commit().map_err(|_| Error::PublicationUncertain)?;
+        // Tantivy 0.26 syncs the directory before replacing meta.json.
+        // Confirm the replacement too, independently of optional file GC.
+        use tantivy::Directory;
+        writer
+            .index()
+            .directory()
+            .sync_directory()
+            .map_err(|_| Error::PublicationUncertain)
     }
 
     fn write_changes(
@@ -868,15 +879,16 @@ impl Index {
             .map_err(Error::from)
             .and_then(|_| Self::commit_clock(&mut writer.inner, &payload))
         {
-            if writer.inner.rollback().is_err() {
+            // Only failures known to precede publication can be rolled back.
+            if matches!(error, Error::PublicationUncertain) || writer.inner.rollback().is_err() {
                 *guard = None;
             }
             return Err(error);
         }
-        if let Err(e) = self.reader.reload() {
+        if self.reader.reload().is_err() {
             // Do not allow another conditional write based on a stale reader.
             *guard = None;
-            return Err(e.into());
+            return Err(Error::PublicationUncertain);
         }
         if let std::borrow::Cow::Owned(updated) = deleted {
             writer.deleted = updated;
@@ -977,3 +989,6 @@ impl Index {
         })
     }
 }
+
+#[cfg(test)]
+mod durability;
