@@ -15,12 +15,51 @@ work=$(mktemp -d)
 node tools/export.mjs 19263 synthetic-products "$work/products.ndjson"
 ```
 
-The port must be a decimal number from 1 to 65535. HTTP is fixed to
+For the three-argument fixture, the port must be a decimal number from 1 to 65535. HTTP is fixed to
 127.0.0.1 with no redirects, proxy configuration or authentication.
-The tool accepts no token and does not use `RUSTSEARCH_TOKEN`. Never
+This mode accepts no token and does not use `RUSTSEARCH_TOKEN`. Never
 disable security on a shared server to use this fixture. Do not export
 secrets. The **file includes IDs and full source documents**. Console
 output is limited to the final manifest or a fixed failure message.
+
+## Authenticated loopback source
+
+Use a private working directory and an explicit HTTPS configuration for a
+trusted, local, protected source. The existing three-argument command always
+uses unauthenticated HTTP. Never omit the final two arguments after an error.
+
+```sh
+node tools/export.mjs 19443 inventory "$work/stock.ndjson" --https "$HOME/.config/rustsearch/source.json"
+```
+
+On Unix, prepare the configuration outside the repository in a directory
+only you can access. Use a secret manager or private editor. The file must
+be regular, owned by the current user, mode 0600, at most 64 KiB, with
+exactly three JSON strings and no duplicate keys.
+
+| Property | Value |
+| --- | --- |
+| username | Dedicated source user, 1 to 128 ASCII letters, digits, dots, underscores or hyphens |
+| password | Nonempty password without control characters, up to 1,024 UTF-16 code units |
+| ca | One trusted PEM certificate with JSON-escaped line breaks |
+
+The client sends HTTP Basic credentials over verified TLS 1.2 or newer
+to 127.0.0.1 only. The certificate must identify that IP address and chain
+to the supplied trust anchor. No redirects, retries over HTTP or proxy
+configuration are supported. Keep HTTP debugging disabled. Keep credentials
+and the exported data private.
+
+Grant access only to the intended physical index, including its mapping,
+point-in-time creation and closure, and search. Confirm the account can see
+the complete intended data. A successful response under a document or field
+filter can hide records or values. Verify scope independently with allowed
+and denied fixtures before an actual migration. A successful export alone
+does not establish access equivalence.
+
+Run `node benchmarks/export-https.mjs` with OpenSSL available to test a
+temporary loopback HTTPS fixture. It checks certificate trust and IP identity,
+authorization failures, redirect refusal, private files and redaction.
+This fixture models HTTP responses and does not install a security plugin.
 
 ## What the snapshot covers
 

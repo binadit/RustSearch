@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 node benchmarks/documentation.mjs
 node benchmarks/assess.mjs
+node benchmarks/export-https.mjs
 node benchmarks/compare-exports.mjs
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings

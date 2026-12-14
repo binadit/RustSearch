@@ -1,8 +1,9 @@
-// Read a single local OpenSearch PIT. No credentials, redirects or document writes.
+// Read a single local OpenSearch PIT. No redirects or document writes.
 import {parseResponse} from './export-json.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {closeSync,fsyncSync,linkSync,lstatSync,openSync,unlinkSync,writeFileSync} from 'node:fs';
-import {request} from 'node:http';
+import {request as plain} from 'node:http';
+import {authenticatedSource} from './export-auth.mjs';
 import {dirname,join} from 'node:path';
 
 const MiB=1024*1024;
@@ -15,7 +16,7 @@ function number(v) {
   return Number(v.rawJSON);
 }
 
-function call(port,method,path,body,closing=false) {
+function call(request,port,method,path,body,closing=false) {
   const timeout=closing?5000:Math.min(15000,Math.floor(deadline-performance.now()));
   check(timeout>0);
   const payload=body?JSON.stringify(body):'';
@@ -59,12 +60,12 @@ function pitId(id) {
   check(typeof id==='string' && id.length>0 && id.length<=65536 && id!=='_all' && /^[a-zA-Z0-9_+=\/-]+$/.test(id));
   return id;
 }
-async function scan(port,index,write) {
-  const mapping=await call(port,'GET','/'+index+'/_mapping');
+async function scan(request,port,index,write) {
+  const mapping=await call(request,port,'GET','/'+index+'/_mapping');
   check(Object.keys(mapping).length===1 && Object.hasOwn(mapping,index));
   const spec=mapping[index].mappings;
   check(object(spec) && !Object.hasOwn(spec,'_source'));
-  const opened=await call(port,'POST','/'+index+'/_search/point_in_time?keep_alive=30s');
+  const opened=await call(request,port,'POST','/'+index+'/_search/point_in_time?keep_alive=30s');
   let id=pitId(opened.pit_id);
   const digest=createHash('sha256');
   let count=0,total,last;
@@ -72,7 +73,7 @@ async function scan(port,index,write) {
     const expected=shards(opened._shards);
     for (let pages=0;;pages++) {
       check(pages<783);
-      const page=await call(port,'POST','/_search',{pit:{id,keep_alive:'30s'},query:{match_all:{}},
+      const page=await call(request,port,'POST','/_search',{pit:{id,keep_alive:'30s'},query:{match_all:{}},
         size:pageSize,sort:[{_id:'asc'}],track_total_hits:true,_source:true,search_after:last?[last]:undefined});
       if (Object.hasOwn(page,'pit_id')) id=pitId(page.pit_id);
       check(page.timed_out===false && !page.terminated_early && shards(page._shards)===expected);
@@ -98,15 +99,17 @@ async function scan(port,index,write) {
     }
     check(count===total);
   } finally {
-    const closed=await call(port,'DELETE','/_search/point_in_time',{pit_id:[id]},true);
+    const closed=await call(request,port,'DELETE','/_search/point_in_time',{pit_id:[id]},true);
     check(Array.isArray(closed.pits) && closed.pits.length===1 && closed.pits[0].successful===true &&
       closed.pits[0].pit_id===id);
   }
   return {format:'rustsearch-export-v1',count,sha256:digest.digest('hex')};
 }
 
-async function run(port,index,target) {
-  check(process.argv.length===5 && /^[1-9]\d{0,4}$/.test(port) && Number(port)<=65535);
+async function run(port,index,target,mode,config) {
+  check(process.argv.length===5 || (process.argv.length===7 && mode==='--https'));
+  const request=mode==='--https'?authenticatedSource(config):plain;
+  check(/^[1-9]\d{0,4}$/.test(port) && Number(port)<=65535);
   check(/^[a-z0-9][a-z0-9_-]{0,127}$/.test(index) && typeof JSON.rawJSON==='function');
   check(target && !lstatSync(target,{throwIfNoEntry:false}));
   const temp=join(dirname(target),'.export-'+randomUUID());
@@ -119,7 +122,7 @@ async function run(port,index,target) {
       check(length<=MiB && size<=256*MiB);
       writeFileSync(fd,line);
     }
-    const manifest=JSON.stringify(await scan(Number(port),index,write))+'\n';
+    const manifest=JSON.stringify(await scan(request,Number(port),index,write))+'\n';
     check(performance.now()<deadline);
     write(manifest);
     fsyncSync(fd);

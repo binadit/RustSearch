@@ -152,7 +152,7 @@ metadata for mappings, analyzers, settings, scripts and plugins. It works
 without a cluster connection. Review unknowns and test the actual data,
 permissions and application queries before switching clients.
 
-For disposable local tests, [export documents](docs/export.md) and [compare two snapshots](docs/compare-exports.md) by ID and content hash. [Convert a verified export](docs/convert-export.md) for a new local import.
+For disposable local tests, [export documents over loopback HTTP or authenticated HTTPS](docs/export.md) and [compare two snapshots](docs/compare-exports.md) by ID and content hash. [Convert a verified export](docs/convert-export.md) for a new local import.
 
 [Verify a local target](docs/verify-export.md) with a scoped read token while writes are stopped.
 
