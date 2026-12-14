@@ -1,0 +1,174 @@
+// Disposable standalone writer, frozen rs2 backup and completely new destination.
+import assert from 'node:assert/strict';
+import {spawn,spawnSync} from 'node:child_process';
+import {createHash,randomBytes} from 'node:crypto';
+import {once} from 'node:events';
+import {copyFileSync,existsSync,mkdtempSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {createInterface} from 'node:readline';
+import {fileURLToPath} from 'node:url';
+
+const root=fileURLToPath(new URL('../',import.meta.url));
+const binary=resolve(process.argv[2]??join(process.env.CARGO_TARGET_DIR??join(root,'target'),'debug/rustsearch'));
+assert.ok(process.argv.length<=3 && existsSync(binary),'Supply a trusted local RustSearch binary');
+process.umask(0o077);
+const work=mkdtempSync(join(tmpdir(),'restore-drill-'));
+const auth=join(work,'keys'),feed=join(work,'feed'),backup=join(work,'backup.rsnap');
+const primary=join(work,'primary'),recovered=join(work,'recovered');
+const token=randomBytes(32).toString('hex');
+const digest=()=>createHash('sha256').update(readFileSync(backup)).digest('hex');
+let cli,base;
+
+async function start(path,options=[]) {
+  cli=spawn(binary,['--data',path,'--bind','127.0.0.1:0','--auth-file',auth,...options],
+    {stdio:['ignore','pipe','ignore']});
+  const lines=createInterface({input:cli.stdout});
+  const [line]=await once(lines,'line',{signal:AbortSignal.timeout(20000)});
+  lines.close();
+  assert.match(line,/^RustSearch listening on http:\/\/127\.0\.0\.1:[0-9]+$/);
+  base=line.split(' ').at(-1);
+}
+
+async function stop() {
+  if (cli?.pid && cli.exitCode===null && cli.signalCode===null) {
+    cli.kill('SIGINT');
+    await once(cli,'close',{signal:AbortSignal.timeout(10000)});
+  }
+}
+
+async function call(method,path,body,status=200) {
+  const bulk=typeof body==='string';
+  const response=await fetch(base+path,{method,headers:{authorization:'Bearer '+token,
+    'content-type':bulk?'application/x-ndjson':'application/json'},redirect:'error',
+    body:bulk?body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+  assert.equal(response.status,status,method+' '+path);
+  return response.json();
+}
+
+function restore(snapshot,destination,ok) {
+  const result=spawnSync(binary,['--data',destination,'--restore',snapshot],{
+    timeout:60000,stdio:'ignore'});
+  assert.equal(result.error,undefined);
+  assert.equal(result.signal,null);
+  assert.equal(result.status===0,ok);
+}
+
+const total=1000;
+const checkpoint=new Map(Array.from({length:total},(_,i)=>
+  [String(i),{title:'Synthetic café '+i,units:i,active:i%3===0}]));
+const change={title:'Updated after snapshot',units:7001,active:true};
+const insert={title:'Inserted after snapshot',units:7002,active:false};
+const latest=new Map(checkpoint);
+latest.set('0',change);
+latest.delete('1');
+latest.set('new',insert);
+
+function guard(doc) {
+  assert.ok(Number.isSafeInteger(doc._seq_no) && Number.isSafeInteger(doc._primary_term));
+  return '?if_seq_no='+doc._seq_no+'&if_primary_term='+doc._primary_term;
+}
+
+async function verify(rows) {
+  const match=await call('POST','/items/_search',{query:{match:{title:'Synthetic'}},size:0});
+  assert.equal(match.hits.total.value,[...rows.values()].filter(row=>row.title.startsWith('Synthetic')).length);
+  assert.equal((await call('GET','/items/_count')).count,rows.size);
+  const keys=[...checkpoint.keys(),'new'];
+  for (let offset=0;offset<keys.length;offset+=128) {
+    const ids=keys.slice(offset,offset+128);
+    const {docs}=await call('POST','/items/_mget',{ids});
+    assert.equal(docs.length,ids.length);
+    for (const [i,id] of ids.entries()) {
+      assert.equal(docs[i]._id,id);
+      if (id==='2') assert.equal(docs[i]._version,88);
+      assert.equal(docs[i]._index,'items');
+      assert.equal(docs[i].found,rows.has(id));
+      assert.deepEqual(docs[i]._source,rows.get(id));
+    }
+  }
+}
+
+async function run() {
+  writeFileSync(auth,token+' admin\n',{mode:0o600});
+  await start(primary);
+  await call('PUT','/items',{mappings:{properties:{title:{type:'text'},units:{type:'long'},active:{type:'boolean'}}}});
+  const pairs=[...checkpoint].map(([id,doc])=>JSON.stringify({index:{_id:id,...(id==='2'?{version:88,version_type:'external'}:{})}})+'\n'+JSON.stringify(doc)+'\n');
+  for (let i=0;i<pairs.length;i+=250) {
+    const result=await call('POST','/items/_bulk',pairs.slice(i,i+250).join(''));
+    assert.equal(result.errors,false);
+    assert.equal(result.items.length,250);
+  }
+  await stop();
+  // Startup publishes the entire committed catalog before the CLI is ready.
+  await start(primary,['--publish',feed]);
+  const status=await call('GET','/_rustsearch/replication');
+  assert.equal(status.role,'primary');
+  assert.equal(status.error,false);
+  assert.match(status.generation,/^rs2-/);
+  await verify(checkpoint);
+  const before=await call('GET','/items/_doc/0');
+  copyFileSync(join(feed,'current.rsnap'),backup);
+  const frozen=performance.now();
+  const original=digest();
+  await call('PUT','/items/_doc/0',change);
+  await call('DELETE','/items/_doc/1');
+  await call('PUT','/items/_create/new',insert,201);
+  const lastAck=performance.now();
+  await verify(latest);
+  await stop();
+  assert.equal(digest(),original);
+
+  assert.ok(!existsSync(recovered));
+  const started=performance.now();
+  restore(backup,recovered,true);
+  const restored=performance.now();
+  await start(recovered);
+  // Same total as the latest state. Check every ID and source before replay.
+  await verify(checkpoint);
+  const verified=performance.now();
+  const fresh=await call('GET','/items/_doc/0');
+  assert.equal(fresh._version,before._version);
+  assert.notEqual(fresh._primary_term,before._primary_term);
+  await call('PUT','/items/_doc/0'+guard(before),change,409);
+  const updated=await call('PUT','/items/_doc/0'+guard(fresh),change);
+  assert.equal(updated._version,before._version+1);
+  const guarded=performance.now();
+  await call('PUT','/items/_doc/0'+guard(fresh),change,409);
+  const remove=await call('GET','/items/_doc/1');
+  await call('DELETE','/items/_doc/1'+guard(remove));
+  await call('PUT','/items/_create/new',insert,201);
+  await verify(latest);
+  const reconciled=performance.now();
+  await stop();
+
+  // An existing destination and a valid-JSON source edit with a stale CRC
+  // must both fail, without overwriting the reconciled copy or publishing a new one.
+  restore(backup,recovered,false);
+  const damaged=join(work,'damaged.rsnap'),rejected=join(work,'rejected');
+  const bytes=readFileSync(backup);
+  const offset=bytes.indexOf('Synthetic');
+  assert.ok(offset>=0);
+  bytes[offset]^=32;
+  writeFileSync(damaged,bytes);
+  restore(damaged,rejected,false);
+  assert.ok(!existsSync(rejected));
+  assert.equal(digest(),original);
+  await start(recovered);
+  await verify(latest);
+  await call('PUT','/items/_doc/0'+guard(fresh),change,409);
+
+  const ms=value=>Number(value.toFixed(1));
+  console.log(JSON.stringify({
+    snapshot_bytes:statSync(backup).size,restored_documents:checkpoint.size,
+    later_writes_absent:{replacement:1,deletion:1,insertion:1},
+    freeze_to_last_ack_ms:ms(lastAck-frozen),
+    restore_ms:ms(restored-started),verified_ms:ms(verified-started),
+    guarded_write_ms:ms(guarded-started),reconciled_ms:ms(reconciled-started),
+    unreconciled_after_restart:0
+  }));
+}
+try { await run(); }
+finally {
+  await stop();
+  rmSync(work,{recursive:true,force:true});
+}
