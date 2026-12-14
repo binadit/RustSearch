@@ -12,6 +12,7 @@ mod infer;
 mod ingest;
 mod mget;
 mod msearch;
+mod multi_count;
 mod pipelines;
 mod pit;
 pub use pit::PitOwner;
@@ -576,10 +577,11 @@ async fn handle(
     let slot = admission(&catalog.slots, &catalog.waiting, queueable).await?;
     worker(slot, move |cancelled| {
         let name = path.get("index").ok_or_else(|| invalid("missing index"))?;
-        if !valid_name(name) {
+        let action = uri.path().split('/').nth(2).unwrap_or("");
+        let multi = action == "_count" && name.contains(',');
+        if !multi && !valid_name(name) {
             return Err(invalid("invalid index name"));
         }
-        let action = uri.path().split('/').nth(2).unwrap_or("");
         if action == "_refresh" && (!bytes.is_empty() || method == Method::HEAD) {
             return Err(invalid("refresh expects GET or POST without a body"));
         }
@@ -658,6 +660,16 @@ async fn handle(
                     .ok_or_else(|| invalid("invalid import marker"))
             })
             .transpose()?;
+        if multi {
+            return Ok(Json(multi_count::count(
+                &catalog,
+                name,
+                &bytes,
+                scoped.is_some(),
+                cancelled,
+            )?)
+            .into_response());
+        }
         if action.is_empty() && method == Method::DELETE {
             let mut indices = catalog.indices.write().map_err(|_| ApiError::internal())?;
             if catalog.is_stream(name)? {

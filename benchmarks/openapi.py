@@ -110,6 +110,13 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     def check(schema, instance):
         Draft202012Validator({"components": spec["components"], **schema}).validate(instance)
 
+    if name == "putGlobalBulk":
+        for verb in ("GET","POST"):
+            status, data = call(port,verb,"/tickets,tickets-copy/_count",b'{"query":{"term":{"open":true}}}',"application/json",tokens["admin"],compress)
+            result = json.loads(data)
+            check({"$ref":"#/components/schemas/CountResponse"},result)
+            if status != 200 or result["count"] != 12 or result["_shards"] != {"total":2,"successful":2,"failed":0}:
+                raise AssertionError("Unexpected multi-index count")
     body = media = None
     if "requestBody" in operation:
         (media, content), = operation["requestBody"]["content"].items()

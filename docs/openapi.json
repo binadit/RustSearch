@@ -2040,14 +2040,34 @@
     "/{index}/_count": {
       "parameters": [
         {
-          "$ref": "#/components/parameters/Index"
+          "name": "index",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                "description": "Lowercase index name, excluding healthz.",
+                "not": {
+                  "const": "healthz"
+                }
+              },
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}(,[a-z0-9][a-z0-9_.-]{0,127}){1,15}$",
+                "description": "Admin only. Use 2 through 16 distinct physical index names. No aliases, streams, wildcards or healthz."
+              }
+            ]
+          },
+          "example": "tickets"
         }
       ],
       "get": {
         "operationId": "getCount",
         "summary": "Count matching documents",
         "x-required-grant": "read:{index}",
-        "description": "Prefer POST for clients that cannot send GET bodies. Required grant when authentication is enabled: read:{index}.",
+        "description": "A single name requires read:{index}. An explicit comma-separated list requires admin access. The count combines local readers without a cross-index transaction. An unavailable target fails the request.",
         "responses": {
           "200": {
             "description": "Success",
@@ -2114,13 +2134,14 @@
           {
             "$ref": "#/components/parameters/AcceptEncoding"
           }
-        ]
+        ],
+        "x-multi-index-grant": "admin"
       },
       "post": {
         "operationId": "postCount",
         "summary": "Count matching documents",
         "x-required-grant": "read:{index}",
-        "description": "Required grant when authentication is enabled: read:{index}.",
+        "description": "A single name requires read:{index}. An explicit comma-separated list requires admin access. The count combines local readers without a cross-index transaction. An unavailable target fails the request.",
         "responses": {
           "200": {
             "description": "Success",
@@ -2187,7 +2208,8 @@
           {
             "$ref": "#/components/parameters/AcceptEncoding"
           }
-        ]
+        ],
+        "x-multi-index-grant": "admin"
       }
     },
     "/{index}/_msearch": {
@@ -8488,7 +8510,36 @@
             "minimum": 0
           },
           "_shards": {
-            "$ref": "#/components/schemas/ShardSummary"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ShardSummary"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 16
+                  },
+                  "successful": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 16
+                  },
+                  "failed": {
+                    "const": 0
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "total",
+                  "successful",
+                  "failed"
+                ],
+                "description": "One shard per target. Successful equals total."
+              }
+            ]
           }
         },
         "additionalProperties": false,
