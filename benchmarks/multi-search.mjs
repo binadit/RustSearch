@@ -17,10 +17,10 @@ async function probe(port) {
   }
   try {
     for (const [index, values] of [[jan, [7, [8, -4], 7]], [feb, [7, 5, null]]]) {
-      await send('PUT', '/' + index, 200, {mappings:{properties:{price:{type:'long'}}}});
+      await send('PUT', '/' + index, 200, {mappings:{properties:{price:{type:'long'},label:{type:'keyword'}}}});
       owned.push(index);
       for (const [pos, id] of ['a','b','z'].entries()) {
-        await send('PUT', '/' + index + '/_doc/' + id, 201, {price:values[pos]});
+        await send('PUT', '/' + index + '/_doc/' + id, 201, {price:values[pos],label:id==='a'?['Blå','Blå','Blue']:id==='b'&&index===feb?'Blå':'blå'});
       }
       await send('POST', '/' + index + '/_refresh', 200);
     }
@@ -39,7 +39,16 @@ async function probe(port) {
         assert.deepEqual(result.hits.hits.map(hit => hit.sort),expected.slice(from,from + size));
       }
     }
-    console.log(port, 'Global pages, equal IDs, multivalued long sort and totals passed');
+    for(const [label,expected] of [['Blå',[[5,'b',feb],[7,'a',feb],[7,'a',jan]]],['Blå ',[]]]) {
+      for(const [from,size] of [[0,0],[0,3],[1,1],[9,1]]) {
+        const path='/'+jan+','+feb+'/_search';
+        const body={query:{term:{label}},sort:[{price:'asc'},{_id:'asc'},{_index:'asc'}],from,size};
+        const {hits}=await send('POST',path,200,body);
+        assert.deepEqual(hits.total,{value:expected.length,relation:'eq'});
+        assert.deepEqual(hits.hits.map(hit=>hit.sort),expected.slice(from,from+size));
+      }
+    }
+    console.log(port, 'Global pages, exact keyword terms, equal IDs, multivalued long sort and totals passed');
   } finally {
     const cleanup = await Promise.allSettled(owned.map(index => send('DELETE', '/' + index, 200)));
     assert.ok(cleanup.every(item => item.status === 'fulfilled'), 'Test index cleanup failed');

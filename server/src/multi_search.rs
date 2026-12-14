@@ -1,6 +1,6 @@
-//! Exact match-all across administrative targets, without score merging.
+//! Sorted pages across physical indexes or a stream, without score merging.
 use super::{ApiError, Entry, Result, invalid, query};
-use rustsearch_core::{Index, Search};
+use rustsearch_core::{Clause, Index, Search};
 use serde_json::{Value, json};
 use std::time::Instant;
 
@@ -8,10 +8,24 @@ pub(super) fn parse(mut body: Value) -> Result<(Search, usize)> {
     let fields = query::object(&body, &["sort", "from", "size", "query"])?;
     if let Some(clause) = fields.get("query") {
         let (kind, options) = query::single(clause)?;
-        if kind != "match_all" {
-            return Err(invalid("multi-index search requires match_all"));
+        match kind {
+            "match_all" => {
+                query::object(options, &[])?;
+            }
+            "term" => {
+                let (name, value) = query::single(options)?;
+                if name.len() > 128 || value.as_str().is_none_or(|v| v.len() > 8192) {
+                    return Err(invalid(
+                        "expected one keyword string of up to 8192 UTF-8 bytes",
+                    ));
+                }
+            }
+            _ => {
+                return Err(invalid(
+                    "sorted multi-index search requires match_all or one keyword term",
+                ));
+            }
         }
-        query::object(options, &[])?;
     }
     let keys = body["sort"].as_array().map_or(1, Vec::len);
     if keys == 3 {
@@ -26,7 +40,7 @@ pub(super) fn parse(mut body: Value) -> Result<(Search, usize)> {
     }
     let (request, _) = query::parse(&body, false)?;
     if request.sort.is_none() {
-        return Err(invalid("multi-index search requires a long sort"));
+        return Err(invalid("multi-index search requires an explicit sort"));
     }
     Ok((request, keys))
 }
@@ -51,7 +65,25 @@ pub(super) fn page(
         .iter()
         .map(|(name, generation)| (*name, &generation.index))
         .collect::<Vec<_>>();
-    let (total, hits) = if stream && sort.field == "@timestamp" {
+    let timestamp = stream && sort.field == "@timestamp";
+    let filter = match request.boolean.as_ref().map(|b| b.must.as_slice()) {
+        None | Some([Clause::All]) => None,
+        Some([Clause::Condition(name, Value::String(value))]) => {
+            Some((name.as_str(), value.as_str()))
+        }
+        _ => return Err(invalid("unsupported multi-index filter")),
+    };
+    let (total, hits) = if let Some(term) = filter {
+        Index::multi_keyword_page(
+            &readers,
+            sort,
+            request.from,
+            request.size,
+            term,
+            timestamp,
+            cancelled,
+        )?
+    } else if timestamp {
         Index::stream_time_page(&readers, sort, request.from, request.size, cancelled)?
     } else {
         Index::multi_match_all(&readers, sort, request.from, request.size, cancelled)?

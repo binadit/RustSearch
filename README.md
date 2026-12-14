@@ -166,7 +166,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | Refresh (main) | GET or POST `/_refresh` | Write permission. Reopen the committed local reader. Writes already refresh synchronously. A follower stays on its current snapshot. |
 | Retrieval | GET or HEAD `/_source/{id}`, GET or POST `/_mget` | Up to 256 IDs and 16 MiB per multi-get response. [Global multi-get](docs/global-mget.md) on main requires admin access and one target per ID. |
 | [Stream retention](docs/retention.md) (main only) | Local Unix extension | Preview first. An administrator can quarantine one sealed generation. Files remain on disk. |
-| [Data streams](docs/streams.md) (main only) | Up to 16 local generations | Explicit creation, create-only events, mandatory @timestamp. Deletion retains files in quarantine. Unix rollover restricts search to sorted match_all. No replication. Use a disposable catalog. |
+| [Data streams](docs/streams.md) (main only) | Up to 16 local generations | Explicit creation, create-only events, mandatory @timestamp. Deletion retains files in quarantine. Unix rollover restricts search to sorted match_all or a sorted keyword term. No replication. Use a disposable catalog. |
 | [Ingest pipelines](docs/ingest.md) (main only) | Admin CRUD and simulation | Nine processors including split, join and strict type conversion on explicit single-document, scoped and global bulk writes. Definitions stay local. |
 | [Minimum matches](docs/minimum-match.md) (main only) | bool and text match | Signed counts, percentages and conditional rules. |
 | [Filtered metrics](docs/filter-aggregation.md) (main only) | One exact keyword term | Count matching documents and compute numeric metrics before pagination. |
@@ -175,7 +175,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Numeric histograms](docs/histogram.md) (main only) | Top-level histogram over long or double fields | Up to 1,024 positions, counting a document once per bucket. |
 | [Exact vector search](docs/vectors.md) (main only) | knn on one mapped field | Squared L2 with one optional term filter. No approximate graph or embedding generation. |
 | [Field weights](docs/field-boost.md) (main only) | multi_match with title^3 | Add weighted matches per token. All query tokens must match. |
-| [Multi-index search](docs/multi-search.md) (main only) | GET or POST /first,second/_search | Admin only. Match all, sort by a long field. No score merging or aggregations. |
+| [Multi-index search](docs/multi-search.md) (main only) | GET or POST /first,second/_search | Admin only. Match all or filter by one exact keyword term, sort by a long field. No score merging or aggregations. |
 | [Multi-index counts](docs/multi-count.md) (main only) | GET or POST /first,second/_count | Admin only. Up to 16 physical indexes. A missing target fails the request. |
 | [Spelling suggestions](docs/suggest.md) (main only) | One missing word on a text field | Returns at most ten candidates with live document frequencies, separate from hits. |
 | [Keyword patterns](docs/regexp.md) (main only) | One bounded regexp | Two literal characters first, 128 matched terms at most. |

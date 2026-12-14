@@ -560,6 +560,13 @@ async fn stream_rollover_requires_an_exact_uuid_and_preserves_every_generation()
         page["hits"]["hits"][0]["sort"],
         json!([-1, "a", ".ds-events-000002"])
     );
+    for (label, expected) in [("ok", BACKING), ("earlier", ".ds-events-000002")] {
+        let body = json!({"query":{"term":{"message":label}},"sort":[{"@timestamp":"desc"},{"_id":"asc"},{"_index":"asc"}]});
+        let filtered = call(&api, "POST", "/events/_search", &body.to_string(), 200).await;
+        assert_eq!(filtered["hits"]["total"]["value"], 1);
+        assert_eq!(filtered["hits"]["hits"][0]["_index"], expected);
+    }
+    call(&api,"POST","/events/_search", r#"{"query":{"term":{"@timestamp":"2026-01-02T03:04:05.123Z"}},"sort":{"@timestamp":"desc"}}"#,400).await;
     assert_eq!(page["hits"]["hits"][1]["_index"], BACKING);
     call(&api, "POST", "/events/_search", "{}", 400).await;
     assert_eq!(

@@ -5,8 +5,9 @@ use super::{
 };
 use std::{collections::BinaryHeap, ops::Bound};
 use tantivy::{
-    COLLECT_BLOCK_BUFFER_LEN, DocAddress, DocSet, Searcher,
-    query::{AllQuery, EnableScoring, Query},
+    COLLECT_BLOCK_BUFFER_LEN, DocAddress, DocSet, Searcher, Term,
+    query::{AllQuery, EnableScoring, Query, TermQuery},
+    schema::IndexRecordOption,
 };
 
 fn retain<T: Ord>(heap: &mut BinaryHeap<T>, item: T, limit: usize) {
@@ -63,7 +64,7 @@ impl Index {
         size: usize,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(usize, Vec<(&'a str, Hit)>)> {
-        Self::merged(targets, sort, from, size, cancelled, false)
+        Self::merged(targets, sort, from, size, cancelled, false, None)
     }
 
     /// Match all generation readers with a mandatory, single UTC timestamp.
@@ -78,7 +79,33 @@ impl Index {
         if sort.field != "@timestamp" {
             return Err(Error::Invalid("expected @timestamp".into()));
         }
-        Self::merged(targets, sort, from, size, cancelled, true)
+        Self::merged(targets, sort, from, size, cancelled, true, None)
+    }
+
+    /// Match a single exact keyword value across all sorted readers. With
+    /// timestamp sorting use the same stream contract as stream_time_page.
+    pub fn multi_keyword_page<'a>(
+        targets: &[(&'a str, &Self)],
+        sort: &Sort,
+        from: usize,
+        size: usize,
+        term: (&str, &str),
+        timestamp: bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(usize, Vec<(&'a str, Hit)>)> {
+        if timestamp && sort.field != "@timestamp" {
+            return Err(Error::Invalid("expected @timestamp".into()));
+        }
+        let (field, value) = term;
+        if field.len() > 128
+            || value.len() > crate::mapping::MAX_KEYWORD_BYTES
+            || value.trim().is_empty()
+        {
+            return Err(Error::Invalid(
+                "expected a non-blank keyword term of up to 8192 UTF-8 bytes".into(),
+            ));
+        }
+        Self::merged(targets, sort, from, size, cancelled, timestamp, Some(term))
     }
 
     fn merged<'a>(
@@ -88,6 +115,7 @@ impl Index {
         size: usize,
         cancelled: &dyn Fn() -> bool,
         timestamp: bool,
+        term: Option<(&str, &str)>,
     ) -> Result<(usize, Vec<(&'a str, Hit)>)> {
         let cancel = Cancellation(Some(cancelled));
         cancel.check()?;
@@ -97,7 +125,22 @@ impl Index {
                 "expected 1 to 16 indexes and from + size <= 1000".into(),
             ));
         }
+        // Resolve local field IDs independently before scanning any target.
+        let mut terms = Vec::new();
         for (i, (name, index)) in targets.iter().enumerate() {
+            cancel.check()?;
+            if let Some((field, value)) = term {
+                let (id, kind) = index.field(field)?;
+                if kind != FieldType::Keyword {
+                    return Err(Error::Invalid(
+                        "term requires keyword mapping on every target".into(),
+                    ));
+                }
+                terms.push(TermQuery::new(
+                    Term::from_field_text(id, value),
+                    IndexRecordOption::Basic,
+                ));
+            }
             if name.is_empty()
                 || targets[..i].iter().any(|(other, _)| other == name)
                 || index.field(&sort.field)?.1
@@ -123,12 +166,17 @@ impl Index {
         let k = if size == 0 { 0 } else { limit };
         for (i, reader) in readers.iter().enumerate() {
             cancel.check()?;
+            let query: &dyn Query = if term.is_some() {
+                terms.get(i).ok_or(Error::Corrupt)?
+            } else {
+                &AllQuery
+            };
             let (count, local) = Self::candidates(
                 sort,
                 &Cursor::default(),
                 k,
                 reader,
-                &AllQuery,
+                query,
                 cancel,
                 timestamp,
             )?;

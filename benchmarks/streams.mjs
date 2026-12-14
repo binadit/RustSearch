@@ -125,10 +125,17 @@ async function run(port) {
     assert.equal((await call('POST',path+'/_count',{query})).count,1);
     const merged=await call('POST',path+'/_search',{sort:[{'@timestamp':'asc'},{'_id':'asc'},{'_index':'asc'}]});
     assert.deepEqual(merged.hits.hits.map(h=>h.sort),[[Date.parse(early),'two',switched.new_index],[Date.parse(at),'two',switched.old_index]]);
+    for (const [kind,index] of [['login',switched.old_index],['logout',switched.new_index],['LOGIN',null]]) {
+      for(const field of ['rank','@timestamp']){
+        const filtered=await call('POST',path+'/_search',{query:{term:{kind}},sort:[{[field]:'desc'},{'_id':'asc'},{'_index':'asc'}]});
+        assert.deepEqual(filtered.hits.total,{value:index?1:0,relation:'eq'});
+        assert.deepEqual(filtered.hits.hits.map(h=>h._index),index?[index]:[]);
+      }
+    }
     const totals=await call('GET',stream+'/_stats');
     assert.equal(totals.backing_indices,2);
     assert.equal(totals.data_streams[0].maximum_timestamp,Date.parse(at));
-    console.log(port,'Stream deletion, recreation, stats, metadata, append, conflict, failed writes, mixed bulk, counts, search, mapping, rollover and timestamp sorting passed');
+    console.log(port,'Stream deletion, recreation, stats, metadata, append, conflict, failed writes, mixed bulk, counts, search, mapping, rollover, exact keyword terms and timestamp sorting passed');
   } finally {
     if(created) {
       const active=(await call('GET',stream)).data_streams[0].indices.at(-1);

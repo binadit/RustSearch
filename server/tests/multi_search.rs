@@ -172,3 +172,80 @@ async fn validation_rejects_unsupported_shapes_and_forbids_scoped_readers() {
         assert_eq!(api.clone().oneshot(request).await.unwrap().status(), 403);
     }
 }
+
+#[tokio::test]
+async fn filtered_pages_validate_each_mapping_and_count_before_paging() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    for (name, kind) in [
+        ("jan", "keyword"),
+        ("feb", "keyword"),
+        ("wrong", "text"),
+        ("absent", "keyword"),
+    ] {
+        let mut properties = json!({"price":{"type":"long"}});
+        // The same mapped name must resolve to a different Tantivy field ID.
+        if name == "feb" {
+            properties["earlier"] = json!({"type":"keyword"});
+        }
+        if name != "absent" {
+            properties["label"] = json!({"type":kind});
+        }
+        ok(
+            &api,
+            "PUT",
+            &format!("/{name}"),
+            json!({"mappings":{"properties":properties}}),
+        )
+        .await;
+    }
+    for (target, price, label) in [
+        ("jan/_doc/a", 7, json!(["red", "red", "blue"])),
+        ("jan/_doc/b", 0, json!("RED")),
+        ("feb/_doc/a", 7, json!("red")),
+        ("feb/_doc/b", 5, json!("red")),
+        ("feb/_doc/c", 1, json!("red ")),
+    ] {
+        assert_eq!(
+            call(
+                &api,
+                "PUT",
+                &format!("/{target}"),
+                json!({"price":price,"label":label})
+            )
+            .await
+            .0,
+            201
+        );
+    }
+    let path = "/jan,feb/_search";
+    let mut body = json!({"query":{"term":{"label":"red"}},"sort":[{"price":"asc"},{"_id":"asc"},{"_index":"asc"}],"from":1,"size":2});
+    let result = ok(&api, "POST", path, &body).await;
+    assert_eq!(result["hits"]["total"], json!({"value":3,"relation":"eq"}));
+    assert_eq!(result["hits"]["hits"][0]["sort"], json!([7, "a", "feb"]));
+    assert_eq!(result["hits"]["hits"][1]["sort"], json!([7, "a", "jan"]));
+    body["size"] = json!(0);
+    let count = ok(&api, "GET", path, &body).await;
+    assert_eq!(count["hits"]["total"]["value"], 3);
+    assert_eq!(count["hits"]["hits"], json!([]));
+    for targets in ["/jan,wrong/_search", "/jan,absent/_search"] {
+        let (status, result) = call(&api, "POST", targets, &body).await;
+        assert_eq!(status, 400);
+        assert!(result.get("hits").is_none());
+    }
+    for invalid in [
+        json!({"label":false}),
+        json!({"price":"7"}),
+        json!({"_id":"a"}),
+        json!({"label":"  "}),
+        json!({"label":{"value":"red"}}),
+        json!({"label":["red"]}),
+        json!({"label":"red","price":7}),
+        json!({"label":"é".repeat(4097)}),
+    ] {
+        body["query"]["term"] = invalid;
+        let (code, result) = call(&api, "POST", path, &body).await;
+        assert_eq!(code, 400);
+        assert!(result.get("hits").is_none());
+    }
+}

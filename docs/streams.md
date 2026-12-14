@@ -64,7 +64,8 @@ directory sync and atomic rename is supported.
   events. A write racing a switch can return 409 or 503. Drain producers
   before switching. Reconcile ambiguous deliveries against the original
   event log before retrying, including bulk items.
-- After rollover, search accepts only `match_all` with an explicit long or
+- After rollover, use `match_all` or one
+  [exact keyword term](multi-search.md) with an explicit long or
   `@timestamp` sort. Use a combined window of at most 1,000 for `from` and
   `size`, with 16 MiB of source data across the page. Timestamp sort keys
   are Unix milliseconds rounded down, including before 1970. ID and
@@ -74,6 +75,11 @@ directory sync and atomic rename is supported.
   ```json
   {"query":{"match_all":{}},"sort":[{"@timestamp":"desc"},{"_id":"asc"},{"_index":"asc"}]}
   ```
+
+  To return only service events, replace the query with
+  `{"term":{"actor":"service"}}` if `actor` is mapped as `keyword`.
+  Matching events in older generations contribute to both the page
+  and the exact total. Equal IDs in different generations remain distinct.
 
 - Use `_count` for filtered counts over all generations. Mapping,
   document counts, inventory and stream statistics include every

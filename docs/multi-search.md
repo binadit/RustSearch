@@ -32,7 +32,23 @@ physical index and ID, and a null score. For comparison with OpenSearch,
 request all three keys explicitly. Omitting tie-breakers can produce a
 different order there.
 
-Only `match_all` is supported and it is the default. The page starts at
+Omit the query for `match_all`, or supply one exact `term` on a field
+mapped as `keyword` in every target. For example, to page through
+orders for a particular SKU while preserving its leading zeroes, use
+
+```json
+{"query":{"term":{"sku":"000042"}},"sort":[{"price":"asc"},{"_id":"asc"},{"_index":"asc"}]}
+```
+
+The value must be one nonblank string of at most 8,192 UTF-8 bytes.
+Case, whitespace and accents are significant. A document with several
+matching values contributes one hit. Missing document values do not
+match. A missing mapping, incompatible type, nested child field,
+`_id`, array in the query, object-form term or Boolean combination
+rejects the request. The server resolves field IDs per target and
+filters each reader before merging the sorted page.
+
+The page starts at
 `from` (default 0), with `size` hits (default 10). Their sum must be at most
 1,000. The response includes the exact total before pagination, including
 for size zero. Identical IDs in different indexes count separately.
