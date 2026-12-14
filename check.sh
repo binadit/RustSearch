@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 node benchmarks/documentation.mjs
 node benchmarks/assess.mjs
+node benchmarks/compare-exports.mjs
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
@@ -68,6 +69,8 @@ node benchmarks/increment.mjs "$port"
 node benchmarks/versions.mjs --full "$port"
 node benchmarks/compare.mjs --self-test
 node benchmarks/import.mjs
+node benchmarks/convert-export.mjs
+node benchmarks/verify-export.mjs
 node benchmarks/csv.mjs
 if [[ ${RUSTSEARCH_TEST_POSTGRESQL:-0} == 1 ]]; then
   bash benchmarks/postgresql.sh

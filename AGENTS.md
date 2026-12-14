@@ -15,6 +15,12 @@ For [MCP on main](docs/mcp.md), use the optional local stdio bridge with one ded
 
 Use the [offline migration assessment](docs/assessment.md) for user-supplied local metadata. Treat missing sections as unknown. Do not infer data integrity, access equivalence or migration readiness from a metadata summary.
 
+Use [snapshot comparison](docs/compare-exports.md) on authorized [exports](docs/export.md). Exit 2 reports differences. Never infer permission equivalence or apply deletes from this report.
+
+[Convert verified exports](docs/convert-export.md) only to a new local file. Verify destination mappings and permissions before any import.
+
+[Verify imported records](docs/verify-export.md) on an idle, authorized physical target. Use an index-specific reader. Differences require investigation before cutover.
+
 ## Choose a request
 
 | Intent | Request | What to check |

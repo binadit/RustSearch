@@ -152,6 +152,10 @@ metadata for mappings, analyzers, settings, scripts and plugins. It works
 without a cluster connection. Review unknowns and test the actual data,
 permissions and application queries before switching clients.
 
+For disposable local tests, [export documents](docs/export.md) and [compare two snapshots](docs/compare-exports.md) by ID and content hash. [Convert a verified export](docs/convert-export.md) for a new local import.
+
+[Verify a local target](docs/verify-export.md) with a scoped read token while writes are stopped.
+
 ## OpenSearch compatibility
 
 Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example requests, bearer grants and error responses. The contract describes RustSearch's own API subset.
