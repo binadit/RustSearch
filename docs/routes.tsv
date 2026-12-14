@@ -484,7 +484,7 @@ POST /_flush/synced	indices.synced_flush.1	1.0	unverified	-
 POST /_forcemerge	indices.forcemerge.0	1.0	unverified	-
 POST /_index_template/_simulate	indices.simulate_template.0	1.0	unverified	-
 POST /_index_template/_simulate/{name}	indices.simulate_template.1	1.0	unverified	-
-POST /_index_template/_simulate_index/{name}	indices.simulate_index_template.0	1.0	unverified	-
+POST /_index_template/_simulate_index/{name}	indices.simulate_index_template.0	1.0	partial	benchmarks/components.mjs
 POST /_index_template/{name}	indices.put_index_template.0	1.0	partial	benchmarks/templates.mjs
 POST /_ingest/pipeline/_simulate	ingest.simulate.1	1.0	partial	benchmarks/ingest.mjs
 POST /_ingest/pipeline/{id}/_simulate	ingest.simulate.3	1.0	partial	benchmarks/ingest.mjs

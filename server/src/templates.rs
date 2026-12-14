@@ -9,7 +9,7 @@ use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Path, RawQuery, State},
     http::{HeaderMap, Method, StatusCode},
-    routing::get,
+    routing::{get, post},
 };
 use serde_json::{Value, json};
 use std::{
@@ -132,20 +132,21 @@ impl Template {
         Ok(result)
     }
 
+    fn overlaps(&self, other: &Self) -> bool {
+        self.patterns.iter().any(|p| {
+            other
+                .patterns
+                .iter()
+                .any(|q| matches(p, q) || matches(q, p))
+        })
+    }
+
     fn insert(self, items: &mut Map, name: String) -> Result<()> {
         if !valid_name(&name) || (items.len() >= MAX && !items.contains_key(&name)) {
             return Err(invalid("expected at most 64 named index templates"));
         }
         for (key, other) in items.iter() {
-            if *key != name
-                && self.priority == other.priority
-                && self.patterns.iter().any(|p| {
-                    other
-                        .patterns
-                        .iter()
-                        .any(|q| matches(p, q) || matches(q, p))
-                })
-            {
+            if *key != name && self.priority == other.priority && self.overlaps(other) {
                 return Err(invalid(
                     "overlapping templates must have different priorities",
                 ));
@@ -217,6 +218,32 @@ impl Kind {
 }
 
 impl StateData {
+    fn winner(&self, name: &str) -> Option<(&String, &Arc<Template>)> {
+        self.indices
+            .iter()
+            .filter(|(_, t)| t.patterns.iter().any(|p| matches(p, name)))
+            .max_by_key(|(_, t)| t.priority)
+    }
+
+    fn simulate(&self, name: &str) -> Result<Value> {
+        let Some((id, winner)) = self.winner(name) else {
+            return Ok(json!({}));
+        };
+        let schema = winner.resolve(&self.components)?;
+        // At most 256 mapped fields and 63 other templates, each with at
+        // most 16 bounded patterns. No dependent definitions are expanded.
+        let overlapping: Vec<_> = self
+            .indices
+            .iter()
+            .filter(|(key, other)| *key != id && winner.overlaps(other))
+            .map(|(key, other)| json!({"name":key,"index_patterns":other.patterns}))
+            .collect();
+        Ok(
+            json!({"template":{"settings":{},"mappings":query::describe(&schema),"aliases":{}},
+            "overlapping":overlapping}),
+        )
+    }
+
     fn insert_index(&mut self, name: String, value: &Value) -> Result<()> {
         let template = Template::parse(value)?;
         template.resolve(&self.components)?;
@@ -305,11 +332,8 @@ impl Templates {
     }
     pub fn resolve(&self, name: &str) -> Result<Option<query::Schema>> {
         let data = self.0.read().map_err(|_| ApiError::internal())?;
-        data.indices
-            .values()
-            .filter(|t| t.patterns.iter().any(|p| matches(p, name)))
-            .max_by_key(|t| t.priority)
-            .map(|t| t.resolve(&data.components))
+        data.winner(name)
+            .map(|(_, t)| t.resolve(&data.components))
             .transpose()
     }
     fn lookup(&self, kind: Kind, name: Option<&str>) -> Result<Json<Value>> {
@@ -347,6 +371,33 @@ fn routes_for(kind: Kind, path: &str) -> Router<Arc<Catalog>> {
 pub(super) fn routes() -> Router<Arc<Catalog>> {
     routes_for(Kind::Index, "/_index_template")
         .merge(routes_for(Kind::Component, "/_component_template"))
+        .route(
+            "/_index_template/_simulate_index/{name}",
+            post(simulate).layer(DefaultBodyLimit::max(1024)),
+        )
+}
+
+async fn simulate(
+    State(c): State<Arc<Catalog>>,
+    Path(name): Path<String>,
+    RawQuery(options): RawQuery,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    if !valid_name(&name) || !body.is_empty() || options.is_some() || headers.contains_key("origin")
+    {
+        return Err(invalid(
+            "expected a local index name without parameters or body",
+        ));
+    }
+    let slot = admission(&c.slots, &c.waiting, false).await?;
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        let data = c.templates.0.read().map_err(|_| ApiError::internal())?;
+        Ok(Json(data.simulate(&name)?))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
 }
 
 async fn handle(

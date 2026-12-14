@@ -44,6 +44,7 @@ fn limit(path: &str) -> usize {
         _ if path.starts_with("/_ingest/") => 1024 * 1024,
         "/_aliases" => 128 * 1024,
         "/_component_template" | "/_index_template" => 1024,
+        _ if path.starts_with("/_index_template/_simulate_index/") => 1024,
         _ if path.starts_with("/_component_template/") || path.starts_with("/_index_template/") => {
             128 * 1024
         }

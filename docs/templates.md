@@ -37,6 +37,49 @@ Check that the mapping includes `available` even though the document omitted it,
 - Template-created indexes use a strict schema. Include every field needed by later writes. An index created without a matching template still supports ordinary mapping inference on its first document or bulk write. Reindex and restore use their own schemas.
 - Only `template.mappings.properties` is supported inside `template`. Settings, aliases inside templates, data streams and arbitrary pattern expressions are outside this subset. RustSearch stores up to 64 index templates and 64 component templates. Each catalog is limited to 8 MiB of normalized metadata.
 
+## Preview a mapping before import
+
+On main, an admin can run the following after installing the daily
+inventory template. Use a single concrete index name, no query parameters
+and no request body.
+
+```sh
+curl -fsS -X POST "$base/_index_template/_simulate_index/inventory-day2"
+```
+
+With only that template installed the response is:
+
+```json
+{
+  "template": {
+    "settings": {},
+    "mappings": {"properties": {
+      "sku": {"type": "keyword"},
+      "quantity": {"type": "long"},
+      "available": {"type": "boolean"}
+    }},
+    "aliases": {}
+  },
+  "overlapping": []
+}
+```
+
+No matching template returns HTTP 200 and `{}`. Otherwise the mapping comes
+from the highest-priority match, including its ordered components and local
+overrides. Settings and aliases are empty. The preview uses the local catalog
+at request time. It does not create an index, change a template or include
+fields from a future explicit mapping or document. For an existing index,
+use `GET /{index}/_mapping` to see the mapping actually in use.
+
+`overlapping` lists other templates whose patterns intersect any pattern
+of the winner. For example, a template for `inventory-day3` overlaps
+`inventory-*` even when previewing `inventory-day2`. Each entry contains
+only `name` and `index_patterns`. RustSearch sorts entries by name and
+returns at most 63, each with at most 16 patterns. The resolved mapping
+contains at most 256 fields. Scoped tokens cannot access this metadata.
+Inline candidate templates, wildcard targets and simulation by template
+name are outside this subset.
+
 ## Manage a template
 
 | Request | Effect |
@@ -44,6 +87,7 @@ Check that the mapping includes `available` even though the document omitted it,
 | `PUT` or `POST /_index_template/{name}` | Create or replace the named definition. Supply the entire template. |
 | `GET /_index_template/{name}` | Read a named definition in the `index_templates` array. |
 | `HEAD /_index_template/{name}` | Check existence without retrieving the definition. An absent name returns HTTP 404. |
+| `POST /_index_template/_simulate_index/{name}` | Preview the resolved mapping for a prospective index. |
 | `GET /_index_template` | Read all definitions sorted by name. Treat the response as administrative data. |
 | `DELETE /_index_template/{name}` | Remove the definition for future index creation. |
 
@@ -88,8 +132,8 @@ curl -fsS "$base/warehouse-one/_mapping"
 - Set `composed_of` on an index template to an ordered array of 1 to 16 exact
   component names. A template with references can omit its own `template`.
   Otherwise keep the original standalone format and omit `composed_of`.
-  GET returns the stored references and local mapping. Read the mapping of a
-  newly created matching index to check the resolved types.
+  GET returns the stored references and local mapping. Preview the resolved
+  types before creating a matching index.
 - The highest-priority matching index template wins as before. RustSearch
   merges its components by mapped field path in list order. Later entries win
   for the same scalar field. The local index template mapping comes last.
@@ -109,3 +153,6 @@ Run `node benchmarks/components.mjs 19264 19263` on disposable loopback
 instances. The [component probe](../benchmarks/components.mjs) compares
 named administration, missing and in-use errors, override order, single and
 bulk creation, component replacement and retention of earlier mappings.
+Use servers without a catch-all template for the no-match check. The probe
+also checks previews before creation, overlapping patterns and resolved
+fields after component and local overrides.

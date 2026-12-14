@@ -12,6 +12,7 @@ async function probe(port) {
   const stock = prefix + '-stock';
   const comp = '/_component_template/';
   const parent = '/_index_template/' + prefix;
+  const simulate = '/_index_template/_simulate_index/';
   const owned = new Set();
   async function send(method, path, body, expected = 200) {
     const bulk = typeof body === 'string';
@@ -21,7 +22,7 @@ async function probe(port) {
       body: bulk ? body : JSON.stringify(body)
     });
     const text = await response.text();
-    if (response.ok && ['PUT', 'POST'].includes(method)) owned.add(path.split('/_bulk')[0].split('/_doc/')[0]);
+    if (response.ok && !path.startsWith(simulate) && ['PUT', 'POST'].includes(method)) owned.add(path.split('/_bulk')[0].split('/_doc/')[0]);
     if (response.ok && method === 'DELETE') owned.delete(path);
     assert.equal(response.status, expected, method + ' ' + path + ' returned ' + response.status);
     return text ? JSON.parse(text) : null;
@@ -37,7 +38,15 @@ async function probe(port) {
     const data = await send('GET', '/' + index + '/_mapping');
     assert.deepEqual(data[index].mappings.properties, expected);
   }
+  async function preview(index, properties, overlaps = []) {
+    const result = await send('POST', simulate + index);
+    assert.deepEqual(result.template, {settings:{}, aliases:{}, mappings:{properties}});
+    const own = result.overlapping.filter(t => t.name.startsWith(prefix));
+    assert.deepEqual(own.sort((a,b) => a.name.localeCompare(b.name)), overlaps);
+    await send('HEAD', '/' + index, undefined, 404);
+  }
   try {
+    assert.equal(Object.keys(await send('POST', simulate + previous)).length, 0);
     await send('HEAD', comp + base, undefined, 404);
     await send('PUT', comp + base, initial);
     await send('HEAD', comp + base);
@@ -50,25 +59,44 @@ async function probe(port) {
     await send('PUT', parent, body);
     assert.deepEqual((await send('GET', parent)).index_templates[0].index_template.composed_of, [base, stock]);
     await send('DELETE', comp + base, undefined, 400);
-    await send('PUT', '/' + previous + '/_doc/1', {sku: '0042'}, 201);
     const original = {sku: {type: 'keyword'}, state: {type: 'boolean'}};
+    await preview(previous, original);
+    const overlaps = [
+      {name:prefix + '-low', index_patterns:[prefix + '-*']},
+      {name:prefix + '-special', index_patterns:[prefix + '-day-special']}
+    ];
+    // Both overlap the winning pattern. Only the first matches the actual name.
+    for (const [i, other] of overlaps.entries()) {
+      const path = '/_index_template/' + other.name;
+      await send('HEAD', path, undefined, 404);
+      await send('PUT', path, {index_patterns:other.index_patterns, priority:412 + i*2, ...initial});
+    }
+    await preview(previous, original, overlaps);
+    await send('PUT', '/' + previous + '/_doc/1', {sku: '0042'}, 201);
     await verify(previous, original);
     await send('POST', comp + stock, component({state: {type: 'text'}}));
+    await preview(current, {sku:{type:'keyword'}, state:{type:'text'}}, overlaps);
     const bulk = await send('POST', '/' + current + '/_bulk', '{"index":{"_id":"1"}}\n{"sku":"0043"}\n');
     assert.equal(bulk.errors, false);
     await verify(current, {sku: {type: 'keyword'}, state: {type: 'text'}});
     await send('POST', parent, {...body, ...component({state: {type: 'keyword'}})});
+    await preview(next, {sku:{type:'keyword'}, state:{type:'keyword'}}, overlaps);
     await send('PUT', '/' + next, {});
     await verify(next, {sku: {type: 'keyword'}, state: {type: 'keyword'}});
     await send('DELETE', parent);
     for (const id of [base, stock]) await send('DELETE', comp + id);
     await send('GET', comp + base, undefined, 404);
     await verify(previous, original);
-    console.log(port, 'Component CRUD, missing and in-use errors, ordered overrides, first writes and old mappings passed');
+    console.log(port, 'Component CRUD, simulation, overlaps, missing and in-use errors, ordered overrides, first writes and old mappings passed');
   } finally {
     if (owned.has(parent)) await send('DELETE', parent);
-    const cleanup = await Promise.allSettled([...owned].map(path => send('DELETE', path)));
-    assert.ok(cleanup.every(row => row.status === 'fulfilled'), 'Test cleanup failed');
+    // Template mutations and index creation share a non-blocking lock.
+    const failures = [];
+    for (const path of owned) {
+      try { await send('DELETE', path); }
+      catch (error) { failures.push(error); }
+    }
+    if (failures.length) throw new AggregateError(failures, 'Test cleanup failed');
   }
 }
 for (const port of ports) await probe(port);

@@ -106,6 +106,7 @@ async fn mandatory_gzip_supports_small_reads_and_rejects_writes_before_execution
         ("/products/_search", "{}"),
         ("/products/_mget", r#"{"ids":["a"]}"#),
         ("/products/_msearch", "{}\n{}\n"),
+        ("/_index_template/_simulate_index/products", ""),
         ("/_analyze", r#"{"text":"short"}"#),
         ("/_mget", r#"{"docs":[{"_index":"products","_id":"a"}]}"#),
         ("/_msearch", "{\"index\":\"products\"}\n{}\n"),

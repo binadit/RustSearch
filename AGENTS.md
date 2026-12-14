@@ -106,7 +106,7 @@ Only with explicit admin authority on main, [simulate ingest](docs/ingest.md) be
 
 A named [search pipeline](docs/search-pipeline.md) requires admin authority. It is optional and cannot enforce access control.
 
-Inspect [index templates](docs/templates.md) with an admin grant before a recurring import. Check every referenced component in order via GET /_component_template/{name}. A matching template applies a strict schema on first write. Do not change global patterns to bypass an import error.
+Inspect [index templates](docs/templates.md) with an admin grant before a recurring import. Preview the expected mapping with POST /_index_template/_simulate_index/{name} and an empty body. Check every referenced component in order via GET /_component_template/{name}. A matching template applies a strict schema on first write. Do not change global patterns to bypass an import error.
 
 A [read alias](docs/aliases.md) can change physical targets. Authorize the logical name separately. Use physical names for scoped writes. Only with explicit administrator authority and a verified write alias, set require_alias=true on supported writes. Never retry a write across an alias switch without reconciling its original result. Confirm the current target before deciding whether to retry a switch.
 

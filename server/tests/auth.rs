@@ -68,6 +68,11 @@ fn cli_enforces_bearer_scopes() {
             assert!(!response.contains(secret));
         }
     };
+    let preview = "/_index_template/_simulate_index/catalog";
+    send("POST", preview, "", "", "", 401);
+    send("POST", preview, &reader, "", "", 403);
+    send("POST", preview, &writer, "", "", 403);
+    send("POST", preview, &admin, "", "", 200);
     for path in ["/", "/healthz", "/catalog", "/catalog/_search"] {
         send("GET", path, "", "", "", 401);
     }

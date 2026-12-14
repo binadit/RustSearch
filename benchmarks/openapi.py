@@ -22,7 +22,7 @@ getServer ping health clusterHealth listIndices nodes localNode replicationStatu
 putSearchPipeline getSearchPipeline listSearchPipelines deleteSearchPipeline
 putPipeline getPipeline listPipelines getInlineSimulation postInlineSimulation getIngestSimulation postIngestSimulation deletePipeline
 putComponentTemplate postComponentTemplate componentTemplateExists getComponentTemplate listComponentTemplates
-putTemplate postTemplate templateExists getTemplate listTemplates deleteTemplate deleteComponentTemplate
+putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexTemplate deleteTemplate deleteComponentTemplate
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
@@ -88,6 +88,8 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
     name = operation["operationId"]
     url = path.format(index="tickets-copy" if name in ("getIndexAlias", "headGetIndexAlias") else "tickets", name="current", id=name if "CreateDocument" in name else "1")
 
+    if name == "simulateIndexTemplate":
+        url = path.format(name="orders-test")
     def check(schema, instance):
         Draft202012Validator({"components": spec["components"], **schema}).validate(instance)
 
@@ -139,6 +141,8 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
         entries = response["component_templates"]
         if len(entries) != 1 or entries[0]["name"] != "current" or entries[0]["component_template"]["template"]["mappings"]["properties"]["sku"]["type"] != "keyword":
             raise AssertionError("Unexpected component template")
+    if name == "simulateIndexTemplate" and response["template"]["mappings"]["properties"]["sku"]["type"] != "keyword":
+        raise AssertionError("Unexpected simulated mapping")
     if name in ("getTemplate", "listTemplates"):
         if response["index_templates"][0]["index_template"]["composed_of"] != ["current"]:
             raise AssertionError("Expected component reference")

@@ -5534,6 +5534,67 @@
           }
         }
       }
+    },
+    "/_index_template/_simulate_index/{name}": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          }
+        }
+      ],
+      "post": {
+        "operationId": "simulateIndexTemplate",
+        "summary": "Preview the mapping for a prospective index",
+        "x-required-grant": "admin",
+        "description": "Admin only. No request body or query parameters. An empty object means no template matches. Creates no index.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplatePreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -9551,6 +9612,83 @@
             "aliases"
           ]
         }
+      },
+      "TemplatePreview": {
+        "oneOf": [
+          {
+            "type": "object",
+            "maxProperties": 0
+          },
+          {
+            "type": "object",
+            "properties": {
+              "template": {
+                "type": "object",
+                "properties": {
+                  "settings": {
+                    "type": "object",
+                    "maxProperties": 0
+                  },
+                  "aliases": {
+                    "type": "object",
+                    "maxProperties": 0
+                  },
+                  "mappings": {
+                    "type": "object",
+                    "properties": {
+                      "properties": {
+                        "$ref": "#/components/schemas/Properties"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "properties"
+                    ]
+                  }
+                },
+                "required": [
+                  "settings",
+                  "aliases",
+                  "mappings"
+                ],
+                "additionalProperties": false
+              },
+              "overlapping": {
+                "type": "array",
+                "maxItems": 63,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "index_patterns": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 16,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 129,
+                        "description": "Exact index name or prefix with a single trailing wildcard."
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "index_patterns"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "template",
+              "overlapping"
+            ],
+            "additionalProperties": false
+          }
+        ]
       }
     }
   }

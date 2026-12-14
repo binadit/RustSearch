@@ -341,3 +341,70 @@ async fn post_updates_by_name_and_requires_admin() {
         template("y", 1, "keyword")
     );
 }
+
+#[tokio::test]
+async fn simulate_winning_mapping_without_creating_an_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let path = "/_index_template/_simulate_index/orders-1";
+    assert_eq!(ok(&api, "POST", path, "").await, json!({}));
+    for body in ["{}", "null", r#"{"index_patterns":["*"]}"#] {
+        assert_eq!(call(&api, "POST", path, body).await.0, 400);
+    }
+    for suffix in ["*", "1?create=true", "%2F"] {
+        let target = format!("/_index_template/_simulate_index/orders-{suffix}");
+        assert_eq!(call(&api, "POST", &target, "").await.0, 400);
+    }
+    ok(
+        &api,
+        "PUT",
+        "/_component_template/ids",
+        json!({
+            "template":{"mappings":{"properties":{"sku":{"type":"keyword"},"code":{"type":"long"}}}}
+        }),
+    )
+    .await;
+    let mut winner = template("orders-*", 5, "keyword");
+    winner["composed_of"] = json!(["ids"]);
+    ok(&api, "PUT", NAMED, winner).await;
+    let properties = json!({"code":{"type":"keyword"},"sku":{"type":"keyword"}});
+    let mut prediction = json!({"template":{"settings":{},"mappings":{"properties":properties},"aliases":{}},"overlapping":[]});
+    assert_eq!(ok(&api, "POST", path, "").await, prediction);
+    for (name, pattern, priority) in [
+        ("low", "ord*", 1),
+        ("special", "orders-2", 7),
+        ("unrelated", "items-*", 4),
+    ] {
+        ok(
+            &api,
+            "PUT",
+            &format!("/_index_template/{name}"),
+            template(pattern, priority, "long"),
+        )
+        .await;
+    }
+    prediction["overlapping"] = json!([{"name":"low","index_patterns":["ord*"]},{"name":"special","index_patterns":["orders-2"]}]);
+    let original = ok(&api, "GET", "/_index_template", "").await;
+    assert_eq!(ok(&api, "POST", path, "").await, prediction);
+    assert_eq!(ok(&api, "GET", "/_index_template", "").await, original);
+    assert_eq!(call(&api, "GET", "/orders-1/_mapping", "").await.0, 404);
+    ok(&api, "PUT", "/orders-1", "").await;
+    let real = ok(&api, "GET", "/orders-1/_mapping", "").await;
+    assert_eq!(
+        real["orders-1"]["mappings"],
+        prediction["template"]["mappings"]
+    );
+    ok(
+        &api,
+        "PUT",
+        "/_component_template/ids",
+        json!({"template":{"mappings":{"properties":{"added":{"type":"boolean"}}}}}),
+    )
+    .await;
+    let changed = ok(&api, "POST", path, "").await;
+    assert_eq!(
+        changed["template"]["mappings"]["properties"],
+        json!({"code":{"type":"keyword"},"added":{"type":"boolean"}})
+    );
+    assert_eq!(ok(&api, "GET", "/orders-1/_mapping", "").await, real);
+}
