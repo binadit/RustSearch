@@ -535,6 +535,8 @@ fn router(catalog: Arc<Catalog>) -> Router {
         )
         .route("/{index}/_refresh", get(handle).post(handle))
         .route("/{index}/_mapping", get(handle))
+        .route("/_cat/count", get(stats::cat_count))
+        .route("/_cat/count/{index}", get(stats::cat_count))
         .route("/_stats/docs", get(stats::global))
         .route("/{index}/_stats/docs", get(handle))
         .route("/{index}/_source/{id}", get(handle))

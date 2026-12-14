@@ -153,6 +153,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 
 | Workflow | HTTP routes under `/{index}` | Semantics |
 | --- | --- | --- |
+| [CAT count](docs/cat-count.md) (main only) | GET /_cat/count?format=json | Admin only. Count all live documents or select one target. |
 | [Document statistics](docs/stats.md) (main only) | GET `/{index}/_stats/docs` or `/_stats/docs` | Physical deletions vary after merges. Global counts require admin. |
 | Index management | PUT, GET, HEAD and DELETE on the index, GET `/_mapping` | Explicit mappings are strict. DELETE removes the index. |
 | [Increment a counter](docs/increment.md) (main only) | POST `/_update/{id}` | One checked addition to an existing long. Protect retries with both revision guards. |

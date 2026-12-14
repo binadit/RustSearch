@@ -7166,6 +7166,144 @@
           }
         ]
       }
+    },
+    "/_cat/count": {
+      "get": {
+        "operationId": "catCount",
+        "summary": "Show live document counts as one JSON row",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use format=json. Accepts a single named target or the full catalog. Count and clock columns are strings.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatCount"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns. Select count to omit the clock."
+          },
+          {
+            "name": "ts",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ]
+      }
+    },
+    "/_cat/count/{index}": {
+      "get": {
+        "operationId": "catIndexCount",
+        "summary": "Show live document counts as one JSON row",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use format=json. Accepts a single named target or the full catalog. Count and clock columns are strings.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatCount"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns. Select count to omit the clock."
+          },
+          {
+            "name": "ts",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Index"
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -12431,6 +12569,62 @@
           "suggest"
         ],
         "additionalProperties": false
+      },
+      "CatCount": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 1,
+        "items": {
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "epoch": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            },
+            "timestamp": {
+              "type": "string",
+              "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}$"
+            },
+            "count": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            },
+            "t": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            },
+            "time": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            },
+            "ts": {
+              "type": "string",
+              "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}$"
+            },
+            "hms": {
+              "type": "string",
+              "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}$"
+            },
+            "hhmmss": {
+              "type": "string",
+              "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}$"
+            },
+            "dc": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            },
+            "docs.count": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            },
+            "docsCount": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            }
+          },
+          "additionalProperties": false
+        }
       }
     }
   }

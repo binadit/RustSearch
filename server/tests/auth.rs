@@ -69,6 +69,8 @@ fn cli_enforces_bearer_scopes() {
         }
     };
     for (method, path) in [
+        ("GET", "/_cat/count?format=json"),
+        ("GET", "/_cat/count/events?format=json"),
         ("GET", "/_data_stream"),
         ("GET", "/_data_stream/_stats"),
         ("GET", "/_data_stream/events/_stats"),
@@ -91,6 +93,17 @@ fn cli_enforces_bearer_scopes() {
     send("PUT", "/_data_stream/events", &admin, "", "", 200);
     send("GET", "/_data_stream/_stats", &admin, "", "", 200);
     send("GET", "/_data_stream/events/_stats", &admin, "", "", 200);
+    for path in ["/_cat/count?format=json", "/_cat/count/events?format=json"] {
+        send("GET", path, &admin, "", "", 200);
+        send(
+            "GET",
+            path,
+            &admin,
+            "Origin: http://example.invalid\r\n",
+            "",
+            403,
+        );
+    }
     let stamp = r#"{"@timestamp":"2026-03-19T13:45:00Z","rank":1}"#;
     send("PUT", "/events/_create/a", &reader, "", stamp, 403);
     send("PUT", "/events/_create/a", &writer, "", stamp, 201);

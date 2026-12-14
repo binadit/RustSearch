@@ -83,3 +83,53 @@ async fn physical_readers_are_counted_once_and_aliases_resolve() {
     }
     call(&api, "GET", "/*/_stats/docs", "", 400).await;
 }
+
+#[tokio::test]
+async fn cat_count_uses_live_readers_once_and_requires_explicit_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let route = "/_cat/count?format=json&h=count";
+    assert_eq!(
+        call(&api, "GET", route, "", 200).await,
+        json!([{"count":"0"}])
+    );
+    let missing = call(&api, "GET", "/_cat/count/missing?format=json", "", 404).await;
+    assert_eq!(missing["error"]["type"], "index_not_found_exception");
+    call(&api, "PUT", "/books/_doc/a", r#"{"n":1}"#, 201).await;
+    call(&api, "PUT", "/books/_doc/a", r#"{"n":2}"#, 200).await;
+    call(&api, "PUT", "/more/_doc/a", r#"{"n":3}"#, 201).await;
+    call(&api, "PUT", "/books/_alias/library", "", 200).await;
+    assert_eq!(
+        call(&api, "GET", route, "", 200).await,
+        json!([{"count":"2"}])
+    );
+    for name in ["books", "library"] {
+        let path = format!("/_cat/count/{name}?format=json&ts=false");
+        assert_eq!(
+            call(&api, "GET", &path, "", 200).await,
+            json!([{"count":"1"}])
+        );
+    }
+    call(&api, "DELETE", "/books/_doc/a", "", 200).await;
+    assert_eq!(
+        call(&api, "GET", route, "", 200).await,
+        json!([{"count":"1"}])
+    );
+    call(&api, "GET", route, "{}", 400).await;
+    for suffix in [
+        "",
+        "?format=csv",
+        "/books,more?format=json",
+        "/*?format=json",
+        "/.ds-x?format=json",
+        "?format=json&q=none",
+        "?format=json&ts=1",
+        "?format=json&h=count,count",
+        "?format=json&h=invalid",
+        "?format=json&h=count&h=dc",
+        "?format=json&format=json",
+        "?format=json&ts=false&h=epoch",
+    ] {
+        call(&api, "GET", &format!("/_cat/count{suffix}"), "", 400).await;
+    }
+}

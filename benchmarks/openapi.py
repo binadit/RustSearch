@@ -26,7 +26,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexT
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats deleteDataStream
+getSearch postSearch catCount catIndexCount openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats deleteDataStream
 """.split()
 
 
@@ -92,6 +92,8 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
 
     if name in ("createDataStream", "getDataStream", "getStreamStats", "deleteDataStream"):
         url = path.format(name="audit-events")
+    if name in ("catCount","catIndexCount"):
+        url += "?format=json" if name=="catCount" else "?format=json&h=count"
     if name == "postGlobalBulk":
         pipeline = {"processors":[{"uppercase":{"field":"subject"}}]}
         status, _ = call(port,"PUT","/_ingest/pipeline/labels",json.dumps(pipeline).encode(),"application/json",tokens["admin"],compress)
@@ -198,6 +200,14 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     response = json.loads(data)
     schema = operation["responses"][str(status)]["content"]["application/json"]["schema"]
     check(schema, response)
+    if name in ("catCount","catIndexCount"):
+        row,=response
+        if name=="catCount":
+            if set(row)!={"epoch","timestamp","count"}:
+                raise AssertionError("Expected CAT clock columns")
+            state["live_count"]=row["count"]
+        elif row!={"count":state.pop("live_count")} or int(row["count"])<=0:
+            raise AssertionError("Expected identical single-index count")
     if name == "listStreamStats":
         event={"@timestamp":"2026-03-19T13:45:00Z","rank":1}
         status,data=call(port,"PUT","/audit-events/_create/evt",json.dumps(event).encode(),"application/json",tokens["admin"],compress)

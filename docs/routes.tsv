@@ -82,8 +82,8 @@ GET /_cat/aliases/{name}	cat.aliases.1	1.0	unverified	-
 GET /_cat/allocation	cat.allocation.0	1.0	unverified	-
 GET /_cat/allocation/{node_id}	cat.allocation.1	1.0	unverified	-
 GET /_cat/cluster_manager	cat.cluster_manager.0	2.0	unverified	-
-GET /_cat/count	cat.count.0	1.0	unverified	-
-GET /_cat/count/{index}	cat.count.1	1.0	unverified	-
+GET /_cat/count	cat.count.0	1.0	partial	benchmarks/cat-count.mjs
+GET /_cat/count/{index}	cat.count.1	1.0	partial	benchmarks/cat-count.mjs
 GET /_cat/fielddata	cat.fielddata.0	1.0	unverified	-
 GET /_cat/fielddata/{fields}	cat.fielddata.1	1.0	unverified	-
 GET /_cat/health	cat.health.0	1.0	unverified	-
