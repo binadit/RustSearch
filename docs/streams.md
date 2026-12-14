@@ -104,6 +104,13 @@ and quarantines any matching unpublished empty backing under
 or inconsistent metadata prevent startup. Preserve the full catalog,
 including pending operations, when restoring a stopped service.
 
+## Retire sealed generations
+
+On standalone Unix catalogs, an administrator can explicitly
+[preview and quarantine the oldest sealed generation](retention.md).
+Initialization upgrades the manifest to format 3. Quarantine keeps files
+on disk and preserves the numbering of all later generations.
+
 ## Inspect stream statistics
 
 On a standalone server, an administrator can use

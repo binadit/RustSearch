@@ -26,7 +26,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexT
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch catCount catIndexCount openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats deleteDataStream
+getSearch postSearch catCount catIndexCount openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
 """.split()
 
 
@@ -90,7 +90,7 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     name = operation["operationId"]
     url = path.format(alias="current", new_index="tickets-fresh", index="tickets-copy" if name in ("getIndexAlias", "headGetIndexAlias") else "tickets", name="current", id=name if "CreateDocument" in name else "1")
 
-    if name in ("createDataStream", "getDataStream", "getStreamStats", "deleteDataStream"):
+    if name in ("createDataStream", "getDataStream", "getStreamStats", "deleteDataStream", "streamRetention"):
         url = path.format(name="audit-events")
     if name in ("catCount","catIndexCount"):
         url += "?format=json" if name=="catCount" else "?format=json&h=count"
@@ -189,6 +189,16 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         check({"$ref":"#/components/schemas/StreamStats"},json.loads(raw))
         if code!=200 or json.loads(raw)["backing_indices"]!=2:
             raise AssertionError("Expected two backing indexes")
+        retention="/_rustsearch/streams/audit-events/retention"
+        headers={"If-Match":json.dumps(last),"X-RustSearch-Stream-Retention":"true"}
+        init={"dry_run":False,"keep_for_days":30,"action":"initialize","candidate_uuid":first}
+        for payload,guard,expected_action in [({"keep_for_days":30},None,"initialize"),(init,headers,"initialize"),({"keep_for_days":30},None,"wait")]:
+            check({"$ref":"#/components/schemas/RetentionRequest"},payload)
+            code,raw=call(port,"POST",retention,json.dumps(payload).encode(),"application/json",tokens["admin"],compress,guard)
+            result=json.loads(raw)
+            check({"$ref":"#/components/schemas/RetentionResponse"},result)
+            if code!=200 or result["action"]!=expected_action or result["candidate_uuid"]!=first:
+                raise AssertionError("Unexpected stream retention action")
         extra={"If-Match":json.dumps(last)}
     status, data = call(port, method, url, body, media, tokens[required], compress, extra)
     if status not in (200, 201) or str(status) not in operation["responses"]:

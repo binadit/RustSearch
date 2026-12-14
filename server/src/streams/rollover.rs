@@ -1,7 +1,7 @@
 //! A stream keeps its original root. Only the manifest changes the read set.
 use super::*;
 
-fn persist<T: Serialize>(root: &Dir, name: &str, value: &T) -> Result<()> {
+pub(super) fn persist<T: Serialize>(root: &Dir, name: &str, value: &T) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(root.parent().ok_or_else(ApiError::internal)?)?;
     let encoded = serde_json::to_vec(value).map_err(|_| ApiError::internal())?;
     if encoded.len() > 128 * 1024 {
@@ -9,7 +9,7 @@ fn persist<T: Serialize>(root: &Dir, name: &str, value: &T) -> Result<()> {
     }
     file.write_all(&encoded)?;
     file.as_file().sync_all()?;
-    if name == PENDING {
+    if name != FILE {
         file.persist_noclobber(root.join(name))
             .map_err(|_| ApiError::internal())?;
     } else {
@@ -31,7 +31,7 @@ pub(super) fn publish(
         name: m.name.clone(),
         previous: m.current().to_owned(),
         next: generate_id()?,
-        number: m.generation + 1,
+        number: m.next_number()?,
     };
     let number = intent.number as usize;
     let dest = root.join(data(number, &intent.next));
@@ -46,7 +46,11 @@ pub(super) fn publish(
     let next = Backing::open(root, m, number, &intent.next)?;
     m.generation = intent.number;
     m.following.push(intent.next);
-    m.format = 2;
+    if let Some(history) = m.retention.as_mut() {
+        history.seal()?;
+    } else {
+        m.format = 2;
+    }
     persist(root, FILE, m)?;
     sync(root)?;
     fs::remove_file(root.join(PENDING))?;
@@ -104,7 +108,7 @@ pub(crate) fn rollover(
         return Err(invalid("stream template changed"));
     }
     let response = Json(
-        json!({"old_index":current.active.name,"new_index":format!(".ds-{name}-{:06}",manifest.generation+1),"dry_run":dry,"rolled_over":!dry,"acknowledged":!dry,"shards_acknowledged":!dry,"conditions":{}}),
+        json!({"old_index":current.active.name,"new_index":format!(".ds-{name}-{:06}",manifest.next_number()?),"dry_run":dry,"rolled_over":!dry,"acknowledged":!dry,"shards_acknowledged":!dry,"conditions":{}}),
     );
     if dry {
         return Ok(response);
@@ -133,6 +137,7 @@ pub(crate) fn rollover(
         take(entries.get_mut(name).ok_or_else(ApiError::internal)?)?
     };
     let next = publish(&root, &mut manifest, stage, sync_directory)?;
+    stream.history = manifest.retention;
     stream
         .sealed
         .push(std::mem::replace(&mut stream.active, next));

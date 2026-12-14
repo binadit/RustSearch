@@ -39,6 +39,8 @@ struct Manifest {
     schema: query::Schema,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     following: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retention: Option<retention::History>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -50,6 +52,7 @@ struct Intent {
     number: u64,
 }
 
+mod retention;
 mod rollover;
 pub(super) use rollover::rollover;
 #[cfg(test)]
@@ -68,10 +71,27 @@ pub(super) struct Stream {
     pub name: String,
     sealed: Vec<Backing>,
     pub active: Backing,
+    history: Option<retention::History>,
     template: String,
 }
 
 impl Manifest {
+    fn first(&self) -> u64 {
+        self.retention.as_ref().map_or(1, |r| r.first)
+    }
+
+    fn number(&self, offset: usize) -> usize {
+        // Manifest::read verifies the retained interval fits this platform.
+        self.first() as usize + offset
+    }
+
+    fn next_number(&self) -> Result<u64> {
+        self.generation
+            .checked_add(1)
+            .filter(|n| usize::try_from(*n).is_ok())
+            .ok_or_else(|| invalid("generation exhausted"))
+    }
+
     fn read(root: &Dir) -> Result<Self> {
         if !root.symlink_metadata()?.is_dir() {
             return Err(ApiError::internal());
@@ -79,8 +99,12 @@ impl Manifest {
         let m: Self = read_file(&root.join(FILE))?;
         let n = m.following.len() + 1;
         if n > 16
-            || m.generation != n as u64
-            || m.format != if n == 1 { 1 } else { 2 }
+            || usize::try_from(m.generation).is_err()
+            || m.first().checked_add((n - 1) as u64) != Some(m.generation)
+            || match &m.retention {
+                Some(r) => m.format != 3 || !r.valid(&m),
+                None => m.format != if n == 1 { 1 } else { 2 },
+            }
             || !valid_name(&m.name)
             || !valid_name(&m.template)
             || m.backing != format!(".ds-{}-000001", m.name)
@@ -94,7 +118,10 @@ impl Manifest {
         for (i, id) in m.ids().enumerate() {
             if !valid_uuid(id)
                 || !ids.insert(id)
-                || !root.join(data(i + 1, id)).symlink_metadata()?.is_dir()
+                || !root
+                    .join(data(m.number(i), id))
+                    .symlink_metadata()?
+                    .is_dir()
             {
                 return Err(ApiError::internal());
             }
@@ -109,7 +136,12 @@ impl Manifest {
     }
     fn verify(&self, stream: &Stream) -> Result<()> {
         if self.template != stream.template
-            || self.ids().ne(stream.backings().map(|b| b.uuid.as_str()))
+            || self.retention != stream.history
+            || self
+                .ids()
+                .enumerate()
+                .map(|(i, id)| (self.number(i) as u64, id))
+                .ne(stream.backings().map(|b| (b.number, b.uuid.as_str())))
             || self.schema != *stream.active.entry.read()?.index.schema()
         {
             return Err(ApiError::internal());
@@ -123,7 +155,7 @@ impl Manifest {
         let mut allowed: std::collections::BTreeSet<_> = self
             .ids()
             .enumerate()
-            .map(|(i, id)| data(i + 1, id))
+            .map(|(i, id)| data(self.number(i), id))
             .collect();
         allowed.insert(FILE.to_owned());
         let mut orphan = None;
@@ -135,11 +167,13 @@ impl Manifest {
                 let intent: Intent = read_file(&path)?;
                 if intent.name != self.name
                     || !valid_uuid(&intent.next)
-                    || !(2..=16).contains(&intent.number)
+                    || intent.number < 2
+                    || usize::try_from(intent.number).is_err()
                 {
                     return Err(ApiError::internal());
                 }
-                if intent.number == self.generation + 1
+                if self.generation.checked_add(1) == Some(intent.number)
+                    && self.following.len() < 15
                     && intent.previous == self.current()
                     && !self.ids().any(|id| id == intent.next)
                 {
@@ -153,7 +187,11 @@ impl Manifest {
                     }
                 } else if intent.number != self.generation
                     || self.current() != intent.next
-                    || self.ids().nth(self.generation as usize - 2)
+                    || self
+                        .following
+                        .len()
+                        .checked_sub(1)
+                        .and_then(|i| self.ids().nth(i))
                         != Some(intent.previous.as_str())
                 {
                     return Err(ApiError::internal());
@@ -162,10 +200,14 @@ impl Manifest {
                 true
             }
         };
+        let retirement = retention::pending(root, self, recover && !pending, &mut allowed)?;
         for child in fs::read_dir(root)? {
             if !allowed.contains(child?.file_name().to_str().ok_or_else(ApiError::internal)?) {
                 return Err(ApiError::internal());
             }
+        }
+        if let Some(receipt) = retirement {
+            receipt.finish(root, self, sync_directory)?;
         }
         if pending {
             let parent = root.parent().ok_or_else(ApiError::internal)?;
@@ -233,26 +275,31 @@ impl Backing {
 impl Stream {
     fn open(root: &Dir, remaining: usize) -> Result<Self> {
         let m = Manifest::read(root)?;
-        if m.generation as usize > remaining {
+        if m.following.len() + 1 > remaining {
             return Err(ApiError::internal());
         }
         m.inspect(root, true)?;
         let mut sealed = m
             .ids()
             .enumerate()
-            .map(|(i, id)| Backing::open(root, &m, i + 1, id))
+            .map(|(i, id)| Backing::open(root, &m, m.number(i), id))
             .collect::<Result<Vec<_>>>()?;
         let active = sealed.pop().ok_or_else(ApiError::internal)?;
         Ok(Self {
             name: m.name,
             sealed,
             active,
+            history: m.retention,
             template: m.template,
         })
     }
 
     pub fn uuid(&self) -> &str {
         &self.active.uuid
+    }
+
+    pub(super) fn rolled(&self) -> bool {
+        self.active.number > 1
     }
 
     pub fn len(&self) -> usize {
@@ -401,6 +448,7 @@ fn create(c: &Catalog, name: &str) -> Result<Json<Value>> {
     let manifest = Manifest {
         format: 1,
         following: Vec::new(),
+        retention: None,
         name: name.into(),
         generation: 1,
         backing,
@@ -492,7 +540,7 @@ fn retire(c: &Catalog, name: &str, headers: &HeaderMap) -> Result<Json<Value>> {
         let Some(slot) = slot else {
             return Ok(Json(json!({"acknowledged":true})));
         };
-        if expected.is_none() && slot.as_ref().is_some_and(|s| s.len() != 1) {
+        if expected.is_none() && slot.as_ref().is_some_and(|s| s.rolled()) {
             return Err(invalid("multi-generation removal requires If-Match"));
         }
         take(slot)?
@@ -572,6 +620,10 @@ pub(super) fn timestamp(doc: &Value) -> bool {
 
 pub(super) fn routes() -> Router<Arc<Catalog>> {
     Router::new()
+        .route(
+            "/_rustsearch/streams/{name}/retention",
+            axum::routing::post(retention::handle),
+        )
         .route("/_data_stream", get(handle))
         .route("/_data_stream/_stats", get(stats))
         .route("/_data_stream/{name}/_stats", get(stats))

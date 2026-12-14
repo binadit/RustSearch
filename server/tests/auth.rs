@@ -69,6 +69,7 @@ fn cli_enforces_bearer_scopes() {
         }
     };
     for (method, path) in [
+        ("POST", "/_rustsearch/streams/events/retention"),
         ("GET", "/_cat/count?format=json"),
         ("GET", "/_cat/count/events?format=json"),
         ("GET", "/_data_stream"),
@@ -92,6 +93,14 @@ fn cli_enforces_bearer_scopes() {
     );
     send("PUT", "/_data_stream/events", &admin, "", "", 200);
     send("GET", "/_data_stream/_stats", &admin, "", "", 200);
+    send(
+        "POST",
+        "/_rustsearch/streams/events/retention",
+        &admin,
+        "",
+        r#"{"keep_for_days":30}"#,
+        200,
+    );
     send("GET", "/_data_stream/events/_stats", &admin, "", "", 200);
     for path in ["/_cat/count?format=json", "/_cat/count/events?format=json"] {
         send("GET", path, &admin, "", "", 200);

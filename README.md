@@ -164,6 +164,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | Index analysis (main) | GET or POST `/{index}/_analyze` | Read grant. Use one text string with either a text or keyword field or a supported analyzer. Offsets are UTF-16 code units. |
 | Refresh (main) | GET or POST `/_refresh` | Write permission. Reopen the committed local reader. Writes already refresh synchronously. A follower stays on its current snapshot. |
 | Retrieval | GET or HEAD `/_source/{id}`, GET or POST `/_mget` | Up to 256 IDs and 16 MiB per multi-get response. [Global multi-get](docs/global-mget.md) on main requires admin access and one target per ID. |
+| [Stream retention](docs/retention.md) (main only) | Local Unix extension | Preview first. An administrator can quarantine one sealed generation. Files remain on disk. |
 | [Data streams](docs/streams.md) (main only) | Up to 16 local generations | Explicit creation, create-only events, mandatory @timestamp. Deletion retains files in quarantine. Unix rollover restricts search to sorted match_all. No replication. Use a disposable catalog. |
 | [Ingest pipelines](docs/ingest.md) (main only) | Admin CRUD and simulation | Nine processors including split, join and strict type conversion on explicit single-document, scoped and global bulk writes. Definitions stay local. |
 | [Minimum matches](docs/minimum-match.md) (main only) | bool and text match | Signed counts, percentages and conditional rules. |

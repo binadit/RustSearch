@@ -960,7 +960,7 @@ async fn handle(
                     return Ok(Json(suggest::run(index, &body, start, cancelled)?).into_response());
                 }
                 if stream.as_ref().is_some_and(|s| {
-                    s.len() > 1
+                    s.rolled()
                         || body["sort"].as_array().is_some_and(|keys| {
                             keys.len() == 3
                                 || keys

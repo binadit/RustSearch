@@ -7304,6 +7304,129 @@
           }
         ]
       }
+    },
+    "/_rustsearch/streams/{name}/retention": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          }
+        }
+      ],
+      "post": {
+        "operationId": "streamRetention",
+        "summary": "Preview or retire the oldest sealed generation",
+        "x-required-grant": "admin",
+        "description": "Local extension. Standalone Unix, admin only. Limit 1 KiB. Preview by default. Applying the proposed action requires the quoted active UUID in If-Match, the retention opt-in, the candidate UUID and dry_run false. Initialization changes the on-disk format. Quarantine keeps files offline and does not reclaim space.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "409": {
+            "description": "The stream changed while waiting.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The supplied UUID does not identify a live stream with that name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stream unavailable during retirement or pending recovery.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[0-9a-fA-F]{32}\"$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-RustSearch-Stream-Retention",
+            "schema": {
+              "const": "true"
+            },
+            "description": "Required for changes. Omit for a preview."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionRequest"
+              },
+              "example": {
+                "keep_for_days": 30
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -12009,8 +12132,7 @@
                 },
                 "generation": {
                   "type": "integer",
-                  "minimum": 1,
-                  "maximum": 16
+                  "minimum": 1
                 },
                 "timestamp_field": {
                   "type": "object",
@@ -12401,7 +12523,7 @@
           },
           {
             "type": "string",
-            "pattern": "^\\.ds-[a-z0-9][a-z0-9_.-]{0,127}-0000(?:0[1-9]|1[0-6])$",
+            "pattern": "^\\.ds-[a-z0-9][a-z0-9_.-]{0,127}-[0-9]{6,}$",
             "description": "Backing name returned through the data stream. Never address it directly."
           }
         ]
@@ -12625,6 +12747,117 @@
           },
           "additionalProperties": false
         }
+      },
+      "RetentionRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "keep_for_days": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3650
+              },
+              "dry_run": {
+                "const": true
+              }
+            },
+            "required": [
+              "keep_for_days"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "keep_for_days": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3650
+              },
+              "dry_run": {
+                "const": false
+              },
+              "action": {
+                "enum": [
+                  "initialize",
+                  "quarantine"
+                ]
+              },
+              "candidate_uuid": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              }
+            },
+            "required": [
+              "keep_for_days",
+              "dry_run",
+              "action",
+              "candidate_uuid"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "RetentionResponse": {
+        "type": "object",
+        "properties": {
+          "dry_run": {
+            "type": "boolean"
+          },
+          "keep_for_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3650
+          },
+          "candidate_uuid": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active_uuid": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "sealed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "eligible_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "action": {
+            "enum": [
+              "none",
+              "initialize",
+              "quarantine",
+              "wait"
+            ]
+          }
+        },
+        "required": [
+          "dry_run",
+          "keep_for_days",
+          "candidate_uuid",
+          "active_uuid",
+          "sealed_at",
+          "eligible_at",
+          "action"
+        ],
+        "additionalProperties": false
       }
     }
   }
