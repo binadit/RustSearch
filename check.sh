@@ -46,6 +46,7 @@ node benchmarks/csv.mjs
 if [[ ${RUSTSEARCH_TEST_POSTGRESQL:-0} == 1 ]]; then bash benchmarks/postgresql.sh; fi
 node benchmarks/metrics.mjs "$port"
 node benchmarks/histogram.mjs "$port"
+node benchmarks/date-histogram.mjs "$port"
 node benchmarks/search-after.mjs "$port"
 node benchmarks/msearch.mjs "$port"
 node benchmarks/fuzzy.mjs "$port"

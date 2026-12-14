@@ -1,6 +1,8 @@
 //! Numeric aggregations read fast fields, independently of stored source and pagination.
+mod calendar;
 mod histogram;
 use super::{BTreeMap, Error, FieldType, Index, Result, Value, cancel::Cancellation};
+pub use calendar::DateInterval;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tantivy::{DocAddress, Searcher};
@@ -14,6 +16,11 @@ pub enum MetricKind {
     Sum,
     ValueCount,
     Stats,
+    DateHistogram {
+        interval: DateInterval,
+        #[serde(default)]
+        min_doc_count: u64,
+    },
     Histogram {
         interval: f64,
         #[serde(default)]
@@ -173,7 +180,9 @@ impl Stats {
             Ok(Value::from(floating_sum / count as f64))
         };
         Ok(match kind {
-            Histogram { .. } => return Err(Error::Invalid("expected a scalar metric".into())),
+            Histogram { .. } | DateHistogram { .. } => {
+                return Err(Error::Invalid("expected a scalar metric".into()));
+            }
             ValueCount => json!({"value":count}),
             Min => json!({"value":present(min)}),
             Max => json!({"value":present(max)}),
@@ -199,14 +208,23 @@ impl Index {
         let mut output = BTreeMap::new();
         for (name, metric) in metrics {
             let field = metric.field.as_str();
-            if let MetricKind::Histogram {
-                interval,
-                min_doc_count,
-                extended_bounds,
-            } = metric.kind
-            {
-                let mut histogram =
-                    histogram::Histogram::new(interval, min_doc_count, extended_bounds)?;
+            let histogram = match metric.kind {
+                MetricKind::Histogram {
+                    interval,
+                    min_doc_count,
+                    extended_bounds,
+                } => Some(histogram::Histogram::new(
+                    interval,
+                    min_doc_count,
+                    extended_bounds,
+                )?),
+                MetricKind::DateHistogram {
+                    interval,
+                    min_doc_count,
+                } => Some(histogram::Histogram::dates(interval, min_doc_count)?),
+                _ => None,
+            };
+            if let Some(mut histogram) = histogram {
                 let result = histogram.collect(
                     field,
                     self.field(field)?.1,

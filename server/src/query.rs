@@ -430,6 +430,79 @@ fn cardinality(agg: &Object, search: &mut Search) -> Result<Option<String>> {
     Ok(Some(name.to_owned()))
 }
 
+fn minimum_count(opts: &Object) -> Result<u64> {
+    Ok(opts
+        .get("min_doc_count")
+        .map(|v| {
+            v.as_u64()
+                .ok_or_else(|| invalid("expected an unsigned minimum document count"))
+        })
+        .transpose()?
+        .unwrap_or(0))
+}
+
+fn date_histogram(options: &Value) -> Result<MetricKind> {
+    use rustsearch_core::DateInterval;
+    let opts = object(
+        options,
+        &[
+            "field",
+            "calendar_interval",
+            "fixed_interval",
+            "time_zone",
+            "min_doc_count",
+        ],
+    )?;
+    if let Some(zone) = opts.get("time_zone")
+        && !matches!(string(zone)?, "UTC" | "+00:00")
+    {
+        return Err(invalid("date histograms support UTC only"));
+    }
+    let interval = match (opts.get("calendar_interval"), opts.get("fixed_interval")) {
+        (Some(calendar), None) => match string(calendar)? {
+            "minute" | "1m" => DateInterval::FixedMillis(60_000),
+            "hour" | "1h" => DateInterval::FixedMillis(3_600_000),
+            "day" | "1d" => DateInterval::FixedMillis(86_400_000),
+            "week" | "1w" => DateInterval::Week,
+            "month" | "1M" => DateInterval::Month,
+            "quarter" | "1q" => DateInterval::Quarter,
+            "year" | "1y" => DateInterval::Year,
+            _ => return Err(invalid("unsupported calendar interval")),
+        },
+        (None, Some(fixed)) => {
+            let value = string(fixed)?;
+            let invalid_width = || invalid("expected 1 to 1000000 followed by ms, s, m, h or d");
+            let boundary = value
+                .find(|c: char| !c.is_ascii_digit())
+                .ok_or_else(invalid_width)?;
+            let (amount, unit) = value.split_at(boundary);
+            let scale = match unit {
+                "ms" => 1,
+                "s" => 1000,
+                "m" => 60_000,
+                "h" => 3_600_000,
+                "d" => 86_400_000,
+                _ => return Err(invalid_width()),
+            };
+            let count = amount
+                .parse::<i64>()
+                .ok()
+                .filter(|n| (1..=1_000_000).contains(n))
+                .ok_or_else(invalid_width)?;
+            DateInterval::FixedMillis(count * scale)
+        }
+        _ => {
+            return Err(invalid(
+                "expected exactly one calendar_interval or fixed_interval",
+            ));
+        }
+    };
+    Ok(MetricKind::DateHistogram {
+        interval,
+        min_doc_count: minimum_count(opts)?,
+    })
+}
+
 fn histogram(options: &Value) -> Result<MetricKind> {
     let opts = object(
         options,
@@ -444,14 +517,7 @@ fn histogram(options: &Value) -> Result<MetricKind> {
             .ok_or_else(|| invalid("expected a histogram number within precision limits"))
     };
     let interval = numeric(&options["interval"])?;
-    let min_doc_count = opts
-        .get("min_doc_count")
-        .map(|v| {
-            v.as_u64()
-                .ok_or_else(|| invalid("expected an unsigned minimum document count"))
-        })
-        .transpose()?
-        .unwrap_or(0);
+    let min_doc_count = minimum_count(opts)?;
     let extended_bounds = opts
         .get("extended_bounds")
         .map(|v| -> Result<_> {
@@ -566,6 +632,8 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Terms>)> {
                 let (kind, options) = single(agg)?;
                 let kind = if kind == "histogram" {
                     histogram(options)?
+                } else if kind == "date_histogram" {
+                    date_histogram(options)?
                 } else {
                     object(options, &["field"])?;
                     serde_json::from_value(Value::String(kind.into()))
@@ -623,6 +691,7 @@ pub fn type_keys(search: &mut Search, terms: &mut [Terms], schema: &Schema) -> R
                 MetricKind::ValueCount => "value_count#",
                 MetricKind::Stats => "stats#",
                 MetricKind::Histogram { .. } => "histogram#",
+                MetricKind::DateHistogram { .. } => "date_histogram#",
             };
             name.insert_str(0, prefix);
             (name, metric)

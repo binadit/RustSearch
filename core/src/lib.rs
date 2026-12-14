@@ -30,7 +30,7 @@ mod metrics;
 mod minimum;
 pub use minimum::minimum_should_match;
 mod nested;
-pub use metrics::{Metric, MetricKind};
+pub use metrics::{DateInterval, Metric, MetricKind};
 mod search;
 mod vectors;
 pub use mapping::{validate_mapping, visit_values};

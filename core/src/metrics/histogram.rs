@@ -1,11 +1,20 @@
-//! Numeric document histograms over the same fast fields and snapshot as stats.
-use super::{BTreeMap, Cancellation, DocAddress, Error, FieldType, Result, Searcher, Value, json};
+//! Numeric and UTC date document histograms over the same fast fields and snapshot as stats.
+use super::{
+    BTreeMap, Cancellation, DateInterval, DocAddress, Error, FieldType, Result, Searcher, Value,
+    json,
+};
 
 const LIMIT: i64 = 1024;
 const MAX_LONG: u64 = (1 << 53) - 1;
 
+#[derive(Clone, Copy)]
+enum Interval {
+    Number(f64),
+    Date(DateInterval),
+}
+
 pub(super) struct Histogram {
-    interval: f64,
+    interval: Interval,
     min_doc_count: u64,
     span: Option<(i64, i64)>,
     counts: BTreeMap<i64, (u64, Option<DocAddress>)>,
@@ -19,7 +28,7 @@ impl Histogram {
             ));
         }
         let mut hist = Self {
-            interval,
+            interval: Interval::Number(interval),
             min_doc_count,
             span: None,
             counts: BTreeMap::new(),
@@ -30,24 +39,40 @@ impl Histogram {
                     "extended_bounds require min <= max and min_doc_count zero".into(),
                 ));
             }
-            hist.include(min)?;
-            hist.include(max)?;
+            hist.include(Self::numeric_bin(min, interval)?)?;
+            hist.include(Self::numeric_bin(max, interval)?)?;
         }
         Ok(hist)
     }
 
-    fn include(&mut self, value: f64) -> Result<i64> {
-        let quotient = value / self.interval;
+    pub(super) fn dates(interval: DateInterval, min_doc_count: u64) -> Result<Self> {
+        interval.validate()?;
+        if min_doc_count > i64::MAX as u64 {
+            return Err(Error::Invalid("invalid minimum document count".into()));
+        }
+        Ok(Self {
+            interval: Interval::Date(interval),
+            min_doc_count,
+            span: None,
+            counts: BTreeMap::new(),
+        })
+    }
+
+    fn numeric_bin(value: f64, interval: f64) -> Result<i64> {
+        let quotient = value / interval;
         let ordinal = quotient.floor();
         // Keep adjacent keys distinct and span arithmetic safe even for tiny intervals.
         if !ordinal.is_finite()
             || ordinal.abs() >= (1_u64 << 52) as f64
             || (quotient == 0.0 && value != 0.0)
-            || !(ordinal * self.interval).is_finite()
+            || !(ordinal * interval).is_finite()
         {
             return Err(Error::Invalid("histogram key out of range".into()));
         }
-        let bin = ordinal as i64;
+        Ok(ordinal as i64)
+    }
+
+    fn include(&mut self, bin: i64) -> Result<i64> {
         let (lo, hi) = self.span.get_or_insert((bin, bin));
         *lo = (*lo).min(bin);
         *hi = (*hi).max(bin);
@@ -68,14 +93,27 @@ impl Histogram {
         remaining: &mut usize,
         cancel: Cancellation<'_>,
     ) -> Result<Value> {
-        if !matches!(kind, FieldType::Long | FieldType::Double) {
-            return Err(Error::Invalid(
-                "histograms require a long or double field".into(),
-            ));
+        let interval = self.interval;
+        match (interval, kind) {
+            (Interval::Number(_), FieldType::Long | FieldType::Double)
+            | (Interval::Date(_), FieldType::Date) => {}
+            (Interval::Number(_), _) => {
+                return Err(Error::Invalid(
+                    "histograms require a long or double field".into(),
+                ));
+            }
+            _ => {
+                return Err(Error::Invalid(
+                    "date histograms require a date field".into(),
+                ));
+            }
         }
         for docs in addresses.chunk_by(|a, b| a.segment_ord == b.segment_ord) {
             cancel.check()?;
             let fast = searcher.segment_reader(docs[0].segment_ord).fast_fields();
+            let dates = (kind == FieldType::Date)
+                .then(|| fast.date(field))
+                .transpose()?;
             let longs = (kind == FieldType::Long)
                 .then(|| fast.i64(field))
                 .transpose()?;
@@ -88,14 +126,14 @@ impl Histogram {
                 }
                 // All values of one document are visited together. Remember one
                 // address per bucket, regardless of array length or element order.
-                let mut record = |value: f64| -> Result<()> {
+                let mut record = |bin: i64| -> Result<()> {
                     if remaining.is_multiple_of(2048) {
                         cancel.check()?;
                     }
                     *remaining = remaining.checked_sub(8).ok_or_else(|| {
                         Error::Invalid("too many histogram values, narrow the query".into())
                     })?;
-                    let key = self.include(value)?;
+                    let key = self.include(bin)?;
                     let (count, last) = self.counts.entry(key).or_default();
                     if *last != Some(doc) {
                         *count += 1;
@@ -103,19 +141,24 @@ impl Histogram {
                     }
                     Ok(())
                 };
-                if let Some(column) = &longs {
+                if let (Some(column), Interval::Date(unit)) = (&dates, interval) {
+                    for value in column.values_for_doc(doc.doc_id) {
+                        record(unit.ordinal(value))?;
+                    }
+                }
+                if let (Some(column), Interval::Number(width)) = (&longs, interval) {
                     for value in column.values_for_doc(doc.doc_id) {
                         if value.unsigned_abs() > MAX_LONG {
                             return Err(Error::Invalid(
                                 "histogram long exceeds exact double range".into(),
                             ));
                         }
-                        record(value as f64)?;
+                        record(Self::numeric_bin(value as f64, width)?)?;
                     }
                 }
-                if let Some(column) = &doubles {
+                if let (Some(column), Interval::Number(width)) = (&doubles, interval) {
                     for value in column.values_for_doc(doc.doc_id) {
-                        record(value)?;
+                        record(Self::numeric_bin(value, width)?)?;
                     }
                 }
             }
@@ -123,9 +166,17 @@ impl Histogram {
         let mut buckets = Vec::new();
         if let Some((lo, hi)) = self.span {
             for bin in lo..=hi {
+                if (bin - lo) % 256 == 0 {
+                    cancel.check()?;
+                }
                 let count = self.counts.get(&bin).map_or(0, |v| v.0);
                 if count >= self.min_doc_count {
-                    buckets.push(json!({"key":bin as f64*self.interval,"doc_count":count}));
+                    buckets.push(match interval {
+                        Interval::Number(width) => {
+                            json!({"key":bin as f64*width,"doc_count":count})
+                        }
+                        Interval::Date(unit) => unit.bucket(bin, count)?,
+                    });
                 }
             }
         }
