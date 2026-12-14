@@ -255,6 +255,9 @@ async fn authorize(
             .insert(rustsearch_server::PitOwner(ordinal));
         if !key.admin {
             req.extensions_mut().insert(rustsearch_server::ScopedGrant);
+        } else if req.uri().path() == "/_rustsearch/admission" {
+            req.extensions_mut()
+                .insert(rustsearch_server::AdminAdmission);
         }
     }
     req.headers_mut().remove(header::AUTHORIZATION);

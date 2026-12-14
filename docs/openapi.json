@@ -7810,6 +7810,61 @@
           }
         ]
       }
+    },
+    "/_rustsearch/admission": {
+      "get": {
+        "operationId": "getAdmission",
+        "summary": "Inspect local worker and queue occupancy",
+        "x-required-grant": "admin",
+        "description": "Requires a CLI admin key. Disabled without authentication. Samples are independent. Rejection counters reset on restart.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Admission"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "413": {
+            "description": "Request too large"
+          }
+        }
+      },
+      "head": {
+        "operationId": "headAdmission",
+        "summary": "Inspect local worker and queue occupancy",
+        "x-required-grant": "admin",
+        "description": "Requires a CLI admin key. Disabled without authentication. Samples are independent. Rejection counters reset on restart.",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "413": {
+            "description": "Request too large"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -13608,6 +13663,62 @@
           },
           "additionalProperties": false
         }
+      },
+      "Admission": {
+        "type": "object",
+        "properties": {
+          "worker_limit": {
+            "const": 16
+          },
+          "workers_in_use": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16
+          },
+          "queue_limit": {
+            "const": 160
+          },
+          "waiting": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 160
+          },
+          "wait_timeout_ms": {
+            "const": 250
+          },
+          "rejected": {
+            "type": "object",
+            "properties": {
+              "nonqueueable": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "queue_full": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "timeout": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "nonqueueable",
+              "queue_full",
+              "timeout"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "worker_limit",
+          "workers_in_use",
+          "queue_limit",
+          "waiting",
+          "wait_timeout_ms",
+          "rejected"
+        ]
       }
     }
   }

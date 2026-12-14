@@ -17,7 +17,10 @@ mod multi_count;
 mod multi_search;
 mod pipelines;
 mod pit;
+mod pressure;
 pub use pit::PitOwner;
+pub use pressure::AdminAdmission;
+use pressure::admission;
 mod query;
 mod refresh;
 mod reindex;
@@ -304,7 +307,7 @@ struct Catalog {
     creating: Mutex<()>,
     indices: RwLock<HashMap<String, Entry>>,
     slots: Arc<Semaphore>,
-    waiting: Semaphore,
+    waiting: pressure::Waiting,
 }
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
@@ -449,8 +452,8 @@ fn load_catalog(
         _lock: lock,
         creating: Mutex::new(()),
         indices: RwLock::new(indices),
-        slots: Arc::new(Semaphore::new(16)),
-        waiting: Semaphore::new(160),
+        slots: Arc::new(Semaphore::new(pressure::WORKERS)),
+        waiting: pressure::Waiting::new(pressure::QUEUE),
     });
     replication::start(&catalog)?;
     Ok(catalog)
@@ -509,6 +512,10 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .route(
             "/_alias/{name}",
             get(aliases::lookup).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/_rustsearch/admission",
+            get(pressure::report).layer(DefaultBodyLimit::max(1024)),
         )
         .route("/_rustsearch/replication", get(replication::status))
         .route(
@@ -1689,35 +1696,6 @@ fn bulk_items(
     Ok((errors, items))
 }
 
-// Never queue bulk writes behind searches or retain large bodies while waiting.
-async fn admission(
-    slots: &Arc<Semaphore>,
-    waiting: &Semaphore,
-    queueable: bool,
-) -> Result<tokio::sync::OwnedSemaphorePermit> {
-    let busy = || {
-        ApiError(
-            StatusCode::TOO_MANY_REQUESTS,
-            "busy",
-            "all workers busy".into(),
-        )
-    };
-    if let Ok(slot) = slots.clone().try_acquire_owned() {
-        return Ok(slot);
-    }
-    if !queueable {
-        return Err(busy());
-    }
-    let _waiting = waiting.try_acquire().map_err(|_| busy())?;
-    tokio::time::timeout(
-        std::time::Duration::from_millis(250),
-        slots.clone().acquire_owned(),
-    )
-    .await
-    .map_err(|_| busy())?
-    .map_err(|_| busy())
-}
-
 #[cfg(test)]
 mod admission_tests {
     use super::*;
@@ -1781,7 +1759,7 @@ mod admission_tests {
     #[tokio::test]
     async fn bounded_queue_releases_capacity_after_timeout_and_cancel() {
         let slots = Arc::new(Semaphore::new(0));
-        let waiting = Semaphore::new(1);
+        let waiting = pressure::Waiting::new(1);
         {
             let mut first = std::pin::pin!(admission(&slots, &waiting, true));
             tokio::select! {

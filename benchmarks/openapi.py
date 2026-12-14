@@ -18,7 +18,7 @@ from openapi_spec_validator import validate
 SPEC = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
 # Examples share the tickets index. Read after creating, before deleting.
 ORDER = """
-getServer ping health clusterHealth listIndices nodes localNode replicationStatus
+getServer ping health clusterHealth listIndices nodes localNode replicationStatus getAdmission headAdmission
 putSearchPipeline getSearchPipeline listSearchPipelines deleteSearchPipeline
 putPipeline getPipeline listPipelines getInlineSimulation postInlineSimulation getIngestSimulation postIngestSimulation deletePipeline
 putComponentTemplate postComponentTemplate componentTemplateExists getComponentTemplate listComponentTemplates
