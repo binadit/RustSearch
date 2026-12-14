@@ -401,7 +401,7 @@ GET /{index}/_alias/{name}	indices.get_alias.3	1.0	unverified	-
 GET /{index}/_analyze	indices.analyze.2	1.0	partial	benchmarks/analyze.mjs
 GET /{index}/_count	count.2	1.0	partial	benchmarks/client.cjs
 GET /{index}/_doc/{id}	get.0	1.0	partial	benchmarks/write.mjs
-GET /{index}/_explain/{id}	explain.0	1.0	unverified	-
+GET /{index}/_explain/{id}	explain.0	1.0	partial	benchmarks/explain.mjs
 GET /{index}/_field_caps	field_caps.2	1.0	unverified	-
 GET /{index}/_flush	indices.flush.2	1.0	unverified	-
 GET /{index}/_flush/synced	indices.synced_flush.2	1.0	unverified	-
@@ -655,7 +655,7 @@ POST /{index}/_create/{id}	create.0	1.0	partial	benchmarks/parity.mjs
 POST /{index}/_delete_by_query	delete_by_query.0	1.0	unverified	-
 POST /{index}/_doc	index.0	1.0	partial	benchmarks/parity.mjs
 POST /{index}/_doc/{id}	index.1	1.0	unverified	-
-POST /{index}/_explain/{id}	explain.1	1.0	unverified	-
+POST /{index}/_explain/{id}	explain.1	1.0	partial	benchmarks/explain.mjs
 POST /{index}/_field_caps	field_caps.3	1.0	unverified	-
 POST /{index}/_flush	indices.flush.3	1.0	unverified	-
 POST /{index}/_flush/synced	indices.synced_flush.3	1.0	unverified	-

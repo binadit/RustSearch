@@ -122,6 +122,13 @@ pub struct Hit {
     pub score: f32,
 }
 
+/// Tantivy's score tree for one live document, independent of pagination.
+#[derive(Debug, Serialize)]
+pub struct Explanation {
+    pub matched: bool,
+    pub explanation: tantivy::query::Explanation,
+}
+
 pub type FacetCounts = BTreeMap<String, BTreeMap<String, u64>>;
 
 #[derive(Debug, Serialize)]
@@ -565,14 +572,22 @@ impl Index {
         })
     }
 
-    pub fn get_revision(&self, id: &str) -> Result<Option<(Value, Option<Revision>, u64)>> {
+    fn address(
+        &self,
+        searcher: &tantivy::Searcher,
+        id: &str,
+    ) -> Result<Option<tantivy::DocAddress>> {
         validate_id(id)?;
         let query = TermQuery::new(Term::from_field_text(self.id, id), IndexRecordOption::Basic);
-        let searcher = self.reader.searcher();
         let docs = searcher.search(&query, &TopDocs::with_limit(1).order_by_score())?;
-        docs.first()
-            .map(|(_, addr)| {
-                let doc: TantivyDocument = searcher.doc(*addr)?;
+        Ok(docs.first().map(|(_, addr)| *addr))
+    }
+
+    pub fn get_revision(&self, id: &str) -> Result<Option<(Value, Option<Revision>, u64)>> {
+        let searcher = self.reader.searcher();
+        self.address(&searcher, id)?
+            .map(|addr| {
+                let doc: TantivyDocument = searcher.doc(addr)?;
                 let rev = Revision::from_doc(&doc, self.source)?;
                 Ok((
                     self.decode(&doc, 0.0, None)?.source,

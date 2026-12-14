@@ -34,5 +34,5 @@ A missing or mismatched target fails the batch. After a connection failure or se
 ## Supported scope
 
 - Up to 256 aliases and 256 actions per request. Request limit 128 KiB.
-- Index and mapping reads, document and source reads, multi-get, search, multi-search, count and analysis. A multi-search uses the alias named in its URL. An item cannot switch indexes.
+- Index and mapping reads, document and source reads, multi-get, search, multi-search, count, score explanation and analysis. A multi-search uses the alias named in its URL. An item cannot switch indexes.
 - No alias writes, multiple targets, patterns, filters, routing, nested aliases or automatic replication of aliases. Reindexing requires physical names.

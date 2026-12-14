@@ -19,7 +19,7 @@ SPEC = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
 ORDER = """
 getServer ping health clusterHealth listIndices nodes localNode replicationStatus
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze indexDocument addDocument
-putCreateDocument postCreateDocument getDocument getSource documentExists sourceExists postRefresh getRefresh
+putCreateDocument postCreateDocument getDocument getSource getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
 getSearch postSearch getMultiSearch postMultiSearch getCount postCount postReindex changeAliases getAlias aliasExists deleteDocument deleteIndex
 """.split()
@@ -110,6 +110,9 @@ def check_operation(spec, port, tokens, path, method, operation):
     check(schema, response)
     # The bulk examples index one ticket with minutes [5, 15, 15].
     expected = {"count": 3, "min": 5, "max": 15, "sum": 35, "avg": 35 / 3}
+    if name in ("getExplain", "postExplain"):
+        if not response["matched"] or response["explanation"]["value"] <= 0:
+            raise AssertionError("Expected a positive score for printer")
     if name in ("getAnalyze","postAnalyze"):
         if [t["token"] for t in response["tokens"]] != ["printer","offline"]:
             raise AssertionError("Unexpected token stream")

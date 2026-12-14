@@ -2,6 +2,7 @@
 mod aliases;
 mod analyze;
 mod dashboard;
+mod explain;
 mod infer;
 mod msearch;
 mod query;
@@ -370,6 +371,7 @@ fn open_catalog(
         .route("/{index}/_refresh", get(handle).post(handle))
         .route("/{index}/_mapping", get(handle))
         .route("/{index}/_source/{id}", get(handle))
+        .route("/{index}/_explain/{id}", get(handle).post(handle))
         .route(
             "/{index}/_msearch",
             get(msearch::handle)
@@ -401,8 +403,11 @@ async fn handle(
     if headers.contains_key("origin") {
         return Err(invalid("browser requests are disabled"));
     }
-    let queueable =
-        bytes.len() <= 65536 && matches!(uri.path().split('/').nth(2), Some("_search" | "_count"));
+    let queueable = bytes.len() <= 65536
+        && matches!(
+            uri.path().split('/').nth(2),
+            Some("_search" | "_count" | "_explain")
+        );
     let slot = admission(&catalog.slots, &catalog.waiting, queueable).await?;
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
@@ -415,7 +420,10 @@ async fn handle(
             return Err(invalid("refresh expects GET or POST without a body"));
         }
         let modifying = !matches!(method, Method::GET | Method::HEAD)
-            && !matches!(action, "_search" | "_count" | "_mget" | "_refresh");
+            && !matches!(
+                action,
+                "_search" | "_count" | "_mget" | "_refresh" | "_explain"
+            );
         let _mark = catalog.mirror.write_guard(modifying)?;
         let writing = matches!(action, "_doc" | "_bulk" | "_update" | "_create")
             && !matches!(method, Method::GET | Method::HEAD);
@@ -590,6 +598,7 @@ async fn handle(
                 index.refresh()?;
                 json!({"_shards":{"total":1,"successful":1,"failed":0}})
             }
+            "_explain" => return explain::document(index, name, &path["id"], &bytes),
             "_source" => index.get(&path["id"])?.ok_or_else(|| {
                 ApiError(
                     StatusCode::NOT_FOUND,

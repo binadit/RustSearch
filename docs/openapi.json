@@ -2171,6 +2171,182 @@
           }
         }
       }
+    },
+    "/{index}/_explain/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        },
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getExplain",
+        "summary": "Explain a query score for one document",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplainResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "description": "Missing index or document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "_index",
+                        "_id",
+                        "matched"
+                      ],
+                      "properties": {
+                        "_index": {
+                          "type": "string"
+                        },
+                        "_id": {
+                          "type": "string"
+                        },
+                        "matched": {
+                          "const": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExplainRequest"
+              },
+              "example": {
+                "query": {
+                  "match": {
+                    "subject": "printer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postExplain",
+        "summary": "Explain a query score for one document",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplainResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "description": "Missing index or document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "_index",
+                        "_id",
+                        "matched"
+                      ],
+                      "properties": {
+                        "_index": {
+                          "type": "string"
+                        },
+                        "_id": {
+                          "type": "string"
+                        },
+                        "matched": {
+                          "const": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExplainRequest"
+              },
+              "example": {
+                "query": {
+                  "match": {
+                    "subject": "printer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4344,6 +4520,63 @@
           "required": [
             "aliases"
           ]
+        }
+      },
+      "ExplainRequest": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "$ref": "#/components/schemas/Query"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "query"
+        ]
+      },
+      "ScoreExplanation": {
+        "type": "object",
+        "required": [
+          "value",
+          "description",
+          "details"
+        ],
+        "properties": {
+          "value": {
+            "type": "number"
+          },
+          "description": {
+            "type": "string"
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScoreExplanation"
+            }
+          }
+        }
+      },
+      "ExplainResponse": {
+        "type": "object",
+        "required": [
+          "_index",
+          "_id",
+          "matched",
+          "explanation"
+        ],
+        "properties": {
+          "_index": {
+            "type": "string"
+          },
+          "_id": {
+            "type": "string"
+          },
+          "matched": {
+            "type": "boolean"
+          },
+          "explanation": {
+            "$ref": "#/components/schemas/ScoreExplanation"
+          }
         }
       }
     }

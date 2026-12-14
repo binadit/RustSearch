@@ -35,6 +35,9 @@ for (const port of ports) {
     const query = {query:{term:{edition:index}}};
     assert.equal((await call('POST', path + '/_count', query)).count, 1);
     const hits = (await call('POST', path + '/_search', query)).hits;
+    const explanation = await call('POST', path + '/_explain/a', query);
+    assert.equal(explanation._index, index);
+    assert.equal(explanation.matched, true);
     assert.equal(hits.total.value, 1);
     assert.equal(hits.hits[0]._index, index);
   }
@@ -55,9 +58,11 @@ for (const port of ports) {
     await verify(blue);
     await change(remove(blue), add(green));
     await verify(green);
-    await change(remove(green));
+    await change(remove(green), add(blue));
+    await verify(blue);
+    await change(remove(blue));
     await call('HEAD', '/_alias/' + alias, undefined, 404);
-    console.log(port, 'Read alias passed: add, resolve, atomic switch, resolve, remove');
+    console.log(port, 'Read alias passed: add, resolve, atomic switch, rollback, explain, remove');
   } finally {
     try {
       if (current) await change(remove(current));

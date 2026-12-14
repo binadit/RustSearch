@@ -2,19 +2,22 @@ use rustsearch_facets::DistinctCounts;
 use serde_json::Value;
 use std::{collections::BTreeMap, ops::Bound};
 use tantivy::{
-    DocAddress, Order, Searcher, Term,
+    DocAddress, DocSet, Order, Searcher, Term,
     collector::{Collector, Count, DocSetCollector, TopDocs},
     query::{
-        AllQuery, BooleanQuery, ConstScoreQuery, EmptyQuery, Occur, PhraseQuery, Query, RangeQuery,
-        RegexQuery, TermQuery,
+        AllQuery, BooleanQuery, ConstScoreQuery, EmptyQuery, EnableScoring, Occur, PhraseQuery,
+        Query, RangeQuery, RegexQuery, TermQuery,
     },
     schema::{Field, IndexRecordOption},
 };
 
 use tantivy::collector::sort_key::{SortBySimilarityScore, SortByStaticFastValue, SortByString};
 
+use tantivy::query::Explanation as ScoreTree;
+
 use super::{
-    Boolean, Clause, Error, FacetCounts, FieldType, Index, Result, Search, SearchResult, date,
+    Boolean, Clause, Error, Explanation, FacetCounts, FieldType, Index, Result, Search,
+    SearchResult, date,
 };
 
 fn exact(field: Field, kind: FieldType, value: &Value) -> Result<Term> {
@@ -280,6 +283,43 @@ impl Index {
         ))
     }
 
+    fn compile_query(&self, request: &Search) -> Result<BooleanQuery> {
+        if let Some(boolean) = &request.boolean {
+            if !request.q.is_empty() || !request.fields.is_empty() || !request.filters.is_empty() {
+                return Err(Error::Invalid(
+                    "use either boolean or q/fields/filters".into(),
+                ));
+            }
+            self.boolean(boolean)
+        } else {
+            let mut parts = vec![self.text_query(&request.q, &request.fields)?];
+            for (name, value) in &request.filters {
+                parts.push(Box::new(ConstScoreQuery::new(
+                    self.condition(name, value)?,
+                    0.0,
+                )));
+            }
+            Ok(BooleanQuery::intersection(parts))
+        }
+    }
+
+    /// Score one document using the query clauses only. The live ID lookup,
+    /// document address, term statistics and score all belong to one snapshot.
+    /// A zero score can be a valid match, for example for a filter-only query.
+    pub fn explain(&self, id: &str, request: &Search) -> Result<Option<Explanation>> {
+        let query = self.compile_query(request)?;
+        let searcher = self.reader.searcher();
+        let Some(address) = self.address(&searcher, id)? else {
+            return Ok(None);
+        };
+        let explanation = explain_match(&query, &searcher, address)?;
+        Ok(Some(Explanation {
+            matched: explanation.is_some(),
+            explanation: explanation
+                .unwrap_or_else(|| ScoreTree::new("Document does not match the query", 0.0)),
+        }))
+    }
+
     pub fn search(&self, request: &Search) -> Result<SearchResult> {
         if request.from.saturating_add(request.size) > 10_000
             || request.facets.len() + request.metrics.len() > 16
@@ -307,23 +347,7 @@ impl Index {
                 )));
             }
         }
-        let query = if let Some(boolean) = &request.boolean {
-            if !request.q.is_empty() || !request.fields.is_empty() || !request.filters.is_empty() {
-                return Err(Error::Invalid(
-                    "use either boolean or q/fields/filters".into(),
-                ));
-            }
-            self.boolean(boolean)?
-        } else {
-            let mut parts = vec![self.text_query(&request.q, &request.fields)?];
-            for (name, value) in &request.filters {
-                parts.push(Box::new(ConstScoreQuery::new(
-                    self.condition(name, value)?,
-                    0.0,
-                )));
-            }
-            BooleanQuery::intersection(parts)
-        };
+        let query = self.compile_query(request)?;
         let searcher = self.reader.searcher();
         let top = TopDocs::with_limit(request.size.max(1)).and_offset(request.from);
         // Index merges may change document addresses. An external ID gives page boundaries
@@ -499,6 +523,39 @@ impl Index {
             }
         }
         Ok((distinct, raw, metrics))
+    }
+}
+
+// Tantivy 0.26 BooleanWeight::explain calls every optional child. A phrase
+// starting after this document would then seek backwards, which violates
+// DocSet's precondition. Check each node first and only explain matching leaves.
+fn explain_match(
+    query: &dyn Query,
+    searcher: &Searcher,
+    address: DocAddress,
+) -> Result<Option<ScoreTree>> {
+    let reader = searcher.segment_reader(address.segment_ord);
+    let weight = query.weight(EnableScoring::enabled_from_searcher(searcher))?;
+    let mut scorer = weight.scorer(reader, 1.0)?;
+    if scorer.doc() > address.doc_id || scorer.seek(address.doc_id) != address.doc_id {
+        return Ok(None);
+    }
+    let score = scorer.score();
+    drop(scorer);
+    if let Some(boolean) = query.downcast_ref::<BooleanQuery>() {
+        let mut tree = ScoreTree::new("Boolean query, sum of matching clauses", score);
+        for (occur, child) in boolean.clauses() {
+            if *occur != Occur::MustNot
+                && let Some(detail) = explain_match(child.as_ref(), searcher, address)?
+            {
+                tree.add_detail(detail);
+            }
+        }
+        Ok(Some(tree))
+    } else if query.is::<ConstScoreQuery>() {
+        Ok(Some(ScoreTree::new("Filter, constant score", score)))
+    } else {
+        Ok(Some(weight.explain(reader, address.doc_id)?))
     }
 }
 
