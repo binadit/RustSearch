@@ -194,7 +194,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 
 **Copy an index (main only).** On an authorized local writer, send `POST /_reindex` with `{"source":{"index":"tickets"},"dest":{"index":"tickets-copy"}}`. Requires admin when authentication is enabled. This copies one committed snapshot to a new name, preserving IDs, JSON and mapping mode. Revisions start afresh. Stop upstream writes if you need a consistent cutover. Check the returned counts, verify the destination and retain the original. The copy is synchronous and limited to 100,000 documents and 256 MiB of IDs and encoded JSON. Existing targets, remote sources, scripts, filters and asynchronous jobs are rejected.
 
-**Rotate an index (main only).** Preview [rollover](docs/rollover.md) with an optional document threshold. Execution requires explicit opt-in because reads through the alias move to the empty index too. The previous index remains accessible by name.
+**Rotate an index (main only).** Preview [rollover](docs/rollover.md) with an optional document threshold. Choose an exact target or increment a numeric suffix. Retrying can rotate twice. Execution requires explicit opt-in because reads through the alias move to the empty index too. The previous index remains accessible by name.
 
 **Switch reads (main only).** Use [read aliases](docs/aliases.md) to move a logical name to a replacement index and roll back. Alias grants follow the logical name. Scoped writes require a physical index. Administrators can enable a single write target with `is_write_index: true`. Use `require_alias=true` to guard against creating a physical index after removal.
 

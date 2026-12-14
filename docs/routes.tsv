@@ -640,7 +640,7 @@ POST /_upgrade	indices.upgrade.0	1.0	unverified	-
 POST /_validate/query	indices.validate_query.1	1.0	unverified	-
 POST /views	views.create.0	3.0	unverified	-
 POST /views/{view_name}/_search	views.search.1	3.0	unverified	-
-POST /{alias}/_rollover	indices.rollover.0	1.0	unverified	-
+POST /{alias}/_rollover	indices.rollover.0	1.0	partial	benchmarks/rollover.mjs
 POST /{alias}/_rollover/{new_index}	indices.rollover.1	1.0	partial	benchmarks/rollover.mjs
 POST /{index}/_alias/{name}	indices.put_alias.6	1.0	partial	benchmarks/write-alias.mjs
 POST /{index}/_aliases/{name}	indices.put_alias.9	1.0	partial	benchmarks/write-alias.mjs

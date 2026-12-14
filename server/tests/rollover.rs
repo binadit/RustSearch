@@ -230,3 +230,104 @@ async fn read_only_follower_refuses_rollover() {
     assert_eq!(status, 403, "{error}");
     assert!(!data.path().join("index-green").exists());
 }
+
+async fn numbered(api: &Router, name: &str) {
+    ok(api, "PUT", &format!("/{name}"), mapping()).await;
+    ok(
+        api,
+        "PUT",
+        &format!("/{name}/_alias/live"),
+        json!({"is_write_index":true}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn automatic_rollover_uses_locked_target_and_does_not_replay_conditions() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    numbered(&api, "logs-009").await;
+    let path = "/live/_rollover";
+    let mut body = mapping();
+    body["conditions"] = json!({"max_docs":1});
+    let preview = Request::post("/live/_rollover?dry_run=true")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = api.clone().oneshot(preview).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let result: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024).await.unwrap()).unwrap();
+    assert_eq!(result["new_index"], "logs-000010");
+    assert_eq!(result["rolled_over"], false);
+    assert_eq!(ok(&api, "POST", path, &body).await["rolled_over"], false);
+    assert_eq!(
+        call(
+            &api,
+            "PUT",
+            "/live/_doc/a?require_alias=true",
+            json!({"tag":"one"})
+        )
+        .await
+        .0,
+        201
+    );
+    let request = Request::post(path)
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    assert_eq!(api.clone().oneshot(request).await.unwrap().status(), 400);
+    assert!(!dir.path().join("index-logs-000010").exists());
+    let result = ok(&api, "POST", path, &body).await;
+    assert_eq!(result["rolled_over"], true);
+    assert_eq!(result["new_index"], "logs-000010");
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    let retry = ok(&api, "POST", path, &body).await;
+    assert_eq!(retry["old_index"], "logs-000010");
+    assert_eq!(retry["new_index"], "logs-000011");
+    assert_eq!(retry["rolled_over"], false);
+    assert!(!dir.path().join("index-logs-000011").exists());
+    assert_eq!(
+        ok(&api, "GET", "/logs-009/_doc/a", "").await["_source"]["tag"],
+        "one"
+    );
+}
+
+#[tokio::test]
+async fn numbered_rollover_never_skips_an_occupied_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    numbered(&api, "logs-999999").await;
+    ok(&api, "PUT", "/logs-999999/_alias/logs-1000000", "").await;
+    for dry in [true, false] {
+        let path = format!("/live/_rollover?dry_run={dry}");
+        let (status, error) = call(&api, "POST", &path, mapping()).await;
+        assert_eq!(status, 400);
+        assert_eq!(error["error"]["type"], "resource_already_exists_exception");
+    }
+    ok(&api, "DELETE", "/logs-999999/_alias/logs-1000000", "").await;
+    ok(&api, "PUT", "/logs-1000000", mapping()).await;
+    assert_eq!(
+        call(&api, "POST", "/live/_rollover", mapping()).await.0,
+        400
+    );
+    assert_eq!(
+        ok(&api, "GET", "/_alias/live", "").await,
+        json!({"logs-999999":{"aliases":{"live":{"is_write_index":true}}}})
+    );
+    assert!(!dir.path().join("index-logs-1000001").exists());
+}
+
+#[tokio::test]
+async fn invalid_suffix_requires_explicit_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    setup(&api).await;
+    assert_eq!(
+        call(&api, "POST", "/live/_rollover", mapping()).await.0,
+        400
+    );
+    assert_eq!(
+        ok(&api, "POST", "/live/_rollover/green", mapping()).await["new_index"],
+        "green"
+    );
+}

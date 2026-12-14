@@ -113,7 +113,7 @@ A named [search pipeline](docs/search-pipeline.md) requires admin authority. It 
 
 Inspect [index templates](docs/templates.md) with an admin grant before a recurring import. Preview the expected mapping with POST /_index_template/_simulate_index/{name} and an empty body. Check every referenced component in order via GET /_component_template/{name}. A matching template applies a strict schema on first write. Do not change global patterns to bypass an import error.
 
-For [rollover](docs/rollover.md), preview with dry_run=true. Obtain explicit authority before switching all alias reads and writes to an empty index. Never set the single-target header automatically.
+For [rollover](docs/rollover.md), preview with dry_run=true. Obtain explicit authority before switching all alias reads and writes to an empty index. Never set the single-target header automatically. A repeated numbered rollover can rotate twice. Inspect the active binding before any retry.
 
 Direct alias mutations on main require admin access. Use one POST /_aliases request for a coordinated switch. Separate removal and creation leave a gap.
 

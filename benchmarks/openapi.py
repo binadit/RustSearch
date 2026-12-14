@@ -26,7 +26,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexT
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats deleteDataStream
+getSearch postSearch openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats deleteDataStream
 """.split()
 
 
@@ -101,6 +101,14 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         status, _ = call(port,"PUT","/_index_template/events",json.dumps(fixture).encode(),"application/json",tokens["admin"],compress)
         if status != 200:
             raise AssertionError("Could not install stream template")
+    if name == "autoRollover":
+        fixture = {"mappings":{"properties":{"tag":{"type":"keyword"}}}}
+        add = {"actions":[{"add":{"index":"history-7","alias":"history","is_write_index":True}}]}
+        for verb,endpoint,value in [("PUT","/history-7",fixture),("POST","/_aliases",add)]:
+            status,_ = call(port,verb,endpoint,json.dumps(value).encode(),"application/json",tokens["admin"],compress)
+            if status != 200:
+                raise AssertionError("Could not install numbered write alias")
+        url=path.format(alias="history")+"?dry_run=true"
     if name == "rollover":
         url += "?dry_run=true"
     if name == "openPit":
@@ -211,6 +219,8 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
             raise AssertionError("Unexpected index template")
     if name in ("listAliases","listAllAliases") and response["tickets-copy"]["aliases"] != {"current":{"is_write_index":True}}:
         raise AssertionError("Unexpected alias inventory")
+    if name == "autoRollover" and (not response["dry_run"] or response["rolled_over"] or response["old_index"] != "history-7" or response["new_index"] != "history-000008"):
+        raise AssertionError("Unexpected numbered rollover preview")
     if name == "rollover" and (not response["dry_run"] or response["rolled_over"] or response["old_index"] != "tickets-copy" or response["new_index"] != "tickets-fresh"):
         raise AssertionError("Unexpected rollover preview")
     if name == "listIndexAliases" and response != {"tickets":{"aliases":{}}}:

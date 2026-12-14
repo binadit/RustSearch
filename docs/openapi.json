@@ -6940,6 +6940,174 @@
           }
         ]
       }
+    },
+    "/{alias}/_rollover": {
+      "post": {
+        "operationId": "autoRollover",
+        "summary": "Derive the next numbered index for a single write alias",
+        "x-required-grant": "admin",
+        "description": "Local admin only. Preview with dry_run=true. Execution requires X-RustSearch-Single-Target: true. Reads leave the previous index, which remains intact. Use explicit mappings or a matching template. Never retry after an uncertain result without inspecting both names and the alias. Requires a final hyphen and decimal suffix below 2147483647 on the physical index. Increments once with a minimum width of six digits. Each successful retry can rotate again.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "old_index": {
+                      "type": "string"
+                    },
+                    "new_index": {
+                      "type": "string"
+                    },
+                    "conditions": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "boolean"
+                      }
+                    },
+                    "rolled_over": {
+                      "type": "boolean"
+                    },
+                    "dry_run": {
+                      "type": "boolean"
+                    },
+                    "acknowledged": {
+                      "type": "boolean"
+                    },
+                    "shards_acknowledged": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "old_index",
+                    "new_index",
+                    "conditions",
+                    "rolled_over",
+                    "dry_run",
+                    "acknowledged",
+                    "shards_acknowledged"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "conditions": {
+                    "type": "object",
+                    "properties": {
+                      "max_docs": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9223372036854775807
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
+                  "mappings": {
+                    "type": "object",
+                    "properties": {
+                      "properties": {
+                        "$ref": "#/components/schemas/Properties"
+                      }
+                    },
+                    "required": [
+                      "properties"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              },
+              "example": {
+                "conditions": {
+                  "max_docs": 1
+                },
+                "mappings": {
+                  "properties": {
+                    "sku": {
+                      "type": "keyword"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "alias",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dry_run",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-RustSearch-Single-Target",
+            "schema": {
+              "const": "true"
+            },
+            "description": "Required except for previews."
+          }
+        ]
+      }
     }
   },
   "components": {

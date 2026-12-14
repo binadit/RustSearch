@@ -276,6 +276,14 @@ fn cli_enforces_bearer_scopes() {
     );
     send(
         "POST",
+        "/other/_rollover?dry_run=true",
+        &writer,
+        "",
+        "{}",
+        403,
+    );
+    send(
+        "POST",
         "/other/_rollover/fresh?dry_run=true",
         &writer,
         "",

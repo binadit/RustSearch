@@ -13,9 +13,18 @@ use axum::{
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs, path::Path as FsPath, sync::Arc};
 
+#[derive(serde::Deserialize)]
+pub(crate) struct Names {
+    index: String,
+    fresh: Option<String>,
+}
+
 pub(crate) async fn handle(
     State(c): State<Arc<Catalog>>,
-    Path((alias, fresh)): Path<(String, String)>,
+    Path(Names {
+        index: alias,
+        fresh,
+    }): Path<Names>,
     Query(options): Query<Vec<(String, String)>>,
     scoped: Option<Extension<ScopedGrant>>,
     headers: HeaderMap,
@@ -38,7 +47,7 @@ pub(crate) async fn handle(
     let mut flags = headers.get_all("x-rustsearch-single-target").iter();
     let opt = flags.next();
     if !valid_name(&alias)
-        || !valid_name(&fresh)
+        || fresh.as_ref().is_some_and(|s| !valid_name(s))
         || headers.contains_key("origin")
         || headers.contains_key("x-rustsearch-import-id")
         || flags.next().is_some()
@@ -58,7 +67,31 @@ pub(crate) async fn handle(
     .map_err(|_| ApiError::internal())?
 }
 
-fn run(c: &Catalog, alias: String, fresh: String, dry: bool, body: &[u8]) -> Result<Json<Value>> {
+fn increment_name(old: &str) -> Result<String> {
+    let bad = || invalid("expected a trailing hyphen and an incrementable decimal index number");
+    let (prefix, digits) = old.rsplit_once('-').ok_or_else(bad)?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad());
+    }
+    let next = digits
+        .parse::<i32>()
+        .ok()
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(bad)?;
+    let name = format!("{prefix}-{next:06}");
+    if !valid_name(&name) {
+        return Err(invalid("invalid or oversized generated index name"));
+    }
+    Ok(name)
+}
+
+fn run(
+    c: &Catalog,
+    alias: String,
+    requested: Option<String>,
+    dry: bool,
+    body: &[u8],
+) -> Result<Json<Value>> {
     c.mirror.require_writer()?;
     let mut input = if body.is_empty() {
         json!({})
@@ -85,19 +118,12 @@ fn run(c: &Catalog, alias: String, fresh: String, dry: bool, body: &[u8]) -> Res
             "index creation already in progress".into(),
         )
     })?;
-    let (old, count) = {
+    let (old, fresh, count) = {
         let indices = c.indices.read().map_err(|_| ApiError::internal())?;
         let aliases = c.aliases.read()?;
         // Creation serializes stream and template changes through publication.
         if c.is_stream(&alias)? {
             return Err(invalid("rollover requires an explicit write alias"));
-        }
-        if c.is_stream(&fresh)? {
-            return Err(occupied());
-        }
-        check_free(&c.dir, &fresh, &indices, &aliases)?;
-        if c.capacity(indices.len())? >= 32 {
-            return Err(invalid("this server supports up to 32 open indexes"));
         }
         let binding = aliases
             .0
@@ -108,7 +134,24 @@ fn run(c: &Catalog, alias: String, fresh: String, dry: bool, body: &[u8]) -> Res
             .get(&binding.index)
             .filter(|entry| entry.import_id.is_none())
             .ok_or_else(|| invalid("expected a local source without import marker"))?;
-        (binding.index.clone(), source.read()?.index.num_docs())
+        // Derive the target under the same lock as the alias lookup. Never
+        // skip a collision, including a directory from an interrupted switch.
+        let fresh = match requested {
+            Some(name) => name,
+            None => increment_name(&binding.index)?,
+        };
+        if c.is_stream(&fresh)? {
+            return Err(occupied());
+        }
+        check_free(&c.dir, &fresh, &indices, &aliases)?;
+        if c.capacity(indices.len())? >= 32 {
+            return Err(invalid("this server supports up to 32 open indexes"));
+        }
+        (
+            binding.index.clone(),
+            fresh,
+            source.read()?.index.num_docs(),
+        )
     };
     let Initial::Empty(schema, None) = mapping_from_value(input, c.templates.resolve(&fresh)?)?
     else {
@@ -215,6 +258,31 @@ mod tests {
     use super::*;
     use crate::aliases::{Binding, FILE};
     use std::cell::Cell;
+    #[test]
+    fn exact_decimal_suffix_width_and_overflow() {
+        for (old, new) in [
+            ("logs-0", "logs-000001"),
+            ("a-b-00000001", "a-b-000002"),
+            ("logs-999999", "logs-1000000"),
+            ("logs-2147483646", "logs-2147483647"),
+        ] {
+            assert_eq!(increment_name(old).ok().as_deref(), Some(new));
+        }
+        for old in [
+            "logs1",
+            "logs-",
+            "logs-2a",
+            "logs-+2",
+            "logs-３",
+            "logs-2147483647",
+            "logs-99999999999999999999",
+        ] {
+            assert!(increment_name(old).is_err());
+        }
+        assert!(increment_name(&format!("{}-1", "a".repeat(121))).is_ok());
+        assert!(increment_name(&format!("{}-1", "a".repeat(122))).is_err());
+    }
+
     #[test]
     fn failed_directory_sync_before_or_after_alias_rename() {
         for failure in [1, 2] {

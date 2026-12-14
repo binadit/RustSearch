@@ -454,6 +454,10 @@ fn open_catalog(
         .merge(templates::routes())
         .merge(streams::routes())
         .route(
+            "/{index}/_rollover",
+            post(aliases::rollover::handle).layer(DefaultBodyLimit::max(128 * 1024)),
+        )
+        .route(
             "/{index}/_rollover/{fresh}",
             post(aliases::rollover::handle).layer(DefaultBodyLimit::max(128 * 1024)),
         )
