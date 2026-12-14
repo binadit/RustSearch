@@ -17,6 +17,7 @@ use time::{
 };
 
 pub mod analyze;
+mod cancel;
 mod deletes;
 mod mapping;
 mod metrics;
@@ -27,6 +28,8 @@ pub use mapping::{validate_mapping, visit_values};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("search cancelled")]
+    Cancelled,
     #[error("{0}")]
     Invalid(String),
     #[error("index error: {0}")]

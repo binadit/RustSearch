@@ -30,7 +30,7 @@ The global header must contain only `index`, with one exact string value. Empty 
 
 Read `responses[i]` for the i-th pair and inspect every `status`, including on HTTP 200. A missing index yields an item with status 404 and `error.type` equal to `index_not_found_exception`. An execution error such as sorting on an unknown field can return an item with status 400. Other items can still succeed. Invalid framing, malformed JSON or an unsupported query shape rejects the whole batch with HTTP 400 before execution.
 
-Limits are 1 to 32 pairs, 1 MiB per request and 16 MiB for the combined JSON response. If the batch exceeds a byte limit, reduce the number of items or the result size and retry. Each batch uses one execution slot. Cancellation can stop later searches after the current search returns.
+Limits are 1 to 32 pairs, 1 MiB per request and 16 MiB for the combined JSON response. If the batch exceeds a byte limit, reduce the number of items or the result size and retry. Each batch uses one execution slot. A detected disconnect can stop the [active scan](transport.md#active-search-cancellation) and skip later searches.
 
 ## Compare both methods locally
 

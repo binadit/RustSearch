@@ -14,7 +14,6 @@ use std::{
     sync::Arc,
     time::Instant,
 };
-use tokio::sync::oneshot;
 
 pub(super) async fn handle(
     State(catalog): State<Arc<Catalog>>,
@@ -50,15 +49,10 @@ async fn dispatch(
         return Err(invalid("expected a local multi-search without parameters"));
     }
     let slot = admission(&catalog.slots, &catalog.waiting, bytes.len() <= 65536).await?;
-    let (sender, receiver) = oneshot::channel();
-    tokio::task::spawn_blocking(move || {
-        let _slot = slot;
-        // A running Tantivy call cannot be interrupted. Dropping the HTTP
-        // future closes the receiver, preventing further calls and encoding.
-        let result = run(&catalog, scope.as_deref(), &bytes, || sender.is_closed());
-        let _ = sender.send(result);
-    });
-    receiver.await.map_err(|_| ApiError::internal())?
+    super::worker(slot, move |cancelled| {
+        run(&catalog, scope.as_deref(), &bytes, cancelled)
+    })
+    .await
 }
 
 fn run(
@@ -116,7 +110,7 @@ fn run(
         *target = aliases.get(name).cloned();
     }
     drop(aliases);
-    collect(searches, start, cancelled, |(logical, (query, aggs))| {
+    collect(searches, start, &cancelled, |(logical, (query, aggs))| {
         let name = targets
             .get(&logical)
             .and_then(Option::as_deref)
@@ -130,7 +124,7 @@ fn run(
                     "unknown index".into(),
                 )
             })?;
-            entry.read()?.index.search(&query)?
+            entry.read()?.index.search_checked(&query, &cancelled)?
         };
         query::output(name, result, aggs, now.elapsed().as_millis())
     })

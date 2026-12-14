@@ -1,5 +1,5 @@
 //! Numeric aggregations read fast fields, independently of stored source and pagination.
-use super::{BTreeMap, Error, FieldType, Index, Result, Value};
+use super::{BTreeMap, Error, FieldType, Index, Result, Value, cancel::Cancellation};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tantivy::{DocAddress, Searcher};
@@ -70,10 +70,15 @@ impl Stats {
         field: &str,
         addresses: &[DocAddress],
         remaining: &mut usize,
+        cancel: Cancellation<'_>,
     ) -> Result<()> {
         for docs in addresses.chunk_by(|a, b| a.segment_ord == b.segment_ord) {
+            cancel.check()?;
             let fast = searcher.segment_reader(docs[0].segment_ord).fast_fields();
             let mut record = || -> Result<()> {
+                if self.count.is_multiple_of(256) {
+                    cancel.check()?;
+                }
                 *remaining = remaining.checked_sub(8).ok_or_else(|| {
                     Error::Invalid("too many metric values, narrow the query".into())
                 })?;
@@ -179,6 +184,7 @@ impl Index {
         searcher: &Searcher,
         addresses: &[DocAddress],
         remaining: &mut usize,
+        cancel: Cancellation<'_>,
     ) -> Result<BTreeMap<String, Value>> {
         let mut fields = BTreeMap::new();
         let mut output = BTreeMap::new();
@@ -187,7 +193,7 @@ impl Index {
             let stats = match fields.entry(field) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
                     let mut stats = Stats::new(self.field(field)?.1)?;
-                    stats.collect(searcher, field, addresses, remaining)?;
+                    stats.collect(searcher, field, addresses, remaining, cancel)?;
                     slot.insert(stats)
                 }
                 std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),

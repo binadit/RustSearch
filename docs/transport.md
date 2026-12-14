@@ -40,4 +40,19 @@ Two one-shot loopback connections make failure timing repeatable without loading
 1. **Cancelled upload.** The relay forwards all but the last byte while preserving the original content length. It cancels the client task, observes `CancelledError` and the client connection closing, then closes the incomplete upstream request. A direct read confirms the document is absent and the initial document count is unchanged.
 2. **Lost acknowledgement.** The relay forwards the complete request and receives HTTP 201 from RustSearch. It withholds that response until the Python client raises `ConnectionTimeout` at its one-second deadline. A separate direct read verifies the exact source and the incremented count. For this test to pass, the write must finish before the client deadline.
 
-A write timeout leaves the outcome uncertain. Use stable IDs and check the stored document before retrying. These scenarios test incomplete uploads and lost replies. They do not demonstrate interruption of an executing search, rollback of completed work or a server-side query deadline. The server has separate Rust tests for admission queue cancellation and for stopping a multi-search between individual searches.
+A write timeout leaves the outcome uncertain. Use stable IDs and check the stored document before retrying.
+
+## Active search cancellation
+
+On main, when the HTTP server drops a request after a disconnect, the blocking worker can stop an active `_search`, `_count` or `_msearch` scan. The worker holds its admission slot until it exits. An interrupted scan returns no partial totals. Writes that have started can still commit.
+
+The core checks between segments, every 256 scored candidates or each block of unscored candidates, before reading hits and during aggregation. Embedded callers can pass a callback to `Index::search_checked` and handle `Error::Cancelled`. The regular `Index::search` uses the standard collector.
+
+Two separate tests cover the handoff. Run them from the repository root.
+
+```sh
+cargo test --locked -p rustsearch-server --lib disconnect_stops_an_active_worker
+cargo test --locked -p rustsearch-core --test cancel
+```
+
+The loopback test closes a real TCP connection after a test worker starts, waits for its cancellation signal and reuses the only slot. The core tests interrupt a single-segment scan and aggregation work, then compare uninterrupted results with the standard path. A proxy may keep the upstream request alive after a client disconnects. Scorer setup, individual reads, sorting, merging and JSON encoding can delay cancellation. There is no hard deadline or task cancellation endpoint.

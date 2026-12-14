@@ -25,13 +25,7 @@ pub(super) async fn handle(
         return Err(invalid("expected a local multi-get without parameters"));
     }
     let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
-    let (sender, receiver) = tokio::sync::oneshot::channel();
-    tokio::task::spawn_blocking(move || {
-        let _slot = slot;
-        let result = global(&catalog, &bytes, || sender.is_closed());
-        let _ = sender.send(result);
-    });
-    receiver.await.map_err(|_| ApiError::internal())?
+    super::worker(slot, move |cancelled| global(&catalog, &bytes, cancelled)).await
 }
 
 fn global(catalog: &Catalog, bytes: &[u8], cancelled: impl Fn() -> bool) -> Result<Response> {

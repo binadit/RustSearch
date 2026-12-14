@@ -443,6 +443,21 @@ fn open_catalog(
     Ok(compression::wrap(router))
 }
 
+// The HTTP future owns the receiver. A disconnect drops it, while the
+// blocking worker keeps its permit until it has actually stopped.
+async fn worker(
+    slot: tokio::sync::OwnedSemaphorePermit,
+    execute: impl FnOnce(&dyn Fn() -> bool) -> Result<Response> + Send + 'static,
+) -> Result<Response> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        let result = execute(&|| sender.is_closed());
+        let _ = sender.send(result);
+    });
+    receiver.await.map_err(|_| ApiError::internal())?
+}
+
 async fn handle(
     State(catalog): State<Arc<Catalog>>,
     Path(path): Path<HashMap<String, String>>,
@@ -461,8 +476,7 @@ async fn handle(
             Some("_search" | "_count" | "_explain")
         );
     let slot = admission(&catalog.slots, &catalog.waiting, queueable).await?;
-    tokio::task::spawn_blocking(move || {
-        let _slot = slot;
+    worker(slot, move |cancelled| {
         let name = path.get("index").ok_or_else(|| invalid("missing index"))?;
         if !valid_name(name) {
             return Err(invalid("invalid index name"));
@@ -673,7 +687,7 @@ async fn handle(
                 if typed_keys == Some(true) {
                     query::type_keys(&mut query, &mut terms, index.schema())?;
                 }
-                let result = index.search(&query)?;
+                let result = index.search_checked(&query, cancelled)?;
                 if action == "_count" {
                     json!({"count":result.total,"_shards":shards()})
                 } else {
@@ -685,7 +699,6 @@ async fn handle(
         Ok(Json(result).into_response())
     })
     .await
-    .map_err(|_| ApiError::internal())?
 }
 
 fn parse_json(bytes: &[u8]) -> Result<Value> {
@@ -1237,6 +1250,63 @@ async fn admission(
 #[cfg(test)]
 mod admission_tests {
     use super::*;
+    #[tokio::test]
+    async fn disconnect_stops_an_active_worker_and_releases_capacity() {
+        use std::{io::Write, net::TcpStream, time::Duration};
+        use tokio::{net::TcpListener, sync::Notify, time::timeout};
+
+        let slots = Arc::new(Semaphore::new(1));
+        let started = Arc::new(Notify::new());
+        let stopped = Arc::new(Notify::new());
+        let app = Router::new().route(
+            "/",
+            get({
+                let slots = slots.clone();
+                let started = started.clone();
+                let stopped = stopped.clone();
+                move || async move {
+                    let slot = slots.try_acquire_owned().unwrap();
+                    worker(slot, move |cancelled| {
+                        started.notify_one();
+                        let deadline = Instant::now() + Duration::from_secs(5);
+                        while !cancelled() {
+                            if Instant::now() >= deadline {
+                                return Err(ApiError::internal());
+                            }
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                        stopped.notify_one();
+                        Ok(StatusCode::OK.into_response())
+                    })
+                    .await
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let limit = Duration::from_secs(3);
+        timeout(limit, started.notified()).await.unwrap();
+        assert_eq!(slots.available_permits(), 0);
+        drop(client);
+        timeout(limit, stopped.notified()).await.unwrap();
+        let slot = timeout(limit, slots.acquire_owned())
+            .await
+            .unwrap()
+            .unwrap();
+        let result = worker(slot, |cancelled| {
+            assert!(!cancelled());
+            Ok(StatusCode::OK.into_response())
+        })
+        .await
+        .unwrap_or_else(|_| panic!("worker failed"));
+        assert_eq!(result.status(), StatusCode::OK);
+        task.abort();
+    }
     #[tokio::test]
     async fn bounded_queue_releases_capacity_after_timeout_and_cancel() {
         let slots = Arc::new(Semaphore::new(0));

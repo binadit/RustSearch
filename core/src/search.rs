@@ -17,7 +17,7 @@ use tantivy::query::Explanation as ScoreTree;
 
 use super::{
     Boolean, Clause, Error, Explanation, FacetCounts, FieldType, Index, Result, Search,
-    SearchResult, date,
+    SearchResult, cancel::Cancellation, date,
 };
 
 fn exact(field: Field, kind: FieldType, value: &Value) -> Result<Term> {
@@ -336,6 +336,22 @@ impl Index {
     }
 
     pub fn search(&self, request: &Search) -> Result<SearchResult> {
+        self.run_search(request, Cancellation::default())
+    }
+
+    /// Check for cancellation during scanning, hit loading and aggregation.
+    /// No partial results are returned. Scorer setup, individual I/O and sort
+    /// operations must complete before the next checkpoint can run.
+    pub fn search_checked(
+        &self,
+        request: &Search,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<SearchResult> {
+        self.run_search(request, Cancellation(Some(cancelled)))
+    }
+
+    fn run_search(&self, request: &Search, cancel: Cancellation<'_>) -> Result<SearchResult> {
+        cancel.check()?;
         if request.from.saturating_add(request.size) > 10_000
             || request.facets.len() + request.metrics.len() > 16
         {
@@ -373,6 +389,7 @@ impl Index {
             let order = if sort.desc { Order::Desc } else { Order::Asc };
             match self.field(name)?.1 {
                 FieldType::Long => sorted(
+                    cancel,
                     &searcher,
                     &query,
                     top.order_by((
@@ -381,6 +398,7 @@ impl Index {
                     )),
                 )?,
                 FieldType::Double => sorted(
+                    cancel,
                     &searcher,
                     &query,
                     top.order_by((
@@ -389,6 +407,7 @@ impl Index {
                     )),
                 )?,
                 FieldType::Date => sorted(
+                    cancel,
                     &searcher,
                     &query,
                     top.order_by((
@@ -400,6 +419,7 @@ impl Index {
                     )),
                 )?,
                 FieldType::Keyword => sorted(
+                    cancel,
                     &searcher,
                     &query,
                     top.order_by(((SortByString::for_field(name), order), by_id)),
@@ -408,7 +428,7 @@ impl Index {
             }
         } else {
             let collector = top.order_by(((SortBySimilarityScore, Order::Desc), by_id));
-            let (total, docs) = searcher.search(&query, &(Count, collector))?;
+            let (total, docs) = cancel.collect(&searcher, &query, &(Count, collector))?;
             (
                 total,
                 docs.into_iter()
@@ -420,10 +440,14 @@ impl Index {
         let hits = addresses
             .into_iter()
             .take(request.size)
-            .map(|(score, addr)| self.hit(&searcher, addr, score, Some(&mut source_budget)))
+            .map(|(score, addr)| {
+                cancel.check()?;
+                self.hit(&searcher, addr, score, Some(&mut source_budget))
+            })
             .collect::<Result<_>>()?;
         let (facets, variant_facets, metrics) =
-            self.aggregate(request, &searcher, &query, total)?;
+            self.aggregate(request, &searcher, &query, total, cancel)?;
+        cancel.check()?;
         Ok(SearchResult {
             hits,
             total,
@@ -439,6 +463,7 @@ impl Index {
         searcher: &Searcher,
         query: &dyn Query,
         total: usize,
+        cancel: Cancellation<'_>,
     ) -> Result<(FacetCounts, FacetCounts, BTreeMap<String, Value>)> {
         if request.facets.is_empty() && request.metrics.is_empty() {
             return Ok(Default::default());
@@ -454,20 +479,34 @@ impl Index {
         let mut variants = DistinctCounts::default();
         let mut groups = DistinctCounts::default();
         let mut bytes_remaining = 64_000_000usize;
-        let mut addresses: Vec<_> = searcher
-            .search(query, &DocSetCollector)?
+        let mut addresses: Vec<_> = cancel
+            .collect(searcher, query, &DocSetCollector)?
             .into_iter()
             .collect();
         // Keep compressed document blocks hot while reading the matching variants.
+        cancel.check()?;
         addresses.sort_unstable();
-        let metrics = self.metrics(&request.metrics, searcher, &addresses, &mut bytes_remaining)?;
+        cancel.check()?;
+        let metrics = self.metrics(
+            &request.metrics,
+            searcher,
+            &addresses,
+            &mut bytes_remaining,
+            cancel,
+        )?;
         if request.facets.is_empty() {
             return Ok((BTreeMap::new(), BTreeMap::new(), metrics));
         }
+        let mut work = 0usize;
         for addr in addresses {
+            cancel.check()?;
             let hit = self.hit(searcher, addr, 0.0, None)?;
             let mut fields = BTreeMap::<&str, Vec<&Value>>::new();
             self.mapped_values(&hit.source, |name, value, multi| {
+                work += 1;
+                if work.is_multiple_of(256) {
+                    cancel.check()?;
+                }
                 if multi && request.distinct_by.as_deref() == Some(name) {
                     return Err(Error::Invalid(format!(
                         "{name} must contain one group key per hit"
@@ -507,6 +546,10 @@ impl Index {
                         &scalar
                     };
                     let mut record = |counts: &mut DistinctCounts, key: &str| -> Result<()> {
+                        work += 1;
+                        if work.is_multiple_of(256) {
+                            cancel.check()?;
+                        }
                         // Bound the combined work even for two large arrays in a single document.
                         bytes_remaining = bytes_remaining
                             .checked_sub(128 + label.len() + key.len())
@@ -523,6 +566,7 @@ impl Index {
                 }
             }
         }
+        cancel.check()?;
         let mut raw = variants.counts();
         for field in &request.facets {
             raw.entry(field.clone()).or_default();
@@ -534,6 +578,10 @@ impl Index {
         for (field, buckets) in &raw {
             let counts = distinct.entry(field.clone()).or_default();
             for label in buckets.keys() {
+                work += 1;
+                if work.is_multiple_of(256) {
+                    cancel.check()?;
+                }
                 counts.entry(label.clone()).or_default();
             }
         }
@@ -575,6 +623,7 @@ fn explain_match(
 }
 
 fn sorted<T>(
+    cancel: Cancellation<'_>,
     searcher: &Searcher,
     query: &dyn Query,
     collector: impl Collector<Fruit = Vec<(T, DocAddress)>>,
@@ -582,7 +631,7 @@ fn sorted<T>(
 where
     T: Send + 'static,
 {
-    let (total, docs) = searcher.search(query, &(Count, collector))?;
+    let (total, docs) = cancel.collect(searcher, query, &(Count, collector))?;
     Ok((
         total,
         docs.into_iter().map(|(_, addr)| (0.0, addr)).collect(),
