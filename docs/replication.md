@@ -83,3 +83,5 @@ A hung process can retain the lock. There is no host, disk or network failover, 
 Run `bash benchmarks/snapshot-upgrade.sh target/debug/rustsearch /path/to/rs1-cli` with trusted binaries. The comparison used an rs1 executable built from 5c98549. It starts with a new follower reading a legacy feed. Version 88 initially appears as 1 because the old feed omits versions. After upgrading the publisher against its original data directory, the same running follower must read version 88. The test also checks that the old executable refuses rs2 recovery and that the new one can still restore a saved rs1 file.
 
 See the [local recovery drill](restore-drill.md) for a timed restore and reconciliation of later writes.
+
+For local incremental storage of frozen rs2 files, see [chunked backups](backup-rs2.md). Keep the manifest digest separately.
