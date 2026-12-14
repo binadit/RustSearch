@@ -123,3 +123,36 @@ On 14 December 2026 a release build used 100,000 synthetic variants per run, 100
 | 150 | 23.80% | 0% | 13.85 | 28.11 | 31.88 |
 
 Broad counts, concurrent writes, prolonged overload and comparisons against another engine require separate measurements.
+
+## Broad scored disjunctions with small result pages
+
+RustSearch main at `0e54d05` was built with the locked release profile on
+a shared Apple Silicon Mac. On 14 December 2026 each run loaded a fresh
+100,000-variant local index, warmed 20 requests and measured 300 sequential
+HTTP requests. One term matches every product and a second matches only
+100 variants. Each response must report 100,000 matches and return the
+requested number of distinct positively scored hits from the rare series.
+All 2,700 measured requests and 180 warm-ups passed.
+
+| Hits | p50 ms | p95 ms | p99 ms | Successful requests/s |
+| --- | --- | --- | --- | --- |
+| 1 | 2.46 / 2.60 / 2.60 | 3.12 / 3.43 / 3.36 | 3.90 / 4.33 / 4.33 | 400.85 / 379.18 / 381.06 |
+| 3 | 2.64 / 2.60 / 2.79 | 3.31 / 3.46 / 4.91 | 4.47 / 4.26 / 6.50 | 374.82 / 378.12 / 328.32 |
+| 10 | 2.75 / 2.74 / 2.80 | 3.51 / 3.46 / 3.76 | 4.26 / 4.46 / 4.61 | 358.35 / 359.30 / 345.18 |
+
+Each cell lists three runs in order. Run the new benchmark driver against
+the release binary to repeat the measurement.
+
+```sh
+cargo build --release --locked -p rustsearch-server
+for k in 1 3 10; do
+  for run in 1 2 3; do
+    RUSTSEARCH_TOP_K=$k node benchmarks/load.mjs 1 300
+  done
+done
+```
+
+This is a current latency baseline. It cannot isolate the cost of
+cancellation, set a production capacity target or establish a performance
+advantage over another engine. Repeat under controlled contention and
+compare with an equivalent scorer before optimizing.

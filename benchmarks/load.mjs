@@ -15,7 +15,9 @@ assert.ok(Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 15
 assert.ok(Number.isSafeInteger(requests) && requests >= concurrency && requests <= 100000);
 const variants = 100000;
 const wide = process.env.RUSTSEARCH_WIDE === '1';
-const warmup = wide ? 2 : 100;
+const topK = Number(process.env.RUSTSEARCH_TOP_K ?? 0);
+assert.ok([0,1,3,10].includes(topK) && !(topK && wide));
+const warmup = wide ? 2 : topK ? 20 : 100;
 const data = await mkdtemp(join(tmpdir(), 'rustsearch-load-'));
 const server = spawn(binary, ['--data', data, '--bind', '127.0.0.1:0'], {
   stdio: ['ignore', 'pipe', 'inherit']
@@ -68,6 +70,23 @@ async function populate() {
 
 // Each series has exactly 100 variants. Verify every response, including empty/missing buckets.
 async function search(i) {
+  if (topK) {
+    // All products share one term. Exactly 100 variants also match the rare
+    // series term, which must put them ahead of every single-term match.
+    const series = 'serie' + (i * 7919) % 1000;
+    const result = await request('/_search',{
+      query:{match:{name:{query:'werkschoen '+series,operator:'or'}}},size:topK
+    });
+    assert.equal(result.hits.total.value,variants);
+    const hits = result.hits.hits;
+    assert.equal(hits.length,topK);
+    assert.equal(new Set(hits.map(hit=>hit._id)).size,topK);
+    for (const hit of hits) {
+      assert.equal(hit._source.name,'werkschoen '+series);
+      assert.ok(Number.isFinite(hit._score) && hit._score>0);
+    }
+    return;
+  }
   if (wide) {
     const result = await request('/_search',{size:0,aggs:{
       colors:{terms:{field:'color'},aggs:{codes:{cardinality:{field:'ean'}}}}
@@ -157,7 +176,7 @@ try {
   const importSeconds = +((performance.now() - start) / 1000).toFixed(2);
   const warm = await run(warmup, 0);
   const measured = await run(requests, warmup);
-  console.log(JSON.stringify({binary,wide,variants,importSeconds,concurrency,warmup,
+  console.log(JSON.stringify({binary,wide,topK,variants,importSeconds,concurrency,warmup,
     warmupFailures:warm.failures,requests,...measured}, null, 2));
   if (measured.successes !== requests || warm.successes !== warmup) process.exitCode = 1;
 } finally {
