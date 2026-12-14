@@ -100,7 +100,13 @@ try {
     const bulk=ids.map(id=>JSON.stringify({index:{_id:id}})+'\n'+source+'\n').join('');
     assert.equal((await call('POST','/_bulk?refresh=true',bulk)).errors,false);
     await call('DELETE','/_doc/'+ids.pop()+'?refresh=true');
-    const summary=await cli(port,index,'verified',true);
+    const summary=await duringExport(async ()=>{
+      await call('DELETE','/_doc/'+ids[200]);
+      await call('PUT','/_doc/'+ids[201],source.replace('5807','5806'));
+      await call('PUT','/_doc/id-new?refresh=true',source);
+      await call('POST','/_refresh');
+      assert.equal((await call('GET','/_count')).count,258);
+    });
     assert.equal(statSync(file).mode&0o777,0o600);
     const raw=readFileSync(file,'utf8');
     const lines=raw.trimEnd().split('\n');
@@ -116,10 +122,6 @@ try {
     await cli(port,index,'verified',false);
     assert.equal(raw,readFileSync(file,'utf8'));
     assert.deepEqual(readdirSync(dir).sort(),['empty','verified']);
-    await call('DELETE','/_doc/'+ids[0]);
-    await call('PUT','/_doc/'+ids[1],source.replace('5807','5806'));
-    await call('PUT','/_doc/id-new?refresh=true',source);
-    await call('POST','/_refresh');
     await cli(port,index,'after',true);
     const compare=fileURLToPath(new URL('../tools/compare-exports.mjs',import.meta.url));
     await assert.rejects(promisify(execFile)(process.execPath,[compare,file,join(dir,'after')]),error=>{
@@ -135,4 +137,66 @@ try {
 } finally {
   stub.close();
   rmSync(dir,{recursive:true,force:true});
+}
+
+// Pause exactly between requests, without timing assumptions or changes
+// to the exporter. Only the fixture's own PIT may pass this loopback server.
+async function duringExport(mutate) {
+  let pit, pages=0, changed=false, closed=false, failure;
+  const open='/'+index+'/_search/point_in_time?keep_alive=30s';
+  const bridge=createServer(async (req,res)=>{
+    try {
+      assert.equal(req.headers.authorization,undefined);
+      assert.equal(closed,false);
+      let body='';
+      for await (const chunk of req) {
+        body+=chunk;
+        assert.ok(body.length<=1024*128);
+      }
+      const route=req.method+' '+req.url;
+      if (route==='POST /_search') {
+        assert.ok(pit);
+        const query=JSON.parse(body);
+        assert.equal(query.pit.id,pit);
+        if (pages===1) {
+          assert.deepEqual(query.search_after,['id-127']);
+          await mutate();
+          changed=true;
+        }
+      } else if (route==='DELETE /_search/point_in_time') {
+        assert.ok(pit);
+        assert.deepEqual(JSON.parse(body),{pit_id:[pit]});
+        closed=true;
+      } else {
+        assert.equal(pit,undefined);
+        assert.ok(route==='GET /'+index+'/_mapping' || route==='POST '+open);
+        assert.equal(body,'');
+      }
+      const response=await fetch(url+req.url,{method:req.method,body:body||undefined,
+        headers:{'content-type':'application/json'},redirect:'error',signal:AbortSignal.timeout(10000)});
+      assert.equal(response.status,200);
+      const raw=await response.text();
+      const data=JSON.parse(raw);
+      if (route==='POST '+open || route==='POST /_search') {
+        pit=data.pit_id??pit;
+        assert.ok(typeof pit==='string' && pit && pit!=='_all');
+        if (route==='POST /_search') {
+          assert.equal(data.hits.hits.length,[128,128,2,0][pages++]);
+        }
+      }
+      res.end(raw);
+    } catch (error) {
+      failure??=error;
+      res.writeHead(500).end();
+    }
+  });
+  await new Promise(resolve=>bridge.listen(0,'127.0.0.1',resolve));
+  try {
+    const summary=await cli(bridge.address().port,index,'verified',true);
+    assert.ok(changed && closed && pages===4);
+    return summary;
+  } finally {
+    bridge.close();
+    if (failure) throw failure;
+  }
 }

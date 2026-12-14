@@ -156,6 +156,8 @@ For disposable local tests, [export documents](docs/export.md) and [compare two 
 
 [Verify a local target](docs/verify-export.md) with a scoped read token while writes are stopped.
 
+[Compare effective permissions](docs/compare-access.md) for all declared users and physical indexes before switching traffic.
+
 ## OpenSearch compatibility
 
 Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example requests, bearer grants and error responses. The contract describes RustSearch's own API subset.

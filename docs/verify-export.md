@@ -93,7 +93,7 @@ a changed count and substitution of the export between passes.
 Build the debug CLI and run `node benchmarks/export.mjs 19263 --transfer`
 against a disposable, unprotected OpenSearch instance on loopback. The
 exercise creates its own synthetic source and removes it afterwards. It
-imports the first of two 258-record snapshots into a private temporary
+pauses the first export after 128 records and refreshes the source after changing three records outside that page. It then verifies the original bytes on all remaining pages, opens a second PIT and imports the first of the two 258-record snapshots into a private temporary
 RustSearch instance. A scoped reader checks that the first snapshot
 matches, the second differs and the target still matches the first.
 One ID disappeared, one arrived and one 64-bit value changed by one.

@@ -72,6 +72,7 @@ node benchmarks/compare.mjs --self-test
 node benchmarks/import.mjs
 node benchmarks/convert-export.mjs
 node benchmarks/verify-export.mjs
+node benchmarks/compare-access.mjs
 node benchmarks/csv.mjs
 if [[ ${RUSTSEARCH_TEST_POSTGRESQL:-0} == 1 ]]; then
   bash benchmarks/postgresql.sh

@@ -21,6 +21,8 @@ Use [snapshot comparison](docs/compare-exports.md) on authorized [exports](docs/
 
 [Verify imported records](docs/verify-export.md) on an idle, authorized physical target. Use an index-specific reader. Differences require investigation before cutover.
 
+Use [access comparison](docs/compare-access.md) on complete effective read/write decisions. Keep unknown grants unresolved. Never infer rights from matching document counts.
+
 ## Choose a request
 
 | Intent | Request | What to check |
