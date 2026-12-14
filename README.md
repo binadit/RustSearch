@@ -96,7 +96,7 @@ The update keeps `owner.team`, adds `owner.city` and creates a numeric `priority
 - **Automatic mapping.** A first document or bulk write creates an index. RustSearch infers `text` with an exact `.keyword` subfield for strings and `boolean`, `long` or `double` for other scalar values. Mixed integer and fractional values for a new field in one batch produce a double. Nulls, empty arrays and empty objects supply no type. A first write needs at least one typed field.
 - **New fields.** Each write that adds fields rebuilds the index once from live documents. Readers can use the previous generation until the new one commits. Writers to that index wait. Allow disk space for both generations and batch new fields together on large imports. Existing types remain fixed.
 - **Strict mapping.** Creating the index explicitly fixes the schema. Older indexes without generation metadata also stay strict. Declare dates explicitly. Use a new index and reimport the original JSON to change a type.
-- **[Index templates](docs/templates.md) (main only).** Set a mapping once for a family of new indexes such as `inventory-*`. Higher priority wins. Existing indexes keep their schema.
+- **[Index templates](docs/templates.md) (main only).** Set a mapping once for a family of new indexes such as `inventory-*`. Reuse mappings with up to 16 component templates. Higher priority wins. Existing indexes keep their schema.
 - **Object arrays.** Ordinary object paths flatten across items. On main, use an explicit [nested mapping](docs/nested.md) to require color, size and availability on the same variant. Keep one document per variant for individual SKU hits.
 
 ## Search products by EAN and count distinct models

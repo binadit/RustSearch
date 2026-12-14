@@ -5,10 +5,11 @@ use super::{
     valid_name,
 };
 use axum::{
-    Json,
+    Json, Router,
     body::Bytes,
-    extract::{Path, RawQuery, State},
+    extract::{DefaultBodyLimit, Path, RawQuery, State},
     http::{HeaderMap, Method, StatusCode},
+    routing::get,
 };
 use serde_json::{Value, json};
 use std::{
@@ -23,11 +24,19 @@ const MAX: usize = 64;
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 type Map = BTreeMap<String, Arc<Template>>;
 
-pub(super) struct Templates(RwLock<Map>);
+const COMPONENT_FILE: &str = ".component-templates.json";
+type Components = BTreeMap<String, Arc<query::Schema>>;
+#[derive(Default, Clone)]
+struct StateData {
+    indices: Map,
+    components: Components,
+}
+pub(super) struct Templates(RwLock<StateData>);
 struct Template {
     priority: u64,
     patterns: Vec<String>,
     schema: query::Schema,
+    references: Vec<String>,
 }
 
 fn matches(pattern: &str, name: &str) -> bool {
@@ -38,7 +47,10 @@ fn matches(pattern: &str, name: &str) -> bool {
 
 impl Template {
     fn parse(input: &Value) -> Result<Self> {
-        let fields = query::object(input, &["index_patterns", "priority", "template"])?;
+        let fields = query::object(
+            input,
+            &["index_patterns", "priority", "template", "composed_of"],
+        )?;
         let priority = match fields.get("priority") {
             None => 0,
             Some(p) => p
@@ -62,17 +74,62 @@ impl Template {
             }
             names.push(name.to_owned());
         }
-        let schema = query::mappings(&input["template"])?;
-        rustsearch_core::validate_mapping(&schema)?;
+        let mut references = Vec::new();
+        if let Some(value) = fields.get("composed_of") {
+            let list = value
+                .as_array()
+                .filter(|v| (1..=16).contains(&v.len()))
+                .ok_or_else(|| invalid("expected 1 to 16 component names"))?;
+            for id in list {
+                let name = query::string(id)?;
+                if !valid_name(name) {
+                    return Err(invalid("invalid component name"));
+                }
+                references.push(name.to_owned());
+            }
+        }
+        let schema = match fields.get("template") {
+            Some(local) => mapping(local)?,
+            None if !references.is_empty() => query::Schema::new(),
+            None => return Err(invalid("expected a template or composed_of")),
+        };
         Ok(Self {
             priority,
             patterns: names,
+            references,
             schema,
         })
     }
 
     fn definition(&self) -> Value {
-        json!({"index_patterns":self.patterns,"priority":self.priority,"template":{"mappings":query::describe(&self.schema)}})
+        let mut value = json!({"index_patterns":self.patterns,"priority":self.priority});
+        if !self.schema.is_empty() {
+            value["template"] = json!({"mappings":query::describe(&self.schema)});
+        }
+        if !self.references.is_empty() {
+            value["composed_of"] = json!(self.references);
+        }
+        value
+    }
+
+    fn resolve(&self, components: &Components) -> Result<query::Schema> {
+        if self.references.is_empty() {
+            return Ok(self.schema.clone());
+        }
+        let mut result = query::Schema::new();
+        for name in &self.references {
+            let component = components.get(name).ok_or_else(|| {
+                ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_index_template_exception",
+                    "unknown component template".into(),
+                )
+            })?;
+            merge(&mut result, component)?;
+        }
+        merge(&mut result, &self.schema)?;
+        rustsearch_core::validate_mapping(&result)?;
+        Ok(result)
     }
 
     fn insert(self, items: &mut Map, name: String) -> Result<()> {
@@ -99,90 +156,212 @@ impl Template {
     }
 }
 
-fn missing() -> ApiError {
-    ApiError(
-        StatusCode::NOT_FOUND,
-        "resource_not_found_exception",
-        "missing index template".into(),
-    )
+fn mapping(input: &Value) -> Result<query::Schema> {
+    let schema = query::mappings(input)?;
+    rustsearch_core::validate_mapping(&schema)?;
+    Ok(schema)
+}
+
+fn component(input: &Value) -> Result<query::Schema> {
+    query::object(input, &["template"])?;
+    mapping(&input["template"])
+}
+
+fn merge(target: &mut query::Schema, source: &query::Schema) -> Result<()> {
+    for (field, kind) in source {
+        target.insert(field.clone(), *kind);
+        if target.len() > 256 {
+            return Err(invalid("combined template exceeds 256 fields"));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Index,
+    Component,
+}
+impl Kind {
+    fn file(self) -> &'static str {
+        match self {
+            Self::Index => FILE,
+            Self::Component => COMPONENT_FILE,
+        }
+    }
+    fn missing(self) -> ApiError {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "resource_not_found_exception",
+            match self {
+                Self::Index => "missing index template",
+                Self::Component => "missing component template",
+            }
+            .into(),
+        )
+    }
+    fn load(self, dir: &std::path::Path) -> std::result::Result<BTreeMap<String, Value>, Failure> {
+        let path = dir.join(self.file());
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() && meta.len() <= MAX_BYTES => {
+                let entries: BTreeMap<String, Value> = serde_json::from_slice(&fs::read(path)?)?;
+                if entries.len() > MAX || entries.keys().any(|id| !valid_name(id)) {
+                    return Err("invalid template names or count".into());
+                }
+                Ok(entries)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            _ => Err("invalid template catalog file".into()),
+        }
+    }
+}
+
+impl StateData {
+    fn insert_index(&mut self, name: String, value: &Value) -> Result<()> {
+        let template = Template::parse(value)?;
+        template.resolve(&self.components)?;
+        template.insert(&mut self.indices, name)
+    }
+
+    fn edit(&mut self, kind: Kind, name: String, method: Method, bytes: &[u8]) -> Result<()> {
+        match (kind, method) {
+            (Kind::Index, Method::PUT | Method::POST) => {
+                self.insert_index(name, &parse_json(bytes)?)?
+            }
+            (Kind::Index, Method::DELETE) => {
+                self.indices.remove(&name).ok_or_else(|| kind.missing())?;
+            }
+            (Kind::Component, Method::PUT | Method::POST) => {
+                if self.components.len() >= MAX && !self.components.contains_key(&name) {
+                    return Err(invalid("expected at most 64 named component templates"));
+                }
+                self.components
+                    .insert(name.clone(), Arc::new(component(&parse_json(bytes)?)?));
+                // Check affected templates only. Never publish a component
+                // that invalidates even a lower-priority dependent mapping.
+                for t in self
+                    .indices
+                    .values()
+                    .filter(|t| t.references.contains(&name))
+                {
+                    t.resolve(&self.components)?;
+                }
+            }
+            (Kind::Component, Method::DELETE) => {
+                if self.indices.values().any(|t| t.references.contains(&name)) {
+                    return Err(invalid("cannot remove a component template in use"));
+                }
+                self.components
+                    .remove(&name)
+                    .ok_or_else(|| kind.missing())?;
+            }
+            _ => return Err(invalid("unsupported template request")),
+        }
+        Ok(())
+    }
+
+    // Materialize at most one normalized definition at a time during persistence.
+    fn entries<'a>(
+        &'a self,
+        kind: Kind,
+        name: Option<&'a str>,
+    ) -> Box<dyn Iterator<Item = (&'a String, Value)> + 'a> {
+        match kind {
+            Kind::Index => Box::new(
+                self.indices
+                    .iter()
+                    .filter(move |(key, _)| name.is_none_or(|n| n == *key))
+                    .map(|(key, item)| (key, item.definition())),
+            ),
+            Kind::Component => Box::new(
+                self.components
+                    .iter()
+                    .filter(move |(key, _)| name.is_none_or(|n| n == *key))
+                    .map(|(key, schema)| {
+                        (
+                            key,
+                            json!({"template":{"mappings":query::describe(schema)}}),
+                        )
+                    }),
+            ),
+        }
+    }
 }
 
 impl Templates {
     pub fn load(dir: &std::path::Path) -> std::result::Result<Self, Failure> {
-        let path = dir.join(FILE);
-        let mut items = Map::new();
-        match path.symlink_metadata() {
-            Ok(meta) if meta.is_file() && meta.len() <= MAX_BYTES => {
-                let raw: BTreeMap<String, Value> = serde_json::from_slice(&fs::read(path)?)?;
-                if raw.len() > MAX {
-                    return Err("too many index templates".into());
-                }
-                for (name, body) in raw {
-                    Template::parse(&body)
-                        .and_then(|item| item.insert(&mut items, name))
-                        .map_err(|_| "invalid index template file")?;
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            _ => return Err("invalid index template file".into()),
+        let mut data = StateData::default();
+        for (name, value) in Kind::Component.load(dir)? {
+            data.components.insert(
+                name,
+                Arc::new(component(&value).map_err(|_| "invalid component template file")?),
+            );
         }
-        Ok(Self(RwLock::new(items)))
+        for (name, value) in Kind::Index.load(dir)? {
+            data.insert_index(name, &value)
+                .map_err(|_| "invalid index template file")?;
+        }
+        Ok(Self(RwLock::new(data)))
     }
-
     pub fn resolve(&self, name: &str) -> Result<Option<query::Schema>> {
-        let items = self.0.read().map_err(|_| ApiError::internal())?;
-        Ok(items
+        let data = self.0.read().map_err(|_| ApiError::internal())?;
+        data.indices
             .values()
             .filter(|t| t.patterns.iter().any(|p| matches(p, name)))
             .max_by_key(|t| t.priority)
-            .map(|t| t.schema.clone()))
+            .map(|t| t.resolve(&data.components))
+            .transpose()
     }
-
-    fn lookup(&self, name: Option<&str>) -> Result<Json<Value>> {
-        let items = self.0.read().map_err(|_| ApiError::internal())?;
-        let rows: Vec<_> = items
-            .iter()
-            .filter(|(k, _)| name.is_none_or(|n| n == *k))
-            .map(|(key, item)| json!({"name":key,"index_template":item.definition()}))
+    fn lookup(&self, kind: Kind, name: Option<&str>) -> Result<Json<Value>> {
+        let data = self.0.read().map_err(|_| ApiError::internal())?;
+        let (plural, singular) = match kind {
+            Kind::Index => ("index_templates", "index_template"),
+            Kind::Component => ("component_templates", "component_template"),
+        };
+        let rows: Vec<_> = data
+            .entries(kind, name)
+            .map(|(key, item)| json!({"name":key,(singular):item}))
             .collect();
         if name.is_some() && rows.is_empty() {
-            return Err(missing());
+            return Err(kind.missing());
         }
         let mut response = json!({});
-        response["index_templates"] = Value::Array(rows);
+        response[plural] = Value::Array(rows);
         Ok(Json(response))
     }
 }
 
-pub(super) async fn list(
-    State(c): State<Arc<Catalog>>,
-    RawQuery(params): RawQuery,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Result<Json<Value>> {
-    if headers.contains_key("origin") || params.is_some() || !body.is_empty() {
-        return Err(invalid("unsupported template request"));
-    }
-    let slot = admission(&c.slots, &c.waiting, false).await?;
-    tokio::task::spawn_blocking(move || {
-        let _slot = slot;
-        c.templates.lookup(None)
-    })
-    .await
-    .map_err(|_| ApiError::internal())?
+fn routes_for(kind: Kind, path: &str) -> Router<Arc<Catalog>> {
+    Router::new()
+        .route(path, get(handle).layer(DefaultBodyLimit::max(1024)))
+        .route(
+            &format!("{path}/{{name}}"),
+            get(handle)
+                .post(handle)
+                .put(handle)
+                .delete(handle)
+                .layer(DefaultBodyLimit::max(128 * 1024)),
+        )
+        .layer(axum::Extension(kind))
+}
+pub(super) fn routes() -> Router<Arc<Catalog>> {
+    routes_for(Kind::Index, "/_index_template")
+        .merge(routes_for(Kind::Component, "/_component_template"))
 }
 
-pub(super) async fn handle(
+async fn handle(
     State(c): State<Arc<Catalog>>,
-    Path(name): Path<String>,
-    RawQuery(params): RawQuery,
+    axum::Extension(kind): axum::Extension<Kind>,
+    Path(params): Path<BTreeMap<String, String>>,
+    RawQuery(options): RawQuery,
     headers: HeaderMap,
     method: Method,
     body: Bytes,
 ) -> Result<Json<Value>> {
+    let name = params.get("name").cloned();
     if headers.contains_key("origin")
-        || params.is_some()
-        || !valid_name(&name)
+        || options.is_some()
+        || name.as_deref().is_some_and(|s| !valid_name(s))
         || (!matches!(method, Method::PUT | Method::POST) && !body.is_empty())
     {
         return Err(invalid("unsupported template request"));
@@ -191,8 +370,9 @@ pub(super) async fn handle(
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
         if matches!(method, Method::GET | Method::HEAD) {
-            return c.templates.lookup(Some(&name));
+            return c.templates.lookup(kind, name.as_deref());
         }
+        let name = name.ok_or_else(|| kind.missing())?;
         c.mirror.require_writer()?;
         let _creation = c.creating.try_lock().map_err(|_| {
             ApiError(
@@ -207,38 +387,29 @@ pub(super) async fn handle(
             .read()
             .map_err(|_| ApiError::internal())?
             .clone();
-        match method {
-            Method::PUT | Method::POST => {
-                Template::parse(&parse_json(&body)?)?.insert(&mut next, name)?
-            }
-            Method::DELETE => {
-                next.remove(&name).ok_or_else(missing)?;
-            }
-            _ => return Err(invalid("unsupported template request")),
-        }
+        next.edit(kind, name, method, &body)?;
         let mut tmp = tempfile::NamedTempFile::new_in(&c.dir)?;
         // Stream one definition at a time to keep the staging footprint bounded.
         {
             let mut out = BufWriter::new(&mut tmp);
             out.write_all(b"{")?;
-            for (i, (key, item)) in next.iter().enumerate() {
+            for (i, (key, item)) in next.entries(kind, None).enumerate() {
                 if i != 0 {
                     out.write_all(b",")?;
                 }
                 serde_json::to_writer(&mut out, key).map_err(|_| ApiError::internal())?;
                 out.write_all(b":")?;
-                serde_json::to_writer(&mut out, &item.definition())
-                    .map_err(|_| ApiError::internal())?;
+                serde_json::to_writer(&mut out, &item).map_err(|_| ApiError::internal())?;
             }
             out.write_all(b"}")?;
             out.flush()?;
         }
         if tmp.as_file().metadata()?.len() > MAX_BYTES {
-            return Err(invalid("index template catalog too large"));
+            return Err(invalid("template catalog too large"));
         }
         tmp.as_file().sync_all()?;
         let mut current = c.templates.0.write().map_err(|_| ApiError::internal())?;
-        tmp.persist(c.dir.join(FILE)).map_err(|e| e.error)?;
+        tmp.persist(c.dir.join(kind.file())).map_err(|e| e.error)?;
         *current = next;
         sync_directory(&c.dir)?;
         Ok(Json(json!({"acknowledged":true})))

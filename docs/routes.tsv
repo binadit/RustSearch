@@ -3,7 +3,7 @@ DELETE /_cluster/decommission/awareness	cluster.delete_decommission_awareness.0	
 DELETE /_cluster/routing/awareness/weights	cluster.delete_weighted_routing.0	1.0	unverified	-
 DELETE /_cluster/routing/awareness/{attribute}/weights	cluster.delete_weighted_routing.1	2.5	unverified	-
 DELETE /_cluster/voting_config_exclusions	cluster.delete_voting_config_exclusions.0	1.0	unverified	-
-DELETE /_component_template/{name}	cluster.delete_component_template.0	1.0	unverified	-
+DELETE /_component_template/{name}	cluster.delete_component_template.0	1.0	partial	benchmarks/components.mjs
 DELETE /_dangling/{index_uuid}	dangling_indices.delete_dangling_index.0	1.0	unverified	-
 DELETE /_data_stream/{name}	indices.delete_data_stream.0	1.0	unverified	-
 DELETE /_index_template/{name}	indices.delete_index_template.0	1.0	partial	benchmarks/templates.mjs
@@ -129,8 +129,8 @@ GET /_cluster/stats	cluster.stats.0	1.0	unverified	-
 GET /_cluster/stats/nodes/{node_id}	cluster.stats.1	1.0	unverified	-
 GET /_cluster/stats/{metric}/nodes/{node_id}	cluster.stats.2	2.18	unverified	-
 GET /_cluster/stats/{metric}/{index_metric}/nodes/{node_id}	cluster.stats.3	2.18	unverified	-
-GET /_component_template	cluster.get_component_template.0	1.0	unverified	-
-GET /_component_template/{name}	cluster.get_component_template.1	1.0	unverified	-
+GET /_component_template	cluster.get_component_template.0	1.0	partial	benchmarks/components.mjs
+GET /_component_template/{name}	cluster.get_component_template.1	1.0	partial	benchmarks/components.mjs
 GET /_count	count.0	1.0	unverified	-
 GET /_dangling	dangling_indices.list_dangling_indices.0	1.0	unverified	-
 GET /_data_stream	indices.get_data_stream.0	1.0	unverified	-
@@ -434,7 +434,7 @@ GET /{index}/_validate/query	indices.validate_query.2	1.0	unverified	-
 GET /{index}/ingestion/_state	ingestion.get_state.0	3.1	unverified	-
 HEAD /	ping.0	1.0	partial	benchmarks/parity.mjs
 HEAD /_alias/{name}	indices.exists_alias.0	1.0	partial	benchmarks/aliases.mjs
-HEAD /_component_template/{name}	cluster.exists_component_template.0	1.0	unverified	-
+HEAD /_component_template/{name}	cluster.exists_component_template.0	1.0	partial	benchmarks/components.mjs
 HEAD /_index_template/{name}	indices.exists_index_template.0	1.0	partial	benchmarks/templates.mjs
 HEAD /_plugins/_ism/policies/{policy_id}	ism.exists_policy.0	-	unverified	-
 HEAD /_template/{name}	indices.exists_template.0	1.0	unverified	-
@@ -472,7 +472,7 @@ POST /_cluster/allocation/explain	cluster.allocation_explain.1	1.0	unverified	-
 POST /_cluster/reroute	cluster.reroute.0	1.0	unverified	-
 POST /_cluster/voting_config_exclusions	cluster.post_voting_config_exclusions.0	1.0	unverified	-
 POST /_cluster/voting_config_exclusions/{node_name}	cluster.post_voting_config_exclusions.1	1.0	unverified	-
-POST /_component_template/{name}	cluster.put_component_template.0	1.0	unverified	-
+POST /_component_template/{name}	cluster.put_component_template.0	1.0	partial	benchmarks/components.mjs
 POST /_count	count.1	1.0	unverified	-
 POST /_dangling/{index_uuid}	dangling_indices.import_dangling_index.0	1.0	unverified	-
 POST /_data_stream/_modify	indices.modify_data_stream.0	3.8	unverified	-
@@ -694,7 +694,7 @@ PUT /_bulk/stream	bulk_stream.1	2.17	unverified	-
 PUT /_cluster/decommission/awareness/{awareness_attribute_name}/{awareness_attribute_value}	cluster.put_decommission_awareness.0	1.0	unverified	-
 PUT /_cluster/routing/awareness/{attribute}/weights	cluster.put_weighted_routing.0	1.0	unverified	-
 PUT /_cluster/settings	cluster.put_settings.0	1.0	unverified	-
-PUT /_component_template/{name}	cluster.put_component_template.1	1.0	unverified	-
+PUT /_component_template/{name}	cluster.put_component_template.1	1.0	partial	benchmarks/components.mjs
 PUT /_data_stream/{name}	indices.create_data_stream.0	1.0	unverified	-
 PUT /_index_template/{name}	indices.put_index_template.1	1.0	partial	benchmarks/templates.mjs
 PUT /_ingest/pipeline/{id}	ingest.put_pipeline.0	1.0	partial	benchmarks/ingest.mjs

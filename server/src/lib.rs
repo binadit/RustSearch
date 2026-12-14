@@ -391,18 +391,7 @@ fn open_catalog(
                 .post(msearch::global)
                 .layer(DefaultBodyLimit::max(1024 * 1024)),
         )
-        .route(
-            "/_index_template",
-            get(templates::list).layer(DefaultBodyLimit::max(1024)),
-        )
-        .route(
-            "/_index_template/{name}",
-            get(templates::handle)
-                .post(templates::handle)
-                .put(templates::handle)
-                .delete(templates::handle)
-                .layer(DefaultBodyLimit::max(128 * 1024)),
-        )
+        .merge(templates::routes())
         .route(
             "/_aliases",
             post(aliases::change).layer(DefaultBodyLimit::max(128 * 1024)),

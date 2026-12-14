@@ -21,7 +21,8 @@ ORDER = """
 getServer ping health clusterHealth listIndices nodes localNode replicationStatus
 putSearchPipeline getSearchPipeline listSearchPipelines deleteSearchPipeline
 putPipeline getPipeline listPipelines getInlineSimulation postInlineSimulation getIngestSimulation postIngestSimulation deletePipeline
-putTemplate postTemplate templateExists getTemplate listTemplates deleteTemplate
+putComponentTemplate postComponentTemplate componentTemplateExists getComponentTemplate listComponentTemplates
+putTemplate postTemplate templateExists getTemplate listTemplates deleteTemplate deleteComponentTemplate
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
@@ -131,7 +132,13 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
     if name in ("getAnalyze","postAnalyze"):
         if [t["token"] for t in response["tokens"]] != ["printer","offline"]:
             raise AssertionError("Unexpected token stream")
+    if name in ("getComponentTemplate", "listComponentTemplates"):
+        entries = response["component_templates"]
+        if len(entries) != 1 or entries[0]["name"] != "current" or entries[0]["component_template"]["template"]["mappings"]["properties"]["sku"]["type"] != "keyword":
+            raise AssertionError("Unexpected component template")
     if name in ("getTemplate", "listTemplates"):
+        if response["index_templates"][0]["index_template"]["composed_of"] != ["current"]:
+            raise AssertionError("Expected component reference")
         entries = response["index_templates"]
         if len(entries) != 1 or entries[0]["name"] != "current" or entries[0]["index_template"]["priority"] != 2:
             raise AssertionError("Unexpected index template")

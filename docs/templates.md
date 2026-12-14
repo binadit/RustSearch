@@ -35,7 +35,7 @@ Check that the mapping includes `available` even though the document omitted it,
 - The highest matching priority wins. Priority defaults to 0 and accepts integers through 9223372036854775807. Two overlapping templates cannot share a priority. The winning template supplies the whole base mapping. Lower priority templates contribute no fields.
 - A matching template applies to the first document write, first bulk import and explicit index creation. An explicit mapping may add fields to the selected mapping. Conflicting types fail validation. The combined mapping must pass normal index schema checks.
 - Template-created indexes use a strict schema. Include every field needed by later writes. An index created without a matching template still supports ordinary mapping inference on its first document or bulk write. Reindex and restore use their own schemas.
-- Only `template.mappings.properties` is supported inside `template`. Component templates, settings, aliases inside templates, data streams and arbitrary pattern expressions are outside this subset. RustSearch stores up to 64 named templates with a combined normalized metadata limit of 8 MiB.
+- Only `template.mappings.properties` is supported inside `template`. Settings, aliases inside templates, data streams and arbitrary pattern expressions are outside this subset. RustSearch stores up to 64 index templates and 64 component templates. Each catalog is limited to 8 MiB of normalized metadata.
 
 ## Manage a template
 
@@ -59,3 +59,53 @@ node benchmarks/templates.mjs 19264 19263
 ```
 
 The reference run uses OpenSearch 3.9.0. The comparison covers PUT and POST, lookup and deletion, an equal-priority conflict, a higher-priority exact match, an ordinary prefix match, first document and bulk writes, both empty index creation forms, an explicit additional field and retention of earlier mappings after template replacement and deletion. It does not assert that OpenSearch enforces RustSearch's strict schema rules.
+
+## Reuse a component mapping on main
+
+A component supplies fields to one or more index templates. Create it first.
+This example gives each new warehouse index a keyword SKU and an integer bin.
+
+```sh
+base=http://127.0.0.1:19264
+curl -fsS -X PUT "$base/_component_template/shared-sku" \
+  -H 'Content-Type: application/json' -d '{
+    "template":{"mappings":{"properties":{"sku":{"type":"keyword"}}}}
+  }'
+curl -fsS -X PUT "$base/_index_template/warehouse" \
+  -H 'Content-Type: application/json' -d '{
+    "index_patterns":["warehouse-*"],
+    "composed_of":["shared-sku"],
+    "template":{"mappings":{"properties":{"bin":{"type":"long"}}}}
+  }'
+curl -fsS -X PUT "$base/warehouse-one"
+curl -fsS "$base/warehouse-one/_mapping"
+```
+
+- Admins can use GET `/_component_template` to list components, or GET,
+  HEAD, PUT, POST and DELETE on `/_component_template/{name}`. A write
+  replaces the named definition. Each component must supply one valid explicit
+  mapping. Components cannot reference other components.
+- Set `composed_of` on an index template to an ordered array of 1 to 16 exact
+  component names. A template with references can omit its own `template`.
+  Otherwise keep the original standalone format and omit `composed_of`.
+  GET returns the stored references and local mapping. Read the mapping of a
+  newly created matching index to check the resolved types.
+- The highest-priority matching index template wins as before. RustSearch
+  merges its components by mapped field path in list order. Later entries win
+  for the same scalar field. The local index template mapping comes last.
+  All mapped paths must form a valid schema of at most 256 fields, including
+  multi-fields. Conflicting scalar and object paths are rejected. This
+  subset does not emulate arbitrary OpenSearch mapping option merges.
+- Replacing a component validates every dependent template before publication.
+  Missing references and deletion of a component still in use return HTTP 400.
+  Remove the references first. Existing indexes keep their original types.
+- Definitions are local to the writer. Back up `.templates.json` and
+  `.component-templates.json` together while edits are paused. Startup checks
+  both catalogs before accepting requests. Standalone definitions from earlier
+  builds remain readable. Remove references before downgrading to a build
+  without component support.
+
+Run `node benchmarks/components.mjs 19264 19263` on disposable loopback
+instances. The [component probe](../benchmarks/components.mjs) compares
+named administration, missing and in-use errors, override order, single and
+bulk creation, component replacement and retention of earlier mappings.

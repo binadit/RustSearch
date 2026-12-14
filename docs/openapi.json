@@ -3145,7 +3145,10 @@
                       }
                     }
                   }
-                }
+                },
+                "composed_of": [
+                  "current"
+                ]
               }
             }
           }
@@ -3226,7 +3229,10 @@
                       }
                     }
                   }
-                }
+                },
+                "composed_of": [
+                  "current"
+                ]
               }
             }
           }
@@ -4579,6 +4585,349 @@
         "summary": "DELETE local search pipeline definitions",
         "x-required-grant": "admin",
         "description": "Admin only. Explicit term filter on an index-scoped search. No access control is enforced by selecting a filter.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_component_template": {
+      "get": {
+        "operationId": "listComponentTemplates",
+        "summary": "List local component templates",
+        "x-required-grant": "admin",
+        "description": "Local admin operation. Referenced components cannot be deleted. Mapping changes affect only future index creation. The request size limit for writes is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComponentTemplateList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_component_template/{name}": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getComponentTemplate",
+        "summary": "GET a local component template",
+        "x-required-grant": "admin",
+        "description": "Local admin operation. Referenced components cannot be deleted. Mapping changes affect only future index creation. The request size limit for writes is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComponentTemplateList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "head": {
+        "operationId": "componentTemplateExists",
+        "summary": "HEAD a local component template",
+        "x-required-grant": "admin",
+        "description": "Local admin operation. Referenced components cannot be deleted. Mapping changes affect only future index creation. The request size limit for writes is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putComponentTemplate",
+        "summary": "PUT a local component template",
+        "x-required-grant": "admin",
+        "description": "Local admin operation. Referenced components cannot be deleted. Mapping changes affect only future index creation. The request size limit for writes is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComponentTemplate"
+              },
+              "example": {
+                "template": {
+                  "mappings": {
+                    "properties": {
+                      "sku": {
+                        "type": "keyword"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postComponentTemplate",
+        "summary": "POST a local component template",
+        "x-required-grant": "admin",
+        "description": "Local admin operation. Referenced components cannot be deleted. Mapping changes affect only future index creation. The request size limit for writes is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComponentTemplate"
+              },
+              "example": {
+                "template": {
+                  "mappings": {
+                    "properties": {
+                      "sku": {
+                        "type": "keyword"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteComponentTemplate",
+        "summary": "DELETE a local component template",
+        "x-required-grant": "admin",
+        "description": "Local admin operation. Referenced components cannot be deleted. Mapping changes affect only future index creation. The request size limit for writes is 128 KiB.",
         "responses": {
           "200": {
             "description": "Success",
@@ -7431,12 +7780,33 @@
             "required": [
               "mappings"
             ]
+          },
+          "composed_of": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing component names, applied in order before the local template."
           }
         },
         "additionalProperties": false,
         "required": [
-          "index_patterns",
-          "template"
+          "index_patterns"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "template"
+            ]
+          },
+          {
+            "required": [
+              "composed_of"
+            ]
+          }
         ]
       },
       "TemplateList": {
@@ -8211,6 +8581,65 @@
             "description": "UTC only, at most 1024 positions before min_doc_count filtering."
           }
         }
+      },
+      "ComponentTemplate": {
+        "type": "object",
+        "properties": {
+          "template": {
+            "type": "object",
+            "properties": {
+              "mappings": {
+                "type": "object",
+                "properties": {
+                  "properties": {
+                    "$ref": "#/components/schemas/Properties"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "properties"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "mappings"
+            ]
+          }
+        },
+        "required": [
+          "template"
+        ],
+        "additionalProperties": false
+      },
+      "ComponentTemplateList": {
+        "type": "object",
+        "properties": {
+          "component_templates": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "component_template": {
+                  "$ref": "#/components/schemas/ComponentTemplate"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "component_template"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "component_templates"
+        ]
       }
     }
   }

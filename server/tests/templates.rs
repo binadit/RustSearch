@@ -267,6 +267,13 @@ async fn follower_rejects_all_mutations() {
     );
     assert_eq!(call(&api, "DELETE", NAMED, "").await.0, 403);
     assert!(!data.path().join(".templates.json").exists());
+    for method in ["PUT", "POST", "DELETE"] {
+        assert_eq!(
+            call(&api, method, "/_component_template/base", "").await.0,
+            403
+        );
+    }
+    assert!(!data.path().join(".component-templates.json").exists());
 }
 
 #[cfg(unix)]
@@ -303,6 +310,12 @@ async fn post_updates_by_name_and_requires_admin() {
         (&limited, "PUT", NAMED, 403),
         (&limited, "POST", NAMED, 403),
         (&limited, "DELETE", NAMED, 403),
+        (&limited, "GET", "/_component_template", 403),
+        (&limited, "GET", "/_component_template/base", 403),
+        (&limited, "HEAD", "/_component_template/base", 403),
+        (&limited, "PUT", "/_component_template/base", 403),
+        (&limited, "POST", "/_component_template/base", 403),
+        (&limited, "DELETE", "/_component_template/base", 403),
         (&admin, "POST", NAMED, 200),
     ] {
         let request = Request::builder()
