@@ -9,6 +9,10 @@ cargo test --locked --workspace
 cargo audit --quiet
 cargo build --locked -p rustsearch-server
 bash benchmarks/isolation.sh
+node benchmarks/commit-crash.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
+if [[ "${RUSTSEARCH_TEST_COMMIT_CRASH:-0}" == 1 ]]; then
+  node benchmarks/commit-crash.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch" --kill
+fi
 node benchmarks/passages.mjs
 node benchmarks/mcp.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 scratch=$(mktemp -d)
