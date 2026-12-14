@@ -52,6 +52,7 @@ fn limit(path: &str) -> usize {
         }
         _ if path.starts_with("/_alias/") => 1024,
         _ => match path.split('/').nth(2) {
+            Some("_rollover") => 128 * 1024,
             Some("_analyze") => 65536,
             Some("_msearch") => 1024 * 1024,
             _ => 8 * 1024 * 1024,

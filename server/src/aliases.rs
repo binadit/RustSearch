@@ -1,5 +1,6 @@
 //! Single-target aliases. Lock order: creation, indices, aliases.
 //! An alias grant follows the logical name across an administrative switch.
+pub(super) mod rollover;
 use super::{
     ApiError, Catalog, Entry, Failure, Result, admission, invalid, parse_json, query,
     sync_directory, valid_name,
@@ -299,16 +300,26 @@ pub(super) async fn change(
         if next.0.len() > MAX {
             return Err(invalid("at most 256 aliases"));
         }
-        let mut tmp = tempfile::NamedTempFile::new_in(&c.dir)?;
-        next.persist(&mut tmp)?;
-        tmp.as_file().sync_all()?;
-        tmp.persist(c.dir.join(FILE)).map_err(|e| e.error)?;
-        *current = next;
-        sync_directory(&c.dir)?;
+        commit(&c.dir, &mut current, next, sync_directory)?;
         Ok(Json(json!({"acknowledged":true})))
     })
     .await
     .map_err(|_| ApiError::internal())?
+}
+
+fn commit(
+    dir: &std::path::Path,
+    current: &mut Map,
+    next: Map,
+    sync: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) -> Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    next.persist(&mut tmp)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(dir.join(FILE)).map_err(|e| e.error)?;
+    *current = next;
+    sync(dir)?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -107,11 +107,18 @@ fn valid_import_id(value: &str) -> bool {
 }
 
 fn initial_mapping(bytes: &[u8], template: Option<query::Schema>) -> Result<Initial<'static>> {
-    let mut input = if bytes.is_empty() && template.is_some() {
+    let input = if bytes.is_empty() && template.is_some() {
         json!({})
     } else {
         parse_json(bytes)?
     };
+    mapping_from_value(input, template)
+}
+
+fn mapping_from_value(
+    mut input: Value,
+    template: Option<query::Schema>,
+) -> Result<Initial<'static>> {
     if input == json!({})
         && let Some(mapping) = template
     {
@@ -401,6 +408,10 @@ fn open_catalog(
         )
         .merge(pit::routes())
         .merge(templates::routes())
+        .route(
+            "/{index}/_rollover/{fresh}",
+            post(aliases::rollover::handle).layer(DefaultBodyLimit::max(128 * 1024)),
+        )
         .route(
             "/_aliases",
             post(aliases::change)

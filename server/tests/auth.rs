@@ -236,6 +236,14 @@ fn cli_enforces_bearer_scopes() {
         r#"{"actions":[{"remove":{"index":"catalog","alias":"other"}}]}"#,
         200,
     );
+    send(
+        "POST",
+        "/other/_rollover/fresh?dry_run=true",
+        &writer,
+        "",
+        "{}",
+        403,
+    );
     let add = r#"{"actions":[{"add":{"index":"catalog","alias":"other","is_write_index":true}}]}"#;
     send("POST", "/_aliases", &admin, "", add, 200);
     for (method, path, body) in [

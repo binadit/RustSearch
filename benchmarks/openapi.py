@@ -26,7 +26,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexT
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex
+getSearch postSearch openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex
 """.split()
 
 
@@ -86,8 +86,10 @@ def call(port, method, url, body, media, token, compress):
 
 def check_operation(spec, port, tokens, path, method, operation, compress, state):
     name = operation["operationId"]
-    url = path.format(index="tickets-copy" if name in ("getIndexAlias", "headGetIndexAlias") else "tickets", name="current", id=name if "CreateDocument" in name else "1")
+    url = path.format(alias="current", new_index="tickets-fresh", index="tickets-copy" if name in ("getIndexAlias", "headGetIndexAlias") else "tickets", name="current", id=name if "CreateDocument" in name else "1")
 
+    if name == "rollover":
+        url += "?dry_run=true"
     if name == "openPit":
         url += "?keep_alive=30s"
     if name == "simulateIndexTemplate":
@@ -162,11 +164,13 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         entries = response["index_templates"]
         if len(entries) != 1 or entries[0]["name"] != "current" or entries[0]["index_template"]["priority"] != 2:
             raise AssertionError("Unexpected index template")
-    if name in ("listAliases","listAllAliases") and response["tickets-copy"]["aliases"] != {"current":{}}:
+    if name in ("listAliases","listAllAliases") and response["tickets-copy"]["aliases"] != {"current":{"is_write_index":True}}:
         raise AssertionError("Unexpected alias inventory")
+    if name == "rollover" and (not response["dry_run"] or response["rolled_over"] or response["old_index"] != "tickets-copy" or response["new_index"] != "tickets-fresh"):
+        raise AssertionError("Unexpected rollover preview")
     if name == "listIndexAliases" and response != {"tickets":{"aliases":{}}}:
         raise AssertionError("Expected index without aliases")
-    if name in ("getIndexAlias","getAlias") and response != {"tickets-copy":{"aliases":{"current":{}}}}:
+    if name in ("getIndexAlias","getAlias") and response != {"tickets-copy":{"aliases":{"current":{"is_write_index":True}}}}:
         raise AssertionError("Unexpected alias target")
     if name == "postReindex":
         if not response["created"] or response["total"] != response["created"] or response["failures"]:
