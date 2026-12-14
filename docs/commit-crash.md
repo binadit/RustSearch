@@ -23,7 +23,7 @@ node benchmarks/commit-crash.mjs target/debug/rustsearch --kill
 
 ## What is checked
 
-Each scenario uses one explicitly mapped physical index. The test records
+By default the probe uses one explicitly mapped physical index. The test records
 a confirmed insert and guarded replacement, a stale write rejected with
 409, a second insert and an acknowledged bulk delete of that second ID.
 The same bulk also contains a create conflict (409), a mapping error (400)
@@ -55,6 +55,40 @@ conditional write must still fail. A valid conditional update must use the
 next sequence number and increment the document version. A second restart
 checks all contents again.
 
+## Interrupt a dynamic schema rebuild
+
+Use a separate run for an automatically mapped index. The first command is a
+clean restart control. The second explicitly enables the timing-sensitive
+SIGKILL scenarios.
+
+```sh
+node benchmarks/commit-crash.mjs target/debug/rustsearch --rebuild
+node benchmarks/commit-crash.mjs target/debug/rustsearch --rebuild --kill
+```
+
+The first document establishes the mapping. The 128 pending creates add
+the Boolean field `instock`, forcing RustSearch to rebuild the index.
+For this mode, the commit point is the atomic replacement of `CURRENT`,
+which selects one generation directory. A commit inside a staging directory
+does not by itself make that generation active.
+
+- Before publication, the probe observes the staging generation's
+  intermediate commit. It must contain 17 copied live documents with the
+  previous sequence counter and primary term. After SIGKILL, `CURRENT`
+  must still select the original directory. Reopening must expose only
+  the original mapping and documents.
+- After publication, the probe observes a new `CURRENT`. After SIGKILL,
+  its selected generation must have advanced by exactly 128 revisions.
+  Reopening must recover the full new mapping and all 128 additions.
+  Exactly 64 documents must match `instock: true`.
+
+In both cases the probe verifies every document and revision, rejects a
+stale conditional write, then adds a separate Boolean field `recovered`
+with a valid conditional write. This must change the generation again.
+After a second restart, the full mapping, exact sources, active directory
+and counts must agree. The probe does not require unused directories to
+have been reclaimed. Each run removes only its own temporary data.
+
 ## Limits
 
 The earlier acknowledged operations must survive according to their final
@@ -67,4 +101,5 @@ The file observations bracket publication. They cannot establish the exact
 instruction interrupted, completion of a disk sync or durability after power
 loss. The operating system and its page cache remain active. This test covers
 one process and one physical index. It does not exercise concurrent writers,
-merges, rebuilds, hardware faults or recovery across machines.
+merges, interruption midway through copying an individual document,
+hardware faults or recovery across machines.

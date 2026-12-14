@@ -9,9 +9,10 @@ import {join,resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
 
-const [binary,option,...extra]=process.argv.slice(2);
-assert.ok(binary && !extra.length && (option===undefined || option==='--kill') && process.platform!=='win32',
-  'Usage: node benchmarks/commit-crash.mjs BINARY [--kill] (Unix only)');
+const [binary,...options]=process.argv.slice(2);
+const rebuild=options.includes('--rebuild'), kill=options.includes('--kill');
+assert.ok(binary && options.length===Number(rebuild)+Number(kill) && process.platform!=='win32',
+  'Usage: node benchmarks/commit-crash.mjs BINARY [--rebuild] [--kill] (Unix only)');
 const deadline=performance.now()+90000;
 function remaining(ms) {
   const available=Math.floor(deadline-performance.now());
@@ -56,6 +57,7 @@ async function start(root,run) {
 
 const action=(op,id,source)=>JSON.stringify({[op]:{_id:id}})+'\n'+(source?JSON.stringify(source)+'\n':'');
 const batch=Array.from({length:128},(_,n)=>['pending-'+n,{
+  ...(rebuild?{instock:n%2===0}:{}),
   n,label:Array.from({length:200},(_,i)=>'product'+n+'x'+i).join(' ')
 }]);
 const body=batch.map(([id,source])=>action('create',id,source)).join('');
@@ -65,7 +67,7 @@ const revision=({_seq_no,_primary_term,_version})=>({_seq_no,_primary_term,_vers
 
 async function seed(send) {
   const mapping={mappings:{properties:{label:{type:'text'},n:{type:'long'}}}};
-  assert.equal((await send('PUT','',mapping)).acknowledged,true);
+  if(!rebuild) assert.equal((await send('PUT','',mapping)).acknowledged,true);
   const old=await send('PUT','/_doc/main',original,201);
   const main=await send('PUT','/_doc/main'+token(old),updated);
   assert.equal(main._version,2);
@@ -94,6 +96,20 @@ async function seed(send) {
 }
 
 async function verify(send,expected) {
+  if(rebuild) {
+    const properties={label:{type:'text',fields:{keyword:{type:'keyword'}}},n:{type:'long'}};
+    if(expected.has('pending-0')) {
+      properties.instock={type:'boolean'};
+      const count=await send('POST','/_count',{query:{term:{instock:true}}});
+      assert.equal(count.count,batch.length/2);
+    }
+    if(expected.get('main')._source.recovered) {
+      properties.recovered={type:'boolean'};
+      const count=await send('POST','/_count',{query:{term:{recovered:true}}});
+      assert.equal(count.count,1);
+    }
+    assert.deepEqual(await send('GET','/_mapping'),{trial:{mappings:{properties}}});
+  }
   const ids=['main','bad','deleted',...Array.from({length:16},(_,n)=>'ack-'+n),...batch.map(([id])=>id)];
   const {docs}=await send('POST','/_mget',{ids});
   assert.equal(docs.length,ids.length);
@@ -107,7 +123,33 @@ async function verify(send,expected) {
 }
 
 const clock=dir=>JSON.parse(JSON.parse(readFileSync(join(dir,'meta.json'),'utf8')).payload);
-async function interrupt(server,dir,before,phase) {
+function active(dir) {
+  if(!rebuild) return dir;
+  const name=readFileSync(join(dir,'CURRENT'),'utf8');
+  assert.match(name,/^generation-[a-zA-Z0-9]+$/);
+  return join(dir,name);
+}
+
+// A new directory alone does not establish that the copy ran. Look for
+// the intermediate commit containing only the old live rows and their clock.
+function copied(dir,known,before,live) {
+  const name=readdirSync(dir).find(file=>file.startsWith('generation-')&&!known.has(file));
+  if(!name) return false;
+  let meta;
+  try {
+    meta=JSON.parse(readFileSync(join(dir,name,'meta.json'),'utf8'));
+  } catch(error) {
+    if(error.code==='ENOENT') return false;
+    throw error;
+  }
+  if(!meta.payload) return false;
+  const payload=JSON.parse(meta.payload);
+  return payload.seq_no===before.seq_no && payload.primary_term===before.primary_term &&
+    meta.segments.reduce((sum,s)=>sum+s.max_doc,0)===live;
+}
+
+async function interrupt(server,dir,before,phase,live) {
+  const prior=active(dir);
   const {child,port,stopped}=server;
   const known=new Set(readdirSync(dir));
   const pending=request({host:'127.0.0.1',port,path:'/trial/_bulk',method:'POST',agent:false,
@@ -118,25 +160,33 @@ async function interrupt(server,dir,before,phase) {
     pending.on('error',reject);
     pending.end(body,resolve);
   });
-  const missed='Missed '+phase+' publication boundary. Rerun --kill on an idle local machine.';
+  const missed='Missed '+phase+' publication boundary. Rerun this probe on an idle local machine.';
   try {
     await sent;
     let segment;
     const limit=performance.now()+remaining(10000);
     while(true) {
-      const current=clock(dir);
-      if(phase==='before') {
+      if(rebuild) {
+        const switched=active(dir)!==prior;
+        if(phase==='before') {
+          assert.ok(!switched,missed);
+          if(copied(dir,known,before,live)) break;
+        } else if(switched) break;
+      } else if(phase==='before') {
+        const current=clock(dir);
         assert.equal(current.seq_no,before.seq_no,missed);
         const fresh=readdirSync(dir).find(file=>file.endsWith('.term')&&!known.has(file));
         if(fresh && statSync(join(dir,fresh)).size>0) { segment=fresh; break; }
-      } else if(current.seq_no!==before.seq_no) break;
+      } else if(clock(dir).seq_no!==before.seq_no) break;
       assert.ok(performance.now()<limit && !response,missed);
       await delay(1);
     }
     assert.ok(child.kill('SIGKILL'),missed);
     assert.equal((await stopped).signal,'SIGKILL');
     if(segment) assert.ok(statSync(join(dir,segment)).size>0,missed);
-    assert.equal(clock(dir).seq_no,before.seq_no+(phase==='after'?batch.length:0),missed);
+    const committed=active(dir);
+    if(rebuild) assert.equal(committed!==prior,phase==='after',missed);
+    assert.equal(clock(committed).seq_no,before.seq_no+(phase==='after'?batch.length:0),missed);
   } finally {
     pending.destroy();
   }
@@ -150,7 +200,7 @@ async function trial(phase) {
     await start(root,async server=>{
       ledger=await seed(server.send);
       await verify(server.send,ledger.expected);
-      before=clock(dir);
+      before=clock(active(dir));
       assert.equal(before.primary_term,ledger.main._primary_term);
       if(phase==='control') {
         const reply=await server.send('POST','/_bulk',body);
@@ -161,27 +211,35 @@ async function trial(phase) {
           assert.equal(create._id,batch[i][0]);
           assert.equal(create._seq_no,before.seq_no+i);
         }
-      } else await interrupt(server,dir,before,phase);
+      } else await interrupt(server,dir,before,phase,ledger.expected.size);
     });
     const {old,main,expected}=ledger;
     if(phase!=='before') for(const [i,[id,source]] of batch.entries()) {
       expected.set(id,{_source:source,_version:1,_primary_term:before.primary_term,_seq_no:before.seq_no+i});
     }
     const next=before.seq_no+(phase==='before'?0:batch.length);
+    const selected=active(dir);
     await start(root,async ({send})=>{
+      assert.equal(active(dir),selected);
       await verify(send,expected);
       await send('PUT','/_doc/main'+token(old),original,409);
-      const ack=await send('PUT','/_doc/main'+token(main),{n:3,label:'recovered'});
+      const source={n:3,label:'recovered',...(rebuild?{recovered:true}:{})};
+      const ack=await send('PUT','/_doc/main'+token(main),source);
+      if(rebuild) assert.notEqual(active(dir),selected);
       assert.equal(ack._seq_no,next);
       assert.equal(ack._primary_term,before.primary_term);
       assert.equal(ack._version,3);
-      expected.set('main',{...revision(ack),_source:{n:3,label:'recovered'}});
+      expected.set('main',{...revision(ack),_source:source});
     });
-    await start(root,({send})=>verify(send,expected));
-    console.log(phase, 'publication: verified all acknowledged changes,',expected.size-17,'batch rows, and subsequent guarded write');
+    const last=active(dir);
+    await start(root,({send})=>{
+      assert.equal(active(dir),last);
+      return verify(send,expected);
+    });
+    console.log(rebuild?'rebuild':'commit',phase, 'publication: verified all acknowledged changes,',expected.size-17,'batch rows, and subsequent guarded write');
   } finally {
     rmSync(root,{recursive:true,force:true});
   }
 }
 
-for(const phase of option?['before','after']:['control']) await trial(phase);
+for(const phase of kill?['before','after']:['control']) await trial(phase);
