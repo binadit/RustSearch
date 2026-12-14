@@ -23,6 +23,8 @@ Use [snapshot comparison](docs/compare-exports.md) on authorized [exports](docs/
 
 [Verify imported records](docs/verify-export.md) on an idle, authorized physical target. Use an index-specific reader. Differences require investigation before cutover.
 
+For an authenticated source, run the [scoped metadata check](docs/assess-https.md). Treat exit 2 as incomplete coverage and exit 1 as a failed assessment. Use [effective read checks](docs/compare-reads.md) for a sample of physical document IDs. Exit 2 here means the observed grants differ. Stop the migration on either nonzero result until reviewed.
+
 Use [access comparison](docs/compare-access.md) on complete effective read/write decisions. Keep unknown grants unresolved. Never infer rights from matching document counts.
 
 Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze traffic changes when either reader is stale. Keep the old installation and replay post-cutover writes before rollback.
@@ -33,7 +35,8 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | --- | --- | --- |
 | Refresh all local readers (main only) | POST /_refresh | Admin only. Never use global refresh to pull a replica snapshot. |
 | Inspect physical readers (main only) | [CAT indices](docs/cat-indices.md) | Admin only. A stream can have multiple rows. |
-| Inspect worker limits (main only) | [Admission](docs/admission.md) | CLI admin key required. Samples can change independently. |
+| Inspect individual leaf fields (main only) | [Field mappings](docs/field-mapping.md) | GET /{index}/_mapping/field/{fields} with a read grant. Use 1 to 64 unique explicit names on one physical index. |
+| Inspect worker limits (main only) | [Admission](docs/admission.md) | Use a dedicated `monitor` grant for GET or HEAD. Admin also works. Samples can change independently. |
 | Count all readers (main only) | [Global count](docs/global-count.md) | Admin only. Each physical reader counts once. |
 | Inspect all field definitions (main only) | [Global mappings](docs/global-mapping.md) | Admin only. Prefer the scoped mapping route for one name. |
 | Inspect searchable segments (main only) | [Segments](docs/segments.md) | Admin only. Logical bytes exclude disk overhead. |
