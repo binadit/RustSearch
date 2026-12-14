@@ -85,3 +85,5 @@ Run `bash benchmarks/snapshot-upgrade.sh target/debug/rustsearch /path/to/rs1-cl
 See the [local recovery drill](restore-drill.md) for a timed restore and reconciliation of later writes.
 
 For local incremental storage of frozen rs2 files, see [chunked backups](backup-rs2.md). Keep the manifest digest separately.
+
+See the [downgrade drill](downgrade.md) for replay into a separate legacy installation from a frozen rs1 snapshot.

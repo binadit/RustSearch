@@ -8,6 +8,7 @@ node benchmarks/assess.mjs
 node benchmarks/assess-https.mjs
 node --check benchmarks/export-security.mjs
 node --check benchmarks/million.mjs
+node --check benchmarks/downgrade.mjs
 node benchmarks/export-https.mjs
 node benchmarks/compare-exports.mjs
 cargo fmt --all --check
