@@ -6,7 +6,7 @@ Search JSON documents with a single native binary, a directory on disk and a fam
 
 **0.2.0-beta.1** runs on loopback. Start with disposable copies of your data on a trusted machine. The CLI supports optional [bearer tokens](#control-local-access). Authentication is off by default. Keep the HTTP listener private.
 
-**Which version do I need?** The downloads below are for `0.2.0-beta.1`. Multi-search, numeric metrics and local active/passive failover are available only in the [main branch](docs/installation.md#build-from-source). Use the [beta.1 contract](https://github.com/binadit/RustSearch/blob/v0.2.0-beta.1/docs/openapi.json) with the published binary.
+**Which version do I need?** The downloads below are for `0.2.0-beta.1`. Explicit index refresh, multi-search, numeric metrics and local active/passive failover are available only in the [main branch](docs/installation.md#build-from-source). Use the [beta.1 contract](https://github.com/binadit/RustSearch/blob/v0.2.0-beta.1/docs/openapi.json) with the published binary.
 
 ## Why build another search engine?
 
@@ -155,7 +155,8 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | Index management | PUT, GET, HEAD and DELETE on the index, GET `/_mapping` | Explicit mappings are strict. DELETE removes the index. |
 | Documents | PUT, GET and DELETE `/_doc/{id}`, POST `/_update/{id}` | PUT replaces a document. Update requires an existing document. |
 | Create only | POST `/_doc` for a generated ID, PUT or POST `/_create/{id}` for a known ID | A create-only collision returns HTTP 409. Save the generated `_id` for later retrieval. |
-| Retrieval | GET `/_source/{id}`, GET or POST `/_mget` | Up to 256 IDs and 16 MiB per multi-get response. |
+| Refresh (main) | GET or POST `/_refresh` | Write permission. Reopen the committed local reader. Writes already refresh synchronously. A follower stays on its current snapshot. |
+| Retrieval | GET or HEAD `/_source/{id}`, GET or POST `/_mget` | Up to 256 IDs and 16 MiB per multi-get response. |
 | Bulk | PUT or POST `/_bulk` | NDJSON, one index, up to 10,000 actions. Use `index`, `create` or `delete` once per ID. Only delete always requires `_id`. |
 | Search and count | GET or POST `/_search` and `/_count` with JSON | `match_all`, `match`, `multi_match`, `match_phrase`, `prefix`, `wildcard`, `term`, `terms`, `ids`, `range` and `bool`. One sort key. |
 | Aggregations | `aggs` or `aggregations` in `/_search` | Terms buckets with optional distinct keyword counts. Numeric metrics require main. |

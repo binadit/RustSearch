@@ -7,7 +7,7 @@
       "name": "Apache 2.0",
       "identifier": "Apache-2.0"
     },
-    "description": "Development contract for main. The published 0.2.0-beta.1 binary lacks _msearch and top-level numeric metrics. Loopback only. Authentication is optional at startup. When --auth-file is enabled every JSON request requires a bearer token. Admin includes all index grants. Replicas reject writes. Up to 32 indexes, 8 MiB per body and 16 active tasks. Up to 160 search, multi-search or count requests of at most 64 KiB may wait for 250 ms. Other requests can receive immediate HTTP 429. Use POST when a client cannot send a JSON body with GET."
+    "description": "Development contract for main. The published 0.2.0-beta.1 binary lacks _refresh, _msearch and top-level numeric metrics. Loopback only. Authentication is optional at startup. When --auth-file is enabled every JSON request requires a bearer token. Admin includes all index grants. Replicas reject writes. Up to 32 indexes, 8 MiB per body and 16 active tasks. Up to 160 search, multi-search or count requests of at most 64 KiB may wait for 250 ms. Other requests can receive immediate HTTP 429. Use POST when a client cannot send a JSON body with GET."
   },
   "servers": [
     {
@@ -43,6 +43,35 @@
           },
           "403": {
             "$ref": "#/components/responses/Error403"
+          }
+        }
+      },
+      "head": {
+        "operationId": "ping",
+        "summary": "Check server availability",
+        "x-required-grant": "admin",
+        "description": "Required grant when authentication is enabled: admin.",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
           }
         }
       }
@@ -480,6 +509,35 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "head": {
+        "operationId": "sourceExists",
+        "summary": "Check for a stored source",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success"
           },
           "400": {
             "$ref": "#/components/responses/Error400"
@@ -1625,6 +1683,109 @@
           }
         },
         "x-required-grant": "read:{index}"
+      }
+    },
+    "/{index}/_refresh": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getRefresh",
+        "summary": "Refresh the local reader",
+        "x-required-grant": "write:{index}",
+        "description": "Requires write:{index}. Reopens the committed local generation. On a follower this does not pull a newer snapshot.",
+        "responses": {
+          "200": {
+            "description": "One local shard refreshed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "_shards"
+                  ],
+                  "properties": {
+                    "_shards": {
+                      "const": {
+                        "total": 1,
+                        "successful": 1,
+                        "failed": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postRefresh",
+        "summary": "Refresh the local reader",
+        "x-required-grant": "write:{index}",
+        "description": "Requires write:{index}. Reopens the committed local generation. On a follower this does not pull a newer snapshot.",
+        "responses": {
+          "200": {
+            "description": "One local shard refreshed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "_shards"
+                  ],
+                  "properties": {
+                    "_shards": {
+                      "const": {
+                        "total": 1,
+                        "successful": 1,
+                        "failed": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
       }
     }
   },

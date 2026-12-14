@@ -28,6 +28,7 @@ for (const port of process.argv.slice(2)) {
     req.setTimeout(10000, () => req.destroy(new Error('request timeout')));
     req.end(body);
   });
+  await call('HEAD','/',200);
   assert.ok((await call('GET','/',200)).version.number);
   assert.equal((await call('GET','/_cluster/health',200)).number_of_nodes,1);
   assert.equal(Object.keys((await call('GET','/_nodes',200)).nodes).length,1);
@@ -38,14 +39,23 @@ for (const port of process.argv.slice(2)) {
       assert.equal((await call('GET',base+suffix,200))[index].mappings.properties.code.type,'keyword');
     }
     await call('HEAD',base+'/_doc/a',404);
+    await call('HEAD',base+'/_source/a',404);
     for (const [method,id] of [['PUT','a'],['POST','b']]) {
       const path = base+'/_create/'+id;
       assert.equal((await call(method,path,201,{code:id}))._id,id);
       await call(method,path,409,{code:'changed'});
       await call('HEAD',base+'/_doc/'+id,200);
+      await call('HEAD',base+'/_source/'+id,200);
     }
-    const auto = await call('POST',base+'/_doc?refresh=true',201,{code:'c'});
+    const auto = await call('POST',base+'/_doc',201,{code:'c'});
     assert.ok(auto._id);
+    for (const method of ['POST','GET']) {
+      const {_shards} = await call(method,base+'/_refresh',200);
+      assert.equal(_shards.failed,0);
+      assert.ok(_shards.successful > 0);
+      assert.ok(_shards.total >= _shards.successful);
+      assert.equal((await call('GET',base+'/_count',200)).count,3);
+    }
     const multi = await call('GET',base+'/_mget',200,{ids:['b','missing','a']});
     assert.deepEqual(multi.docs.map(doc => doc._source?.code),['b',undefined,'a']);
     const hits = (await call('GET',base+'/_search',200,{query:{term:{code:'c'}}})).hits;

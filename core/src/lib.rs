@@ -372,6 +372,12 @@ impl Index {
         Ok(())
     }
 
+    /// Reopen the current committed generation, including after a failed reload.
+    pub fn refresh(&self) -> Result<()> {
+        self.reader.reload()?;
+        Ok(())
+    }
+
     pub fn put(&self, id: &str, source: Value) -> Result<()> {
         self.bulk(vec![(id.into(), Some(source))])
     }

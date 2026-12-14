@@ -414,7 +414,7 @@ GET /{index}/_msearch/template	msearch_template.2	1.0	unverified	-
 GET /{index}/_mtermvectors	mtermvectors.2	1.0	unverified	-
 GET /{index}/_rank_eval	rank_eval.2	1.0	unverified	-
 GET /{index}/_recovery	indices.recovery.1	1.0	unverified	-
-GET /{index}/_refresh	indices.refresh.2	1.0	unverified	-
+GET /{index}/_refresh	indices.refresh.2	1.0	partial	benchmarks/parity.mjs
 GET /{index}/_search	search.2	1.0	partial	benchmarks/parity.mjs
 GET /{index}/_search/template	search_template.2	1.0	unverified	-
 GET /{index}/_search_shards	search_shards.2	1.0	unverified	-
@@ -432,7 +432,7 @@ GET /{index}/_tier	indices.get_tier_status.0	3.7	unverified	-
 GET /{index}/_upgrade	indices.get_upgrade.1	1.0	unverified	-
 GET /{index}/_validate/query	indices.validate_query.2	1.0	unverified	-
 GET /{index}/ingestion/_state	ingestion.get_state.0	3.1	unverified	-
-HEAD /	ping.0	1.0	unverified	-
+HEAD /	ping.0	1.0	partial	benchmarks/parity.mjs
 HEAD /_alias/{name}	indices.exists_alias.0	1.0	unverified	-
 HEAD /_component_template/{name}	cluster.exists_component_template.0	1.0	unverified	-
 HEAD /_index_template/{name}	indices.exists_index_template.0	1.0	unverified	-
@@ -442,7 +442,7 @@ HEAD /{index}	indices.exists.0	1.0	partial	benchmarks/client.cjs
 HEAD /{index}/_alias	indices.exists_alias.2	1.0	unverified	-
 HEAD /{index}/_alias/{name}	indices.exists_alias.1	1.0	unverified	-
 HEAD /{index}/_doc/{id}	exists.0	1.0	partial	benchmarks/parity.mjs
-HEAD /{index}/_source/{id}	exists_source.0	1.0	unverified	-
+HEAD /{index}/_source/{id}	exists_source.0	1.0	partial	benchmarks/parity.mjs
 PATCH /_plugins/_search_relevance/experiments/{experiment_id}	search_relevance.patch_experiment.0	3.6	unverified	-
 PATCH /_plugins/_security/api/actiongroups	security.patch_action_groups.1	1.0	unverified	-
 PATCH /_plugins/_security/api/actiongroups/{action_group}	security.patch_action_group.0	1.0	unverified	-
@@ -668,7 +668,7 @@ POST /{index}/_msearch/template	msearch_template.3	1.0	unverified	-
 POST /{index}/_mtermvectors	mtermvectors.3	1.0	unverified	-
 POST /{index}/_open	indices.open.0	1.0	unverified	-
 POST /{index}/_rank_eval	rank_eval.3	1.0	unverified	-
-POST /{index}/_refresh	indices.refresh.3	1.0	unverified	-
+POST /{index}/_refresh	indices.refresh.3	1.0	partial	benchmarks/parity.mjs
 POST /{index}/_scale	indices.scale.0	3.0	unverified	-
 POST /{index}/_search	search.3	1.0	partial	benchmarks/catalog.mjs
 POST /{index}/_search/point_in_time	create_pit.0	2.4	unverified	-

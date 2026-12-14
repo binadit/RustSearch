@@ -24,6 +24,7 @@ dynamic = ['PUT /{index}/_doc/{id}', 'POST /{index}/_mget', 'GET /{index}/_sourc
 client = ['GET /{index}/_count', 'HEAD /{index}', 'PUT /{index}/_bulk', 'POST /{index}/_update/{id}']
 multi = ['GET /{index}/_msearch', 'POST /{index}/_msearch']
 parity = [
+  'HEAD /', 'HEAD /{index}/_source/{id}', 'GET /{index}/_refresh', 'POST /{index}/_refresh',
   'GET /', 'GET /_cluster/health', 'GET /_nodes', 'GET /_cat/indices', 'GET /{index}',
   'GET /{index}/_mapping', 'HEAD /{index}/_doc/{id}', 'PUT /{index}/_create/{id}',
   'POST /{index}/_create/{id}', 'POST /{index}/_doc', 'GET /{index}/_mget', 'GET /{index}/_search'

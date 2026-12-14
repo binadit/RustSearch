@@ -305,6 +305,7 @@ fn open_catalog(
         )
         .route("/healthz", get(|| async { Json(json!({"ok":true})) }))
         .route("/{index}", put(handle).get(handle).delete(handle))
+        .route("/{index}/_refresh", get(handle).post(handle))
         .route("/{index}/_mapping", get(handle))
         .route("/{index}/_source/{id}", get(handle))
         .route(
@@ -348,8 +349,11 @@ async fn handle(
             return Err(invalid("invalid index name"));
         }
         let action = uri.path().split('/').nth(2).unwrap_or("");
+        if action == "_refresh" && (!bytes.is_empty() || method == Method::HEAD) {
+            return Err(invalid("refresh expects GET or POST without a body"));
+        }
         let modifying = !matches!(method, Method::GET | Method::HEAD)
-            && !matches!(action, "_search" | "_count" | "_mget");
+            && !matches!(action, "_search" | "_count" | "_mget" | "_refresh");
         let _mark = catalog.mirror.write_guard(modifying)?;
         let writing = matches!(action, "_doc" | "_bulk" | "_update" | "_create")
             && !matches!(method, Method::GET | Method::HEAD);
@@ -440,7 +444,7 @@ async fn handle(
             }
         }
         let entry = indices.get(name).ok_or_else(missing)?;
-        let _guard = if writing {
+        let _guard = if writing || action == "_refresh" {
             Some(entry.writes.lock().map_err(|_| ApiError::internal())?)
         } else {
             None
@@ -457,6 +461,10 @@ async fn handle(
         let index = &active.index;
         let result = match action {
             "" | "_mapping" => json!({name:{"mappings":query::describe(index.schema())}}),
+            "_refresh" => {
+                index.refresh()?;
+                json!({"_shards":{"total":1,"successful":1,"failed":0}})
+            }
             "_source" => index.get(&path["id"])?.ok_or_else(|| {
                 ApiError(
                     StatusCode::NOT_FOUND,

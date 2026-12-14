@@ -1,6 +1,6 @@
 # RustSearch integration contract for AI agents
 
-Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks multi-search, numeric metrics and `--failover`. Use the [tagged API contract](https://github.com/binadit/RustSearch/blob/v0.2.0-beta.1/docs/openapi.json) for beta.1. Confirm build provenance before using main-only features. The [OpenAPI 3.1 file](docs/openapi.json) describes the HTTP interface. [Install locally](docs/installation.md) and review [replication](docs/replication.md) before choosing a write target. Read [the tested feature list](README.md#opensearch-compatibility) before porting an OpenSearch client. Roadmap items are not capabilities.
+Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks explicit index refresh, multi-search, numeric metrics and `--failover`. Use the [tagged API contract](https://github.com/binadit/RustSearch/blob/v0.2.0-beta.1/docs/openapi.json) for beta.1. Confirm build provenance before using main-only features. The [OpenAPI 3.1 file](docs/openapi.json) describes the HTTP interface. [Install locally](docs/installation.md) and review [replication](docs/replication.md) before choosing a write target. Read [the tested feature list](README.md#opensearch-compatibility) before porting an OpenSearch client. Roadmap items are not capabilities.
 
 ## Connect safely
 
