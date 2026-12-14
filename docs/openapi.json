@@ -2044,6 +2044,26 @@
                         }
                       }
                     }
+                  },
+                  "sum_bucket_result": {
+                    "sum_bucket": {
+                      "buckets_path": "bands>_count"
+                    }
+                  },
+                  "avg_bucket_result": {
+                    "avg_bucket": {
+                      "buckets_path": "bands>_count"
+                    }
+                  },
+                  "min_bucket_result": {
+                    "min_bucket": {
+                      "buckets_path": "bands>_count"
+                    }
+                  },
+                  "max_bucket_result": {
+                    "max_bucket": {
+                      "buckets_path": "bands>_count"
+                    }
                   }
                 },
                 "sort": [
@@ -8722,6 +8742,98 @@
           },
           {
             "$ref": "#/components/schemas/FilterAggregation"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "sum_bucket": {
+                "type": "object",
+                "properties": {
+                  "buckets_path": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{1,128}>_count$",
+                    "description": "Direct sibling numeric histogram only."
+                  }
+                },
+                "required": [
+                  "buckets_path"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "sum_bucket"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "avg_bucket": {
+                "type": "object",
+                "properties": {
+                  "buckets_path": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{1,128}>_count$",
+                    "description": "Direct sibling numeric histogram only."
+                  }
+                },
+                "required": [
+                  "buckets_path"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "avg_bucket"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "min_bucket": {
+                "type": "object",
+                "properties": {
+                  "buckets_path": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{1,128}>_count$",
+                    "description": "Direct sibling numeric histogram only."
+                  }
+                },
+                "required": [
+                  "buckets_path"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "min_bucket"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "max_bucket": {
+                "type": "object",
+                "properties": {
+                  "buckets_path": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{1,128}>_count$",
+                    "description": "Direct sibling numeric histogram only."
+                  }
+                },
+                "required": [
+                  "buckets_path"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "max_bucket"
+            ],
+            "additionalProperties": false
           }
         ]
       },
@@ -9115,6 +9227,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/FilterResult"
+                },
+                {
+                  "$ref": "#/components/schemas/BucketExtremum"
                 }
               ]
             }
@@ -12083,6 +12198,29 @@
         ],
         "additionalProperties": false,
         "description": "Use with a comma-separated path only. Long field first. Sum of from and size at most 1000."
+      },
+      "BucketExtremum": {
+        "type": "object",
+        "properties": {
+          "keys": {
+            "type": "array",
+            "maxItems": 1024,
+            "items": {
+              "type": "string"
+            }
+          },
+          "value": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "keys",
+          "value"
+        ],
+        "additionalProperties": false
       }
     }
   }

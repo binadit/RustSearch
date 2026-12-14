@@ -398,6 +398,11 @@ fn boolean(q: &Value) -> Result<Boolean> {
     })
 }
 
+mod bucket;
+pub enum Projection {
+    Terms(Terms),
+    Pipeline(bucket::Pipeline),
+}
 pub struct Terms {
     pub name: String,
     pub field: String,
@@ -613,7 +618,7 @@ fn sort_field(item: &Value) -> Result<Sort> {
     })
 }
 
-pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Terms>)> {
+pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Projection>)> {
     let allowed: &[&str] = if count {
         &["query"]
     } else {
@@ -683,7 +688,7 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Terms>)> {
     if body.contains_key("search_after") && search.cursor.is_none() {
         return Err(invalid("search_after requires an explicit _id tie-breaker"));
     }
-    let mut terms = Vec::new();
+    let mut projections = Vec::new();
     if let Some(aggs) = aggregations(body)? {
         let aggs = aggs
             .as_object()
@@ -698,6 +703,10 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Terms>)> {
             }
             if agg.get("terms").is_none() {
                 let (kind, options) = single(agg)?;
+                if let Some(pipeline) = bucket::Pipeline::parse(name, kind, options, aggs)? {
+                    projections.push(Projection::Pipeline(pipeline));
+                    continue;
+                }
                 let kind = if kind == "histogram" {
                     histogram(options)?
                 } else if kind == "date_histogram" {
@@ -720,30 +729,36 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Terms>)> {
             if !search.facets.contains(&field) {
                 search.facets.push(field.clone());
             }
-            terms.push(Terms {
+            projections.push(Projection::Terms(Terms {
                 name: name.clone(),
                 cardinality_name,
                 field,
                 size,
-            });
+            }));
         }
     }
-    Ok((search, terms))
+    Ok((search, projections))
 }
 
 /// Typed response keys identify the result variant to the Java client. Prefix
 /// labels before execution so repeated child names count toward the output budget.
-pub fn type_keys(search: &mut Search, terms: &mut [Terms], schema: &Schema) -> Result<()> {
-    if terms
-        .iter()
-        .any(|term| schema.get(&term.field) != Some(&FieldType::Keyword))
-    {
-        return Err(invalid("typed terms require a keyword field"));
-    }
-    for term in terms {
-        term.name.insert_str(0, "sterms#");
-        if let Some(child) = &mut term.cardinality_name {
-            child.insert_str(0, "cardinality#");
+pub fn type_keys(
+    search: &mut Search,
+    projections: &mut [Projection],
+    schema: &Schema,
+) -> Result<()> {
+    for projection in projections {
+        match projection {
+            Projection::Pipeline(pipeline) => pipeline.type_keys(),
+            Projection::Terms(term) => {
+                if schema.get(&term.field) != Some(&FieldType::Keyword) {
+                    return Err(invalid("typed terms require a keyword field"));
+                }
+                term.name.insert_str(0, "sterms#");
+                if let Some(child) = &mut term.cardinality_name {
+                    child.insert_str(0, "cardinality#");
+                }
+            }
         }
     }
     type_metrics(&mut search.metrics);
@@ -782,7 +797,7 @@ pub fn output(
     request: &Search,
     index: &str,
     mut result: SearchResult,
-    terms: Vec<Terms>,
+    projections: Vec<Projection>,
     took: u128,
 ) -> Result<Value> {
     let hits: Vec<_> = result
@@ -802,15 +817,22 @@ pub fn output(
     if request.uses_candidates() {
         out["_rustsearch"] = json!({"approximate":true});
     }
-    if !terms.is_empty() || !result.metrics.is_empty() {
+    if !projections.is_empty() || !result.metrics.is_empty() {
         let mut aggs: Object = result.metrics.into_iter().collect();
-        let counts = if terms.iter().any(|term| term.cardinality_name.is_some()) {
+        let counts = if request.cardinality.is_some() {
             &result.variant_facets
         } else {
             &result.facets
         };
         let mut label_budget = 16usize * 1024 * 1024;
-        for term in terms {
+        for projection in projections {
+            let term = match projection {
+                Projection::Pipeline(pipeline) => {
+                    pipeline.append(&mut aggs)?;
+                    continue;
+                }
+                Projection::Terms(term) => term,
+            };
             let mut buckets: Vec<_> = counts
                 .get(&term.field)
                 .ok_or(ApiError::internal())?

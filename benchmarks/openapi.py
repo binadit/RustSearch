@@ -237,6 +237,9 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         bands = [(b["key"], b["doc_count"]) for b in metrics["bands"]["buckets"]]
         if bands != [(0, 1), (10, 1), (20, 0)]:
             raise AssertionError("Unexpected histogram counts")
+        for kind, expected_bucket in [("sum",{"value":2}),("avg",{"value":2/3}),("min",{"value":0,"keys":["20.0"]}),("max",{"value":1,"keys":["0.0","10.0"]})]:
+            if metrics[kind+"_bucket_result"] != expected_bucket:
+                raise AssertionError("Unexpected histogram pipeline result")
         if not any(item["sort"] == [5, "1"] and item["_score"] is None for item in response["hits"]["hits"]):
             raise AssertionError("Expected stable cursor on ticket 1")
         if metrics["printers"] != {"doc_count": 1, "duration": expected}:
