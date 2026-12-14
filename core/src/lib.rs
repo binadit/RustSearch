@@ -392,6 +392,17 @@ impl Index {
         })
     }
 
+    /// Drain indexing and background merges before moving or reusing this directory.
+    pub fn close(self) -> Result<()> {
+        self.writer
+            .into_inner()
+            .map_err(|_| Error::WriterUnavailable)?
+            .ok_or(Error::WriterUnavailable)?
+            .inner
+            .wait_merging_threads()?;
+        Ok(())
+    }
+
     pub fn schema(&self) -> &BTreeMap<String, FieldType> {
         &self.types
     }

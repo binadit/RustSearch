@@ -46,12 +46,14 @@ pub(super) struct Stream {
     template: String,
 }
 
-impl Stream {
-    fn open(root: &Dir) -> Result<Self> {
+impl Manifest {
+    fn read(root: &Dir) -> Result<Self> {
+        if !root.symlink_metadata()?.is_dir() {
+            return Err(ApiError::internal());
+        }
         let path = root.join(FILE);
         let info = path.symlink_metadata()?;
-        if !root.symlink_metadata()?.is_dir()
-            || !info.is_file()
+        if !info.is_file()
             || info.len() > 128 * 1024
             || !root.join(DATA).symlink_metadata()?.is_dir()
         {
@@ -79,6 +81,13 @@ impl Stream {
         {
             return Err(ApiError::internal());
         }
+        Ok(m)
+    }
+}
+
+impl Stream {
+    fn open(root: &Dir) -> Result<Self> {
+        let m = Manifest::read(root)?;
         let index = Index::open(root.join(DATA))?;
         if index.schema() != &m.schema {
             return Err(ApiError::internal());
@@ -94,6 +103,10 @@ impl Stream {
         })
     }
 
+    pub fn uuid(&self) -> &str {
+        &self.uuid
+    }
+
     fn describe(&self) -> Value {
         json!({"name":self.name,"timestamp_field":{"name":"@timestamp"},
                "indices":[{"index_name":self.backing,"index_uuid":self.uuid}],
@@ -106,6 +119,14 @@ impl Stream {
 pub(super) struct Registry {
     enabled: bool,
     entries: RwLock<BTreeMap<String, Option<Arc<Stream>>>>,
+}
+
+fn reserved() -> ApiError {
+    ApiError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "unavailable",
+        "stream temporarily unavailable".into(),
+    )
 }
 
 impl Registry {
@@ -125,12 +146,19 @@ impl Registry {
             entries: RwLock::new(entries),
         })
     }
+    pub fn identity(&self, name: &str) -> Result<Option<String>> {
+        let entries = self.entries.read().map_err(|_| ApiError::internal())?;
+        entries
+            .get(name)
+            .map(|entry| entry.as_ref().map(|s| s.uuid.clone()).ok_or_else(reserved))
+            .transpose()
+    }
     pub fn get(&self, name: &str) -> Result<Option<Arc<Stream>>> {
         self.entries
             .read()
             .map_err(|_| ApiError::internal())?
             .get(name)
-            .map(|s| s.clone().ok_or_else(ApiError::internal))
+            .map(|s| s.clone().ok_or_else(reserved))
             .transpose()
     }
     pub fn all(&self) -> Result<Vec<Arc<Stream>>> {
@@ -138,7 +166,7 @@ impl Registry {
             .read()
             .map_err(|_| ApiError::internal())?
             .values()
-            .map(|s| s.clone().ok_or_else(ApiError::internal))
+            .map(|s| s.clone().ok_or_else(reserved))
             .collect()
     }
 }
@@ -223,6 +251,131 @@ fn create(c: &Catalog, name: &str) -> Result<Json<Value>> {
     Ok(Json(json!({"acknowledged":true})))
 }
 
+fn condition(headers: &HeaderMap) -> Result<Option<&str>> {
+    let mut values = headers.get_all("if-match").iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    let id = value
+        .to_str()
+        .ok()
+        .and_then(|s| s.strip_prefix('"'))
+        .and_then(|s| s.strip_suffix('"'))
+        .filter(|s| {
+            s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()) && values.next().is_none()
+        })
+        .ok_or_else(|| invalid("If-Match requires one quoted backing index UUID"))?;
+    Ok(Some(id))
+}
+
+fn retire(c: &Catalog, name: &str, headers: &HeaderMap) -> Result<Json<Value>> {
+    let expected = condition(headers)?;
+    let observed = match expected {
+        Some(id) => Some(id.to_owned()),
+        None => c.streams.identity(name)?,
+    };
+    let _creation = c.creating.lock().map_err(|_| ApiError::internal())?;
+    // Drain active document writes and queries, then reserve this one name.
+    // Release the global index guard before waiting on merges or filesystem sync.
+    let stream = {
+        let _indices = c.indices.write().map_err(|_| ApiError::internal())?;
+        let mut entries = c
+            .streams
+            .entries
+            .write()
+            .map_err(|_| ApiError::internal())?;
+        let slot = entries.get_mut(name);
+        let current = slot
+            .as_deref()
+            .map(|s| s.as_ref().map(|s| s.uuid()).ok_or_else(ApiError::internal))
+            .transpose()?;
+        if expected.is_some() && current != expected {
+            return Err(ApiError(
+                StatusCode::PRECONDITION_FAILED,
+                "precondition_failed",
+                "stream identity differs".into(),
+            ));
+        }
+        if current.is_some() && current != observed.as_deref() {
+            return Err(super::conflict());
+        }
+        let Some(slot) = slot else {
+            return Ok(Json(json!({"acknowledged":true})));
+        };
+        let owned = slot.take().ok_or_else(ApiError::internal)?;
+        Arc::try_unwrap(owned).map_err(|busy| {
+            *slot = Some(busy);
+            ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                "busy",
+                "stream still in use".into(),
+            )
+        })?
+    };
+    let root = c.dir.join(format!("index-{}", stream.backing));
+    let retired = c.dir.join(format!(".retired-stream-{}", stream.uuid));
+    let prepare = || -> Result<()> {
+        let manifest = Manifest::read(&root)?;
+        if manifest.uuid != stream.uuid
+            || manifest.template != stream.template
+            || manifest.schema != *stream.entry.read()?.index.schema()
+        {
+            return Err(ApiError::internal());
+        }
+        // Exclusive creation refuses pre-existing files, symlinks and directories.
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&retired)?;
+        Ok(())
+    };
+    if let Err(error) = prepare() {
+        c.streams
+            .entries
+            .write()
+            .map_err(|_| ApiError::internal())?
+            .insert(name.into(), Some(Arc::new(stream)));
+        return Err(error);
+    }
+    // Never delete files recursively. A failed drain keeps the name reserved
+    // until restart rather than allowing a stale writer to touch its successor.
+    stream
+        .entry
+        .generation
+        .into_inner()
+        .map_err(|_| ApiError::internal())?
+        .index
+        .close()?;
+    let before_commit = || -> Result<()> {
+        sync_directory(&c.dir)?;
+        fs::rename(&root, retired.join("payload"))?;
+        Ok(())
+    };
+    if let Err(error) = before_commit() {
+        let _ = fs::remove_dir(&retired); // only our own empty directory
+        let reopened = Stream::open(&root)?;
+        c.streams
+            .entries
+            .write()
+            .map_err(|_| ApiError::internal())?
+            .insert(name.into(), Some(Arc::new(reopened)));
+        return Err(error);
+    }
+    // A sync failure after the rename has an uncertain outcome. Do not
+    // acknowledge it or allow name reuse while this process is running.
+    sync_directory(&retired)?;
+    sync_directory(&c.dir)?;
+    c.streams
+        .entries
+        .write()
+        .map_err(|_| ApiError::internal())?
+        .remove(name);
+    Ok(Json(json!({"acknowledged":true})))
+}
+
 // The strict Date mapper validates RFC3339 and the representable range.
 // Here reject the mapper's additional date-only form, arrays and missing/null.
 pub(super) fn timestamp(doc: &Value) -> bool {
@@ -237,7 +390,10 @@ pub(super) fn routes() -> Router<Arc<Catalog>> {
         .route("/_data_stream", get(handle))
         .route("/_data_stream/_stats", get(stats))
         .route("/_data_stream/{name}/_stats", get(stats))
-        .route("/_data_stream/{name}", get(handle).put(handle))
+        .route(
+            "/_data_stream/{name}",
+            get(handle).put(handle).delete(handle),
+        )
         .layer(DefaultBodyLimit::max(1024))
 }
 
@@ -295,7 +451,7 @@ async fn handle(
     State(c): State<Arc<Catalog>>,
     Path(path): Path<BTreeMap<String, String>>,
     RawQuery(options): RawQuery,
-    method: Method,
+    (method, uri): (Method, axum::http::Uri),
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<Value>> {
@@ -309,7 +465,7 @@ async fn handle(
             "expected a local stream name without body or options",
         ));
     }
-    if method == Method::PUT {
+    if matches!(method, Method::PUT | Method::DELETE) {
         c.mirror.require_writer()?;
     }
     if !c.streams.enabled {
@@ -319,6 +475,12 @@ async fn handle(
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
         let result = if let Some(name) = path.get("name") {
+            if method == Method::DELETE {
+                if uri.path() != format!("/_data_stream/{name}") {
+                    return Err(invalid("expected a canonical data stream name"));
+                }
+                return retire(&c, name, &headers);
+            }
             if method == Method::PUT {
                 return create(&c, name);
             }

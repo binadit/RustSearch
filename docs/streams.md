@@ -1,7 +1,7 @@
 # Append events to one local data stream
 
 This main-only feature is for a disposable standalone catalog. It supports
-one generation. There is no HTTP deletion, retention, stream rollover,
+one generation. There is no automatic retention, stream rollover,
 failover, replication or downgrade in place. Keep the original events
 outside RustSearch and use a separate data directory. To roll back, stop
 the test process and reconnect to the previous untouched catalog. Older
@@ -80,11 +80,52 @@ rejects more than 128 segments per stream. It checks for cancellation
 between segments and rejects deleted records or missing timestamp
 columns. A failed operation returns no partial totals.
 
+## Remove one stream
+
+As an administrator, send `DELETE /_data_stream/audit-events-today` with
+one literal name, no query parameters and no body. This leaves the template
+in place. Ordinary index deletion cannot remove a stream. The response is
+HTTP 200 with `{"acknowledged":true}` even when the stream is already gone.
+This is idempotent while the name remains unused. A later unconditional
+retry can delete a replacement with the same name.
+
+For safe retries RustSearch accepts an optional `If-Match` header. Read
+`data_streams[0].indices[0].index_uuid` from the named GET and send that
+exact value as one quoted string, for example
+`If-Match: "7b2c746fa8234be29881c65a4eab31cf"`. Reuse the original token
+on every retry. A missing or replaced stream returns HTTP 412. Inspect
+the catalog before deciding whether to target a different stream.
+
+Pause producers and drain queued deliveries before reusing a name.
+Writes check stream identity before ingest and again when resolving
+their destination. New deliveries and requests still queued before that
+first check can bind to the new stream. Removal serializes catalog
+creation through writer shutdown, merge completion and filesystem sync.
+The global index write lock drains active requests and reserves the name,
+then releases before that disk work. There is no fixed time bound.
+Unrelated index reads can proceed during shutdown. Active metadata
+readers may cause HTTP 429. Lookups and complete inventories can return HTTP 503
+while the name is reserved.
+
+The server checks the backing manifest and atomically renames the backing
+directory into an exclusively created `.retired-stream-<uuid>/payload`
+inside the private catalog. Existing quarantine paths, even empty ones,
+block removal. Only the server should modify this directory. A failed
+writer drain or uncertain sync after rename leaves the name unavailable
+until restart. Inspect disk state and verify the named GET after recovery
+before resuming traffic.
+
+Quarantine consumes disk space outside active statistics. There is no
+automatic purge or secure erasure. Account for these files in backups
+and retention policies. Keep them outside the active index namespace
+during restores. An older backup can reintroduce a deleted stream, so
+reconcile recorded deletions before serving a restored catalog.
+
 ## Compare
 
 Run `node benchmarks/streams.mjs PORT [SECOND_PORT]` against disposable
 loopback servers only. The probe creates a unique template and stream,
 checks conflicts, timestamp rejection, bulk item errors, reads, mapping,
 statistics before and after out-of-order events and internal byte totals,
-and removes its own resources on OpenSearch. The RustSearch fixtures remain
-in the disposable catalog until the test harness removes its directory.
+deletion, repeated deletion and recreation. It removes its active stream
+and template on both engines. RustSearch retains the retired files.

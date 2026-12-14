@@ -6621,7 +6621,7 @@
         "operationId": "createDataStream",
         "summary": "Create one local append-only data stream",
         "x-required-grant": "admin",
-        "description": "Standalone admin only. No options or body. Requires a matching stream template with explicit @timestamp date. One generation. No stream delete, rollover, replication or downgrade in place.",
+        "description": "Standalone admin only. No options or body. Requires a matching stream template with explicit @timestamp date. One generation. No rollover, replication or downgrade in place.",
         "responses": {
           "200": {
             "description": "Success",
@@ -6665,7 +6665,7 @@
         "operationId": "getDataStream",
         "summary": "Inspect one local data stream",
         "x-required-grant": "admin",
-        "description": "Standalone admin only. No options or body. Requires a matching stream template with explicit @timestamp date. One generation. No stream delete, rollover, replication or downgrade in place.",
+        "description": "Standalone admin only. No options or body. Requires a matching stream template with explicit @timestamp date. One generation. No rollover, replication or downgrade in place.",
         "responses": {
           "200": {
             "description": "Success",
@@ -6704,6 +6704,88 @@
             "$ref": "#/components/parameters/AcceptEncoding"
           }
         ]
+      },
+      "delete": {
+        "operationId": "deleteDataStream",
+        "summary": "Retire one named stream and retain its files offline",
+        "x-required-grant": "admin",
+        "description": "Standalone admin only. No options or body. Confirm the stream UUID with GET before deletion. Send the quoted backing index_uuid in If-Match to reject stale retries. An unconditional request also succeeds for an absent stream and can retire a replacement. No automatic reclamation of disk space.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "409": {
+            "description": "The stream changed while waiting.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The supplied UUID does not identify a live stream with that name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stream unavailable during retirement or pending recovery.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[0-9a-fA-F]{32}\"$"
+            }
+          }
+        ]
       }
     },
     "/_data_stream": {
@@ -6711,7 +6793,7 @@
         "operationId": "listDataStreams",
         "summary": "List local data streams",
         "x-required-grant": "admin",
-        "description": "Standalone admin only. No options or body. Requires a matching stream template with explicit @timestamp date. One generation. No stream delete, rollover, replication or downgrade in place.",
+        "description": "Standalone admin only. No options or body. Requires a matching stream template with explicit @timestamp date. One generation. No rollover, replication or downgrade in place.",
         "responses": {
           "200": {
             "description": "Success",

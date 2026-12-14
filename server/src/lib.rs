@@ -594,6 +594,12 @@ async fn handle(
         let _mark = catalog.mirror.write_guard(modifying)?;
         let writing = matches!(action, "_doc" | "_bulk" | "_update" | "_create")
             && !matches!(method, Method::GET | Method::HEAD);
+        // Ingest may take time. A deleted and recreated stream is a different target.
+        let observed_stream = if writing {
+            catalog.streams.identity(name)?
+        } else {
+            None
+        };
         let mut bulk_pipeline = None;
         let (options, bytes) =
             if let Some(position) = options.iter().position(|(key, _)| key == "pipeline") {
@@ -678,7 +684,7 @@ async fn handle(
         if action.is_empty() && method == Method::DELETE {
             let mut indices = catalog.indices.write().map_err(|_| ApiError::internal())?;
             if catalog.is_stream(name)? {
-                return Err(invalid("data stream deletion is unsupported"));
+                return Err(invalid("use the data stream administration endpoint"));
             }
             catalog.aliases.check_delete(name)?;
             if !indices.contains_key(name) {
@@ -715,6 +721,9 @@ async fn handle(
         let mut indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
         let logical = name;
         let stream = catalog.streams.get(name)?;
+        if writing && stream.as_ref().map(|s| s.uuid()) != observed_stream.as_deref() {
+            return Err(conflict());
+        }
         if stream.is_some()
             && (import_id.is_some()
                 || require_alias

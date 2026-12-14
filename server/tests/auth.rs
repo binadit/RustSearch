@@ -74,6 +74,7 @@ fn cli_enforces_bearer_scopes() {
         ("GET", "/_data_stream/events/_stats"),
         ("GET", "/_data_stream/events"),
         ("PUT", "/_data_stream/events"),
+        ("DELETE", "/_data_stream/events"),
     ] {
         send(method, path, "", "", "", 401);
         send(method, path, &reader, "", "", 403);
@@ -96,6 +97,7 @@ fn cli_enforces_bearer_scopes() {
     send("POST", "/events/_search", &writer, "", "{}", 403);
     send("POST", "/events/_search", &reader, "", "{}", 200);
     send("GET", "/.ds-events-000001/_mapping", &reader, "", "", 403);
+    send("DELETE", "/_data_stream/events", &admin, "", "", 200);
     send("GET", "/_stats/docs", &reader, "", "", 403);
     let preview = "/_index_template/_simulate_index/catalog";
     send("POST", preview, "", "", "", 401);

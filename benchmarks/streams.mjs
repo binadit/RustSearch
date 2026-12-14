@@ -1,4 +1,4 @@
-// Use only disposable loopback servers. The local stream lives until the test directory is removed.
+// Use only disposable loopback servers. RustSearch quarantines deleted backing data.
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {request} from 'node:http';
@@ -93,10 +93,21 @@ async function run(port) {
     await stats(Date.parse(at));
     await call('POST',path+'/_doc?refresh=true',{'@timestamp':'2020-01-01T00:00:00Z'},201);
     await stats(Date.parse(at));
-    console.log(port,'Single-generation stream stats, metadata, append, conflict, failed writes, mixed bulk, counts, search and mapping passed');
+    assert.equal((await call('DELETE',stream)).acknowledged,true);
+    created=false;
+    assert.equal((await call('DELETE',stream)).acknowledged,true);
+    await call('GET',stream,undefined,404);
+    assert.equal((await call('PUT',stream)).acknowledged,true);
+    created=true;
+    const replacement=(await call('GET',stream)).data_streams[0].indices[0];
+    assert.notEqual(replacement.index_uuid,meta.indices[0].index_uuid);
+    assert.equal((await call('GET',path+'/_count')).count,0);
+    await call('PUT',path+'/_create/two?refresh=true',event('login'),201);
+    assert.equal((await call('GET',path+'/_count')).count,1);
+    console.log(port,'Single-generation stream deletion, recreation, stats, metadata, append, conflict, failed writes, mixed bulk, counts, search and mapping passed');
   } finally {
-    if(reference && created) await call('DELETE',stream);
-    if(reference || !created) await call('DELETE',template);
+    if(created) await call('DELETE',stream);
+    await call('DELETE',template);
   }
 }
 assert.ok(process.argv.length>2);

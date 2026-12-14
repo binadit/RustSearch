@@ -26,7 +26,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexT
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats
+getSearch postSearch openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats deleteDataStream
 """.split()
 
 
@@ -88,7 +88,7 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     name = operation["operationId"]
     url = path.format(alias="current", new_index="tickets-fresh", index="tickets-copy" if name in ("getIndexAlias", "headGetIndexAlias") else "tickets", name="current", id=name if "CreateDocument" in name else "1")
 
-    if name in ("createDataStream", "getDataStream", "getStreamStats"):
+    if name in ("createDataStream", "getDataStream", "getStreamStats", "deleteDataStream"):
         url = path.format(name="audit-events")
     if name == "postGlobalBulk":
         pipeline = {"processors":[{"uppercase":{"field":"subject"}}]}
@@ -161,6 +161,10 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     response = json.loads(data)
     schema = operation["responses"][str(status)]["content"]["application/json"]["schema"]
     check(schema, response)
+    if name == "deleteDataStream":
+        status, _ = call(port,"GET",url,None,None,tokens["admin"],compress)
+        if status != 404 or response != {"acknowledged":True}:
+            raise AssertionError("Retired stream still visible")
     if name in ("getStreamStats","listStreamStats"):
         row, = response["data_streams"]
         if row["data_stream"] != "audit-events" or row["maximum_timestamp"] != 0 or response["total_store_size_bytes"] != row["store_size_bytes"]:

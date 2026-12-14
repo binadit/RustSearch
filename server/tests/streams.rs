@@ -315,3 +315,147 @@ async fn stream_stats_use_pinned_segments_and_maximum_event_time() {
     }
     call(&api, "GET", "/_data_stream/*/_stats", "", 400).await;
 }
+
+#[tokio::test]
+async fn delete_is_exact_durable_and_independent_of_recreated_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    install(&api).await;
+    for stream in ["events", "events2"] {
+        call(&api, "PUT", &format!("/_data_stream/{stream}"), "", 200).await;
+        call(&api, "PUT", &format!("/{stream}/_create/same"), DOC, 201).await;
+    }
+    let old =
+        call(&api, "GET", STREAM, "", 200).await["data_streams"][0]["indices"][0]["index_uuid"]
+            .clone();
+    for path in [
+        "/_data_stream/*",
+        "/_data_stream/events,events2",
+        "/_data_stream/events?expand_wildcards=all",
+        "/_data_stream/%2e%2e",
+    ] {
+        call(&api, "DELETE", path, "", 400).await;
+    }
+    call(&api, "DELETE", STREAM, "{}", 400).await;
+    call(&api, "DELETE", "/events", "", 400).await;
+    let quarantine = dir
+        .path()
+        .join(format!(".retired-stream-{}", old.as_str().unwrap()));
+    fs::create_dir(&quarantine).unwrap();
+    call(&api, "DELETE", STREAM, "", 500).await;
+    assert!(quarantine.is_dir());
+    fs::remove_dir(&quarantine).unwrap();
+    assert_eq!(
+        call(&api, "GET", "/events/_count", "", 200).await["count"],
+        1
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            call(&api, "DELETE", STREAM, "", 200).await,
+            json!({"acknowledged":true})
+        );
+    }
+    assert!(quarantine.join("payload/manifest.json").is_file());
+    call(&api, "GET", STREAM, "", 404).await;
+    call(&api, "GET", "/events/_count", "", 404).await;
+    call(&api, "POST", "/events/_doc", DOC, 400).await;
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    call(&api, "GET", STREAM, "", 404).await;
+    assert_eq!(
+        call(&api, "GET", "/events2/_count", "", 200).await["count"],
+        1
+    );
+    call(&api, "PUT", STREAM, "", 200).await;
+    let fresh = call(&api, "GET", STREAM, "", 200).await;
+    assert_ne!(fresh["data_streams"][0]["indices"][0]["index_uuid"], old);
+    assert_eq!(
+        call(&api, "GET", "/events/_count", "", 200).await["count"],
+        0
+    );
+    call(&api, "PUT", "/events/_create/same", DOC, 201).await;
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    assert_eq!(call(&api, "GET", STREAM, "", 200).await, fresh);
+    assert_eq!(
+        call(&api, "GET", "/events/_count", "", 200).await["count"],
+        1
+    );
+}
+
+#[tokio::test]
+async fn changed_manifest_blocks_delete_without_touching_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    install(&api).await;
+    call(&api, "PUT", STREAM, "", 200).await;
+    let file = dir.path().join(META);
+    let good = fs::read(&file).unwrap();
+    let mut broken: Value = serde_json::from_slice(&good).unwrap();
+    broken["uuid"] = json!("00000000000000000000000000000000");
+    fs::write(&file, broken.to_string()).unwrap();
+    call(&api, "DELETE", STREAM, "", 500).await;
+    assert!(file.is_file());
+    fs::write(&file, good).unwrap();
+    call(&api, "GET", STREAM, "", 200).await;
+}
+
+async fn conditional(api: &Router, condition: &str) -> u16 {
+    let request = Request::delete(STREAM)
+        .header("if-match", condition)
+        .body(Body::empty())
+        .unwrap();
+    api.clone()
+        .oneshot(request)
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+#[tokio::test]
+async fn stale_delete_cannot_remove_a_replacement_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    install(&api).await;
+    call(&api, "PUT", STREAM, "", 200).await;
+    let token =
+        call(&api, "GET", STREAM, "", 200).await["data_streams"][0]["indices"][0]["index_uuid"]
+            .to_string();
+    for invalid in ["*", "not-quoted", "W/\"weak\""] {
+        assert_eq!(conditional(&api, invalid).await, 400);
+    }
+    let (a, b) = tokio::join!(conditional(&api, &token), conditional(&api, &token));
+    assert!((a == 200 && b == 412) || (a == 412 && b == 200));
+    assert_eq!(conditional(&api, &token).await, 412);
+    call(&api, "PUT", STREAM, "", 200).await;
+    assert_eq!(conditional(&api, &token).await, 412);
+    call(&api, "GET", STREAM, "", 200).await;
+}
+
+#[tokio::test]
+async fn overlapping_append_never_survives_retirement() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    install(&api).await;
+    call(&api, "PUT", STREAM, "", 200).await;
+    let token =
+        call(&api, "GET", STREAM, "", 200).await["data_streams"][0]["indices"][0]["index_uuid"]
+            .to_string();
+    let request = Request::put("/events/_create/concurrent")
+        .header("content-type", "application/json")
+        .body(Body::from(DOC))
+        .unwrap();
+    let (a, b) = tokio::join!(api.clone().oneshot(request), conditional(&api, &token));
+    assert_eq!(b, 200);
+    assert!(matches!(
+        a.unwrap().status().as_u16(),
+        201 | 400 | 409 | 503
+    ));
+    call(&api, "PUT", STREAM, "", 200).await;
+    assert_eq!(
+        call(&api, "GET", "/events/_count", "", 200).await["count"],
+        0
+    );
+    call(&api, "PUT", "/events/_create/concurrent", DOC, 201).await;
+}
