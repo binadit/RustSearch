@@ -405,3 +405,5 @@ ruby docs/coverage.rb /path/to/opensearch-api-specification > target/coverage.js
 ```
 
 The specification includes plugins and routes outside the benchmark version. The [development plan](docs/plan.md) distinguishes tested scenarios from full compatibility. OpenSearch is an independent project. RustSearch is licensed under [Apache 2.0](LICENSE).
+
+See the [independent pilot guide](docs/pilot.md) to test installation, migration and recovery on disposable data.
