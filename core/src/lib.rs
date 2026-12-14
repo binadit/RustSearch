@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, path::Path, sync::Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tantivy::{
     IndexReader, IndexWriter, ReloadPolicy, TantivyDocument, Term,
     collector::TopDocs,
@@ -134,7 +135,48 @@ pub struct SearchResult {
     pub variant_facets: FacetCounts,
 }
 
+/// Single-node optimistic concurrency token. Copy both fields without arithmetic.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Revision {
+    pub seq_no: u64,
+    pub primary_term: u64,
+}
+
+impl Revision {
+    fn fresh() -> Result<Self> {
+        // Keep the term representable exactly by JavaScript clients.
+        let primary_term = (getrandom::u64().map_err(|_| Error::WriterUnavailable)? >> 12) + 1;
+        Ok(Self {
+            seq_no: 0,
+            primary_term,
+        })
+    }
+
+    fn from_doc(doc: &TantivyDocument, source: Field) -> Result<Option<Self>> {
+        // The first stored value remains unmodified JSON for legacy readers.
+        let Some(raw) = doc.get_all(source).nth(1) else {
+            return Ok(None);
+        };
+        let bytes = raw.as_bytes().ok_or(Error::Corrupt)?;
+        let data: [u8; 16] = bytes.try_into().map_err(|_| Error::Corrupt)?;
+        Ok(Some(Self {
+            seq_no: u64::from_le_bytes(data[..8].try_into().map_err(|_| Error::Corrupt)?),
+            primary_term: u64::from_le_bytes(data[8..].try_into().map_err(|_| Error::Corrupt)?),
+        }))
+    }
+
+    fn store(self, doc: &mut TantivyDocument, source: Field) {
+        let mut bytes = [0u8; 16];
+        bytes[..8].copy_from_slice(&self.seq_no.to_le_bytes());
+        bytes[8..].copy_from_slice(&self.primary_term.to_le_bytes());
+        doc.add_bytes(source, &bytes);
+    }
+}
+
 pub struct Index {
+    // Writers serialize increments. Rebuilds copy the counter with the snapshot.
+    next: AtomicU64,
+    term: u64,
     engine: tantivy::Index,
     reader: IndexReader,
     writer: Mutex<Option<IndexWriter>>,
@@ -214,11 +256,17 @@ impl Index {
             types.insert(entry.name().to_owned(), kind);
         }
         let writer = engine.writer_with_num_threads(1, 16_000_000)?;
+        let clock: Revision = match engine.load_metas()?.payload {
+            Some(data) => serde_json::from_str(&data).map_err(|_| Error::Corrupt)?,
+            None => Revision::fresh()?,
+        };
         let reader = engine
             .reader_builder()
             .reload_policy(ReloadPolicy::Manual)
             .try_into()?;
         Ok(Self {
+            next: AtomicU64::new(clock.seq_no),
+            term: clock.primary_term,
             engine,
             reader,
             writer: Mutex::new(Some(writer)),
@@ -238,12 +286,21 @@ impl Index {
 
     /// Stream one committed snapshot, excluding deletions and superseded rows.
     pub fn visit_documents(&self, mut f: impl FnMut(String, Value) -> Result<()>) -> Result<()> {
+        self.visit_revisions(|id, source, _| f(id, source))
+    }
+
+    fn visit_revisions(
+        &self,
+        mut f: impl FnMut(String, Value, Option<Revision>) -> Result<()>,
+    ) -> Result<()> {
         let searcher = self.reader.searcher();
         for (segment, reader) in searcher.segment_readers().iter().enumerate() {
             for id in reader.doc_ids_alive() {
                 let address = tantivy::DocAddress::new(segment as u32, id);
-                let hit = self.hit(&searcher, address, 0.0, None)?;
-                f(hit.id, hit.source)?;
+                let doc: TantivyDocument = searcher.doc(address)?;
+                let rev = Revision::from_doc(&doc, self.source)?;
+                let hit = self.decode(&doc, 0.0, None)?;
+                f(hit.id, hit.source, rev)?;
             }
         }
         Ok(())
@@ -261,15 +318,23 @@ impl Index {
                 "existing field types must be preserved".into(),
             ));
         }
-        let target = Self::create(path, schema)?;
+        let mut target = Self::create(path, schema)?;
+        target.term = self.term;
+        target
+            .next
+            .store(self.next.load(Ordering::Relaxed), Ordering::Relaxed);
         {
             let mut guard = target.writer.lock().map_err(|_| Error::WriterUnavailable)?;
             let writer = guard.as_mut().ok_or(Error::WriterUnavailable)?;
-            self.visit_documents(|id, source| {
-                writer.add_document(target.document(&id, source)?)?;
+            self.visit_revisions(|id, source, rev| {
+                let mut doc = target.document(&id, source)?;
+                if let Some(rev) = rev {
+                    rev.store(&mut doc, target.source);
+                }
+                writer.add_document(doc)?;
                 Ok(())
             })?;
-            writer.commit()?;
+            target.commit_clock(writer)?;
             target.reader.reload()?;
         }
         Ok(target)
@@ -356,19 +421,62 @@ impl Index {
         Ok(())
     }
 
-    fn commit_changes(&self, operations: Vec<UserOperation>) -> Result<()> {
+    fn commit_clock(&self, writer: &mut IndexWriter) -> Result<()> {
+        let clock = Revision {
+            seq_no: self.next.load(Ordering::Relaxed),
+            primary_term: self.term,
+        };
+        let payload = serde_json::to_string(&clock).map_err(|_| Error::Corrupt)?;
+        let mut prepared = writer.prepare_commit()?;
+        prepared.set_payload(&payload);
+        prepared.commit()?;
+        Ok(())
+    }
+
+    fn commit_changes(&self, mut operations: Vec<UserOperation>) -> Result<()> {
         if operations.is_empty() {
             return Ok(());
         }
         let mut guard = self.writer.lock().map_err(|_| Error::WriterUnavailable)?;
         let writer = guard.as_mut().ok_or(Error::WriterUnavailable)?;
-        if let Err(error) = writer.run(operations).and_then(|_| writer.commit()) {
+        let mut next = self.next.load(Ordering::Relaxed);
+        // stage_change emits one deletion per ID, with a following Add for
+        // replacements. Reserve exactly one sequence number per accepted item.
+        let mut current = None;
+        for operation in &mut operations {
+            match operation {
+                UserOperation::Delete(_) => {
+                    current = Some(Revision {
+                        seq_no: next,
+                        primary_term: self.term,
+                    });
+                    next = next
+                        .checked_add(1)
+                        .filter(|n| *n <= i64::MAX as u64)
+                        .ok_or(Error::WriterUnavailable)?;
+                }
+                UserOperation::Add(doc) => current
+                    .take()
+                    .ok_or(Error::Corrupt)?
+                    .store(doc, self.source),
+            }
+        }
+        self.next.store(next, Ordering::Relaxed);
+        if let Err(error) = writer
+            .run(operations)
+            .map_err(Error::from)
+            .and_then(|_| self.commit_clock(writer))
+        {
             if writer.rollback().is_err() {
                 *guard = None;
             }
-            return Err(error.into());
+            return Err(error);
         }
-        self.reader.reload()?;
+        if let Err(e) = self.reader.reload() {
+            // Do not allow another conditional write based on a stale reader.
+            *guard = None;
+            return Err(e.into());
+        }
         Ok(())
     }
 
@@ -387,12 +495,29 @@ impl Index {
     }
 
     pub fn get(&self, id: &str) -> Result<Option<Value>> {
+        Ok(self.get_revision(id)?.map(|(value, _)| value))
+    }
+
+    /// Last allocated token. Only sample after a successful single write while
+    /// holding the service's exclusive per-index write guard.
+    pub fn last_revision(&self) -> Option<Revision> {
+        Some(Revision {
+            seq_no: self.next.load(Ordering::Relaxed).checked_sub(1)?,
+            primary_term: self.term,
+        })
+    }
+
+    pub fn get_revision(&self, id: &str) -> Result<Option<(Value, Option<Revision>)>> {
         validate_id(id)?;
         let query = TermQuery::new(Term::from_field_text(self.id, id), IndexRecordOption::Basic);
         let searcher = self.reader.searcher();
         let docs = searcher.search(&query, &TopDocs::with_limit(1).order_by_score())?;
         docs.first()
-            .map(|(_, addr)| self.hit(&searcher, *addr, 0.0, None).map(|h| h.source))
+            .map(|(_, addr)| {
+                let doc: TantivyDocument = searcher.doc(*addr)?;
+                let rev = Revision::from_doc(&doc, self.source)?;
+                Ok((self.decode(&doc, 0.0, None)?.source, rev))
+            })
             .transpose()
     }
 
@@ -404,6 +529,14 @@ impl Index {
         source_budget: Option<&mut usize>,
     ) -> Result<Hit> {
         let doc: TantivyDocument = searcher.doc(addr)?;
+        self.decode(&doc, score, source_budget)
+    }
+    fn decode(
+        &self,
+        doc: &TantivyDocument,
+        score: f32,
+        source_budget: Option<&mut usize>,
+    ) -> Result<Hit> {
         let id = doc
             .get_first(self.id)
             .and_then(|v| v.as_str())

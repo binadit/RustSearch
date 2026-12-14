@@ -30,6 +30,8 @@ port=${line##*:}
 bash server/demo.sh "$port"
 node benchmarks/catalog.mjs "$port"
 node benchmarks/parity.mjs "$port"
+node benchmarks/revisions.mjs "$port"
+node benchmarks/compare.mjs --self-test
 node benchmarks/metrics.mjs "$port"
 node benchmarks/msearch.mjs "$port"
 node benchmarks/write.mjs "$port"

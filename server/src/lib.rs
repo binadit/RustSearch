@@ -13,7 +13,7 @@ use axum::{
     routing::{get, post, put},
 };
 pub use replication::restore_snapshot;
-use rustsearch_core::Index;
+use rustsearch_core::{Index, Revision};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -357,14 +357,11 @@ async fn handle(
         let _mark = catalog.mirror.write_guard(modifying)?;
         let writing = matches!(action, "_doc" | "_bulk" | "_update" | "_create")
             && !matches!(method, Method::GET | Method::HEAD);
-        if !options.is_empty()
-            && !(writing
-                && options.len() == 1
-                && options[0].0 == "refresh"
-                && matches!(options[0].1.as_str(), "true" | "false" | "wait_for"))
-        {
-            return Err(invalid("unsupported query parameter"));
-        }
+        let guard = precondition(
+            &options,
+            writing,
+            matches!(action, "_doc" | "_update") && !(action == "_doc" && method == Method::POST),
+        )?;
         let start = Instant::now();
         let missing = || {
             ApiError(
@@ -406,6 +403,9 @@ async fn handle(
         let create_only = action == "_create" || auto_id;
         let explicit = action.is_empty() && method == Method::PUT;
         let mut indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
+        if guard.is_some() && !indices.contains_key(name) {
+            return Err(conflict());
+        }
         if explicit
             || (!indices.contains_key(name)
                 && (create_only
@@ -450,7 +450,15 @@ async fn handle(
             None
         };
         if matches!(action, "_doc" | "_update" | "_create") {
-            return document(entry, name, document_id()?, method, &bytes, create_only);
+            return document(
+                entry,
+                name,
+                document_id()?,
+                method,
+                &bytes,
+                create_only,
+                guard,
+            );
         }
         if action == "_bulk" {
             return Ok(
@@ -550,6 +558,63 @@ fn generate_id() -> Result<String> {
 
 const CONFLICT: &str = "version_conflict_engine_exception";
 
+fn conflict() -> ApiError {
+    ApiError(
+        StatusCode::CONFLICT,
+        CONFLICT,
+        "document revision does not match".into(),
+    )
+}
+
+fn precondition(
+    options: &[(String, String)],
+    writing: bool,
+    conditional: bool,
+) -> Result<Option<Revision>> {
+    let mut refresh = false;
+    let mut seq = None;
+    let mut term = None;
+    for (name, value) in options {
+        let number = || {
+            value
+                .parse::<u64>()
+                .ok()
+                .filter(|n| *n <= i64::MAX as u64)
+                .ok_or_else(|| invalid("invalid revision number"))
+        };
+        match name.as_str() {
+            "refresh"
+                if writing
+                    && !refresh
+                    && matches!(value.as_str(), "true" | "false" | "wait_for") =>
+            {
+                refresh = true
+            }
+            "if_seq_no" if writing && conditional && seq.is_none() => seq = Some(number()?),
+            "if_primary_term" if writing && conditional && term.is_none() => term = Some(number()?),
+            _ => return Err(invalid("unsupported or repeated query parameter")),
+        }
+    }
+    match (seq, term) {
+        (None, None) => Ok(None),
+        (Some(seq_no), Some(primary_term)) if primary_term > 0 => Ok(Some(Revision {
+            seq_no,
+            primary_term,
+        })),
+        _ => Err(invalid(
+            "provide if_seq_no and a positive if_primary_term together",
+        )),
+    }
+}
+
+fn with_revision(mut value: Value, revision: Option<Revision>) -> Value {
+    if let Some(rev) = revision {
+        value["_seq_no"] = json!(rev.seq_no);
+        value["_primary_term"] = json!(rev.primary_term);
+    }
+    value
+}
+
 fn document(
     entry: &Entry,
     name: &str,
@@ -557,8 +622,15 @@ fn document(
     method: Method,
     bytes: &[u8],
     create_only: bool,
+    guard: Option<Revision>,
 ) -> Result<Response> {
-    let previous = entry.read()?.index.get(id)?;
+    let (previous, rev) = match entry.read()?.index.get_revision(id)? {
+        Some((source, rev)) => (Some(source), rev),
+        None => (None, None),
+    };
+    if guard.is_some() && rev != guard {
+        return Err(conflict());
+    }
     // The caller holds the per-index write lock from lookup through commit.
     if create_only && previous.is_some() {
         return Err(ApiError(
@@ -570,8 +642,11 @@ fn document(
     let (status, result) = match method {
         Method::GET | Method::HEAD => {
             return Ok(match previous {
-                Some(source) => Json(json!({"_index":name,"_id":id,"found":true,"_source":source}))
-                    .into_response(),
+                Some(source) => Json(with_revision(
+                    json!({"_index":name,"_id":id,"found":true,"_source":source}),
+                    rev,
+                ))
+                .into_response(),
                 None => (
                     StatusCode::NOT_FOUND,
                     Json(json!({"_index":name,"_id":id,"found":false})),
@@ -614,9 +689,17 @@ fn document(
         }
         _ => return Err(invalid("unsupported document method")),
     };
+    let revision = if status == StatusCode::NOT_FOUND {
+        None
+    } else {
+        entry.read()?.index.last_revision()
+    };
     Ok((
         status,
-        Json(json!({"_index":name,"_id":id,"result":result})),
+        Json(with_revision(
+            json!({"_index":name,"_id":id,"result":result}),
+            revision,
+        )),
     )
         .into_response())
 }
@@ -651,11 +734,17 @@ fn create(catalog: &Catalog, name: &str, initial: Initial<'_>, start: Instant) -
         Initial::Doc(id, source) => {
             let schema = infer::schema(std::iter::once(&source))?;
             let generation = new_generation(staging.path())?;
-            Index::create(generation.path(), schema)?.put(id, source)?;
+            let index = Index::create(generation.path(), schema)?;
+            index.put(id, source)?;
+            let revision = index.last_revision();
+            drop(index);
             publish(generation)?;
             (
                 StatusCode::CREATED,
-                Json(json!({"_index":name,"_id":id,"result":"created"})),
+                Json(with_revision(
+                    json!({"_index":name,"_id":id,"result":"created"}),
+                    revision,
+                )),
             )
                 .into_response()
         }

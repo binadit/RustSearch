@@ -7,7 +7,7 @@
       "name": "Apache 2.0",
       "identifier": "Apache-2.0"
     },
-    "description": "Development contract for main. The published 0.2.0-beta.1 binary lacks _refresh, _msearch and top-level numeric metrics. Loopback only. Authentication is optional at startup. When --auth-file is enabled every JSON request requires a bearer token. Admin includes all index grants. Replicas reject writes. Up to 32 indexes, 8 MiB per body and 16 active tasks. Up to 160 search, multi-search or count requests of at most 64 KiB may wait for 250 ms. Other requests can receive immediate HTTP 429. Use POST when a client cannot send a JSON body with GET."
+    "description": "Development contract for main. The published 0.2.0-beta.1 binary lacks _refresh, _msearch, top-level numeric metrics and conditional document writes. Loopback only. Authentication is optional at startup. When --auth-file is enabled every JSON request requires a bearer token. Admin includes all index grants. Replicas reject writes. Up to 32 indexes, 8 MiB per body and 16 active tasks. Up to 160 search, multi-search or count requests of at most 64 KiB may wait for 250 ms. Other requests can receive immediate HTTP 429. Use POST when a client cannot send a JSON body with GET."
   },
   "servers": [
     {
@@ -573,14 +573,14 @@
         "operationId": "getDocument",
         "summary": "Fetch a document with its ID",
         "x-required-grant": "read:{index}",
-        "description": "Required grant when authentication is enabled: read:{index}.",
+        "description": "Required grant when authentication is enabled: read:{index}. On main, use the optional _seq_no and _primary_term together for a conditional write. Legacy documents may have no revision until replaced.",
         "responses": {
           "200": {
             "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DocumentResponse"
+                  "$ref": "#/components/schemas/SingleDocument"
                 }
               }
             }
@@ -652,10 +652,10 @@
         "operationId": "deleteDocument",
         "summary": "Delete a document",
         "x-required-grant": "write:{index}",
-        "description": "Required grant when authentication is enabled: write:{index}.",
+        "description": "Required grant when authentication is enabled: write:{index}. On main, send both if_seq_no and if_primary_term to change only the observed revision. Sending just one returns HTTP 400. A stale revision or missing document in an existing index returns HTTP 409.",
         "responses": {
           "200": {
-            "description": "Success",
+            "description": "Document deleted. On main an optional revision pair identifies the deletion.",
             "content": {
               "application/json": {
                 "schema": {
@@ -680,7 +680,7 @@
                 "schema": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/WriteResponse"
+                      "$ref": "#/components/schemas/DeleteResponse"
                     },
                     {
                       "$ref": "#/components/schemas/ApiError"
@@ -689,6 +689,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -700,6 +703,12 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/Refresh"
+          },
+          {
+            "$ref": "#/components/parameters/IfSequenceNumber"
+          },
+          {
+            "$ref": "#/components/parameters/IfPrimaryTerm"
           }
         ]
       },
@@ -707,7 +716,7 @@
         "operationId": "indexDocument",
         "summary": "Insert or replace a document",
         "x-required-grant": "write:{index}",
-        "description": "Absent indexes are inferred. New fields in inferred indexes trigger an atomic full rebuild. Required grant when authentication is enabled: write:{index}.",
+        "description": "Absent indexes are inferred. New fields in inferred indexes trigger an atomic full rebuild. Required grant when authentication is enabled: write:{index}. On main, send both if_seq_no and if_primary_term to change only the observed revision. Sending just one returns HTTP 400. A stale revision or missing document in an existing index returns HTTP 409.",
         "responses": {
           "200": {
             "description": "Success",
@@ -741,6 +750,9 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
           "413": {
             "$ref": "#/components/responses/Error413"
           },
@@ -754,6 +766,12 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/Refresh"
+          },
+          {
+            "$ref": "#/components/parameters/IfSequenceNumber"
+          },
+          {
+            "$ref": "#/components/parameters/IfPrimaryTerm"
           }
         ],
         "requestBody": {
@@ -850,7 +868,7 @@
         "operationId": "updateDocument",
         "summary": "Merge object fields and replace arrays",
         "x-required-grant": "write:{index}",
-        "description": "Required grant when authentication is enabled: write:{index}.",
+        "description": "Required grant when authentication is enabled: write:{index}. On main, send both if_seq_no and if_primary_term to change only the observed revision. Sending just one returns HTTP 400. A stale revision or missing document in an existing index returns HTTP 409.",
         "responses": {
           "200": {
             "description": "Success",
@@ -874,6 +892,9 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
           "413": {
             "$ref": "#/components/responses/Error413"
           },
@@ -887,6 +908,12 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/Refresh"
+          },
+          {
+            "$ref": "#/components/parameters/IfSequenceNumber"
+          },
+          {
+            "$ref": "#/components/parameters/IfPrimaryTerm"
           }
         ],
         "requestBody": {
@@ -1849,6 +1876,24 @@
             "json"
           ]
         }
+      },
+      "IfSequenceNumber": {
+        "name": "if_seq_no",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "$ref": "#/components/schemas/SequenceNumber"
+        },
+        "description": "Main only. Supply the document's _seq_no together with if_primary_term. Both values must come from the same revision."
+      },
+      "IfPrimaryTerm": {
+        "name": "if_primary_term",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "$ref": "#/components/schemas/PrimaryTerm"
+        },
+        "description": "Main only. Supply the document's _primary_term together with if_seq_no. Both values must come from the same revision."
       }
     },
     "responses": {
@@ -1903,6 +1948,16 @@
       },
       "Error500": {
         "description": "Storage or index failure.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "RevisionConflict": {
+        "description": "The supplied revision does not match the document, or that document is missing from an existing index. Read the document again before deciding whether to retry.",
         "content": {
           "application/json": {
             "schema": {
@@ -2467,9 +2522,14 @@
             "enum": [
               "created",
               "updated",
-              "deleted",
-              "not_found"
+              "deleted"
             ]
+          },
+          "_seq_no": {
+            "$ref": "#/components/schemas/SequenceNumber"
+          },
+          "_primary_term": {
+            "$ref": "#/components/schemas/PrimaryTerm"
           }
         },
         "additionalProperties": false,
@@ -2477,7 +2537,16 @@
           "_index",
           "_id",
           "result"
-        ]
+        ],
+        "dependentRequired": {
+          "_seq_no": [
+            "_primary_term"
+          ],
+          "_primary_term": [
+            "_seq_no"
+          ]
+        },
+        "description": "On main, the revision pair identifies this write. A deletion revision cannot be used to recreate the document."
       },
       "BulkRequest": {
         "type": "string",
@@ -3431,6 +3500,93 @@
           "responses"
         ],
         "description": "One result per search in request order. Inspect each status even on HTTP 200. Response limit 16 MiB."
+      },
+      "SingleDocument": {
+        "type": "object",
+        "properties": {
+          "_index": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          },
+          "_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Opaque identifier, at most 512 UTF-8 bytes."
+          },
+          "found": {
+            "type": "boolean"
+          },
+          "_source": {
+            "$ref": "#/components/schemas/Document"
+          },
+          "_seq_no": {
+            "$ref": "#/components/schemas/SequenceNumber"
+          },
+          "_primary_term": {
+            "$ref": "#/components/schemas/PrimaryTerm"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "_index",
+          "_id",
+          "found"
+        ],
+        "dependentRequired": {
+          "_seq_no": [
+            "_primary_term"
+          ],
+          "_primary_term": [
+            "_seq_no"
+          ]
+        },
+        "description": "On main, the revision pair can be used to protect the next write to this document. Keep both values together."
+      },
+      "DeleteResponse": {
+        "type": "object",
+        "properties": {
+          "_index": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          },
+          "_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Opaque identifier, at most 512 UTF-8 bytes."
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "not_found"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "_index",
+          "_id",
+          "result"
+        ]
+      },
+      "SequenceNumber": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Main only. Preserve the integer exactly as returned by the server."
+      },
+      "PrimaryTerm": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Main only. Preserve the integer exactly as returned by the server."
       }
     }
   }

@@ -814,6 +814,7 @@ dependencies = [
 name = "rustsearch-core"
 version = "0.2.0-beta.1"
 dependencies = [
+ "getrandom",
  "rustsearch-facets",
  "serde",
  "serde_json",

@@ -1,6 +1,6 @@
 # RustSearch integration contract for AI agents
 
-Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks explicit index refresh, multi-search, numeric metrics and `--failover`. Use the [tagged API contract](https://github.com/binadit/RustSearch/blob/v0.2.0-beta.1/docs/openapi.json) for beta.1. Confirm build provenance before using main-only features. The [OpenAPI 3.1 file](docs/openapi.json) describes the HTTP interface. [Install locally](docs/installation.md) and review [replication](docs/replication.md) before choosing a write target. Read [the tested feature list](README.md#opensearch-compatibility) before porting an OpenSearch client. Roadmap items are not capabilities.
+Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks explicit index refresh, multi-search, numeric metrics, conditional document writes and `--failover`. Use the [tagged API contract](https://github.com/binadit/RustSearch/blob/v0.2.0-beta.1/docs/openapi.json) for beta.1. Confirm build provenance before using main-only features. The [OpenAPI 3.1 file](docs/openapi.json) describes the HTTP interface. [Install locally](docs/installation.md) and review [replication](docs/replication.md) before choosing a write target. Read [the tested feature list](README.md#opensearch-compatibility) before porting an OpenSearch client. Roadmap items are not capabilities.
 
 ## Connect safely
 
@@ -26,6 +26,13 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 | Change selected fields | POST /{index}/_update/{id} with `{"doc":{"open":false}}` | Objects merge and lists replace. Re-read the affected document. |
 | Replace the entire document | PUT /{index}/_doc/{id} | Requires explicit write intent. Omitting fields removes them. |
 | Import documents | POST /{index}/_bulk | Send newline-terminated NDJSON. Check both errors and every item status even on HTTP 200. |
+
+## Prevent lost updates (main only)
+
+1. Read `GET /{index}/_doc/{id}` on the intended writer. Save the exact integers `_seq_no` and `_primary_term` together with the ID and index. Single-document create, index and update responses can also supply this pair. A successful delete can return a pair identifying the deletion. Do not reuse it to create a document. Bulk responses do not supply revision pairs.
+2. To replace or delete only that revision, use `PUT` or `DELETE` on `/{index}/_doc/{id}` with both query parameters. For a partial change use `POST /{index}/_update/{id}` with the same parameters. For example, if the observed values were 17 and 4, append `?if_seq_no=17&if_primary_term=4`. Sending only one returns HTTP 400.
+3. HTTP 409 means the observed version no longer matches or the document is missing from an existing index. Read again and reconcile the change with the original intent. Never drop the precondition to force a retry. Preserve the new revision pair after a successful write.
+4. Older documents may lack a revision until replaced. If a conditional change is required, stop and report that the document has no revision. Never invent values or issue an unconditional replacement to obtain them.
 
 ## Example read-only request
 

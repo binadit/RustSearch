@@ -27,6 +27,10 @@ Run RS-02, RS-03 and RS-09 alongside affected integrations. Keep external exposu
 
 ### Development evidence after beta.1
 
+- RS-04. [Differential test](comparison.md) saves fixtures, versions, settings, complete responses and per-field differences. All 40 workflow checks passed on two local engines. The 92 differences remain visible and require separate compatibility work.
+- RS-07 and RS-08. Reviewed the expected results in [catalog](../benchmarks/catalog.mjs) and [dynamic](../benchmarks/dynamic.mjs). Both engines passed 61 catalog, five book, nine ticket and six sensor queries. The model X482 ranked above both accessories. SQLite independently checked 70 cases, including exact codes with leading zeros and a single model with black size 42 and white size 43 but no black size 43.
+- RS-16. [Python 3.2.0 client](clients.md) passed on both local engines. Java and transport edge cases remain open.
+
 On disposable single-node RustSearch and OpenSearch 3.9.0 instances, run `node benchmarks/NAME.mjs RUST_PORT REFERENCE_PORT` for each of `catalog`, `dynamic`, `write`, `metrics`, `msearch` and `parity`. Use `node benchmarks/client.cjs RUST_PORT REFERENCE_PORT` with the official JS client installed separately. The probes create and remove temporary indexes. Use isolated instances only.
 
 - RS-13. Both servers passed 48 numeric checks across four filtered queries. Top-level numeric metrics only. Histogram, pipeline and per-bucket numeric metrics remain open.
@@ -49,14 +53,14 @@ Track each item's ID, version, method and path or feature, parameters, expected 
 - [x] **RS-01** - Maintain a standalone Cargo workspace, lockfile, version, tests, core, HTTP server, CLI, examples, benchmarks and documentation. Verify the dependency graph with Cargo metadata.
 - [ ] **RS-02** - Inventory indexing, search and semantic dependencies. Extract generic code once per proven module. Keep domain ranking, source adapters, authorization and database connections with the host. Pin tested revisions. The [counter is independently reusable](isolatie.md).
 - [ ] **RS-03** - Isolate data paths, databases, ports and CPU, memory and disk budgets. Verify that a stopped server, full test volume and failed build leave the normal host unaffected. See [process isolation](isolatie.md).
-- [ ] **RS-04** - Run fixed inputs against both engines. Save versions, datasets, settings and outputs. Compare errors, missing fields, sorting and partial failures. Mask only declared volatile values such as elapsed time.
+- [x] **RS-04** - Run fixed inputs against both engines. Save versions, datasets, settings and outputs. Compare errors, missing fields, sorting and partial failures. Mask only declared volatile values such as elapsed time.
 
 ## 1. Indexing and the first applications
 
 - [ ] **RS-05** - Cover indexes, explicit mappings, text, exact identifiers, numbers, minor currency units, dates, booleans, arrays, objects and nested variants. Document nulls, missing values, duplicates and schema changes. Object arrays currently flatten.
-- [ ] **RS-06** - Create, fetch, replace, partially update, delete and bulk-import JSON and NDJSON. Verify concurrent changes, versions, retries, partial failures, restarts and resumable imports without duplicates. Current tests cover item errors and retries. Version conflicts remain open.
-- [ ] **RS-07** - Test at least 50 reviewed queries across books, tickets, sensor readings and product catalogs without requiring customer data. Verify a leading-zero EAN selects one package, a model outranks accessories and black size 42 plus white size 43 never produces a black size 43 match. Store each variant separately today.
-- [ ] **RS-08** - Compare filters, ranges, sorting and counts for brand, price, size and availability against independent database queries. Check variant counts alongside distinct model counts. Eight SQLite comparisons cover a first subset.
+- [ ] **RS-06** - Create, fetch, replace, partially update, delete and bulk-import JSON and NDJSON. Verify concurrent changes, versions, retries, partial failures, restarts and resumable imports without duplicates. Current tests cover item errors and retries. [Conditional writes](../benchmarks/revisions.mjs) cover conflicting single writes, ID reuse and stale deletions. [Restart tests](../server/tests/revisions.rs) also exercise mapping expansion and bulk replacement. Conditional bulk actions, external versions and checkpointed import recovery remain open.
+- [x] **RS-07** - Test at least 50 reviewed queries across books, tickets, sensor readings and product catalogs without requiring customer data. Verify a leading-zero EAN selects one package, a model outranks accessories and black size 42 plus white size 43 never produces a black size 43 match. Store each variant separately today.
+- [x] **RS-08** - Compare filters, ranges, sorting and counts for brand, price, size and availability against independent database queries. Check variant counts alongside distinct model counts. [70 SQLite comparisons](../benchmarks/catalog.mjs) cover combinations of all four filters, inclusive and exclusive price boundaries, paging, empty pages and distinct model counts.
 - [ ] **RS-09** - Integrate distinct counts in a host that searches document passages. Count each ruling once per court, legal area and year, even when multiple passages match. Verify filters, effective dates and access controls through REST and MCP. Page-local counts must state their scope. Whole-result counts need separate evidence.
 
 **First review.** Have an independent developer import the catalog and run the same searches on both engines. Demonstrate distinct counts and list any migration changes required.

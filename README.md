@@ -6,7 +6,7 @@ Search JSON documents with a single native binary, a directory on disk and a fam
 
 **0.2.0-beta.1** runs on loopback. Start with disposable copies of your data on a trusted machine. The CLI supports optional [bearer tokens](#control-local-access). Authentication is off by default. Keep the HTTP listener private.
 
-**Which version do I need?** The downloads below are for `0.2.0-beta.1`. Explicit index refresh, multi-search, numeric metrics and local active/passive failover are available only in the [main branch](docs/installation.md#build-from-source). Use the [beta.1 contract](https://github.com/binadit/RustSearch/blob/v0.2.0-beta.1/docs/openapi.json) with the published binary.
+**Which version do I need?** The downloads below are for `0.2.0-beta.1`. Conditional document writes, explicit index refresh, multi-search, numeric metrics and local active/passive failover are available only in the [main branch](docs/installation.md#build-from-source). Use the [beta.1 contract](https://github.com/binadit/RustSearch/blob/v0.2.0-beta.1/docs/openapi.json) with the published binary.
 
 ## Why build another search engine?
 
@@ -148,7 +148,7 @@ RustSearch computes exact counts within its limits and rejects overly broad aggr
 
 Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example requests, bearer grants and error responses. The contract describes RustSearch's own API subset.
 
-**Can I point my OpenSearch client at RustSearch?** For some workflows, yes. The [JavaScript client test](benchmarks/client.cjs) uses the official client 3.10.0 against RustSearch and OpenSearch 3.9.0. Only the port changes. Try your own requests on a scratch index before migrating.
+**Can I point my OpenSearch client at RustSearch?** For some workflows, yes. See the [official Python client checks](docs/clients.md) and the [response comparison](docs/comparison.md). The [JavaScript client test](benchmarks/client.cjs) uses the official client 3.10.0 against RustSearch and OpenSearch 3.9.0. Only the port changes. Try your own requests on a scratch index before migrating.
 
 | Workflow | HTTP routes under `/{index}` | Semantics |
 | --- | --- | --- |
@@ -161,6 +161,10 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | Search and count | GET or POST `/_search` and `/_count` with JSON | `match_all`, `match`, `multi_match`, `match_phrase`, `prefix`, `wildcard`, `term`, `terms`, `ids`, `range` and `bool`. One sort key. |
 | Aggregations | `aggs` or `aggregations` in `/_search` | Terms buckets with optional distinct keyword counts. Numeric metrics require main. |
 | Multi-search (main only) | GET or POST `/_msearch` | One index, 1 to 32 searches per NDJSON request. Inspect every result. |
+
+**Prevent lost changes (main only).** Read `GET /tickets/_doc/1` from the writer. Copy both returned integers into the query string of a PUT, DELETE or partial update. For example, if the response contains `"_seq_no":17` and `"_primary_term":4`, use `POST /tickets/_update/1?if_seq_no=17&if_primary_term=4` with `{"doc":{"open":false}}`. On HTTP 409 fetch again and reconcile the change. See the [agent guide](AGENTS.md) for missing tokens and retries.
+
+These tokens identify a local committed document. The term is a random index identifier, independent of distributed elections. Tokens survive local restarts and mapping expansion. A snapshot import builds a new index with new tokens. Read from the writer again after restoration. Older rows may lack tokens. Bulk writes invalidate previous tokens but do not support per-item preconditions. External version numbers and distributed concurrency control remain open.
 
 **Choose IDs for retries.** An automatically generated ID changes on every request. To prevent duplicate imports after a network failure, supply a stable ID. A bulk `create` collision returns status 409 on that item and keeps the existing document.
 
@@ -258,7 +262,7 @@ node benchmarks/write.mjs 19264 19263
 node benchmarks/dynamic.mjs 19264 19263
 ```
 
-The [catalog test](benchmarks/catalog.mjs) checks 42 synthetic variants, 61 queries and eight independent SQLite comparisons. The [document test](benchmarks/dynamic.mjs) covers 15 ticket and sensor queries. The [write test](benchmarks/write.mjs) exercises invalid records, retries and missing values. These checks cover selected behavior. Ranking quality and speed need separate measurements.
+The [catalog test](benchmarks/catalog.mjs) checks 42 synthetic variants, 61 queries, 70 independent SQLite comparisons, a model versus accessories and five book searches. The [document test](benchmarks/dynamic.mjs) covers 15 ticket and sensor queries. The [write test](benchmarks/write.mjs) exercises invalid records, retries and missing values. These checks cover selected behavior. Ranking quality and speed need separate measurements.
 
 Run the official JavaScript client from a temporary directory outside the Rust workspace.
 
