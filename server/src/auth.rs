@@ -13,9 +13,17 @@ use subtle::ConstantTimeEq;
 
 struct Key {
     token: [u8; 64],
-    admin: bool,
-    read: Vec<String>,
-    write: Vec<String>,
+    role: Role,
+}
+const ADMISSION: &str = "/_rustsearch/admission";
+
+enum Role {
+    Admin,
+    Monitor,
+    Scoped {
+        read: Vec<String>,
+        write: Vec<String>,
+    },
 }
 
 pub struct Access(Option<Vec<Key>>);
@@ -27,7 +35,7 @@ impl Access {
         };
         let text = read_private_file(path)?;
         let mut keys: Vec<Key> = Vec::new();
-        const INVALID: &str = "invalid auth file, expected unique 64-character lowercase hex tokens followed by admin or read:INDEX / write:INDEX grants";
+        const INVALID: &str = "invalid auth file, expected unique 64-character lowercase hex tokens followed by admin, monitor or read:INDEX / write:INDEX grants";
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let mut fields = line.split_ascii_whitespace();
             let token: [u8; 64] = fields
@@ -44,31 +52,35 @@ impl Access {
             {
                 return Err(INVALID);
             }
-            let mut key = Key {
-                token,
-                admin: false,
-                read: vec![],
-                write: vec![],
+            let first = fields.next().ok_or(INVALID)?;
+            let role = match first {
+                "admin" | "monitor" => {
+                    if fields.next().is_some() {
+                        return Err(INVALID);
+                    }
+                    if first == "admin" {
+                        Role::Admin
+                    } else {
+                        Role::Monitor
+                    }
+                }
+                _ => {
+                    let (mut read, mut write) = (vec![], vec![]);
+                    for grant in std::iter::once(first).chain(fields) {
+                        let (scope, index) = grant.split_once(':').ok_or(INVALID)?;
+                        if !valid_index(index) {
+                            return Err(INVALID);
+                        }
+                        match scope {
+                            "read" => read.push(index.into()),
+                            "write" => write.push(index.into()),
+                            _ => return Err(INVALID),
+                        }
+                    }
+                    Role::Scoped { read, write }
+                }
             };
-            for grant in fields {
-                if grant == "admin" && !key.admin {
-                    key.admin = true;
-                    continue;
-                }
-                let (scope, index) = grant.split_once(':').ok_or(INVALID)?;
-                if !valid_index(index) {
-                    return Err(INVALID);
-                }
-                match scope {
-                    "read" => key.read.push(index.into()),
-                    "write" => key.write.push(index.into()),
-                    _ => return Err(INVALID),
-                }
-            }
-            if key.admin != (key.read.is_empty() && key.write.is_empty()) {
-                return Err(INVALID);
-            }
-            keys.push(key);
+            keys.push(Key { token, role });
         }
         if keys.is_empty() {
             return Err(INVALID);
@@ -126,11 +138,16 @@ fn valid_index(index: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-.".contains(&c))
 }
 
-impl Key {
-    fn permits(&self, method: &Method, path: &str) -> bool {
-        if self.admin {
-            return true;
-        }
+impl Role {
+    fn permits(&self, method: &Method, path: &str, public: bool) -> bool {
+        let (read, write) = match self {
+            Self::Admin => return true,
+            Self::Monitor => {
+                return path == ADMISSION && matches!(*method, Method::GET | Method::HEAD);
+            }
+            Self::Scoped { .. } if public => return true,
+            Self::Scoped { read, write } => (read, write),
+        };
         // Axum percent-decodes path captures. Require a canonical ASCII index
         // before any comparison so the authorized name is unambiguous.
         let mut segments = path.split('/');
@@ -149,13 +166,13 @@ impl Key {
             | (
                 &Method::GET | &Method::HEAD | &Method::POST,
                 (Some("_search" | "_count" | "_mget" | "_msearch" | "_analyze"), None, None),
-            ) => &self.read,
+            ) => read,
             (&Method::GET | &Method::POST, (Some("_refresh"), None, None))
             | (&Method::POST, (Some("_doc"), None, None))
             | (&Method::POST | &Method::PUT, (Some("_create"), Some(_), None))
             | (&Method::PUT | &Method::DELETE, (Some("_doc"), Some(_), None))
             | (&Method::POST, (Some("_update"), Some(_), None))
-            | (&Method::PUT | &Method::POST, (Some("_bulk"), None, None)) => &self.write,
+            | (&Method::PUT | &Method::POST, (Some("_bulk"), None, None)) => write,
             _ => return false,
         };
         grants.iter().any(|name| name == index)
@@ -223,8 +240,10 @@ async fn authorize(
     if physical && (access.0.is_none() || public) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    // Static assets remain anonymous when no credential is presented.
+    // An explicit monitor token must pass the same narrow allowlist everywhere.
     if let Some(keys) = &access.0
-        && !public
+        && (!public || req.headers().contains_key(header::AUTHORIZATION))
     {
         let key = bearer(req.headers()).and_then(|token| {
             keys.iter()
@@ -238,9 +257,10 @@ async fn authorize(
             )
                 .into_response();
         };
-        if !key.permits(req.method(), path)
-            || (physical && !physical::allowed(&req, key))
-            || (!key.admin
+        if !key.role.permits(req.method(), path, public)
+            || (physical && !physical::allowed(&req, &key.role))
+            || (!public
+                && !matches!(key.role, Role::Admin)
                 && req.uri().query().is_some()
                 && axum::extract::Query::<Vec<(String, String)>>::try_from_uri(req.uri())
                     .is_ok_and(|pairs| {
@@ -251,13 +271,16 @@ async fn authorize(
         {
             return StatusCode::FORBIDDEN.into_response();
         }
-        req.extensions_mut()
-            .insert(rustsearch_server::PitOwner(ordinal));
-        if !key.admin {
-            req.extensions_mut().insert(rustsearch_server::ScopedGrant);
-        } else if req.uri().path() == "/_rustsearch/admission" {
+        if path == ADMISSION {
+            // Only admin and monitor can pass permits() on this exact path.
             req.extensions_mut()
                 .insert(rustsearch_server::AdminAdmission);
+        } else if !public {
+            req.extensions_mut()
+                .insert(rustsearch_server::PitOwner(ordinal));
+            if matches!(key.role, Role::Scoped { .. }) {
+                req.extensions_mut().insert(rustsearch_server::ScopedGrant);
+            }
         }
     }
     req.headers_mut().remove(header::AUTHORIZATION);

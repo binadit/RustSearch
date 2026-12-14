@@ -17,8 +17,8 @@ pub(super) const WORKERS: usize = 16;
 pub(super) const QUEUE: usize = 160;
 const TIMEOUT_MS: u64 = 250;
 
-/// The CLI inserts this extension only after authenticating the administrator.
-/// The embedded router has no implicit admin, including for a PIT owner.
+/// Permission for this report only. The CLI grants it to admins and monitors.
+/// The embedded router requires an explicit grant, even for a PIT owner.
 #[derive(Clone)]
 pub struct AdminAdmission;
 
@@ -81,15 +81,15 @@ pub(super) async fn admission(
 // Avoid consuming or waiting for the capacity being inspected.
 pub(super) async fn report(
     State(c): State<Arc<Catalog>>,
-    admin: Option<Extension<AdminAdmission>>,
+    permission: Option<Extension<AdminAdmission>>,
     RawQuery(query): RawQuery,
     body: Bytes,
 ) -> Result<Json<Value>> {
-    if admin.is_none() {
+    if permission.is_none() {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
             "forbidden",
-            "authenticated admin required".into(),
+            "authenticated admin or monitor required".into(),
         ));
     }
     if query.is_some_and(|s| !s.is_empty()) || !body.is_empty() {

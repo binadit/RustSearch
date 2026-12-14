@@ -7839,8 +7839,8 @@
       "get": {
         "operationId": "getAdmission",
         "summary": "Inspect local worker and queue occupancy",
-        "x-required-grant": "admin",
-        "description": "Requires a CLI admin key. Disabled without authentication. Samples are independent. Rejection counters reset on restart.",
+        "x-required-grant": "monitor",
+        "description": "Requires a CLI monitor or admin key. Disabled without authentication. Samples are independent. Rejection counters reset on restart.",
         "responses": {
           "200": {
             "description": "Success",
@@ -7869,8 +7869,8 @@
       "head": {
         "operationId": "headAdmission",
         "summary": "Inspect local worker and queue occupancy",
-        "x-required-grant": "admin",
-        "description": "Requires a CLI admin key. Disabled without authentication. Samples are independent. Rejection counters reset on restart.",
+        "x-required-grant": "monitor",
+        "description": "Requires a CLI monitor or admin key. Disabled without authentication. Samples are independent. Rejection counters reset on restart.",
         "responses": {
           "200": {
             "description": "Success"

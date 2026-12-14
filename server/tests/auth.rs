@@ -31,10 +31,11 @@ fn cli_enforces_bearer_scopes() {
     let file = dir.path().join("keys");
     let (reader, writer, admin) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
     let physical = "d".repeat(64);
+    let monitor = "f".repeat(64);
     fs::write(
         &file,
         format!(
-            "{reader} read:events read:catalog read:orders\n{writer} write:events write:catalog read:other write:other\n{admin} admin\n{physical} read:events\n"
+            "{reader} read:events read:catalog read:orders\n{writer} write:events write:catalog read:other write:other\n{admin} admin\n{physical} read:events\n{monitor} monitor\n"
         ),
     )
     .unwrap();
@@ -65,7 +66,7 @@ fn cli_enforces_bearer_scopes() {
             response.starts_with(&format!("HTTP/1.1 {status} ")),
             "{method} {path} expected {status}, got {response}"
         );
-        for secret in [&reader, &writer, &admin, &physical] {
+        for secret in [&reader, &writer, &admin, &physical, &monitor] {
             assert!(!response.contains(secret));
         }
     };
@@ -97,6 +98,7 @@ fn cli_enforces_bearer_scopes() {
         send(method, path, "", "", "", 401);
         send(method, path, &reader, "", "", 403);
         send(method, path, &writer, "", "", 403);
+        send(method, path, &monitor, "", "", 403);
     }
     send(
         "PUT",
@@ -312,7 +314,94 @@ fn cli_enforces_bearer_scopes() {
         403,
     );
     for asset in ["/_dashboard", "/_dashboard/app.css", "/_dashboard/app.js"] {
-        send("GET", asset, "", "", "", 200);
+        for method in ["GET", "HEAD"] {
+            for key in ["", &admin, &reader, &writer] {
+                send(method, asset, key, "", "", 200);
+            }
+            send(method, asset, &monitor, "", "", 403);
+        }
+        send(
+            "GET",
+            asset,
+            &monitor,
+            &format!("Authorization: Bearer {admin}\r\n"),
+            "",
+            401,
+        );
+    }
+    let report = "/_rustsearch/admission";
+    for method in ["GET", "HEAD"] {
+        send(
+            method,
+            report,
+            &monitor,
+            &format!("Origin: http://{host}\r\n"),
+            "",
+            200,
+        );
+        send(
+            method,
+            report,
+            &monitor,
+            "Origin: http://example.invalid\r\n",
+            "",
+            403,
+        );
+        send(
+            method,
+            report,
+            &monitor,
+            "x-rustsearch-physical-read: v1\r\n",
+            "",
+            403,
+        );
+        send(
+            method,
+            report,
+            &monitor,
+            &format!("Authorization: Bearer {admin}\r\n"),
+            "",
+            401,
+        );
+    }
+    for method in ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+        send(method, report, &monitor, "", "", 403);
+    }
+    for path in [
+        "/",
+        "/healthz",
+        "/catalog",
+        "/catalog/_search",
+        "/catalog/_doc/1",
+        "/catalog/_source/1",
+        "/catalog/_mapping",
+        "/catalog/_count",
+        "/catalog/_analyze",
+        "/catalog/_stats/docs",
+        "/_search",
+        "/_search/scroll",
+        "/_mget",
+        "/_analyze",
+        "/_aliases",
+        "/_nodes/_local",
+        "/_rustsearch/%61dmission",
+        "/_rustsearch/admission/",
+    ] {
+        send("GET", path, &monitor, "", "", 403);
+        send("HEAD", path, &monitor, "", "", 403);
+    }
+    for (method, path) in [
+        ("POST", "/catalog/_search"),
+        ("POST", "/catalog/_search/point_in_time"),
+        ("POST", "/_bulk"),
+        ("POST", "/_reindex"),
+        ("POST", "/catalog/_doc"),
+        ("PUT", "/catalog"),
+        ("DELETE", "/catalog"),
+        ("PUT", "/catalog/_doc/a"),
+        ("DELETE", "/catalog/_doc/a"),
+    ] {
+        send(method, path, &monitor, "", "{}", 403);
     }
     for route in [
         "/_stats/docs",
@@ -324,6 +413,7 @@ fn cli_enforces_bearer_scopes() {
     ] {
         send("GET", route, "", "", "", 401);
         send("GET", route, &reader, "", "", 403);
+        send("GET", route, &monitor, "", "", 403);
         send("GET", route, &admin, "", "", 200);
     }
     for (method, path) in [
@@ -488,6 +578,13 @@ fn invalid_auth_configuration_fails_closed() {
         format!("{token} read:*"),
         format!("{token} admin\n{token} read:catalog"),
         format!("{token} admin write:x"),
+        format!("{token} monitor monitor"),
+        format!("{token} monitor admin"),
+        format!("{token} admin monitor"),
+        format!("{token} monitor read:catalog"),
+        format!("{token} write:catalog monitor"),
+        format!("{token} monitor:catalog"),
+        format!("{token} monitor\n{token} admin"),
         format!("{token} write:a%2fb"),
     ] {
         fs::write(&file, bad).unwrap();

@@ -3,7 +3,7 @@
 RustSearch is designed as an alternative to OpenSearch for local full-text search.
 
 Use `GET /_rustsearch/admission` on a local CLI started with
-`--auth-file`. Send an administrator bearer token. Use the same credentials
+`--auth-file`. Send a dedicated `monitor` bearer token or an administrator token. Use the same credentials
 for `HEAD`, which returns no body. Do not send parameters or a request
 body. A successful response has `Cache-Control: no-store`.
 
@@ -51,8 +51,10 @@ search capacity.
 
 ## Access and verification
 
+On main, use a separate line of the form `<64 lowercase hex characters> monitor` in the CLI auth file. This grant allows only GET and HEAD on `/_rustsearch/admission`. Keep it separate from admin and index grants. Older binaries reject this grant. Before downgrading, use a compatible grants file.
+
 With CLI authentication enabled, missing or invalid credentials return
-401 and scoped grants return 403. The CLI without an auth file and the
+401 and index-scoped grants return 403. The CLI without an auth file and the
 default embedded router both return 403. A point-in-time owner does not
 grant access. Unsupported parameters or a nonempty body return 400.
 Bodies over 1 KiB exceed the route limit.
@@ -62,3 +64,5 @@ The router test reserves all worker and queue permits, exercises actual
 search and metadata requests and checks the report after rejection,
 cancellation, timeout, recovery and reopening. The Unix CLI test verifies
 the access matrix over a temporary loopback socket.
+
+Use the [local monitor](admission-monitor.md) to emit Prometheus text or detect new rejections over a short interval.

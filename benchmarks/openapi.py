@@ -36,7 +36,7 @@ def local_server(binary):
         root = Path(directory)
         auth = root / "tokens"
         tokens = {grant: secrets.token_hex(32) for grant in
-                  ("admin", "read:{index}", "write:{index}", "read:other", "write:other")}
+                  ("admin", "monitor", "read:{index}", "write:{index}", "read:other", "write:other")}
         auth.touch(mode=0o600)
         auth.write_text("".join(
             f"{token} {grant.format(index='tickets')}\n" for grant, token in tokens.items()
