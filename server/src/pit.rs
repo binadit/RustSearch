@@ -184,6 +184,9 @@ async fn open(
             .as_millis();
         let (lease, capture) = {
             let indices = c.indices.try_read().map_err(|_| busy())?;
+            if c.is_stream(&name)? {
+                return Err(invalid("PIT requires a physical index"));
+            }
             let entry = indices.get(&name).ok_or_else(|| {
                 ApiError(
                     StatusCode::NOT_FOUND,

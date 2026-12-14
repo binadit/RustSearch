@@ -113,6 +113,17 @@ async fn mandatory_gzip_supports_small_reads_and_rejects_writes_before_execution
     ] {
         decode(call(&api, "POST", route, &required, body).await, true).await;
     }
+    decode(
+        call(&api, "GET", "/_data_stream", &required, "").await,
+        true,
+    )
+    .await;
+    assert_eq!(
+        call(&api, "PUT", "/_data_stream/events", &required, "")
+            .await
+            .status(),
+        406
+    );
     decode(call(&api, "GET", "/", &["gzip"], "").await, false).await;
     decode(call(&api, "GET", "/", &["*;q=0,gzip;q=1"], "").await, true).await;
     assert_eq!(

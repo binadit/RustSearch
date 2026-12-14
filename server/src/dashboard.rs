@@ -96,16 +96,20 @@ async fn inventory(
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
         let entries = catalog.indices.read().map_err(|_| ApiError::internal())?;
+        let streams = catalog.streams.all()?;
         let mut rows = Vec::new();
         let mut total = 0;
-        for (name, entry) in entries.iter() {
+        for (name, entry) in entries
+            .iter()
+            .chain(streams.iter().map(|s| (&s.backing, &s.entry)))
+        {
             let count = entry.read()?.index.num_docs();
             total += count;
             if cat {
                 rows.push((name, count));
             }
         }
-        let count = entries.len();
+        let count = entries.len() + streams.len();
         if cat {
             rows.sort_unstable_by_key(|row| row.0);
             return Ok(Json(Value::Array(

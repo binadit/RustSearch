@@ -20,6 +20,7 @@ mod reindex;
 mod replication;
 mod search_pipeline;
 mod stats;
+mod streams;
 mod templates;
 mod vectors;
 mod versions;
@@ -155,6 +156,7 @@ fn mapping_from_value(
 }
 
 struct Entry {
+    stream: bool,
     import_id: Option<String>,
     generation: RwLock<Generation>,
     // A read-modify-write must be serialized with bulk and replacement writes.
@@ -163,6 +165,7 @@ struct Entry {
 impl Entry {
     fn new(index: Index, path: Option<PathBuf>) -> Self {
         Self {
+            stream: false,
             import_id: None,
             generation: RwLock::new(Generation { index, path }),
             writes: Mutex::new(()),
@@ -284,6 +287,7 @@ fn publish(staging: tempfile::TempDir) -> Result<PathBuf> {
     Ok(staging.keep())
 }
 struct Catalog {
+    streams: streams::Registry,
     pits: pit::Registry,
     ingest: ingest::Pipelines,
     search_pipelines: search_pipeline::Pipelines,
@@ -355,6 +359,22 @@ fn open_catalog(
         }
         Err(e) => return Err(e.into()),
     }
+    let standalone = identity.is_none() && publish.is_none() && follow.is_none();
+    // Reject incompatible modes before creating a failover identity or opening a feed.
+    let mut stream_paths = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("index-.ds-")
+        {
+            if !standalone || !entry.file_type()?.is_dir() || stream_paths.len() >= 32 {
+                return Err("invalid or incompatible data stream directory".into());
+            }
+            stream_paths.push(entry.path());
+        }
+    }
     match (identity, config.try_exists()?) {
         (Some(id), false) => {
             let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
@@ -373,6 +393,9 @@ fn open_catalog(
         let Some(name) = file_name.to_str().and_then(|f| f.strip_prefix("index-")) else {
             continue;
         };
+        if name.starts_with(".ds-") {
+            continue;
+        }
         if !valid_name(name) || !entry.file_type()?.is_dir() {
             return Err("invalid index directory".into());
         }
@@ -381,13 +404,32 @@ fn open_catalog(
             Entry::open(&entry.path()).map_err(|_| "failed to open index")?,
         );
     }
+    if indices.len() + stream_paths.len() > 32 {
+        return Err("too many indexes and streams".into());
+    }
+    let streams = streams::Registry::load(standalone, stream_paths)?;
+    let templates = templates::Templates::load(dir)?;
+    let aliases = aliases::Aliases::load(dir, &indices)?;
+    for stream in streams.all().map_err(|_| "invalid data streams")? {
+        let name = &stream.name;
+        if indices.contains_key(name)
+            || aliases
+                .resolve(name)
+                .map_err(|_| "invalid alias")?
+                .is_some()
+            || templates.resolve_stream(name).is_err()
+        {
+            return Err("invalid stream binding or matching template".into());
+        }
+    }
     let mirror = replication::Mirror::open(dir, publish, follow, !indices.is_empty())?;
     let catalog = Arc::new(Catalog {
         pits: Default::default(),
         ingest: ingest::Pipelines::load(dir)?,
         search_pipelines: search_pipeline::Pipelines::load(dir)?,
-        templates: templates::Templates::load(dir)?,
-        aliases: aliases::Aliases::load(dir, &indices)?,
+        streams,
+        templates,
+        aliases,
         mirror,
         dir: dir.to_owned(),
         _lock: lock,
@@ -408,6 +450,7 @@ fn open_catalog(
         )
         .merge(pit::routes())
         .merge(templates::routes())
+        .merge(streams::routes())
         .route(
             "/{index}/_rollover/{fresh}",
             post(aliases::rollover::handle).layer(DefaultBodyLimit::max(128 * 1024)),
@@ -617,6 +660,9 @@ async fn handle(
             .transpose()?;
         if action.is_empty() && method == Method::DELETE {
             let mut indices = catalog.indices.write().map_err(|_| ApiError::internal())?;
+            if catalog.is_stream(name)? {
+                return Err(invalid("data stream deletion is unsupported"));
+            }
             catalog.aliases.check_delete(name)?;
             if !indices.contains_key(name) {
                 return Err(missing());
@@ -651,8 +697,23 @@ async fn handle(
         let explicit = action.is_empty() && method == Method::PUT;
         let mut indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
         let logical = name;
+        let stream = catalog.streams.get(name)?;
+        if stream.is_some()
+            && (import_id.is_some()
+                || require_alias
+                || !matches!(guard, Guard::None)
+                || !(create_only
+                    || matches!(
+                        action,
+                        "_bulk" | "_search" | "_count" | "_mapping" | "_stats"
+                    )))
+        {
+            return Err(invalid(
+                "data streams require create-only writes or supported reads",
+            ));
+        }
         let mut pinned = None;
-        let resolved = if indices.contains_key(name) {
+        let resolved = if stream.is_some() || indices.contains_key(name) {
             None
         } else if writing {
             pinned = catalog
@@ -674,9 +735,10 @@ async fn handle(
         if resolved.is_some() && (modifying || action == "_refresh") {
             return Err(invalid("unsupported alias operation"));
         }
-        let name = pinned
+        let name = stream
             .as_ref()
-            .map(|(target, _)| target)
+            .map(|s| &s.backing)
+            .or_else(|| pinned.as_ref().map(|(target, _)| target))
             .or(resolved.as_ref())
             .unwrap_or(name);
         // This read guard prevents index replacement between verification and
@@ -693,11 +755,12 @@ async fn handle(
         if matches!(guard, Guard::Revision(_)) && !indices.contains_key(name) {
             return Err(conflict());
         }
-        if bulk_pipeline.is_some() && !indices.contains_key(name) {
+        if stream.is_none() && bulk_pipeline.is_some() && !indices.contains_key(name) {
             return Err(invalid("bulk pipelines require an existing index"));
         }
         if explicit
-            || (!indices.contains_key(name)
+            || (stream.is_none()
+                && !indices.contains_key(name)
                 && (create_only
                     || (action == "_doc" && method == Method::PUT)
                     || action == "_bulk"))
@@ -711,7 +774,10 @@ async fn handle(
                 if catalog.aliases.resolve(name)?.is_some() {
                     return Err(invalid("aliases are read only"));
                 }
-                if indices.len() >= 32 {
+                if catalog.is_stream(name)? {
+                    return Err(invalid("name reserved by a data stream"));
+                }
+                if catalog.capacity(indices.len())? >= 32 {
                     return Err(invalid("this server supports up to 32 open indexes"));
                 }
                 drop(indices);
@@ -739,7 +805,11 @@ async fn handle(
                 ));
             }
         }
-        let entry = indices.get(name).ok_or_else(missing)?;
+        let entry = if let Some(stream) = &stream {
+            &stream.entry
+        } else {
+            indices.get(name).ok_or_else(missing)?
+        };
         let _guard = if writing || action == "_refresh" {
             Some(entry.writes.lock().map_err(|_| ApiError::internal())?)
         } else {
@@ -1018,7 +1088,11 @@ fn document(
             (StatusCode::OK, "updated")
         }
         Method::PUT | Method::POST => {
-            entry.put(id, parse_json(bytes)?, next)?;
+            let value = parse_json(bytes)?;
+            if entry.stream && !streams::timestamp(&value) {
+                return Err(invalid("stream requires a single RFC3339 @timestamp"));
+            }
+            entry.put(id, value, next)?;
             if previous.is_some() {
                 (StatusCode::OK, "updated")
             } else {
@@ -1301,6 +1375,13 @@ fn bulk_items(
     initial: bool,
     pipeline: Option<&ingest::Pipeline>,
 ) -> Result<(bool, Vec<Value>)> {
+    if entry.stream
+        && batch
+            .iter()
+            .any(|item| !item.create_only || !matches!(item.guard, Guard::None))
+    {
+        return Err(invalid("data stream bulk accepts only create actions"));
+    }
     let mut remaining = 8 * 1024 * 1024usize;
     let active = entry.read()?;
     let mut items = Vec::with_capacity(batch.len());
@@ -1330,6 +1411,11 @@ fn bulk_items(
             },
             (_, value) => value,
         };
+        if entry.stream && !value.as_ref().is_some_and(streams::timestamp) {
+            errors = true;
+            items.push(json!({"create":{"_index":name,"_id":id,"status":400,"error":{"type":"mapper_parsing_exception","reason":"stream requires a single RFC3339 @timestamp"}}}));
+            continue;
+        }
         let observed = if initial {
             None
         } else {

@@ -26,7 +26,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexT
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex
+getSearch postSearch openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams
 """.split()
 
 
@@ -88,6 +88,13 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     name = operation["operationId"]
     url = path.format(alias="current", new_index="tickets-fresh", index="tickets-copy" if name in ("getIndexAlias", "headGetIndexAlias") else "tickets", name="current", id=name if "CreateDocument" in name else "1")
 
+    if name in ("createDataStream", "getDataStream"):
+        url = path.format(name="audit-events")
+    if name == "createDataStream":
+        fixture = {"index_patterns":["audit-events"],"data_stream":{},"template":{"mappings":{"properties":{"@timestamp":{"type":"date"}}}}}
+        status, _ = call(port,"PUT","/_index_template/events",json.dumps(fixture).encode(),"application/json",tokens["admin"],compress)
+        if status != 200:
+            raise AssertionError("Could not install stream template")
     if name == "rollover":
         url += "?dry_run=true"
     if name == "openPit":
@@ -134,6 +141,10 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     response = json.loads(data)
     schema = operation["responses"][str(status)]["content"]["application/json"]["schema"]
     check(schema, response)
+    if name in ("getDataStream","listDataStreams"):
+        row, = response["data_streams"]
+        if row["name"] != "audit-events" or row["template"] != "events" or row["indices"][0]["index_name"] != ".ds-audit-events-000001":
+            raise AssertionError("Unexpected stream metadata")
     if name == "openPit":
         state["pit"] = response["pit_id"]
     if name in ("getPitPage","postPitPage"):

@@ -25,8 +25,12 @@ pub(super) async fn global(
     let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
     worker(slot, move |cancelled| {
         let entries = catalog.indices.read().map_err(|_| ApiError::internal())?;
-        let mut rows = Vec::with_capacity(entries.len());
-        for (name, entry) in entries.iter() {
+        let streams = catalog.streams.all()?;
+        let mut rows = Vec::with_capacity(entries.len() + streams.len());
+        for (name, entry) in entries
+            .iter()
+            .chain(streams.iter().map(|s| (&s.backing, &s.entry)))
+        {
             if cancelled() {
                 return Err(ApiError::internal());
             }

@@ -308,6 +308,9 @@ pub(super) async fn change(
             let fields = query::object(params, keys)?;
             let index = query::string(&params["index"])?;
             let alias = query::string(&params["alias"])?;
+            if c.is_stream(index)? || c.is_stream(alias)? {
+                return Err(invalid("aliases cannot target or shadow a data stream"));
+            }
             if named && !indices.contains_key(index) {
                 return Err(ApiError(
                     StatusCode::NOT_FOUND,

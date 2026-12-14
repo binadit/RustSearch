@@ -64,7 +64,7 @@ pub(super) async fn handle(
         let mut targets = Vec::with_capacity(batches.len());
         for (name, batch) in batches {
             let Some(entry) = indices.get(&name) else {
-                if catalog.aliases.resolve(&name)?.is_some() {
+                if catalog.aliases.resolve(&name)?.is_some() || catalog.is_stream(&name)? {
                     return Err(invalid("global bulk requires physical indexes"));
                 }
                 return Err(ApiError(

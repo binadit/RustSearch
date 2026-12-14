@@ -33,6 +33,7 @@ struct StateData {
 }
 pub(super) struct Templates(RwLock<StateData>);
 struct Template {
+    stream: bool,
     priority: u64,
     patterns: Vec<String>,
     schema: query::Schema,
@@ -49,8 +50,20 @@ impl Template {
     fn parse(input: &Value) -> Result<Self> {
         let fields = query::object(
             input,
-            &["index_patterns", "priority", "template", "composed_of"],
+            &[
+                "index_patterns",
+                "priority",
+                "template",
+                "composed_of",
+                "data_stream",
+            ],
         )?;
+        let stream = if let Some(marker) = fields.get("data_stream") {
+            query::object(marker, &[])?;
+            true
+        } else {
+            false
+        };
         let priority = match fields.get("priority") {
             None => 0,
             Some(p) => p
@@ -94,6 +107,7 @@ impl Template {
             None => return Err(invalid("expected a template or composed_of")),
         };
         Ok(Self {
+            stream,
             priority,
             patterns: names,
             references,
@@ -103,6 +117,9 @@ impl Template {
 
     fn definition(&self) -> Value {
         let mut value = json!({"index_patterns":self.patterns,"priority":self.priority});
+        if self.stream {
+            value["data_stream"] = json!({});
+        }
         if !self.schema.is_empty() {
             value["template"] = json!({"mappings":query::describe(&self.schema)});
         }
@@ -113,6 +130,16 @@ impl Template {
     }
 
     fn resolve(&self, components: &Components) -> Result<query::Schema> {
+        let schema = self.compose(components)?;
+        if self.stream && schema.get("@timestamp") != Some(&rustsearch_core::FieldType::Date) {
+            return Err(invalid(
+                "data streams require an explicit @timestamp date mapping",
+            ));
+        }
+        Ok(schema)
+    }
+
+    fn compose(&self, components: &Components) -> Result<query::Schema> {
         if self.references.is_empty() {
             return Ok(self.schema.clone());
         }
@@ -225,6 +252,14 @@ impl StateData {
             .max_by_key(|(_, t)| t.priority)
     }
 
+    // Check the winning type after priority selection. A lower-priority
+    // stream template must not defeat a higher-priority ordinary template.
+    fn stream_winner(&self, name: &str) -> Result<(&String, &Arc<Template>)> {
+        self.winner(name)
+            .filter(|(_, t)| t.stream)
+            .ok_or_else(|| invalid("a matching data stream template is required"))
+    }
+
     fn simulate(&self, name: &str) -> Result<Value> {
         let Some((id, winner)) = self.winner(name) else {
             return Ok(json!({}));
@@ -333,9 +368,22 @@ impl Templates {
     pub fn resolve(&self, name: &str) -> Result<Option<query::Schema>> {
         let data = self.0.read().map_err(|_| ApiError::internal())?;
         data.winner(name)
-            .map(|(_, t)| t.resolve(&data.components))
+            .map(|(_, t)| {
+                if t.stream {
+                    return Err(invalid(
+                        "a data stream template cannot create a regular index",
+                    ));
+                }
+                t.resolve(&data.components)
+            })
             .transpose()
     }
+    pub fn resolve_stream(&self, name: &str) -> Result<(String, query::Schema)> {
+        let data = self.0.read().map_err(|_| ApiError::internal())?;
+        let (id, t) = data.stream_winner(name)?;
+        Ok((id.clone(), t.resolve(&data.components)?))
+    }
+
     fn lookup(&self, kind: Kind, name: Option<&str>) -> Result<Json<Value>> {
         let data = self.0.read().map_err(|_| ApiError::internal())?;
         let (plural, singular) = match kind {
@@ -439,6 +487,13 @@ async fn handle(
             .map_err(|_| ApiError::internal())?
             .clone();
         next.edit(kind, name, method, &body)?;
+        // Every candidate mapping was validated during edit or load. Check
+        // coverage without cloning a composed mapping per existing stream.
+        if kind == Kind::Index {
+            for stream in c.stream_names()? {
+                next.stream_winner(&stream)?;
+            }
+        }
         let mut tmp = tempfile::NamedTempFile::new_in(&c.dir)?;
         // Stream one definition at a time to keep the staging footprint bounded.
         {
@@ -467,4 +522,38 @@ async fn handle(
     })
     .await
     .map_err(|_| ApiError::internal())?
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    #[test]
+    fn priority_wins_before_index_kind() {
+        let mut state = StateData::default();
+        let mut definition = json!({"index_patterns":["events-*"],"priority":5,"data_stream":{},"template":{"mappings":{"properties":{"@timestamp":{"type":"date"}}}}});
+        state
+            .insert_index("logs".into(), &definition)
+            .unwrap_or_else(|e| panic!("{}", e.2));
+        definition.as_object_mut().unwrap().remove("data_stream");
+        definition["priority"] = json!(10);
+        definition["index_patterns"] = json!(["events-special"]);
+        state
+            .insert_index("special".into(), &definition)
+            .unwrap_or_else(|e| panic!("{}", e.2));
+        let catalog = Templates(RwLock::new(state));
+        let (id, fields) = catalog
+            .resolve_stream("events-a")
+            .unwrap_or_else(|e| panic!("{}", e.2));
+        assert_eq!(id, "logs");
+        assert_eq!(fields["@timestamp"], rustsearch_core::FieldType::Date);
+        assert!(catalog.resolve("events-a").is_err());
+        assert!(catalog.resolve_stream("events-special").is_err());
+        assert!(
+            catalog
+                .resolve("events-special")
+                .unwrap_or_else(|e| panic!("{}", e.2))
+                .is_some()
+        );
+        assert!(catalog.resolve_stream("missing").is_err());
+    }
 }

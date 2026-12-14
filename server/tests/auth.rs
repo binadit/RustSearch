@@ -33,7 +33,7 @@ fn cli_enforces_bearer_scopes() {
     fs::write(
         &file,
         format!(
-            "{reader} read:catalog\n{writer} write:catalog read:other write:other\n{admin} admin\n"
+            "{reader} read:events read:catalog\n{writer} write:events write:catalog read:other write:other\n{admin} admin\n"
         ),
     )
     .unwrap();
@@ -68,6 +68,31 @@ fn cli_enforces_bearer_scopes() {
             assert!(!response.contains(secret));
         }
     };
+    for (method, path) in [
+        ("GET", "/_data_stream"),
+        ("GET", "/_data_stream/events"),
+        ("PUT", "/_data_stream/events"),
+    ] {
+        send(method, path, "", "", "", 401);
+        send(method, path, &reader, "", "", 403);
+        send(method, path, &writer, "", "", 403);
+    }
+    send(
+        "PUT",
+        "/_index_template/events",
+        &admin,
+        "",
+        r#"{"index_patterns":["events*"],"data_stream":{},"template":{"mappings":{"properties":{"@timestamp":{"type":"date"}}}}}"#,
+        200,
+    );
+    send("PUT", "/_data_stream/events", &admin, "", "", 200);
+    let stamp = r#"{"@timestamp":"2026-03-19T13:45:00Z"}"#;
+    send("PUT", "/events/_create/a", &reader, "", stamp, 403);
+    send("PUT", "/events/_create/a", &writer, "", stamp, 201);
+    send("POST", "/events/_search", &writer, "", "{}", 403);
+    send("POST", "/events/_search", &reader, "", "{}", 200);
+    send("GET", "/.ds-events-000001/_mapping", &reader, "", "", 403);
+    send("GET", "/_stats/docs", &reader, "", "", 403);
     let preview = "/_index_template/_simulate_index/catalog";
     send("POST", preview, "", "", "", 401);
     send("POST", preview, &reader, "", "", 403);

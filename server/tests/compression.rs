@@ -139,6 +139,13 @@ async fn compressed_and_expanded_limits_reject_even_valid_json_before_execution(
         413,
     )
     .await;
+    for (method, path) in [
+        ("GET", "/_data_stream"),
+        ("GET", "/_data_stream/events"),
+        ("PUT", "/_data_stream/events"),
+    ] {
+        send(&api, method, path, &["gzip"], gzip(&[b' '; 1025]), 413).await;
+    }
     let mut doc = br#"{"subject":"printer"}"#.to_vec();
     doc.resize(8 * 1024 * 1024, b' ');
     send(&api, "PUT", "/tickets/_doc/a", &["gzip"], gzip(&doc), 201).await;

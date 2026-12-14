@@ -103,11 +103,18 @@ fn run(
     let indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
     if indices.contains_key(dest)
         || catalog.aliases.resolve(dest)?.is_some()
+        || catalog.is_stream(dest)?
         || path.symlink_metadata().is_ok()
     {
         return Err(existing());
     }
-    if indices.len() >= 32 {
+    if catalog.is_stream(source)? {
+        return Err(invalid("reindex requires a physical source index"));
+    }
+    // A data stream template reserves its namespace. Reindex still copies
+    // the source schema unchanged for ordinary destinations.
+    catalog.templates.resolve(dest)?;
+    if catalog.capacity(indices.len())? >= 32 {
         return Err(invalid("this server supports up to 32 open indexes"));
     }
     let entry = indices.get(source).ok_or_else(|| {

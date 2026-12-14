@@ -1,0 +1,237 @@
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::Request,
+};
+use rustsearch_server::{app, replicated_app};
+use serde_json::{Value, json};
+use std::fs;
+use tower::ServiceExt;
+
+const TEMPLATE: &str = "/_index_template/feed";
+const STREAM: &str = "/_data_stream/events";
+const BACKING: &str = ".ds-events-000001";
+const META: &str = "index-.ds-events-000001/manifest.json";
+const DOC: &str = r#"{"@timestamp":"2026-01-02T03:04:05.123Z","message":"ok"}"#;
+
+async fn call(api: &Router, method: &str, url: &str, body: &str, status: u16) -> Value {
+    let request = Request::builder()
+        .method(method)
+        .uri(url)
+        .header(
+            "content-type",
+            if url.ends_with("_bulk") {
+                "application/x-ndjson"
+            } else {
+                "application/json"
+            },
+        )
+        .body(Body::from(body.to_owned()))
+        .unwrap();
+    let reply = api.clone().oneshot(request).await.unwrap();
+    let code = reply.status();
+    let value: Value =
+        serde_json::from_slice(&to_bytes(reply.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(code, status, "{method} {url}: {value}");
+    value
+}
+
+async fn install(api: &Router) {
+    let definition = json!({"index_patterns":["events*"],"data_stream":{},"template":{"mappings":{"properties":{"@timestamp":{"type":"date"},"message":{"type":"keyword"}}}}});
+    call(api, "PUT", TEMPLATE, &definition.to_string(), 200).await;
+}
+
+#[tokio::test]
+async fn standalone_stream_restarts_with_exact_mapping_and_all_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    assert_eq!(
+        call(&api, "GET", "/_data_stream", "", 200).await,
+        json!({"data_streams":[]})
+    );
+    call(&api, "GET", STREAM, "", 404).await;
+    call(&api, "PUT", STREAM, "", 400).await;
+    install(&api).await;
+    call(&api, "POST", "/events/_doc", DOC, 400).await;
+    call(&api, "PUT", STREAM, "{}", 400).await;
+    call(&api, "PUT", STREAM, "", 200).await;
+    call(&api, "PUT", STREAM, "", 400).await;
+    let metadata = call(&api, "GET", STREAM, "", 200).await;
+    assert_eq!(
+        metadata["data_streams"][0]["indices"][0]["index_name"],
+        BACKING
+    );
+    assert_eq!(
+        metadata["data_streams"][0]["timestamp_field"]["name"],
+        "@timestamp"
+    );
+    assert_eq!(metadata["data_streams"][0]["template"], "feed");
+    assert_eq!(
+        call(&api, "GET", "/events/_mapping", "", 200).await[BACKING]["mappings"]["properties"]["@timestamp"]
+            ["type"],
+        "date"
+    );
+    call(&api, "POST", "/events/_doc", DOC, 201).await;
+    call(&api, "PUT", "/events/_create/id", DOC, 201).await;
+    call(&api, "PUT", "/events/_create/id", DOC, 409).await;
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    assert_eq!(call(&api, "GET", "/_data_stream", "", 200).await, metadata);
+    let result = call(
+        &api,
+        "POST",
+        "/events/_search",
+        r#"{"query":{"range":{"@timestamp":{"gte":"2026-01-01"}}}}"#,
+        200,
+    )
+    .await;
+    assert_eq!(result["hits"]["total"]["value"], 2);
+    for row in result["hits"]["hits"].as_array().unwrap() {
+        assert_eq!(row["_index"], BACKING);
+        assert_eq!(row["_source"], serde_json::from_str::<Value>(DOC).unwrap());
+    }
+}
+
+#[tokio::test]
+async fn stream_rejects_mutations_and_invalid_timestamps() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    install(&api).await;
+    call(&api, "PUT", STREAM, "", 200).await;
+    for timestamp in [
+        json!(null),
+        json!(false),
+        json!("2026-01-01"),
+        json!("+2026-01-01"),
+        json!("2026-01-01T12:00:00"),
+        json!("2026-02-29T12:00:00Z"),
+        json!("bad"),
+        json!(123),
+        json!(["2026-01-01T00:00:00Z"]),
+    ] {
+        call(
+            &api,
+            "POST",
+            "/events/_doc",
+            &json!({"@timestamp":timestamp}).to_string(),
+            400,
+        )
+        .await;
+    }
+    call(&api, "POST", "/events/_doc", "{}", 400).await;
+    for (method, path) in [
+        ("PUT", "/events"),
+        ("DELETE", "/events"),
+        ("PUT", "/events/_doc/1"),
+        ("DELETE", "/events/_doc/1"),
+        ("POST", "/events/_update/1"),
+        ("PUT", "/.ds-events-000001/_create/id"),
+    ] {
+        call(&api, method, path, DOC, 400).await;
+    }
+    let batch = format!(
+        "{{\"create\":{{\"_id\":\"a\"}}}}\n{DOC}\n{{\"create\":{{\"_id\":\"b\"}}}}\n{{}}\n"
+    );
+    let result = call(&api, "PUT", "/events/_bulk", &batch, 200).await;
+    assert_eq!(result["errors"], true);
+    assert_eq!(result["items"][0]["create"]["status"], 201);
+    assert_eq!(result["items"][1]["create"]["status"], 400);
+    call(
+        &api,
+        "POST",
+        "/events/_bulk",
+        &format!("{{\"create\":{{\"_id\":\"c\"}}}}\n{DOC}\n{{\"delete\":{{\"_id\":\"a\"}}}}\n"),
+        400,
+    )
+    .await;
+    call(
+        &api,
+        "POST",
+        "/_bulk",
+        &format!("{{\"create\":{{\"_index\":\"events\",\"_id\":\"d\"}}}}\n{DOC}\n"),
+        400,
+    )
+    .await;
+    assert_eq!(
+        call(&api, "GET", "/events/_count", "", 200).await["count"],
+        1
+    );
+}
+
+#[tokio::test]
+async fn reject_corrupt_metadata_and_incompatible_replication() {
+    let dir = tempfile::tempdir().unwrap();
+    let feed = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    install(&api).await;
+    call(&api, "PUT", STREAM, "", 200).await;
+    drop(api);
+    assert!(replicated_app(dir.path(), Some(feed.path().into()), None).is_err());
+    assert!(replicated_app(dir.path(), None, Some(feed.path().into())).is_err());
+    let auth = feed.path().join("test-auth");
+    fs::write(&auth, b"").unwrap();
+    assert!(
+        rustsearch_server::failover_app(dir.path(), "127.0.0.1:0".parse().unwrap(), &auth).is_err()
+    );
+    assert!(!dir.path().join(".failover.json").exists());
+    let path = dir.path().join(META);
+    let good = fs::read(&path).unwrap();
+    let mut broken: Value = serde_json::from_slice(&good).unwrap();
+    broken["generation"] = json!(2);
+    fs::write(&path, broken.to_string()).unwrap();
+    assert!(app(dir.path()).is_err());
+    fs::write(&path, good).unwrap();
+    fs::create_dir(dir.path().join(".creating-orphan")).unwrap();
+    let reopened = app(dir.path()).unwrap();
+    call(&reopened, "GET", STREAM, "", 200).await;
+}
+
+#[tokio::test]
+async fn disallow_removing_required_template_or_replacing_it_with_an_ordinary_mapping() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    install(&api).await;
+    call(&api, "PUT", STREAM, "", 200).await;
+    call(&api, "DELETE", TEMPLATE, "", 400).await;
+    let ordinary = json!({"index_patterns":["events*"],"template":{"mappings":{"properties":{"message":{"type":"keyword"}}}}});
+    call(&api, "PUT", TEMPLATE, &ordinary.to_string(), 400).await;
+    let updated = json!({"index_patterns":["events*"],"data_stream":{},"template":{"mappings":{"properties":{"@timestamp":{"type":"date"},"new":{"type":"long"}}}}});
+    call(&api, "PUT", TEMPLATE, &updated.to_string(), 200).await;
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    call(&api, "POST", "/events/_doc", DOC, 201).await;
+    call(&api, "PUT", "/_data_stream/events2", "", 200).await;
+    call(&api, "POST", "/events2/_doc", DOC, 400).await;
+    assert_eq!(
+        call(&api, "GET", "/_data_stream", "", 200).await["data_streams"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn stream_checks_the_transformed_timestamp_on_single_and_bulk_create() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    install(&api).await;
+    call(&api, "PUT", STREAM, "", 200).await;
+    call(
+        &api,
+        "PUT",
+        "/_ingest/pipeline/stamp",
+        r#"{"processors":[{"rename":{"field":"observed","target_field":"@timestamp"}}]}"#,
+        200,
+    )
+    .await;
+    let doc = r#"{"observed":"2026-03-19T13:45:00+01:00","message":"test"}"#;
+    call(&api, "PUT", "/events/_create/a?pipeline=stamp", doc, 201).await;
+    let result=call(&api,"POST","/events/_bulk?pipeline=stamp",&format!("{{\"create\":{{\"_id\":\"b\"}}}}\n{doc}\n{{\"create\":{{\"_id\":\"c\"}}}}\n{{\"observed\":\"2025-01-01\"}}\n"),200).await;
+    assert_eq!(result["items"][0]["create"]["status"], 201);
+    assert_eq!(result["items"][1]["create"]["status"], 400);
+    assert_eq!(
+        call(&api, "GET", "/events/_count", "", 200).await["count"],
+        2
+    );
+}

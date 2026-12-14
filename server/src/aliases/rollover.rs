@@ -88,7 +88,17 @@ fn run(c: &Catalog, alias: String, fresh: String, dry: bool, body: &[u8]) -> Res
     let (old, count) = {
         let indices = c.indices.read().map_err(|_| ApiError::internal())?;
         let aliases = c.aliases.read()?;
+        // Creation serializes stream and template changes through publication.
+        if c.is_stream(&alias)? {
+            return Err(invalid("rollover requires an explicit write alias"));
+        }
+        if c.is_stream(&fresh)? {
+            return Err(occupied());
+        }
         check_free(&c.dir, &fresh, &indices, &aliases)?;
+        if c.capacity(indices.len())? >= 32 {
+            return Err(invalid("this server supports up to 32 open indexes"));
+        }
         let binding = aliases
             .0
             .get(&alias)
@@ -154,6 +164,14 @@ fn run(c: &Catalog, alias: String, fresh: String, dry: bool, body: &[u8]) -> Res
     Ok(result(count))
 }
 
+fn occupied() -> ApiError {
+    ApiError(
+        StatusCode::BAD_REQUEST,
+        "resource_already_exists_exception",
+        "target name unavailable".into(),
+    )
+}
+
 fn check_free(
     dir: &FsPath,
     fresh: &str,
@@ -166,14 +184,7 @@ fn check_free(
         Err(err) => return Err(err.into()),
     };
     if on_disk || indices.contains_key(fresh) || aliases.get(fresh).is_some() {
-        return Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            "resource_already_exists_exception",
-            "target name unavailable".into(),
-        ));
-    }
-    if indices.len() >= 32 {
-        return Err(invalid("this server supports up to 32 open indexes"));
+        return Err(occupied());
     }
     Ok(())
 }
