@@ -21,6 +21,7 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 | Require a subset of terms (main only) | [minimum_should_match](docs/minimum-match.md) in bool or text match | Keep mandatory criteria in a filter. Use exact keyword terms for identifiers. |
 | Find similar vectors (main only) | [knn](docs/vectors.md) via index-scoped _search | Supply vectors from the same model and dimension. Similarity does not verify an identifier. |
 | Suggest spelling candidates (main only) | [fuzzy](docs/fuzzy.md) with explicit fuzziness | Results marked _rustsearch.approximate need independent exact verification. Never substitute them for identifier matches. |
+| Continue a long-field sort (main only) | [search_after](docs/search-after.md) | Reuse both sort values exactly. The next page can reflect intervening writes. |
 | Search natural language | POST /{index}/_search with a match or match_phrase query | Use a text field. A score measures relevance, not factual certainty. |
 | Run several queries (main only) | POST /{index}/_msearch | Use a read grant. Send 1 to 32 newline-terminated NDJSON header/body pairs with `{}` headers. Inspect every status in response order. Searches may see different generations. |
 | Count documents in numeric bands (main only) | [histogram](docs/histogram.md) in /{index}/_search | Set a positive interval. A document can appear in more than one bucket. |

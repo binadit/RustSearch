@@ -434,6 +434,25 @@ fn histogram(options: &Value) -> Result<MetricKind> {
     })
 }
 
+fn sort_field(item: &Value) -> Result<Sort> {
+    let (field, direction) = single(item)?;
+    let order = if direction.is_object() {
+        object(direction, &["order"])?;
+        string(&direction["order"])?
+    } else {
+        string(direction)?
+    };
+    let desc = match order {
+        "asc" => false,
+        "desc" => true,
+        _ => return Err(invalid("expected asc or desc")),
+    };
+    Ok(Sort {
+        field: field.to_owned(),
+        desc,
+    })
+}
+
 pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Terms>)> {
     let allowed: &[&str] = if count {
         &["query"]
@@ -443,6 +462,7 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Terms>)> {
             "from",
             "size",
             "sort",
+            "search_after",
             "aggs",
             "aggregations",
             "distinct_by",
@@ -465,27 +485,43 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Terms>)> {
         .transpose()?
         .map(str::to_owned);
     if let Some(sort) = body.get("sort") {
-        let item = match sort.as_array() {
-            Some(v) if v.len() == 1 => &v[0],
-            Some(_) => return Err(invalid("expected one sort field")),
+        let item = match sort.as_array().map(Vec::as_slice) {
+            Some([item]) => item,
+            Some([item, tie]) => {
+                let tie = sort_field(tie)?;
+                if tie.field != "_id" || tie.desc {
+                    return Err(invalid("expected _id ascending as the second sort field"));
+                }
+                let after = body
+                    .get("search_after")
+                    .map(|key| {
+                        let Some([value, id]) = key.as_array().map(Vec::as_slice) else {
+                            return Err(invalid("expected search_after [integer, id]"));
+                        };
+                        let value = value
+                            .as_i64()
+                            .ok_or_else(|| invalid("expected a signed integer cursor key"))?;
+                        let id = id
+                            .as_str()
+                            .ok_or_else(|| invalid("expected a string cursor ID"))?;
+                        rustsearch_core::validate_id(id)?;
+                        Ok((value, id.to_owned()))
+                    })
+                    .transpose()?;
+                search.cursor = Some(rustsearch_core::Cursor { after });
+                item
+            }
+            Some(_) => {
+                return Err(invalid(
+                    "expected one sort field and optional _id tie-breaker",
+                ));
+            }
             None => sort,
         };
-        let (field, direction) = single(item)?;
-        let order = if direction.is_object() {
-            object(direction, &["order"])?;
-            string(&direction["order"])?
-        } else {
-            string(direction)?
-        };
-        let desc = match order {
-            "asc" => false,
-            "desc" => true,
-            _ => return Err(invalid("expected asc or desc")),
-        };
-        search.sort = Some(Sort {
-            field: field.to_owned(),
-            desc,
-        });
+        search.sort = Some(sort_field(item)?);
+    }
+    if body.contains_key("search_after") && search.cursor.is_none() {
+        return Err(invalid("search_after requires an explicit _id tie-breaker"));
     }
     let mut terms = Vec::new();
     if let Some(aggs) = aggregations(body)? {
@@ -573,7 +609,15 @@ pub fn output(
     let hits: Vec<_> = result
         .hits
         .drain(..)
-        .map(|h| json!({"_index":index,"_id":h.id,"_score":h.score,"_source":h.source}))
+        .map(|h| {
+            let mut row = json!({"_index":index,"_id":h.id,"_score":h.score});
+            row["_source"] = h.source;
+            if let Some(keys) = h.sort {
+                row["sort"] = json!(keys);
+                row["_score"] = Value::Null;
+            }
+            row
+        })
         .collect();
     let mut out = json!({"took":took,"_shards":super::shards(),"timed_out":false,"hits":{"total":{"value":result.total,"relation":"eq"},"hits":hits}});
     if request.uses_fuzzy() {

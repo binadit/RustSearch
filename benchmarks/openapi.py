@@ -146,6 +146,8 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
         bands = [(b["key"], b["doc_count"]) for b in metrics["bands"]["buckets"]]
         if bands != [(0, 1), (10, 1), (20, 0)]:
             raise AssertionError("Unexpected histogram counts")
+        if not any(item["sort"] == [5, "1"] and item["_score"] is None for item in response["hits"]["hits"]):
+            raise AssertionError("Expected stable cursor on ticket 1")
         if metrics["stats_minutes"] != expected:
             raise AssertionError("Unexpected ticket duration statistics")
         for key, value in expected.items():

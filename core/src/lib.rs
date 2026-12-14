@@ -18,6 +18,7 @@ use time::{
 
 pub mod analyze;
 mod cancel;
+mod cursor;
 mod deletes;
 mod fuzzy;
 pub use fuzzy::Fuzzy;
@@ -103,6 +104,9 @@ pub struct Search {
     /// Count each distinct keyword in the bucket, skipping absent values.
     pub cardinality: Option<String>,
     pub sort: Option<Sort>,
+    /// Enable explicit long + ascending ID paging, starting at an optional exclusive key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<Cursor>,
     pub from: usize,
     pub size: usize,
 }
@@ -119,6 +123,7 @@ impl Default for Search {
             distinct_by: None,
             cardinality: None,
             sort: None,
+            cursor: None,
             from: 0,
             size: 10,
         }
@@ -133,11 +138,19 @@ pub struct Sort {
     pub desc: bool,
 }
 
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cursor {
+    pub after: Option<(i64, String)>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Hit {
     pub id: String,
     pub source: Value,
     pub score: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<(i64, String)>,
 }
 
 /// Tantivy's score tree for one live document, independent of pagination.
@@ -805,6 +818,11 @@ impl Index {
             })?;
         }
         let source = serde_json::from_slice(bytes).map_err(|_| Error::Corrupt)?;
-        Ok(Hit { id, source, score })
+        Ok(Hit {
+            id,
+            source,
+            score,
+            sort: None,
+        })
     }
 }

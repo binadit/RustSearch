@@ -441,6 +441,30 @@ impl Index {
         }
         let searcher = self.reader.searcher();
         let query = self.compile_query(request, &searcher, cancel)?;
+        let (total, hits) = if let Some(cursor) = &request.cursor {
+            self.cursor_page(request, cursor, &searcher, &query, cancel)?
+        } else {
+            self.offset_page(request, &searcher, &query, cancel)?
+        };
+        let (facets, variant_facets, metrics) =
+            self.aggregate(request, &searcher, &query, total, cancel)?;
+        cancel.check()?;
+        Ok(SearchResult {
+            hits,
+            total,
+            facets,
+            variant_facets,
+            metrics,
+        })
+    }
+
+    fn offset_page(
+        &self,
+        request: &Search,
+        searcher: &Searcher,
+        query: &dyn Query,
+        cancel: Cancellation<'_>,
+    ) -> Result<(usize, Vec<super::Hit>)> {
         let top = TopDocs::with_limit(request.size.max(1)).and_offset(request.from);
         // Index merges may change document addresses. An external ID gives page boundaries
         // a stable tie breaker whenever scores or user-selected values are equal.
@@ -451,8 +475,8 @@ impl Index {
             match self.field(name)?.1 {
                 FieldType::Long => sorted(
                     cancel,
-                    &searcher,
-                    &query,
+                    searcher,
+                    query,
                     top.order_by((
                         (SortByStaticFastValue::<i64>::for_field(name), order),
                         by_id,
@@ -460,8 +484,8 @@ impl Index {
                 )?,
                 FieldType::Double => sorted(
                     cancel,
-                    &searcher,
-                    &query,
+                    searcher,
+                    query,
                     top.order_by((
                         (SortByStaticFastValue::<f64>::for_field(name), order),
                         by_id,
@@ -469,8 +493,8 @@ impl Index {
                 )?,
                 FieldType::Date => sorted(
                     cancel,
-                    &searcher,
-                    &query,
+                    searcher,
+                    query,
                     top.order_by((
                         (
                             SortByStaticFastValue::<tantivy::DateTime>::for_field(name),
@@ -481,15 +505,15 @@ impl Index {
                 )?,
                 FieldType::Keyword => sorted(
                     cancel,
-                    &searcher,
-                    &query,
+                    searcher,
+                    query,
                     top.order_by(((SortByString::for_field(name), order), by_id)),
                 )?,
                 _ => return Err(Error::Invalid(format!("cannot sort by {name}"))),
             }
         } else {
             let collector = top.order_by(((SortBySimilarityScore, Order::Desc), by_id));
-            let (total, docs) = cancel.collect(&searcher, &query, &(Count, collector))?;
+            let (total, docs) = cancel.collect(searcher, query, &(Count, collector))?;
             (
                 total,
                 docs.into_iter()
@@ -503,19 +527,10 @@ impl Index {
             .take(request.size)
             .map(|(score, addr)| {
                 cancel.check()?;
-                self.hit(&searcher, addr, score, Some(&mut source_budget))
+                self.hit(searcher, addr, score, Some(&mut source_budget))
             })
             .collect::<Result<_>>()?;
-        let (facets, variant_facets, metrics) =
-            self.aggregate(request, &searcher, &query, total, cancel)?;
-        cancel.check()?;
-        Ok(SearchResult {
-            hits,
-            total,
-            facets,
-            variant_facets,
-            metrics,
-        })
+        Ok((total, hits))
     }
 
     fn aggregate(

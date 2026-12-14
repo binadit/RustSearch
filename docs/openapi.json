@@ -1864,7 +1864,19 @@
                       }
                     }
                   }
-                }
+                },
+                "sort": [
+                  {
+                    "minutes": "asc"
+                  },
+                  {
+                    "_id": "asc"
+                  }
+                ],
+                "search_after": [
+                  0,
+                  "start"
+                ]
               }
             }
           }
@@ -5840,6 +5852,22 @@
                 },
                 "minItems": 1,
                 "maxItems": 1
+              },
+              {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "prefixItems": [
+                  {
+                    "$ref": "#/components/schemas/SortKey"
+                  },
+                  {
+                    "const": {
+                      "_id": "asc"
+                    }
+                  }
+                ],
+                "description": "First field must be a mapped long. Cursor pages require from=0."
               }
             ]
           },
@@ -5854,6 +5882,23 @@
             "minLength": 1,
             "maxLength": 128,
             "description": "Single scalar group key required on every hit. Incompatible with cardinality."
+          },
+          "search_after": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              },
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -5863,6 +5908,34 @@
             "aggs",
             "aggregations"
           ]
+        },
+        "dependentSchemas": {
+          "search_after": {
+            "required": [
+              "sort"
+            ],
+            "properties": {
+              "sort": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "prefixItems": [
+                  {
+                    "$ref": "#/components/schemas/SortKey"
+                  },
+                  {
+                    "const": {
+                      "_id": "asc"
+                    }
+                  }
+                ],
+                "description": "First field must be a mapped long. Cursor pages require from=0."
+              },
+              "from": {
+                "const": 0
+              }
+            }
+          }
         }
       },
       "CountRequest": {
@@ -5908,10 +5981,34 @@
             "description": "Opaque identifier, at most 512 UTF-8 bytes."
           },
           "_score": {
-            "type": "number"
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "_source": {
             "$ref": "#/components/schemas/Document"
+          },
+          "sort": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              },
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            ]
           }
         },
         "additionalProperties": false,
