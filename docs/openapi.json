@@ -4239,6 +4239,12 @@
                         "field": "stock",
                         "type": "integer"
                       }
+                    },
+                    {
+                      "rename": {
+                        "field": "observed",
+                        "target_field": "@timestamp"
+                      }
                     }
                   ]
                 },
@@ -4246,7 +4252,8 @@
                   {
                     "_source": {
                       "name": " PRINTER ",
-                      "stock": "007"
+                      "stock": "007",
+                      "observed": "2026-03-19T13:45:00+01:00"
                     }
                   },
                   {
@@ -4338,6 +4345,12 @@
                         "field": "stock",
                         "type": "integer"
                       }
+                    },
+                    {
+                      "rename": {
+                        "field": "observed",
+                        "target_field": "@timestamp"
+                      }
                     }
                   ]
                 },
@@ -4345,7 +4358,8 @@
                   {
                     "_source": {
                       "name": " PRINTER ",
-                      "stock": "007"
+                      "stock": "007",
+                      "observed": "2026-03-19T13:45:00+01:00"
                     }
                   },
                   {
@@ -9643,7 +9657,7 @@
                       "properties": {
                         "field": {
                           "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                          "pattern": "^(?:@timestamp|[A-Za-z0-9][A-Za-z0-9_-]{0,127})$"
                         },
                         "ignore_missing": {
                           "type": "boolean"
@@ -9668,7 +9682,7 @@
                       "properties": {
                         "field": {
                           "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                          "pattern": "^(?:@timestamp|[A-Za-z0-9][A-Za-z0-9_-]{0,127})$"
                         },
                         "ignore_missing": {
                           "type": "boolean"
@@ -9693,7 +9707,7 @@
                       "properties": {
                         "field": {
                           "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                          "pattern": "^(?:@timestamp|[A-Za-z0-9][A-Za-z0-9_-]{0,127})$"
                         },
                         "ignore_missing": {
                           "type": "boolean"
@@ -9718,7 +9732,7 @@
                       "properties": {
                         "field": {
                           "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                          "pattern": "^(?:@timestamp|[A-Za-z0-9][A-Za-z0-9_-]{0,127})$"
                         },
                         "ignore_missing": {
                           "type": "boolean"
@@ -9743,14 +9757,14 @@
                       "properties": {
                         "field": {
                           "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                          "pattern": "^(?:@timestamp|[A-Za-z0-9][A-Za-z0-9_-]{0,127})$"
                         },
                         "ignore_missing": {
                           "type": "boolean"
                         },
                         "target_field": {
                           "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                          "pattern": "^(?:@timestamp|[A-Za-z0-9][A-Za-z0-9_-]{0,127})$"
                         }
                       },
                       "required": [
@@ -9773,7 +9787,7 @@
                       "properties": {
                         "field": {
                           "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                          "pattern": "^(?:@timestamp|[A-Za-z0-9][A-Za-z0-9_-]{0,127})$"
                         },
                         "value": {
                           "oneOf": [
@@ -9813,14 +9827,14 @@
                       "properties": {
                         "field": {
                           "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                          "pattern": "^(?:@timestamp|[A-Za-z0-9][A-Za-z0-9_-]{0,127})$"
                         },
                         "ignore_missing": {
                           "type": "boolean"
                         },
                         "target_field": {
                           "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                          "pattern": "^(?:@timestamp|[A-Za-z0-9][A-Za-z0-9_-]{0,127})$"
                         },
                         "type": {
                           "type": "string",

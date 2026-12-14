@@ -315,3 +315,46 @@ async fn convert_copy_budget_is_shared_across_steps_per_document() {
         assert_eq!(row["error"].is_object(), i % 2 == 1);
     }
 }
+
+#[tokio::test]
+async fn timestamp_pipeline_survives_restart_and_validates_the_indexed_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let pipeline = json!({"processors":[
+        {"rename":{"field":"observed","target_field":"@timestamp"}},
+        {"trim":{"field":"@timestamp"}}
+    ]});
+    ok(&api, "PUT", PATH, &pipeline).await;
+    for name in ["@timestamp.child", "@other", "_id", "@timestamp "] {
+        let invalid = json!({"processors":[{"trim":{"field":name}}]});
+        assert_eq!(call(&api, "PUT", PATH, invalid).await.0, 400);
+    }
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    assert_eq!(ok(&api, "GET", PATH, "").await["clean"], pipeline);
+    ok(
+        &api,
+        "PUT",
+        "/events",
+        json!({"mappings":{"properties":{"@timestamp":{"type":"date"}}}}),
+    )
+    .await;
+    let url = "/events/_doc/1?pipeline=clean";
+    let at = "2026-03-19T13:45:00+01:00";
+    assert_eq!(
+        call(&api, "PUT", url, json!({"observed":format!(" {at} ")}))
+            .await
+            .0,
+        201
+    );
+    for bad in [
+        json!({"observed":"bad"}),
+        json!({"observed":at,"@timestamp":at}),
+    ] {
+        assert_eq!(call(&api, "PUT", url, bad).await.0, 400);
+    }
+    assert_eq!(
+        ok(&api, "GET", "/events/_source/1", "").await,
+        json!({"@timestamp":at})
+    );
+}

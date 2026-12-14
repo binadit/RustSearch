@@ -38,6 +38,9 @@ enum Op {
 
 fn field(v: &Value) -> Result<String> {
     let s = query::string(v)?;
+    if s == "@timestamp" {
+        return Ok(s.to_owned());
+    }
     if s.len() > 128
         || !s.starts_with(|c: char| c.is_ascii_alphanumeric())
         || !s

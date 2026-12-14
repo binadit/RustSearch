@@ -33,6 +33,13 @@ async function probe(port) {
       req.on('error',reject).end(data);
     });
   }
+  const at = '2026-03-19T13:45:00+01:00';
+  const stamped = await call('POST',base+'/_simulate',{
+    pipeline:{processors:[{rename:{field:'observed',target_field:'@timestamp'}},{trim:{field:'@timestamp'}}]},
+    docs:[{_source:{observed:' '+at+' '}},{_source:{observed:at,'@timestamp':at}}]
+  });
+  assert.deepEqual(stamped.docs[0].doc._source,{'@timestamp':at});
+  assert.ok(stamped.docs[1].error);
   const convert = {processors:[
     {convert:{field:'raw',type:'integer',target_field:'qty'}},
     {convert:{field:'large',type:'long'}},
@@ -95,7 +102,7 @@ async function probe(port) {
     finally { await call('DELETE',path); }
   }
   await call('GET',path,undefined,404);
-  console.log(port,'Ingest CRUD, inline and named simulations, stored source, mixed bulk, convert and failed replacement passed');
+  console.log(port,'Ingest CRUD, inline and named simulations, stored source, mixed bulk, timestamp rename, convert and failed replacement passed');
 }
 assert.ok(process.argv.length>2);
 for(const port of process.argv.slice(2)) await probe(port);

@@ -218,6 +218,7 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         expected = {"name": "printer"}
         if "Inline" in name:
             expected["stock"] = 7
+            expected["@timestamp"] = "2026-03-19T13:45:00+01:00"
         if first["doc"]["_source"] != expected or "error" not in second:
             raise AssertionError("Unexpected ingest simulation")
     if "GlobalBulk" in name:
