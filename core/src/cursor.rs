@@ -10,7 +10,7 @@ use tantivy::{
     schema::IndexRecordOption,
 };
 
-fn retain<T: Ord>(heap: &mut BinaryHeap<T>, item: T, limit: usize) {
+pub(super) fn retain<T: Ord>(heap: &mut BinaryHeap<T>, item: T, limit: usize) {
     if heap.len() < limit {
         heap.push(item);
     } else if heap.peek().is_some_and(|last| item < *last) {
@@ -202,7 +202,7 @@ impl Index {
         Ok((total, hits))
     }
 
-    fn cursor_hit(
+    pub(super) fn cursor_hit(
         &self,
         reader: &Searcher,
         addr: DocAddress,
@@ -325,6 +325,6 @@ impl Index {
 
 // Bitwise inversion reverses the signed range without overflow. Missing
 // values share the maximum sort key with MAX ascending and MIN descending.
-fn ordered(sort: &Sort, value: i64) -> i64 {
+pub(super) fn ordered(sort: &Sort, value: i64) -> i64 {
     if sort.desc { !value } else { value }
 }

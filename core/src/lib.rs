@@ -20,6 +20,7 @@ pub mod analyze;
 mod autocomplete;
 mod boost;
 mod cancel;
+mod collapse;
 mod composite;
 pub use composite::Composite;
 mod cursor;
@@ -154,6 +155,9 @@ pub struct Search {
     pub distinct_by: Option<String>,
     /// Count each distinct keyword in the bucket, skipping absent values.
     pub cardinality: Option<String>,
+    /// Page keyword groups using a long sort and ascending ID tie-breaker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collapse: Option<String>,
     pub sort: Option<Sort>,
     /// Enable explicit long + ascending ID paging, starting at an optional exclusive key.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -176,6 +180,7 @@ impl Default for Search {
             distinct_by: None,
             cardinality: None,
             sort: None,
+            collapse: None,
             cursor: None,
             from: 0,
             size: 10,
@@ -204,6 +209,8 @@ pub struct Hit {
     pub score: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sort: Option<(i64, String)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collapse_key: Option<String>,
 }
 
 /// Tantivy's score tree for one live document, independent of pagination.
@@ -1006,6 +1013,7 @@ impl Index {
             id,
             source,
             score,
+            collapse_key: None,
             sort: None,
         })
     }

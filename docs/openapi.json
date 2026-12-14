@@ -10642,6 +10642,22 @@
               }
             },
             "description": "One text field, matching the same field in a string match query. Whole HTML-escaped values with em tags."
+          },
+          "collapse": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Mapped field path, up to 128 UTF-8 bytes and 16 dot-separated segments."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "field"
+            ],
+            "description": "One single-valued keyword per document. Group missing values together. The total counts documents before grouping. Use a long sort with ascending _id as the tie-breaker. The page must end within 1000 groups."
           }
         },
         "additionalProperties": false,
@@ -10698,6 +10714,33 @@
                   }
                 }
               }
+            }
+          },
+          "collapse": {
+            "required": [
+              "sort"
+            ],
+            "properties": {
+              "sort": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "prefixItems": [
+                  {
+                    "$ref": "#/components/schemas/SortKey"
+                  },
+                  {
+                    "const": {
+                      "_id": "asc"
+                    }
+                  }
+                ],
+                "description": "A mapped long with an ascending ID tie-breaker."
+              },
+              "search_after": false,
+              "distinct_by": false,
+              "aggs": false,
+              "aggregations": false
             }
           }
         }
@@ -10805,6 +10848,19 @@
             "additionalProperties": {
               "type": "array",
               "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "fields": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 1,
               "items": {
                 "type": "string"
               }

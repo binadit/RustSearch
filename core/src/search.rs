@@ -565,7 +565,9 @@ impl Index {
         }
         let searcher = self.reader.searcher();
         let query = self.compile_query(request, &searcher, cancel)?;
-        let (total, hits) = if let Some(cursor) = &request.cursor {
+        let (total, hits) = if let Some(group) = &request.collapse {
+            self.collapse_page(request, group, &searcher, &query, cancel)?
+        } else if let Some(cursor) = &request.cursor {
             self.cursor_page(request, cursor, &searcher, &query, cancel)?
         } else {
             self.offset_page(request, &searcher, &query, cancel)?

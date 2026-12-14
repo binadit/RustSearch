@@ -190,6 +190,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Data streams](docs/streams.md) (main only) | Up to 16 local generations | Explicit creation, create-only events, mandatory @timestamp. Deletion retains files in quarantine. Unix rollover restricts search to sorted match_all or a sorted keyword term. No replication. Use a disposable catalog. |
 | [Ingest pipelines](docs/ingest.md) (main only) | Admin CRUD and simulation | Nine processors including split, join and strict type conversion on explicit single-document, scoped and global bulk writes. Definitions stay local. |
 | [Minimum matches](docs/minimum-match.md) (main only) | bool and text match | Signed counts, percentages and conditional rules. |
+| [Collapse](docs/collapse.md) (main only) | Single-valued keyword, long sort and ascending ID | Up to 1,000 groups including skipped groups. |
 | [Composite](docs/composite.md) (main only) | One keyword source with after_key | Ascending pages of up to 1,000 groups. |
 | [Filtered metrics](docs/filter-aggregation.md) (main only) | One exact keyword term | Count matching documents and compute numeric metrics before pagination. |
 | [Date histograms](docs/date-histogram.md) (main only) | Calendar or fixed intervals in UTC or a fixed offset | Up to 1,024 positions with millisecond keys. No daylight saving transitions. |

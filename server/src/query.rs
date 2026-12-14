@@ -724,6 +724,7 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Projection>)> {
             "size",
             "sort",
             "search_after",
+            "collapse",
             "aggs",
             "aggregations",
             "distinct_by",
@@ -783,6 +784,13 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Projection>)> {
     }
     if body.contains_key("search_after") && search.cursor.is_none() {
         return Err(invalid("search_after requires an explicit _id tie-breaker"));
+    }
+    if let Some(collapse) = body.get("collapse") {
+        object(collapse, &["field"])?;
+        if body.contains_key("aggs") || body.contains_key("aggregations") {
+            return Err(invalid("collapse does not support aggregations"));
+        }
+        search.collapse = Some(string(&collapse["field"])?.to_owned());
     }
     let mut projections = Vec::new();
     if let Some(aggs) = aggregations(body)? {
@@ -933,6 +941,9 @@ pub fn output(
         .map(|h| {
             let mut row = json!({"_index":index,"_id":h.id,"_score":h.score});
             row["_source"] = h.source;
+            if let (Some(field), Some(key)) = (&request.collapse, h.collapse_key) {
+                row["fields"] = json!({ (field): [key] });
+            }
             if let Some(keys) = h.sort {
                 row["sort"] = json!(keys);
                 row["_score"] = Value::Null;

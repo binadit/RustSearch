@@ -326,6 +326,14 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     if name == "getSearch" and not (response["_rustsearch"]["approximate"] and response["hits"]["hits"]):
         raise AssertionError("Expected marked fuzzy and autocomplete candidates with phrase proximity")
     if name in ("getSearch","postSearch"):
+        grouped={"query":{"term":{"device":"printer"}},"collapse":{"field":"device"},"sort":[{"minutes":"asc"},{"_id":"asc"}]}
+        check({"$ref":"#/components/schemas/SearchRequest"},grouped)
+        code,raw=call(port,method,"/tickets/_search",json.dumps(grouped).encode(),"application/json",tokens[required],compress)
+        result=json.loads(raw)
+        check({"$ref":"#/components/schemas/SearchResponse"},result)
+        hit,=result["hits"]["hits"]
+        if code!=200 or hit["fields"]!={"device":["printer"]} or hit["sort"]!=[5,"1"] or hit["_score"] is not None:
+            raise AssertionError("Unexpected group representative")
         page={"sources":[{"tag":{"terms":{"field":"device","order":"asc"}}}],"size":1}
         for attempt in range(32):
             request={"size":0,"aggs":{"devices":{"composite":page}}}
