@@ -2,8 +2,7 @@
 //! An alias grant follows the logical name across an administrative switch.
 pub(super) mod rollover;
 use super::{
-    ApiError, Catalog, Entry, Failure, Result, admission, invalid, parse_json, query,
-    sync_directory, valid_name,
+    ApiError, Catalog, Entry, Failure, Result, admission, invalid, parse_json, query, valid_name,
 };
 use axum::{
     Extension, Json,
@@ -430,7 +429,10 @@ pub(super) async fn change(
                 "index creation already in progress".into(),
             )
         })?;
-        let indices = c.indices.read().map_err(|_| ApiError::internal())?;
+        // The metadata rename must exclude in-flight catalog sync retries.
+        #[allow(clippy::readonly_write_lock)]
+        let indices = c.indices.write().map_err(|_| ApiError::internal())?;
+        c.namespace.retry(&c.dir)?;
         let mut current = c.aliases.0.write().map_err(|_| ApiError::internal())?;
         let mut next = current.clone();
         for action in actions {
@@ -531,7 +533,7 @@ pub(super) async fn change(
         if next.0.len() > MAX {
             return Err(invalid("at most 256 aliases"));
         }
-        commit(&c.dir, &mut current, next, sync_directory)?;
+        commit(&c.dir, &mut current, next, |dir| c.namespace.confirm(dir))?;
         Ok(Json(json!({"acknowledged":true})))
     })
     .await
@@ -542,15 +544,14 @@ fn commit(
     dir: &std::path::Path,
     current: &mut Map,
     next: Map,
-    sync: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+    sync: impl FnOnce(&std::path::Path) -> Result<()>,
 ) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     next.persist(&mut tmp)?;
     tmp.as_file().sync_all()?;
     tmp.persist(dir.join(FILE)).map_err(|e| e.error)?;
     *current = next;
-    sync(dir)?;
-    Ok(())
+    sync(dir)
 }
 
 #[cfg(test)]
@@ -570,7 +571,7 @@ mod tests {
                 },
             );
         }
-        assert!(commit(dir.path(), &mut current, next, sync_directory).is_err());
+        assert!(commit(dir.path(), &mut current, next, |_| Ok(())).is_err());
         assert!(current.0.is_empty());
         assert!(!dir.path().join(FILE).exists());
     }

@@ -80,6 +80,7 @@ pub(super) async fn handle(
         // A catalog read guard pins all entries against replacement. No alias
         // is ever followed and the global endpoint cannot create an index.
         let indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
+        catalog.namespace.retry(&catalog.dir)?;
         let mut targets = Vec::with_capacity(batches.len());
         for (name, batch) in batches {
             let Some(entry) = indices.get(&name) else {
@@ -96,6 +97,7 @@ pub(super) async fn handle(
                 return Err(invalid("use scoped bulk for an import index"));
             }
             if !batch.changes.is_empty() {
+                entry.confirm_current()?;
                 targets.push((name, entry, batch.positions, batch.changes));
             }
         }
@@ -103,7 +105,7 @@ pub(super) async fn handle(
         let _mark = catalog.mirror.write_guard(!targets.is_empty())?;
         for (name, entry, positions, changes) in targets {
             let (failed, results) = {
-                let _guard = entry.writes.lock().map_err(|_| ApiError::internal())?;
+                let _guard = entry.writer()?;
                 bulk_items(entry, &name, changes, false, None)?
             };
             if results.len() != positions.len() {

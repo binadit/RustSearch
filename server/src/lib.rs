@@ -19,6 +19,7 @@ mod multi_search;
 mod pipelines;
 mod pit;
 mod pressure;
+mod publication;
 pub use pit::PitOwner;
 pub use pressure::AdminAdmission;
 use pressure::admission;
@@ -186,6 +187,7 @@ struct Entry {
     generation: RwLock<Generation>,
     // A read-modify-write must be serialized with bulk and replacement writes.
     writes: Mutex<()>,
+    current_sync: publication::Barrier,
 }
 impl Entry {
     fn new(index: Index, path: Option<PathBuf>) -> Self {
@@ -194,6 +196,7 @@ impl Entry {
             import_id: None,
             generation: RwLock::new(Generation { index, path }),
             writes: Mutex::new(()),
+            current_sync: Default::default(),
         }
     }
 
@@ -273,11 +276,12 @@ impl Entry {
                 path: Some(path),
             },
         );
+        let confirmed = self.current_sync.confirm(&root);
         drop(active);
         drop(old.index);
-        if sync_directory(&root).is_err() {
-            eprintln!("generation directory sync failed, retaining previous generation");
-        } else if let Some(path) = old.path
+        // Keep both generations if the new CURRENT could not be confirmed.
+        confirmed?;
+        if let Some(path) = old.path
             && fs::remove_dir_all(path).is_err()
         {
             eprintln!("unable to reclaim superseded generation");
@@ -304,7 +308,7 @@ fn sync_directory(path: &FsPath) -> std::io::Result<()> {
 }
 
 // The sole commit point is renaming a synced file in the same directory.
-// Never return an error after this point or drop a published TempDir.
+// Keep the published directory. Callers must still confirm the parent sync.
 fn publish(staging: tempfile::TempDir) -> Result<PathBuf> {
     let path = staging.path();
     let root = path.parent().ok_or_else(ApiError::internal)?;
@@ -331,6 +335,7 @@ struct Catalog {
     dir: PathBuf,
     _lock: File,
     creating: Mutex<()>,
+    namespace: publication::Barrier,
     indices: RwLock<HashMap<String, Entry>>,
     slots: Arc<Semaphore>,
     waiting: pressure::Waiting,
@@ -429,6 +434,8 @@ fn load_catalog(
         (None, false) => (),
         _ => return Err("directory requires matching --failover, address and auth file".into()),
     }
+    // An earlier process may have stopped after a rename but before sync.
+    publication::sync(dir)?;
     let mut indices = HashMap::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -442,10 +449,16 @@ fn load_catalog(
         if !valid_name(name) || !entry.file_type()?.is_dir() {
             return Err("invalid index directory".into());
         }
-        indices.insert(
-            name.to_owned(),
-            Entry::open(&entry.path()).map_err(|_| "failed to open index")?,
-        );
+        let opened = Entry::open(&entry.path()).map_err(|_| "failed to open index")?;
+        if opened
+            .read()
+            .map_err(|_| "unavailable generation")?
+            .path
+            .is_some()
+        {
+            publication::sync(&entry.path())?;
+        }
+        indices.insert(name.to_owned(), opened);
     }
     if indices.len() + stream_paths.len() > 32 {
         return Err("too many indexes and streams".into());
@@ -477,6 +490,7 @@ fn load_catalog(
         dir: dir.to_owned(),
         _lock: lock,
         creating: Mutex::new(()),
+        namespace: Default::default(),
         indices: RwLock::new(indices),
         slots: Arc::new(Semaphore::new(pressure::WORKERS)),
         waiting: pressure::Waiting::new(pressure::QUEUE),
@@ -763,24 +777,32 @@ async fn handle(
             .into_response());
         }
         if action.is_empty() && method == Method::DELETE {
+            let _creator = catalog.creating.lock().map_err(|_| ApiError::internal())?;
             let mut indices = catalog.indices.write().map_err(|_| ApiError::internal())?;
+            catalog.namespace.retry(&catalog.dir)?;
             if catalog.is_stream(name)? {
                 return Err(invalid("use the data stream administration endpoint"));
             }
             catalog.aliases.check_delete(name)?;
-            if !indices.contains_key(name) {
-                return Err(missing());
-            }
+            indices.get(name).ok_or_else(missing)?.confirm_current()?;
             let trash = tempfile::Builder::new()
                 .prefix(".deleted-")
                 .tempdir_in(&catalog.dir)?;
-            fs::rename(
-                catalog.dir.join(format!("index-{name}")),
-                trash.path().join("old"),
-            )?;
+            // Unix can replace an empty directory in the same parent.
+            // Keep the entire old index offline on an uncertain rename.
+            #[cfg(unix)]
+            let retired = trash.path();
+            #[cfg(not(unix))]
+            let retired = trash.path().join("old");
+            fs::rename(catalog.dir.join(format!("index-{name}")), retired)?;
             catalog.pits.invalidate(name);
             indices.remove(name);
+            if let Err(error) = catalog.namespace.confirm(&catalog.dir) {
+                let _retained = trash.keep();
+                return Err(error);
+            }
             drop(indices);
+            drop(_creator);
             // The namespace change already committed. Files in a failed cleanup
             // remain outside the index namespace and can be removed offline.
             if trash.close().is_err() {
@@ -955,7 +977,8 @@ async fn handle(
             return Ok(Json(json!({"_shards":shards()})).into_response());
         }
         let _guard = if writing {
-            Some(entry.writes.lock().map_err(|_| ApiError::internal())?)
+            catalog.namespace.retry(&catalog.dir)?;
+            Some(entry.writer()?)
         } else {
             None
         };
@@ -1431,9 +1454,6 @@ fn create(
     };
     sync_directory(staging.path())?;
     fs::rename(staging.path(), &dest)?;
-    if sync_directory(&catalog.dir).is_err() {
-        eprintln!("index directory sync failed after creation");
-    }
     let opened = match Entry::open(&dest) {
         Ok(index) => index,
         Err(error) => {
@@ -1441,11 +1461,9 @@ fn create(
             return Err(error);
         }
     };
-    catalog
-        .indices
-        .write()
-        .map_err(|_| ApiError::internal())?
-        .insert(name.to_owned(), opened);
+    let mut indices = catalog.indices.write().map_err(|_| ApiError::internal())?;
+    indices.insert(name.to_owned(), opened);
+    catalog.namespace.confirm(&catalog.dir)?;
     Ok(response)
 }
 

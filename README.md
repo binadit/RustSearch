@@ -208,6 +208,8 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 
 **Switch reads (main only).** Use [read aliases](docs/aliases.md) to move a logical name to a replacement index and roll back. Alias grants follow the logical name. [Multi-target aliases](docs/multi-alias.md) allow read-only access to 2 through 16 physical indexes. Scoped writes require a physical index. Administrators can enable a single write target with `is_write_index: true`. Use `require_alias=true` to guard against creating a physical index after removal.
 
+**Directory changes (main only).** On Unix a [failed directory sync](docs/publication.md) can leave a visible change, a retained generation or an offline index. Inspect the active catalog before retrying.
+
 **Uncertain writes (main only).** Treat HTTP 500 `publication_uncertain` as an [unknown outcome](docs/commit-durability.md). Pause writes, resolve storage errors and reopen the affected writer before comparing each ID, version and source with the intended change. Never blindly replay a batch, increment or auto-ID request.
 
 **Prevent lost changes (main only).** Read `GET /tickets/_doc/1` from the writer. Copy both returned integers into the query string of a PUT, DELETE or partial update. For example, if the response contains `"_seq_no":17` and `"_primary_term":4`, use `POST /tickets/_update/1?if_seq_no=17&if_primary_term=4` with `{"doc":{"open":false}}`. On HTTP 409 fetch again and reconcile the change. See the [agent guide](AGENTS.md) for missing tokens and retries.

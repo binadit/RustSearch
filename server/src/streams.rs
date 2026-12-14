@@ -408,6 +408,8 @@ impl Catalog {
             .collect())
     }
     pub(super) fn capacity(&self, physical: usize) -> Result<usize> {
+        // Every creator checks capacity while holding the creation lock.
+        self.namespace.retry(&self.dir)?;
         self.streams
             .entries
             .read()

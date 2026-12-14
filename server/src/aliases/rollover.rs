@@ -214,7 +214,7 @@ fn run(
             &mut aliases,
             &alias,
             &fresh,
-            sync_directory,
+            |dir| c.namespace.confirm(dir),
         )?;
     }
     Ok(result(count))
@@ -254,7 +254,7 @@ fn publish(
     aliases: &mut Map,
     alias: &str,
     fresh: &str,
-    sync: impl Fn(&FsPath) -> std::io::Result<()>,
+    sync: impl Fn(&FsPath) -> Result<()>,
 ) -> Result<()> {
     check_free(dir, fresh, indices, aliases)?;
     let mut next = aliases.clone();
@@ -320,7 +320,11 @@ mod tests {
                     write: Some(true),
                 },
             );
-            commit(dir, &mut aliases, old, sync_directory).ok().unwrap();
+            commit(dir, &mut aliases, old, |p| {
+                sync_directory(p).map_err(Into::into)
+            })
+            .ok()
+            .unwrap();
             let calls = Cell::new(0);
             let result = publish(
                 dir,
@@ -332,9 +336,9 @@ mod tests {
                 |path| {
                     calls.set(calls.get() + 1);
                     if calls.get() == failure {
-                        Err(std::io::Error::other("injected sync failure"))
+                        Err(std::io::Error::other("injected sync failure").into())
                     } else {
-                        sync_directory(path)
+                        sync_directory(path).map_err(Into::into)
                     }
                 },
             );
