@@ -127,6 +127,10 @@ async function interruptBootstrap(index,phase,after) {
 async function numericBootstrapTests() {
   await writeFile(mapping,JSON.stringify({mappings:{properties:{amount:{type:'double'}}}}));
   const pair=literal=>'{"index":{"_id":"a"}}\n{"amount":'+literal+'}\n';
+  const decimals=Array.from({length:100},(_,i)=>(i+2)/13);
+  await writeFile(source,pair(JSON.stringify(decimals)));
+  await run({index:'decimals',db:join(temp,'decimals.sqlite')});
+  assert.deepEqual((await get('/decimals/_doc/a'))._source.amount,decimals);
   // Keep the original literals. JSON.stringify(Number(...)) would round them
   // before the importer ever sees them.
   await writeFile(source,pair('18446744073709551616'));

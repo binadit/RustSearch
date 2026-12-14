@@ -67,3 +67,5 @@ The test starts an authenticated CLI with temporary data. A local proxy withhold
 Numeric checks cover literals just outside the signed and unsigned bounds and detect a one-unit change at either integer boundary even when JavaScript numbers round both values identically.
 
 A separate 1,100-record interruption test verifies exact byte offsets with CRLF and multibyte text, unchanged first and final revisions, rejection of a corrupted offset and changed inputs, a partial batch retry, invalid operations, duplicate IDs and bounded input. The test removes its own temporary directory after shutting down its CLI.
+
+The server uses serde_json's `float_roundtrip` parser for decimal inputs. The importer compares the resulting numbers exactly, without a tolerance. The regression test imports 100 consecutive fractions with denominator 13 and verifies every value in the stored source. Existing indexes written with older parsers are not rewritten.
