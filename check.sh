@@ -9,6 +9,7 @@ cargo test --locked --workspace
 cargo audit --quiet
 cargo build --locked -p rustsearch-server
 bash benchmarks/isolation.sh
+node benchmarks/passages.mjs
 scratch=$(mktemp -d)
 pid=
 cleanup() {

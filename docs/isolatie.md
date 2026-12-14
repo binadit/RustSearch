@@ -53,6 +53,39 @@ This is a synthetic integration with no account, HTTP or MCP interface.
 It supplies evidence for the counter boundary only. It cannot certify
 authorization, ranking, citations or whole-result counts in another host.
 
+### Scoped REST checks with the same passages
+
+Run the [REST probe](../benchmarks/passages.mjs) from the project root on
+Unix with Node.js 22 or later. Disable Node's environment proxy for this
+local test. It starts its own loopback server and generates temporary
+credentials in a private directory. It accepts no server address.
+
+```sh
+cargo build --locked -p rustsearch-server
+node benchmarks/passages.mjs
+```
+
+The ten invented passages go into three physical indexes. A reader with
+`read:demo-public` can see all eight passages in that index, including
+expired and future versions. The host chooses the effective year. A date
+filter is a query condition, never a permission boundary. The reader cannot
+search or fetch the two other indexes, use global multi-get or delete a
+passage. An administrator verifies that the protected passages exist.
+
+Before and after reopening the same catalog, the probe runs 40 searches
+per session. It checks four effective years (2024, 2025, 2026 and 2030),
+five page windows including an empty page and zero size, and two ways of
+counting rulings. The validity interval includes the start year and
+excludes the end year. Stable passage IDs and source fields must match the
+requested page exactly. For each court, area and year, independent sets of
+IDs check passage counts with a cardinality child and ruling counts with
+`distinct_by`. All buckets cover the whole filtered result, even on a page
+with no hits. The embedded host separately checks page-local counts.
+
+These checks exercise RustSearch HTTP and index grants only. Another host's
+REST and MCP interfaces, domain permissions and document retrieval still
+require downstream tests.
+
 ## RS-03 - Run the isolation test
 
 Run from the repository root with Bash, Cargo, rustc, curl, jq, ps, mkfifo and either sha256sum or shasum.
