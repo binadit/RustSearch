@@ -14,6 +14,7 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 | Intent | Request | What to check |
 | --- | --- | --- |
 | Retrieve authoritative JSON | GET /{index}/_source/{id} | Use the returned field values verbatim. Missing documents return 404. |
+| Read across indexes (main only) | POST [/_mget](docs/global-mget.md) or [/_msearch](docs/global-msearch.md) | Only with explicit admin authority. Prefer scoped routes. Check each item for errors. |
 | Read known IDs | POST /{index}/_mget with `{"ids":["a","b"]}` | Check each `found`, including duplicates. Maximum 256 IDs and 16 MiB response. |
 | Explain a score (main only) | POST /{index}/_explain/{id} with a query | Use [matched](docs/explain.md) to check inclusion. Descriptions can contain query terms. Keep them private. |
 | Match one variant (main only) | POST /{index}/_search with [one nested clause](docs/nested.md) | Verify the explicit nested mapping. Put all child predicates in one bool.filter with score_mode none. Hits count parents. |

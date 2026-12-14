@@ -118,6 +118,7 @@ async fn compressed_and_expanded_limits_reject_even_valid_json_before_execution(
         ("/_index_template/catalog", 128 * 1024),
         ("/tickets/_analyze", 64 * 1024),
         ("/tickets/_msearch", 1024 * 1024),
+        ("/_msearch", 1024 * 1024),
         ("/tickets/_search", 8 * 1024 * 1024),
     ] {
         let mut bytes = vec![b' '; limit + 1];

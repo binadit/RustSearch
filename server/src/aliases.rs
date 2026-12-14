@@ -44,13 +44,11 @@ impl Aliases {
         }
         Ok(Self(RwLock::new(aliases)))
     }
+    pub(super) fn read(&self) -> Result<std::sync::RwLockReadGuard<'_, Map>> {
+        self.0.read().map_err(|_| ApiError::internal())
+    }
     pub fn resolve(&self, name: &str) -> Result<Option<String>> {
-        Ok(self
-            .0
-            .read()
-            .map_err(|_| ApiError::internal())?
-            .get(name)
-            .cloned())
+        Ok(self.read()?.get(name).cloned())
     }
     pub fn check_delete(&self, name: &str) -> Result<()> {
         let aliases = self.0.read().map_err(|_| ApiError::internal())?;

@@ -2988,6 +2988,296 @@
           }
         }
       }
+    },
+    "/_msearch": {
+      "get": {
+        "operationId": "getGlobalMultiSearch",
+        "summary": "Search several local indexes in one batch",
+        "description": "Admin only. Each header requires one exact target. Unsupported syntax rejects the request. A missing target produces an item-level 404. Prefer POST when clients cannot send a GET body.",
+        "responses": {
+          "200": {
+            "description": "Results in input order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-ndjson": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalMultiSearchRequest"
+              },
+              "example": "{\"index\":\"current\"}\n{\"query\":{\"match\":{\"subject\":\"printer\"}}}\n{\"index\":\"tickets\"}\n{\"size\":0,\"aggs\":{\"duration\":{\"stats\":{\"field\":\"minutes\"}}}}\n{\"index\":\"not-here\"}\n{}\n"
+            }
+          }
+        },
+        "x-required-grant": "admin",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postGlobalMultiSearch",
+        "summary": "Search several local indexes in one batch",
+        "description": "Admin only. Each header requires one exact target. Unsupported syntax rejects the request. A missing target produces an item-level 404. Prefer POST when clients cannot send a GET body.",
+        "responses": {
+          "200": {
+            "description": "Results in input order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-ndjson": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalMultiSearchRequest"
+              },
+              "example": "{\"index\":\"current\"}\n{\"query\":{\"match\":{\"subject\":\"printer\"}}}\n{\"index\":\"tickets\"}\n{\"size\":0,\"aggs\":{\"duration\":{\"stats\":{\"field\":\"minutes\"}}}}\n{\"index\":\"not-here\"}\n{}\n"
+            }
+          }
+        },
+        "x-required-grant": "admin",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
+      }
+    },
+    "/_mget": {
+      "get": {
+        "operationId": "getGlobalMultiGet",
+        "summary": "Fetch documents from multiple local indexes",
+        "x-required-grant": "admin",
+        "description": "Admin only. Provide one physical index or read alias per document. Inspect each item for an error or found flag. Maximum 16 MiB response.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalMultiGetResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalMultiGetRequest"
+              },
+              "example": {
+                "docs": [
+                  {
+                    "_index": "current",
+                    "_id": "1"
+                  },
+                  {
+                    "_index": "tickets",
+                    "_id": "missing"
+                  },
+                  {
+                    "_index": "not-here",
+                    "_id": "1"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postGlobalMultiGet",
+        "summary": "Fetch documents from multiple local indexes",
+        "x-required-grant": "admin",
+        "description": "Admin only. Provide one physical index or read alias per document. Inspect each item for an error or found flag. Maximum 16 MiB response.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalMultiGetResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalMultiGetRequest"
+              },
+              "example": {
+                "docs": [
+                  {
+                    "_index": "current",
+                    "_id": "1"
+                  },
+                  {
+                    "_index": "tickets",
+                    "_id": "missing"
+                  },
+                  {
+                    "_index": "not-here",
+                    "_id": "1"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -3774,6 +4064,18 @@
           },
           "_source": {
             "$ref": "#/components/schemas/Document"
+          },
+          "_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "_seq_no": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "_primary_term": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false,
@@ -5566,6 +5868,108 @@
         "additionalProperties": false,
         "required": [
           "index_templates"
+        ]
+      },
+      "GlobalMultiSearchRequest": {
+        "type": "string",
+        "maxLength": 1048576,
+        "description": "Admin only. Send 1 to 32 pairs of NDJSON header and SearchRequest lines, up to 1 MiB with a final newline. Each header must specify index with one exact physical index or read alias."
+      },
+      "GlobalMultiGetRequest": {
+        "type": "object",
+        "properties": {
+          "docs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "type": "object",
+              "properties": {
+                "_index": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512,
+                  "description": "Opaque identifier, at most 512 UTF-8 bytes."
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "_index",
+                "_id"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "docs"
+        ]
+      },
+      "GlobalMultiGetResponse": {
+        "type": "object",
+        "properties": {
+          "docs": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/DocumentResponse"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "_index": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512,
+                      "description": "Opaque identifier, at most 512 UTF-8 bytes."
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "const": "index_not_found_exception"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "index": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "type",
+                        "reason",
+                        "index"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "_index",
+                    "_id",
+                    "error"
+                  ]
+                }
+              ]
+            },
+            "maxItems": 256
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "docs"
         ]
       }
     }

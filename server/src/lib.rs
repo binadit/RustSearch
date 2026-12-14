@@ -5,6 +5,7 @@ mod compression;
 mod dashboard;
 mod explain;
 mod infer;
+mod mget;
 mod msearch;
 mod query;
 mod reindex;
@@ -372,6 +373,13 @@ fn open_catalog(
     });
     replication::start(&catalog)?;
     let router = Router::new()
+        .route("/_mget", get(mget::handle).post(mget::handle))
+        .route(
+            "/_msearch",
+            get(msearch::global)
+                .post(msearch::global)
+                .layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
         .route(
             "/_index_template",
             get(templates::list).layer(DefaultBodyLimit::max(1024)),
@@ -654,7 +662,7 @@ async fn handle(
                     "missing document".into(),
                 )
             })?,
-            "_mget" => return multi_get(index, name, &bytes),
+            "_mget" => return mget::multi_get(index, name, &bytes),
             "_search" | "_count" => {
                 let body = if bytes.is_empty() {
                     json!({})
@@ -682,38 +690,6 @@ async fn handle(
 
 fn parse_json(bytes: &[u8]) -> Result<Value> {
     serde_json::from_slice(bytes).map_err(|_| invalid("malformed JSON"))
-}
-
-fn multi_get(index: &Index, name: &str, bytes: &[u8]) -> Result<Response> {
-    let body = parse_json(bytes)?;
-    query::object(&body, &["ids"])?;
-    let ids = body["ids"]
-        .as_array()
-        .filter(|v| !v.is_empty() && v.len() <= 256)
-        .ok_or_else(|| invalid("expected 1 to 256 ids"))?;
-    // Serialize incrementally so repeated IDs cannot multiply a large source without limit.
-    let mut buffer = br#"{"docs":["#.to_vec();
-    for (i, id) in ids.iter().enumerate() {
-        let id = query::string(id)?;
-        let mut row = json!({"_index":name,"_id":id,"found":false});
-        if let Some(value) = index.get(id)? {
-            row["found"] = Value::Bool(true);
-            row["_source"] = value;
-        }
-        if i != 0 {
-            buffer.push(b',');
-        }
-        serde_json::to_writer(&mut buffer, &row).map_err(|_| ApiError::internal())?;
-        if buffer.len() + 2 > 16 * 1024 * 1024 {
-            return Err(invalid("response exceeds 16 MiB, use fewer IDs"));
-        }
-    }
-    buffer.extend_from_slice(b"]}");
-    Ok((
-        [(axum::http::header::CONTENT_TYPE, "application/json")],
-        buffer,
-    )
-        .into_response())
 }
 
 fn merge_document(current: &mut Value, patch: Value) {

@@ -175,8 +175,8 @@ GET /_ltr/{store}/_model/{id}	ltr.get_model.1	2.19	unverified	-
 GET /_mapping	indices.get_mapping.0	1.0	unverified	-
 GET /_mapping/field/{fields}	indices.get_field_mapping.0	1.0	unverified	-
 GET /_mappings	indices.get_mapping.2	1.0	unverified	-
-GET /_mget	mget.0	1.0	unverified	-
-GET /_msearch	msearch.0	1.0	unverified	-
+GET /_mget	mget.0	1.0	partial	benchmarks/global-mget.mjs
+GET /_msearch	msearch.0	1.0	partial	benchmarks/global-msearch.mjs
 GET /_msearch/template	msearch_template.0	1.0	unverified	-
 GET /_mtermvectors	mtermvectors.0	1.0	unverified	-
 GET /_nodes	nodes.info.0	1.0	partial	benchmarks/parity.mjs
@@ -500,8 +500,8 @@ POST /_ltr/{store}/_featureset/{id}	ltr.update_featureset.1	2.19	unverified	-
 POST /_ltr/{store}/_featureset/{name}/_addfeatures	ltr.add_features_to_set.2	2.19	unverified	-
 POST /_ltr/{store}/_featureset/{name}/_addfeatures/{query}	ltr.add_features_to_set_by_query.1	2.19	unverified	-
 POST /_ltr/{store}/_featureset/{name}/_createmodel	ltr.create_model_from_set.1	2.19	unverified	-
-POST /_mget	mget.1	1.0	unverified	-
-POST /_msearch	msearch.1	1.0	unverified	-
+POST /_mget	mget.1	1.0	partial	benchmarks/global-mget.mjs
+POST /_msearch	msearch.1	1.0	partial	benchmarks/global-msearch.mjs
 POST /_msearch/template	msearch_template.1	1.0	unverified	-
 POST /_mtermvectors	mtermvectors.1	1.0	unverified	-
 POST /_nodes/reload_secure_settings	nodes.reload_secure_settings.0	1.0	unverified	-

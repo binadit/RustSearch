@@ -1,4 +1,4 @@
-//! Single-index multi-search. Validate every header and query before execution.
+//! Scoped and administrative multi-search. Validate every header and query before execution.
 //! Hold one admission slot per batch and at most one materialized result at once.
 use super::{ApiError, Catalog, Result, admission, invalid, parse_json, query, valid_name};
 use axum::{
@@ -9,6 +9,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     io::{self, Write},
     sync::Arc,
     time::Instant,
@@ -22,13 +23,31 @@ pub(super) async fn handle(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response> {
+    dispatch(catalog, Some(name), options, headers, bytes).await
+}
+
+/// Administrative route. Each NDJSON pair must carry its own explicit target.
+pub(super) async fn global(
+    State(catalog): State<Arc<Catalog>>,
+    RawQuery(options): RawQuery,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Response> {
+    dispatch(catalog, None, options, headers, bytes).await
+}
+
+async fn dispatch(
+    catalog: Arc<Catalog>,
+    scope: Option<String>,
+    options: Option<String>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Response> {
     if headers.contains_key("origin")
-        || !valid_name(&name)
+        || scope.as_ref().is_some_and(|name| !valid_name(name))
         || options.is_some_and(|s| !s.is_empty())
     {
-        return Err(invalid(
-            "expected a local multi-search on one index without parameters",
-        ));
+        return Err(invalid("expected a local multi-search without parameters"));
     }
     let slot = admission(&catalog.slots, &catalog.waiting, bytes.len() <= 65536).await?;
     let (sender, receiver) = oneshot::channel();
@@ -36,7 +55,7 @@ pub(super) async fn handle(
         let _slot = slot;
         // A running Tantivy call cannot be interrupted. Dropping the HTTP
         // future closes the receiver, preventing further calls and encoding.
-        let result = run(&catalog, &name, &bytes, || sender.is_closed());
+        let result = run(&catalog, scope.as_deref(), &bytes, || sender.is_closed());
         let _ = sender.send(result);
     });
     receiver.await.map_err(|_| ApiError::internal())?
@@ -44,7 +63,7 @@ pub(super) async fn handle(
 
 fn run(
     catalog: &Catalog,
-    name: &str,
+    scope: Option<&str>,
     bytes: &[u8],
     cancelled: impl Fn() -> bool,
 ) -> Result<Response> {
@@ -56,6 +75,7 @@ fn run(
         .map_err(|_| invalid("expected UTF-8 NDJSON"))?
         .lines();
     let mut searches = Vec::new();
+    let mut targets = BTreeMap::new();
     while let Some(header) = lines.next() {
         if cancelled() {
             return Err(ApiError::internal());
@@ -64,25 +84,43 @@ fn run(
             return Err(invalid("at most 32 searches per request"));
         }
         let metadata = parse_json(header.as_bytes())?;
-        let header = query::object(&metadata, &["index"])?;
-        if let Some(target) = header.get("index")
-            && query::string(target)? != name
-        {
-            return Err(ApiError(
-                StatusCode::FORBIDDEN,
-                "security_exception",
-                "multi-search cannot change the target index".into(),
-            ));
+        let fields = query::object(&metadata, &["index"])?;
+        let specified = fields.get("index").map(query::string).transpose()?;
+        let name = match (scope, specified) {
+            (Some(name), Some(target)) if target != name => {
+                return Err(ApiError(
+                    StatusCode::FORBIDDEN,
+                    "security_exception",
+                    "multi-search cannot change the target index".into(),
+                ));
+            }
+            (Some(name), _) => name,
+            (None, Some(target)) if valid_name(target) => target,
+            _ => return Err(invalid("expected one exact index per multi-search header")),
+        };
+        // JSON object decoding collapses duplicate keys. Neither the only
+        // permitted key nor a valid exact index name can contain a comma.
+        if header.contains(',') {
+            return Err(invalid("duplicate multi-search target"));
         }
         let line = lines.next().ok_or_else(|| invalid("missing search body"))?;
-        searches.push(query::parse(&parse_json(line.as_bytes())?, false)?);
+        let query = query::parse(&parse_json(line.as_bytes())?, false)?;
+        targets.entry(name.to_owned()).or_insert(None);
+        searches.push((name.to_owned(), query));
     }
-    // Resolve only after checking every header against the authorized URL.
-    // Pin the physical target for the entire multi-search during alias switches.
+    // Resolve only after validating every header. Pin each logical target
+    // once, even if an alias switches while the batch is executing.
     let indexes = catalog.indices.read().map_err(|_| ApiError::internal())?;
-    let resolved = catalog.aliases.resolve(name)?;
-    let name = resolved.as_deref().unwrap_or(name);
-    collect(searches, start, cancelled, |(query, aggs)| {
+    let aliases = catalog.aliases.read()?;
+    for (name, target) in &mut targets {
+        *target = aliases.get(name).cloned();
+    }
+    drop(aliases);
+    collect(searches, start, cancelled, |(logical, (query, aggs))| {
+        let name = targets
+            .get(&logical)
+            .and_then(Option::as_deref)
+            .unwrap_or(&logical);
         let now = Instant::now();
         let result = {
             let entry = indexes.get(name).ok_or_else(|| {

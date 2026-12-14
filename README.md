@@ -159,11 +159,11 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Explain a score](docs/explain.md) (main) | GET or POST `/_explain/{id}` | Supply one query. Check `matched` even if the score is zero. |
 | Analysis (main) | GET or POST `/_analyze` | Read grant. Use one text string with either a text or keyword field or a supported analyzer. Offsets are UTF-16 code units. |
 | Refresh (main) | GET or POST `/_refresh` | Write permission. Reopen the committed local reader. Writes already refresh synchronously. A follower stays on its current snapshot. |
-| Retrieval | GET or HEAD `/_source/{id}`, GET or POST `/_mget` | Up to 256 IDs and 16 MiB per multi-get response. |
+| Retrieval | GET or HEAD `/_source/{id}`, GET or POST `/_mget` | Up to 256 IDs and 16 MiB per multi-get response. [Global multi-get](docs/global-mget.md) on main requires admin access and one target per ID. |
 | Bulk | PUT or POST `/_bulk` | NDJSON, one index, up to 10,000 actions. Use `index`, `create` or `delete` once per ID. Only delete always requires `_id`. |
 | Search and count | GET or POST `/_search` and `/_count` with JSON | `match_all`, `match`, `multi_match`, `match_phrase`, `prefix`, `wildcard`, `term`, `terms`, `ids`, `range` and `bool`. One sort key. |
 | Aggregations | `aggs` or `aggregations` in `/_search` | Terms buckets with optional distinct keyword counts. Numeric metrics require main. |
-| Multi-search (main only) | GET or POST `/_msearch` | One index, 1 to 32 searches per NDJSON request. Inspect every result. |
+| Multi-search (main only) | GET or POST `/_msearch` | 1 to 32 searches per NDJSON request. [Global multi-search](docs/global-msearch.md) requires admin access and one index or alias per header. Inspect every result. |
 
 **Send the right media type (main only).** Specify `Content-Type: application/json` or `application/x-ndjson`. Unsupported declarations return 406. The [client tests](docs/clients.md) cover OpenSearch vendor headers and a [catalog switch with rollback](docs/workflow.md).
 

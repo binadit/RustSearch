@@ -23,7 +23,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates deleteTemplate
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch getMultiSearch postMultiSearch getCount postCount postReindex changeAliases getAlias aliasExists deleteDocument deleteIndex
+getSearch postSearch getMultiSearch postMultiSearch getCount postCount postReindex changeAliases getAlias aliasExists getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet deleteDocument deleteIndex
 """.split()
 
 
@@ -140,10 +140,19 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
                 raise AssertionError(f"Incorrect {field} metric")
     if "MultiSearch" in name:
         items = response["responses"]
-        if [item["status"] for item in items] != [200, 200]:
+        statuses = [200, 200, 404] if "Global" in name else [200, 200]
+        if "Global" in name and items[0]["hits"]["hits"][0]["_index"] != "tickets-copy":
+            raise AssertionError("Global batch did not resolve alias")
+        if [item["status"] for item in items] != statuses:
             raise AssertionError(f"{name}: expected two successful searches")
         if items[1]["aggregations"]["duration"] != expected:
             raise AssertionError(f"{name}: missing or incorrect ticket statistics")
+    if "GlobalMultiGet" in name:
+        found, missing, unknown = response["docs"]
+        if found["_index"] != "tickets-copy" or not found["found"] or missing["found"]:
+            raise AssertionError("Unexpected multi-get result")
+        if unknown["error"]["type"] != "index_not_found_exception":
+            raise AssertionError("Missing index must return an item error")
     if "Bulk" in name and response["errors"]:
         raise AssertionError(f"{name}: bulk example returned item errors")
 
