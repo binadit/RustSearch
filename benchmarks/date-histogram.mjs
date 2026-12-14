@@ -1,4 +1,4 @@
-// Fixed UTC expectations. Use only disposable, unauthenticated loopback servers.
+// Fixed UTC and local-offset expectations. Use only disposable, unauthenticated loopback servers.
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 
@@ -9,6 +9,8 @@ const docs = [
   {group:'b',at:'1969-12-31T23:59:59.999Z'},
   {group:'c',at:['2023-12-31','2024-01-01']},
   {group:'d',at:'2024-12-31T23:30:25.123Z'},
+  {group:'e',at:['1969-12-31T18:29:59.999Z','1969-12-31T18:30:00Z','1970-01-02T18:30:00Z']},
+  {group:'f',at:['1970-01-01T03:29:59.999Z','1970-01-01T03:30:00Z']},
   {group:'a'}
 ];
 const calendar = (calendar_interval, extra={})=>({calendar_interval,...extra});
@@ -28,7 +30,26 @@ const trials = [
   ['d',fixed('12h'),[['2024-12-31T12:00:00Z',1]]],
   ['d',fixed('10s'),[['2024-12-31T23:30:20Z',1]]],
   ['d',fixed('100ms'),[['2024-12-31T23:30:25.100Z',1]]],
-  ['missing',calendar('1q'),[]]
+  ['missing',calendar('1q'),[]],
+  ['b',calendar('week',{time_zone:'-03:30'}),[['1969-12-29T00:00:00.000-03:30',1]]],
+  ['b',calendar('year',{time_zone:'+18:00'}),[['1970-01-01T00:00:00.000+18:00',1]]],
+  ['b',calendar('day',{time_zone:'-18:00'}),[['1969-12-31T00:00:00.000-18:00',1]]],
+  ['b',calendar('day',{time_zone:'-00:00'}),[['1969-12-31',1]]],
+  ['b',{fixed_interval:'2h',time_zone:'+05:45'},[['1970-01-01T04:00:00.000+05:45',1]]],
+  ['b',{fixed_interval:'2h',time_zone:'-03:30'},[['1969-12-31T20:00:00.000-03:30',1]]],
+  ['d',calendar('year',{time_zone:'+00:30'}),[['2025-01-01T00:00:00.000+00:30',1]]],
+  ['d',calendar('quarter',{time_zone:'+01:00'}),[['2025-01-01T00:00:00.000+01:00',1]]],
+  ['a',calendar('month',{time_zone:'+01:00'}),[
+    ['2024-02-01T00:00:00.000+01:00',1],['2024-03-01T00:00:00.000+01:00',1],['2024-04-01T00:00:00.000+01:00',1]
+  ]],
+  ['e',calendar('day',{time_zone:'+05:30'}),[
+    ['1969-12-31T00:00:00.000+05:30',1],['1970-01-01T00:00:00.000+05:30',1],
+    ['1970-01-02T00:00:00.000+05:30',0],['1970-01-03T00:00:00.000+05:30',1]
+  ]],
+  ['f',{fixed_interval:'1d',time_zone:'-03:30'},[
+    ['1969-12-31T00:00:00.000-03:30',1],['1970-01-01T00:00:00.000-03:30',1]
+  ]],
+  ['missing',calendar('year',{time_zone:'-00:15'}),[]]
 ];
 
 async function probe(port) {
@@ -59,10 +80,13 @@ async function probe(port) {
       });
       const name = typed ? 'date_histogram#bands' : 'bands';
       assert.deepEqual(result.aggregations,{[name]:{
-        buckets:expected.map(([date,doc_count]) => ({key:Date.parse(date),key_as_string:new Date(date).toISOString(),doc_count}))
+        buckets:expected.map(([date,doc_count]) => ({key:Date.parse(date),key_as_string:/[+-]\d\d:\d\d$/.test(date) ? date : new Date(date).toISOString(),doc_count}))
       }},'trial ' + i);
     }
-    console.log(port, trials.length, 'UTC date histograms passed');
+    for (const time_zone of ['+18:01','-18:01','+01:60']) {
+      await call('POST','/_search',{aggs:{invalid:{date_histogram:{field:'at',calendar_interval:'year',time_zone}}}},400);
+    }
+    console.log(port, trials.length, 'date histograms and 3 invalid offsets passed');
   } finally {
     await call('DELETE','');
   }

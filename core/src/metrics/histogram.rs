@@ -1,4 +1,4 @@
-//! Numeric and UTC date document histograms over the same fast fields and snapshot as stats.
+//! Numeric and fixed-offset date document histograms over the same fast fields and snapshot as stats.
 use super::{
     BTreeMap, Cancellation, DateInterval, DocAddress, Error, FieldType, Result, Searcher, Value,
     json,
@@ -10,7 +10,7 @@ const MAX_LONG: u64 = (1 << 53) - 1;
 #[derive(Clone, Copy)]
 enum Interval {
     Number(f64),
-    Date(DateInterval),
+    Date(DateInterval, time::UtcOffset),
 }
 
 pub(super) struct Histogram {
@@ -45,13 +45,24 @@ impl Histogram {
         Ok(hist)
     }
 
-    pub(super) fn dates(interval: DateInterval, min_doc_count: u64) -> Result<Self> {
+    pub(super) fn dates(
+        interval: DateInterval,
+        min_doc_count: u64,
+        offset_minutes: i16,
+    ) -> Result<Self> {
+        if !(-1080..=1080).contains(&offset_minutes) {
+            return Err(Error::Invalid(
+                "date histogram offset exceeds 18 hours".into(),
+            ));
+        }
+        let offset = time::UtcOffset::from_whole_seconds(i32::from(offset_minutes) * 60)
+            .map_err(|_| Error::Invalid("invalid date histogram offset".into()))?;
         interval.validate()?;
         if min_doc_count > i64::MAX as u64 {
             return Err(Error::Invalid("invalid minimum document count".into()));
         }
         Ok(Self {
-            interval: Interval::Date(interval),
+            interval: Interval::Date(interval, offset),
             min_doc_count,
             span: None,
             counts: BTreeMap::new(),
@@ -96,7 +107,7 @@ impl Histogram {
         let interval = self.interval;
         match (interval, kind) {
             (Interval::Number(_), FieldType::Long | FieldType::Double)
-            | (Interval::Date(_), FieldType::Date) => {}
+            | (Interval::Date(..), FieldType::Date) => {}
             (Interval::Number(_), _) => {
                 return Err(Error::Invalid(
                     "histograms require a long or double field".into(),
@@ -141,9 +152,9 @@ impl Histogram {
                     }
                     Ok(())
                 };
-                if let (Some(column), Interval::Date(unit)) = (&dates, interval) {
+                if let (Some(column), Interval::Date(unit, offset)) = (&dates, interval) {
                     for value in column.values_for_doc(doc.doc_id) {
-                        record(unit.ordinal(value))?;
+                        record(unit.ordinal(value, offset))?;
                     }
                 }
                 if let (Some(column), Interval::Number(width)) = (&longs, interval) {
@@ -175,7 +186,7 @@ impl Histogram {
                         Interval::Number(width) => {
                             json!({"key":bin as f64*width,"doc_count":count})
                         }
-                        Interval::Date(unit) => unit.bucket(bin, count)?,
+                        Interval::Date(unit, offset) => unit.bucket(bin, count, offset)?,
                     });
                 }
             }

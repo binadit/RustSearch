@@ -83,3 +83,59 @@ fn repeated_dates_can_be_cancelled_mid_document() {
         ));
     }
 }
+
+#[test]
+fn offset_date_extremes_never_add_to_signed_nanoseconds() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = Index::create(dir.path(), [("at".into(), FieldType::Date)].into()).unwrap();
+    let build = |interval, offset_minutes| {
+        let mut req = request(interval);
+        req.metrics.get_mut("when").unwrap().kind = MetricKind::DateHistogramOffset {
+            interval,
+            min_doc_count: 0,
+            offset_minutes,
+        };
+        req
+    };
+    for (instant, offset, expected, label) in [
+        (
+            "1677-09-21T00:12:43.145224192Z",
+            -1080,
+            -9223372036855_i64,
+            "1677-09-20T06:12:43.145-18:00",
+        ),
+        (
+            "2262-04-11T23:47:16.854775807Z",
+            1080,
+            9223372036854_i64,
+            "2262-04-12T17:47:16.854+18:00",
+        ),
+        (
+            "1969-12-31T23:59:59.999999999Z",
+            -15,
+            -1,
+            "1969-12-31T23:44:59.999-00:15",
+        ),
+    ] {
+        index.put("v", json!({"at":instant})).unwrap();
+        let output = index
+            .search(&build(DateInterval::FixedMillis(1), offset))
+            .unwrap();
+        assert_eq!(
+            output.metrics["when"]["buckets"],
+            json!([{"key":expected,"key_as_string":label,"doc_count":1}])
+        );
+        index.search(&build(DateInterval::Month, offset)).unwrap();
+    }
+    for offset in [i16::MIN, -1081, 1081, i16::MAX] {
+        assert!(matches!(
+            index.search(&build(DateInterval::Year, offset)),
+            Err(Error::Invalid(_))
+        ));
+    }
+    // A width allowed on the wire can still place the first bucket before year 0001.
+    assert!(matches!(
+        index.search(&build(DateInterval::FixedMillis(86_400_000_000_000), -15)),
+        Err(Error::Invalid(_))
+    ));
+}

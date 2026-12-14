@@ -10933,7 +10933,7 @@
                 "key_as_string": {
                   "type": "string",
                   "format": "date-time",
-                  "description": "UTC bucket start for date_histogram only. The numeric key is epoch milliseconds."
+                  "description": "Bucket start in the requested offset for date_histogram only. The numeric key is epoch milliseconds."
                 }
               },
               "required": [
@@ -11125,10 +11125,9 @@
                 "pattern": "^0*([1-9][0-9]{0,5}|1000000)(ms|s|m|h|d)$"
               },
               "time_zone": {
-                "enum": [
-                  "UTC",
-                  "+00:00"
-                ]
+                "type": "string",
+                "pattern": "^(?:UTC|[+-](?:(?:0[0-9]|1[0-7]):[0-5][0-9]|18:00))$",
+                "description": "Fixed offset only. Does not adjust for daylight saving time."
               },
               "min_doc_count": {
                 "type": "integer",
@@ -11152,7 +11151,7 @@
                 ]
               }
             ],
-            "description": "UTC only, at most 1024 positions before min_doc_count filtering."
+            "description": "UTC or a fixed numeric offset, at most 1024 positions before min_doc_count filtering."
           }
         }
       },

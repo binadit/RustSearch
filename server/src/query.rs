@@ -520,6 +520,29 @@ fn minimum_count(opts: &Object) -> Result<u64> {
         .unwrap_or(0))
 }
 
+fn offset_minutes(zone: &Value) -> Result<i16> {
+    let s = string(zone)?;
+    if s == "UTC" {
+        return Ok(0);
+    }
+    let bad = || invalid("expected UTC or a signed HH:MM offset up to 18:00");
+    let [sign @ (b'+' | b'-'), a, b, b':', c, d] = s.as_bytes() else {
+        return Err(bad());
+    };
+    let pair = |a: u8, b: u8| -> Result<i16> {
+        if !a.is_ascii_digit() || !b.is_ascii_digit() {
+            return Err(bad());
+        }
+        Ok(i16::from(a - b'0') * 10 + i16::from(b - b'0'))
+    };
+    let minutes = pair(*c, *d)?;
+    let total = pair(*a, *b)? * 60 + minutes;
+    if minutes >= 60 || total > 1080 {
+        return Err(bad());
+    }
+    Ok(if *sign == b'-' { -total } else { total })
+}
+
 fn date_histogram(options: &Value) -> Result<MetricKind> {
     use rustsearch_core::DateInterval;
     let opts = object(
@@ -532,11 +555,11 @@ fn date_histogram(options: &Value) -> Result<MetricKind> {
             "min_doc_count",
         ],
     )?;
-    if let Some(zone) = opts.get("time_zone")
-        && !matches!(string(zone)?, "UTC" | "+00:00")
-    {
-        return Err(invalid("date histograms support UTC only"));
-    }
+    let offset_minutes = opts
+        .get("time_zone")
+        .map(offset_minutes)
+        .transpose()?
+        .unwrap_or(0);
     let interval = match (opts.get("calendar_interval"), opts.get("fixed_interval")) {
         (Some(calendar), None) => match string(calendar)? {
             "minute" | "1m" => DateInterval::FixedMillis(60_000),
@@ -576,9 +599,18 @@ fn date_histogram(options: &Value) -> Result<MetricKind> {
             ));
         }
     };
-    Ok(MetricKind::DateHistogram {
-        interval,
-        min_doc_count: minimum_count(opts)?,
+    let min_doc_count = minimum_count(opts)?;
+    Ok(if offset_minutes == 0 {
+        MetricKind::DateHistogram {
+            interval,
+            min_doc_count,
+        }
+    } else {
+        MetricKind::DateHistogramOffset {
+            interval,
+            min_doc_count,
+            offset_minutes,
+        }
     })
 }
 
@@ -797,7 +829,9 @@ fn type_metrics(metrics: &mut BTreeMap<String, Metric>) {
                 MetricKind::ValueCount => "value_count#",
                 MetricKind::Stats => "stats#",
                 MetricKind::Histogram { .. } => "histogram#",
-                MetricKind::DateHistogram { .. } => "date_histogram#",
+                MetricKind::DateHistogram { .. } | MetricKind::DateHistogramOffset { .. } => {
+                    "date_histogram#"
+                }
             };
             name.insert_str(0, prefix);
             (name, metric)

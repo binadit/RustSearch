@@ -23,6 +23,12 @@ pub enum MetricKind {
         #[serde(default)]
         min_doc_count: u64,
     },
+    DateHistogramOffset {
+        interval: DateInterval,
+        #[serde(default)]
+        min_doc_count: u64,
+        offset_minutes: i16,
+    },
     Histogram {
         interval: f64,
         #[serde(default)]
@@ -182,7 +188,7 @@ impl Stats {
             Ok(Value::from(floating_sum / count as f64))
         };
         Ok(match kind {
-            Histogram { .. } | DateHistogram { .. } => {
+            Histogram { .. } | DateHistogram { .. } | DateHistogramOffset { .. } => {
                 return Err(Error::Invalid("expected a scalar metric".into()));
             }
             ValueCount => json!({"value":count}),
@@ -223,7 +229,16 @@ impl Index {
                 MetricKind::DateHistogram {
                     interval,
                     min_doc_count,
-                } => Some(histogram::Histogram::dates(interval, min_doc_count)?),
+                } => Some(histogram::Histogram::dates(interval, min_doc_count, 0)?),
+                MetricKind::DateHistogramOffset {
+                    interval,
+                    min_doc_count,
+                    offset_minutes,
+                } => Some(histogram::Histogram::dates(
+                    interval,
+                    min_doc_count,
+                    offset_minutes,
+                )?),
                 _ => None,
             };
             if let Some(mut histogram) = histogram {

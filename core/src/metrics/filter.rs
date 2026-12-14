@@ -41,7 +41,9 @@ impl Index {
                 || name == "doc_count"
                 || matches!(
                     metric.kind,
-                    MetricKind::DateHistogram { .. } | MetricKind::Histogram { .. }
+                    MetricKind::DateHistogram { .. }
+                        | MetricKind::DateHistogramOffset { .. }
+                        | MetricKind::Histogram { .. }
                 )
             {
                 return Err(Error::Invalid(
