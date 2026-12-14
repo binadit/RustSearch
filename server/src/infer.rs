@@ -21,7 +21,7 @@ pub fn schema<'a>(documents: impl Iterator<Item = &'a Value>) -> Result<Schema> 
 // the core writer, which returns their normal per-item validation errors.
 pub fn extension(current: &Schema, changes: &Changes) -> Option<Schema> {
     let mut fields = current.clone();
-    for (id, value) in changes {
+    for (id, value, _) in changes {
         if let Some(doc) = value
             && validate_id(id).is_ok()
         {

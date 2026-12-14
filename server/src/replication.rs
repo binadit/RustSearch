@@ -332,7 +332,7 @@ fn finish(
     indexes: &mut HashMap<String, Entry>,
     name: String,
     index: Index,
-    batch: super::Changes,
+    batch: Vec<(String, Option<serde_json::Value>)>,
 ) -> Outcome<()> {
     if !batch.is_empty() {
         index.bulk(batch)?;

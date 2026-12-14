@@ -31,6 +31,6 @@ A failed expectation, transport error or failed cleanup causes a nonzero exit. E
 
 ## Initial run and limits
 
-RustSearch `0.2.0-beta.1+main` and OpenSearch `3.9.0` passed all 40 workflow checks. Before conditional writes, the full comparison reported 97 differences across 15 of the 20 cases. Repeating the run with revision tokens yielded 92 differences and zero workflow failures. For example, numeric sorting returned the same ordered IDs, while RustSearch returned a score of zero and omitted the per-hit sort array. OpenSearch returned a null score and included sort values. Counts may change as versions or defaults change.
+RustSearch `0.2.0-beta.1+main` and OpenSearch `3.9.0` passed all 40 workflow checks. Before conditional writes, the full comparison reported 97 differences across 15 of the 20 cases. Repeating the run with revision tokens yielded 92 differences and zero workflow failures. Adding per-document versions and local shard metadata reduced this to 78 differences with all 40 checks still passing. For example, numeric sorting returned the same ordered IDs, while RustSearch returned a score of zero and omitted the per-hit sort array. OpenSearch returned a null score and included sort values. Counts may change as versions or defaults change.
 
 This probe uses distinct numeric sort keys present in every indexed document. It does not cover ties, missing sort keys, scoring equivalence, concurrent clients, authorization, performance, restart recovery or distributed behavior. A passing run establishes only the tested workflow subset.

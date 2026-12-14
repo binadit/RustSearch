@@ -2,6 +2,8 @@
 
 Use a disposable local index to check the calls your application needs. The probes use the official clients without custom transports or response adapters. Passing these examples covers the operations below. It does not imply full OpenSearch compatibility.
 
+See the [typed Java probe](java-client.md) for JDK 21. The HTTP server accepts `typed_keys=true` on searches without aggregations. Requests for typed aggregation keys return HTTP 400.
+
 ## Python
 
 The [Python probe](../benchmarks/client.py) runs on Unix with the official `opensearch-py` package. The tested versions are Python 3.14.7 and `opensearch-py` 3.2.0. Python and the client are optional test dependencies. RustSearch has no Python runtime dependency.

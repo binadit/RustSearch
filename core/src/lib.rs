@@ -152,23 +152,42 @@ impl Revision {
         })
     }
 
+    fn version(doc: &TantivyDocument, source: Field) -> Result<u64> {
+        let Some(raw) = doc.get_all(source).nth(1) else {
+            return Ok(1);
+        };
+        let bytes = raw.as_bytes().ok_or(Error::Corrupt)?;
+        match bytes.len() {
+            16 => Ok(1),
+            24 => Ok(u64::from_le_bytes(
+                bytes[16..].try_into().map_err(|_| Error::Corrupt)?,
+            )),
+            _ => Err(Error::Corrupt),
+        }
+    }
+
     fn from_doc(doc: &TantivyDocument, source: Field) -> Result<Option<Self>> {
         // The first stored value remains unmodified JSON for legacy readers.
         let Some(raw) = doc.get_all(source).nth(1) else {
             return Ok(None);
         };
         let bytes = raw.as_bytes().ok_or(Error::Corrupt)?;
-        let data: [u8; 16] = bytes.try_into().map_err(|_| Error::Corrupt)?;
+        let data: [u8; 16] = bytes
+            .get(..16)
+            .ok_or(Error::Corrupt)?
+            .try_into()
+            .map_err(|_| Error::Corrupt)?;
         Ok(Some(Self {
             seq_no: u64::from_le_bytes(data[..8].try_into().map_err(|_| Error::Corrupt)?),
             primary_term: u64::from_le_bytes(data[8..].try_into().map_err(|_| Error::Corrupt)?),
         }))
     }
 
-    fn store(self, doc: &mut TantivyDocument, source: Field) {
-        let mut bytes = [0u8; 16];
+    fn store(self, doc: &mut TantivyDocument, source: Field, version: u64) {
+        let mut bytes = [0u8; 24];
         bytes[..8].copy_from_slice(&self.seq_no.to_le_bytes());
-        bytes[8..].copy_from_slice(&self.primary_term.to_le_bytes());
+        bytes[8..16].copy_from_slice(&self.primary_term.to_le_bytes());
+        bytes[16..].copy_from_slice(&version.to_le_bytes());
         doc.add_bytes(source, &bytes);
     }
 }
@@ -286,12 +305,12 @@ impl Index {
 
     /// Stream one committed snapshot, excluding deletions and superseded rows.
     pub fn visit_documents(&self, mut f: impl FnMut(String, Value) -> Result<()>) -> Result<()> {
-        self.visit_revisions(|id, source, _| f(id, source))
+        self.visit_revisions(|id, source, _, _| f(id, source))
     }
 
     fn visit_revisions(
         &self,
-        mut f: impl FnMut(String, Value, Option<Revision>) -> Result<()>,
+        mut f: impl FnMut(String, Value, Option<Revision>, u64) -> Result<()>,
     ) -> Result<()> {
         let searcher = self.reader.searcher();
         for (segment, reader) in searcher.segment_readers().iter().enumerate() {
@@ -300,7 +319,12 @@ impl Index {
                 let doc: TantivyDocument = searcher.doc(address)?;
                 let rev = Revision::from_doc(&doc, self.source)?;
                 let hit = self.decode(&doc, 0.0, None)?;
-                f(hit.id, hit.source, rev)?;
+                f(
+                    hit.id,
+                    hit.source,
+                    rev,
+                    Revision::version(&doc, self.source)?,
+                )?;
             }
         }
         Ok(())
@@ -326,10 +350,10 @@ impl Index {
         {
             let mut guard = target.writer.lock().map_err(|_| Error::WriterUnavailable)?;
             let writer = guard.as_mut().ok_or(Error::WriterUnavailable)?;
-            self.visit_revisions(|id, source, rev| {
+            self.visit_revisions(|id, source, rev, version| {
                 let mut doc = target.document(&id, source)?;
                 if let Some(rev) = rev {
-                    rev.store(&mut doc, target.source);
+                    rev.store(&mut doc, target.source, version);
                 }
                 writer.add_document(doc)?;
                 Ok(())
@@ -383,7 +407,7 @@ impl Index {
         for (id, source) in changes {
             self.stage_change(&mut operations, &id, source)?;
         }
-        self.commit_changes(operations)
+        self.commit_changes(operations, std::iter::repeat(1))
     }
 
     /// Commit all accepted changes together. Each result corresponds to one input item.
@@ -401,7 +425,35 @@ impl Index {
                 Err(error) => return Err(error),
             }
         }
-        self.commit_changes(operations)?;
+        self.commit_changes(operations, std::iter::repeat(1))?;
+        Ok(errors)
+    }
+
+    /// Persist versions computed by the server under its per-index write lock.
+    pub fn write_versioned(
+        &self,
+        changes: Vec<(String, Option<Value>, u64)>,
+        partial: bool,
+    ) -> Result<Vec<Option<String>>> {
+        let mut operations = Vec::with_capacity(changes.len() * 2);
+        let mut versions = Vec::with_capacity(changes.len());
+        let mut errors = Vec::with_capacity(changes.len());
+        for (id, source, version) in changes {
+            let append = source.is_some();
+            match self.stage_change(&mut operations, &id, source) {
+                Ok(()) => {
+                    if append {
+                        versions.push(version);
+                    }
+                    errors.push(None);
+                }
+                Err(Error::Invalid(_)) if partial => {
+                    errors.push(Some("invalid document or id".into()))
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        self.commit_changes(operations, versions.into_iter())?;
         Ok(errors)
     }
 
@@ -433,7 +485,11 @@ impl Index {
         Ok(())
     }
 
-    fn commit_changes(&self, mut operations: Vec<UserOperation>) -> Result<()> {
+    fn commit_changes(
+        &self,
+        mut operations: Vec<UserOperation>,
+        mut versions: impl Iterator<Item = u64>,
+    ) -> Result<()> {
         if operations.is_empty() {
             return Ok(());
         }
@@ -455,10 +511,11 @@ impl Index {
                         .filter(|n| *n <= i64::MAX as u64)
                         .ok_or(Error::WriterUnavailable)?;
                 }
-                UserOperation::Add(doc) => current
-                    .take()
-                    .ok_or(Error::Corrupt)?
-                    .store(doc, self.source),
+                UserOperation::Add(doc) => current.take().ok_or(Error::Corrupt)?.store(
+                    doc,
+                    self.source,
+                    versions.next().ok_or(Error::Corrupt)?,
+                ),
             }
         }
         self.next.store(next, Ordering::Relaxed);
@@ -495,7 +552,7 @@ impl Index {
     }
 
     pub fn get(&self, id: &str) -> Result<Option<Value>> {
-        Ok(self.get_revision(id)?.map(|(value, _)| value))
+        Ok(self.get_revision(id)?.map(|(value, _, _)| value))
     }
 
     /// Last allocated token. Only sample after a successful single write while
@@ -507,7 +564,7 @@ impl Index {
         })
     }
 
-    pub fn get_revision(&self, id: &str) -> Result<Option<(Value, Option<Revision>)>> {
+    pub fn get_revision(&self, id: &str) -> Result<Option<(Value, Option<Revision>, u64)>> {
         validate_id(id)?;
         let query = TermQuery::new(Term::from_field_text(self.id, id), IndexRecordOption::Basic);
         let searcher = self.reader.searcher();
@@ -516,7 +573,11 @@ impl Index {
             .map(|(_, addr)| {
                 let doc: TantivyDocument = searcher.doc(*addr)?;
                 let rev = Revision::from_doc(&doc, self.source)?;
-                Ok((self.decode(&doc, 0.0, None)?.source, rev))
+                Ok((
+                    self.decode(&doc, 0.0, None)?.source,
+                    rev,
+                    Revision::version(&doc, self.source)?,
+                ))
             })
             .transpose()
     }

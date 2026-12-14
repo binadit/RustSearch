@@ -335,7 +335,7 @@ pub fn output(
         .drain(..)
         .map(|h| json!({"_index":index,"_id":h.id,"_score":h.score,"_source":h.source}))
         .collect();
-    let mut out = json!({"took":took,"timed_out":false,"hits":{"total":{"value":result.total,"relation":"eq"},"hits":hits}});
+    let mut out = json!({"took":took,"_shards":super::shards(),"timed_out":false,"hits":{"total":{"value":result.total,"relation":"eq"},"hits":hits}});
     if !terms.is_empty() || !result.metrics.is_empty() {
         let mut aggs: Object = result.metrics.into_iter().collect();
         let counts = if terms.iter().any(|term| term.cardinality_name.is_some()) {

@@ -1,0 +1,7 @@
+**
+!Dockerfile
+!.dockerignore
+!LICENSE
+!THIRD-PARTY-NOTICES.txt
+!rustsearch
+!state/data/.keep

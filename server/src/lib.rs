@@ -117,12 +117,7 @@ impl Entry {
     fn apply(&self, changes: Changes, partial: bool) -> Result<Vec<Option<String>>> {
         let current = self.read()?;
         let write = |index: &Index, changes: Changes| -> Result<Vec<Option<String>>> {
-            if partial {
-                Ok(index.bulk_partial(changes)?)
-            } else {
-                index.bulk(changes)?;
-                Ok(Vec::new())
-            }
+            Ok(index.write_versioned(changes, partial)?)
         };
         let Some(old) = current.path.as_ref() else {
             return write(&current.index, changes);
@@ -156,8 +151,8 @@ impl Entry {
         Ok(result)
     }
 
-    fn put(&self, id: &str, value: Value) -> Result<()> {
-        self.apply(vec![(id.into(), Some(value))], false)?;
+    fn put(&self, id: &str, value: Value, version: u64) -> Result<()> {
+        self.apply(vec![(id.into(), Some(value), version)], false)?;
         Ok(())
     }
 }
@@ -357,8 +352,19 @@ async fn handle(
         let _mark = catalog.mirror.write_guard(modifying)?;
         let writing = matches!(action, "_doc" | "_bulk" | "_update" | "_create")
             && !matches!(method, Method::GET | Method::HEAD);
+        let typed_keys =
+            if action == "_search" && options.len() == 1 && options[0].0 == "typed_keys" {
+                Some(
+                    options[0]
+                        .1
+                        .parse::<bool>()
+                        .map_err(|_| invalid("expected boolean typed_keys"))?,
+                )
+            } else {
+                None
+            };
         let guard = precondition(
-            &options,
+            if typed_keys.is_some() { &[] } else { &options },
             writing,
             matches!(action, "_doc" | "_update") && !(action == "_doc" && method == Method::POST),
         )?;
@@ -488,9 +494,12 @@ async fn handle(
                     parse_json(&bytes)?
                 };
                 let (query, terms) = query::parse(&body, action == "_count")?;
+                if typed_keys == Some(true) && (!terms.is_empty() || !query.metrics.is_empty()) {
+                    return Err(invalid("typed aggregation names are unsupported"));
+                }
                 let result = index.search(&query)?;
                 if action == "_count" {
-                    json!({"count":result.total})
+                    json!({"count":result.total,"_shards":shards()})
                 } else {
                     query::output(name, result, terms, start.elapsed().as_millis())?
                 }
@@ -611,6 +620,10 @@ fn revision_pair(seq: Option<u64>, term: Option<u64>) -> Result<Option<Revision>
     }
 }
 
+fn shards() -> Value {
+    json!({"total":1,"successful":1,"failed":0})
+}
+
 fn with_revision(mut value: Value, revision: Option<Revision>) -> Value {
     if let Some(rev) = revision {
         value["_seq_no"] = json!(rev.seq_no);
@@ -628,9 +641,9 @@ fn document(
     create_only: bool,
     guard: Option<Revision>,
 ) -> Result<Response> {
-    let (previous, rev) = match entry.read()?.index.get_revision(id)? {
-        Some((source, rev)) => (Some(source), rev),
-        None => (None, None),
+    let (previous, rev, version) = match entry.read()?.index.get_revision(id)? {
+        Some((source, rev, version)) => (Some(source), rev, version),
+        None => (None, None, 0),
     };
     if guard.is_some() && rev != guard {
         return Err(conflict());
@@ -643,11 +656,12 @@ fn document(
             "document already exists".into(),
         ));
     }
+    let next = version.checked_add(1).ok_or_else(ApiError::internal)?;
     let (status, result) = match method {
         Method::GET | Method::HEAD => {
             return Ok(match previous {
                 Some(source) => Json(with_revision(
-                    json!({"_index":name,"_id":id,"found":true,"_source":source}),
+                    json!({"_index":name,"_id":id,"found":true,"_source":source,"_version":version}),
                     rev,
                 ))
                 .into_response(),
@@ -680,11 +694,11 @@ fn document(
                 return Err(invalid("expected doc object"));
             }
             merge_document(&mut value, body["doc"].take());
-            entry.put(id, value)?;
+            entry.put(id, value, next)?;
             (StatusCode::OK, "updated")
         }
         Method::PUT | Method::POST => {
-            entry.put(id, parse_json(bytes)?)?;
+            entry.put(id, parse_json(bytes)?, next)?;
             if previous.is_some() {
                 (StatusCode::OK, "updated")
             } else {
@@ -701,14 +715,14 @@ fn document(
     Ok((
         status,
         Json(with_revision(
-            json!({"_index":name,"_id":id,"result":result}),
+            json!({"_index":name,"_id":id,"result":result,"_version":next,"_shards":shards()}),
             revision,
         )),
     )
         .into_response())
 }
 
-type Changes = Vec<(String, Option<Value>)>;
+type Changes = Vec<(String, Option<Value>, u64)>;
 
 struct BulkItem {
     id: String,
@@ -734,7 +748,8 @@ fn create(catalog: &Catalog, name: &str, initial: Initial<'_>, start: Instant) -
     let response = match initial {
         Initial::Empty(schema) => {
             drop(Index::create(staging.path(), schema)?);
-            Json(json!({"acknowledged":true,"index":name})).into_response()
+            Json(json!({"acknowledged":true,"shards_acknowledged":true,"index":name}))
+                .into_response()
         }
         Initial::Doc(id, source) => {
             let schema = infer::schema(std::iter::once(&source))?;
@@ -747,7 +762,7 @@ fn create(catalog: &Catalog, name: &str, initial: Initial<'_>, start: Instant) -
             (
                 StatusCode::CREATED,
                 Json(with_revision(
-                    json!({"_index":name,"_id":id,"result":"created"}),
+                    json!({"_index":name,"_id":id,"result":"created","_version":1,"_shards":shards()}),
                     revision,
                 )),
             )
@@ -904,7 +919,12 @@ fn bulk(
             active.index.get_revision(&id)?
         };
         let previous = observed.is_some();
-        if guard.is_some() && observed.and_then(|(_, rev)| rev) != guard {
+        let next = observed
+            .as_ref()
+            .map_or(0, |t| t.2)
+            .checked_add(1)
+            .ok_or_else(ApiError::internal)?;
+        if guard.is_some() && observed.and_then(|(_, rev, _)| rev) != guard {
             errors = true;
             items.push(bulk_conflict(
                 name,
@@ -928,8 +948,8 @@ fn bulk(
             (false, false) => ("delete", 404, "not_found"),
         };
         positions.push(items.len());
-        items.push(json!({op:{"_index":name,"_id":id,"status":status,"result":result}}));
-        changes.push((id, value));
+        items.push(json!({op:{"_index":name,"_id":id,"status":status,"result":result,"_version":next,"_shards":shards()}}));
+        changes.push((id, value, next));
     }
     drop(active);
     // Exclude conflicting documents from both schema inference and indexing.
@@ -948,6 +968,8 @@ fn bulk(
                 .and_then(Value::as_object_mut)
                 .ok_or_else(ApiError::internal)?;
             action.remove("result");
+            action.remove("_version");
+            action.remove("_shards");
             action.insert("status".into(), json!(400));
             action.insert(
                 "error".into(),

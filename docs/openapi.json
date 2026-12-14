@@ -1303,6 +1303,14 @@
       "parameters": [
         {
           "$ref": "#/components/parameters/Index"
+        },
+        {
+          "name": "typed_keys",
+          "in": "query",
+          "schema": {
+            "type": "boolean"
+          },
+          "description": "On main, true is accepted for searches without aggregations. Typed aggregation names are unsupported."
         }
       ],
       "get": {
@@ -2401,6 +2409,9 @@
             "not": {
               "const": "healthz"
             }
+          },
+          "shards_acknowledged": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -2530,6 +2541,14 @@
           },
           "_primary_term": {
             "$ref": "#/components/schemas/PrimaryTerm"
+          },
+          "_shards": {
+            "$ref": "#/components/schemas/ShardSummary"
+          },
+          "_version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local version of this document. Starts again after deletion or snapshot restore."
           }
         },
         "additionalProperties": false,
@@ -2590,6 +2609,14 @@
           },
           "_primary_term": {
             "$ref": "#/components/schemas/PrimaryTerm"
+          },
+          "_shards": {
+            "$ref": "#/components/schemas/ShardSummary"
+          },
+          "_version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local version of this document. Starts again after deletion or snapshot restore."
           }
         },
         "additionalProperties": false,
@@ -3105,6 +3132,9 @@
           "count": {
             "type": "integer",
             "minimum": 0
+          },
+          "_shards": {
+            "$ref": "#/components/schemas/ShardSummary"
           }
         },
         "additionalProperties": false,
@@ -3236,6 +3266,9 @@
                 }
               ]
             }
+          },
+          "_shards": {
+            "$ref": "#/components/schemas/ShardSummary"
           }
         },
         "additionalProperties": false,
@@ -3475,6 +3508,9 @@
           "status": {
             "type": "integer",
             "const": 200
+          },
+          "_shards": {
+            "$ref": "#/components/schemas/ShardSummary"
           }
         },
         "additionalProperties": false,
@@ -3543,6 +3579,11 @@
           },
           "_primary_term": {
             "$ref": "#/components/schemas/PrimaryTerm"
+          },
+          "_version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local version of this document. Starts again after deletion or snapshot restore."
           }
         },
         "additionalProperties": false,
@@ -3583,6 +3624,14 @@
             "enum": [
               "not_found"
             ]
+          },
+          "_shards": {
+            "$ref": "#/components/schemas/ShardSummary"
+          },
+          "_version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local version of this document. Starts again after deletion or snapshot restore."
           }
         },
         "additionalProperties": false,
@@ -3601,6 +3650,15 @@
         "type": "integer",
         "minimum": 1,
         "description": "Main only. Preserve the integer exactly as returned by the server."
+      },
+      "ShardSummary": {
+        "type": "object",
+        "const": {
+          "total": 1,
+          "successful": 1,
+          "failed": 0
+        },
+        "description": "One local shard. No cross-node replication is implied."
       }
     }
   }

@@ -178,3 +178,61 @@ async fn bulk_conflicts_cannot_create_or_extend_mappings() {
         );
     }
 }
+
+#[tokio::test]
+async fn per_document_versions_survive_other_writes_and_schema_rebuilds() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let path = "/jobs/_doc/a";
+    let body = r#"{"n":1}"#;
+    assert_eq!(call(&api, "PUT", path, body).await.1["_version"], 1);
+    assert_eq!(
+        call(&api, "PUT", "/jobs/_doc/b", body).await.1["_version"],
+        1
+    );
+    assert_eq!(call(&api, "PUT", path, body).await.1["_version"], 2);
+    assert_eq!(
+        call(&api, "PUT", "/jobs/_doc/c", r#"{"n":2,"flag":true}"#)
+            .await
+            .1["_version"],
+        1
+    );
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    assert_eq!(call(&api, "GET", path, "").await.1["_version"], 2);
+    let batch = call(
+        &api,
+        "POST",
+        "/jobs/_bulk",
+        "{\"index\":{\"_id\":\"a\"}}\n{\"n\":4}\n",
+    )
+    .await
+    .1;
+    assert_eq!(batch["items"][0]["index"]["_version"], 3);
+    assert_eq!(call(&api, "DELETE", path, "").await.1["_version"], 4);
+}
+
+#[tokio::test]
+async fn java_search_flags_are_checked_before_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    call(&api, "PUT", "/jobs/_doc/1", r#"{"n":1}"#).await;
+    let path = "/jobs/_search?typed_keys=true";
+    let (status, result) = call(&api, "POST", path, "{}").await;
+    assert_eq!(status, 200);
+    assert_eq!(result["_shards"]["successful"], 1);
+    let agg = r#"{"aggs":{"total":{"sum":{"field":"n"}}}}"#;
+    assert_eq!(call(&api, "POST", path, agg).await.0, 400);
+    assert_eq!(
+        call(&api, "POST", "/jobs/_search?typed_keys=false", agg)
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        call(&api, "POST", "/jobs/_search?typed_keys=invalid", "{}")
+            .await
+            .0,
+        400
+    );
+}

@@ -2,7 +2,7 @@
 
 Search JSON documents with a single native binary, a directory on disk and a familiar HTTP API. RustSearch uses [Tantivy](https://github.com/quickwit-oss/tantivy) for indexing and implements a growing subset of the OpenSearch REST API and Query DSL. No Java installation, JVM or external database required.
 
-[Install](docs/installation.md) · [AI agents](AGENTS.md) · [OpenAPI](docs/openapi.json) · [API compatibility](#opensearch-compatibility) · [Product search](#search-products-by-ean-and-count-distinct-models) · [Benchmarks](#measure-it-yourself) · [Roadmap](docs/plan.md) · [Apache 2.0](LICENSE)
+[Install](docs/installation.md) · [Docker](docs/container.md) · [Resumable imports](docs/import.md) · [AI agents](AGENTS.md) · [OpenAPI](docs/openapi.json) · [API compatibility](#opensearch-compatibility) · [Product search](#search-products-by-ean-and-count-distinct-models) · [Benchmarks](#measure-it-yourself) · [Roadmap](docs/plan.md) · [Apache 2.0](LICENSE)
 
 **0.2.0-beta.1** runs on loopback. Start with disposable copies of your data on a trusted machine. The CLI supports optional [bearer tokens](#control-local-access). Authentication is off by default. Keep the HTTP listener private.
 
@@ -148,7 +148,7 @@ RustSearch computes exact counts within its limits and rejects overly broad aggr
 
 Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example requests, bearer grants and error responses. The contract describes RustSearch's own API subset.
 
-**Can I point my OpenSearch client at RustSearch?** For some workflows, yes. See the [official Python client checks](docs/clients.md) and the [response comparison](docs/comparison.md). The [JavaScript client test](benchmarks/client.cjs) uses the official client 3.10.0 against RustSearch and OpenSearch 3.9.0. Only the port changes. Try your own requests on a scratch index before migrating.
+**Can I point my OpenSearch client at RustSearch?** For some workflows, yes. See the [official Python client checks](docs/clients.md), [Java client checks](docs/java-client.md) and the [response comparison](docs/comparison.md). The [JavaScript client test](benchmarks/client.cjs) uses the official client 3.10.0 against RustSearch and OpenSearch 3.9.0. Only the port changes. Try your own requests on a scratch index before migrating.
 
 | Workflow | HTTP routes under `/{index}` | Semantics |
 | --- | --- | --- |
@@ -164,7 +164,9 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 
 **Prevent lost changes (main only).** Read `GET /tickets/_doc/1` from the writer. Copy both returned integers into the query string of a PUT, DELETE or partial update. For example, if the response contains `"_seq_no":17` and `"_primary_term":4`, use `POST /tickets/_update/1?if_seq_no=17&if_primary_term=4` with `{"doc":{"open":false}}`. On HTTP 409 fetch again and reconcile the change. See the [agent guide](AGENTS.md) for missing tokens and retries.
 
-These tokens identify a local committed document. The term is a random index identifier, independent of distributed elections. Tokens survive local restarts and mapping expansion. A snapshot import builds a new index with new tokens. Read from the writer again after restoration. Older rows may lack tokens. For bulk index and delete, put both integers in the action line, for example `{"index":{"_id":"1","if_seq_no":17,"if_primary_term":4}}`. A stale item receives status 409 while unrelated valid items commit. Successful actions return fresh tokens. External version numbers and distributed concurrency control remain open.
+On main, the HTTP server also tracks a per-document `_version` starting at 1. Deleting and recreating an ID or restoring a snapshot resets that counter. Use the revision pair for concurrency control. These tokens identify a local committed document. The term is a random index identifier, independent of distributed elections. Tokens survive local restarts and mapping expansion. A snapshot import builds a new index with new tokens. Read from the writer again after restoration. Older rows may lack tokens. For bulk index and delete, put both integers in the action line, for example `{"index":{"_id":"1","if_seq_no":17,"if_primary_term":4}}`. A stale item receives status 409 while unrelated valid items commit. Successful actions return fresh tokens. External version numbers and distributed concurrency control remain open.
+
+**Resume a large import (main only).** The [NDJSON importer](docs/import.md) validates IDs and records progress in a local SQLite file. Use a new, dedicated target index. A restart can replay an unfinished batch, so only use this with immutable input and no other writers.
 
 **Choose IDs for retries.** An automatically generated ID changes on every request. To prevent duplicate imports after a network failure, supply a stable ID. A bulk `create` collision returns status 409 on that item and keeps the existing document.
 
