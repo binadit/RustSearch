@@ -477,11 +477,20 @@ impl Index {
     fn run_search(&self, request: &Search, cancel: Cancellation<'_>) -> Result<SearchResult> {
         cancel.check()?;
         if request.from.saturating_add(request.size) > 10_000
-            || request.facets.len() + request.metrics.len() > 16
+            || request.facets.len() + request.metrics.len() + request.filter_aggregations.len() > 16
         {
             return Err(Error::Invalid(
                 "maximum result window 10000 and 16 aggregations".into(),
             ));
+        }
+        let mut remaining = 16usize;
+        for (name, filter) in &request.filter_aggregations {
+            if request.metrics.contains_key(name) {
+                return Err(Error::Invalid("duplicate aggregation name".into()));
+            }
+            remaining = remaining
+                .checked_sub(filter.metrics.len())
+                .ok_or_else(|| Error::Invalid("at most 16 child metrics across filters".into()))?;
         }
         if let Some(key) = &request.cardinality {
             if request.distinct_by.is_some() {
@@ -604,7 +613,10 @@ impl Index {
         total: usize,
         cancel: Cancellation<'_>,
     ) -> Result<(FacetCounts, FacetCounts, BTreeMap<String, Value>)> {
-        if request.facets.is_empty() && request.metrics.is_empty() {
+        if request.facets.is_empty()
+            && request.metrics.is_empty()
+            && request.filter_aggregations.is_empty()
+        {
             return Ok(Default::default());
         }
         // Count on the same reader generation as the hits. Bound the exact distinct set
@@ -626,13 +638,24 @@ impl Index {
         cancel.check()?;
         addresses.sort_unstable();
         cancel.check()?;
-        let metrics = self.metrics(
+        let mut metrics = self.metrics(
             &request.metrics,
             searcher,
             &addresses,
             &mut bytes_remaining,
             cancel,
         )?;
+        for (name, filter) in &request.filter_aggregations {
+            cancel.check()?;
+            let result = self.filter_aggregation(
+                filter,
+                searcher,
+                &addresses,
+                &mut bytes_remaining,
+                cancel,
+            )?;
+            metrics.insert(name.clone(), result);
+        }
         if request.facets.is_empty() {
             return Ok((BTreeMap::new(), BTreeMap::new(), metrics));
         }

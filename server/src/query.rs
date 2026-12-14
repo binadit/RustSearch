@@ -437,6 +437,60 @@ fn cardinality(agg: &Object, search: &mut Search) -> Result<Option<String>> {
     Ok(Some(name.to_owned()))
 }
 
+fn scalar_metric(kind: &str, options: &Value) -> Result<MetricKind> {
+    object(options, &["field"])?;
+    match kind {
+        "avg" => Ok(MetricKind::Avg),
+        "min" => Ok(MetricKind::Min),
+        "max" => Ok(MetricKind::Max),
+        "sum" => Ok(MetricKind::Sum),
+        "value_count" => Ok(MetricKind::ValueCount),
+        "stats" => Ok(MetricKind::Stats),
+        _ => Err(invalid("unsupported aggregation")),
+    }
+}
+
+fn filter_aggregation(
+    agg: &Value,
+    remaining: &mut usize,
+) -> Result<rustsearch_core::FilterAggregation> {
+    let spec = object(agg, &["filter", "aggs", "aggregations"])?;
+    object(&agg["filter"], &["term"])?;
+    let (field, term) = single(&agg["filter"]["term"])?;
+    let value = term
+        .as_str()
+        .filter(|s| (1..=8192).contains(&s.len()))
+        .ok_or_else(|| invalid("expected a keyword term of 1 to 8192 bytes"))?;
+    let mut metrics = BTreeMap::new();
+    if let Some(children) = aggregations(spec)? {
+        let children = children
+            .as_object()
+            .ok_or_else(|| invalid("expected child metrics"))?;
+        *remaining = remaining
+            .checked_sub(children.len())
+            .ok_or_else(|| invalid("at most 16 metrics across filter aggregations"))?;
+        for (name, child) in children {
+            if name.trim().is_empty() || name == "doc_count" {
+                return Err(invalid("invalid filter child name"));
+            }
+            let (kind, options) = single(child)?;
+            let kind = scalar_metric(kind, options)?;
+            metrics.insert(
+                name.clone(),
+                Metric {
+                    field: string(&options["field"])?.into(),
+                    kind,
+                },
+            );
+        }
+    }
+    Ok(rustsearch_core::FilterAggregation {
+        field: field.into(),
+        value: value.into(),
+        metrics,
+    })
+}
+
 fn minimum_count(opts: &Object) -> Result<u64> {
     Ok(opts
         .get("min_doc_count")
@@ -634,7 +688,13 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Terms>)> {
             .as_object()
             .filter(|v| v.len() <= 16)
             .ok_or_else(|| invalid("expected at most 16 aggregations"))?;
+        let mut remaining = 16usize;
         for (name, agg) in aggs {
+            if agg.get("filter").is_some() {
+                let filter = filter_aggregation(agg, &mut remaining)?;
+                search.filter_aggregations.insert(name.clone(), filter);
+                continue;
+            }
             if agg.get("terms").is_none() {
                 let (kind, options) = single(agg)?;
                 let kind = if kind == "histogram" {
@@ -642,9 +702,7 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Terms>)> {
                 } else if kind == "date_histogram" {
                     date_histogram(options)?
                 } else {
-                    object(options, &["field"])?;
-                    serde_json::from_value(Value::String(kind.into()))
-                        .map_err(|_| invalid("unsupported aggregation"))?
+                    scalar_metric(kind, options)?
                 };
                 let field = string(&options["field"])?.to_owned();
                 search.metrics.insert(name.clone(), Metric { field, kind });
@@ -687,7 +745,20 @@ pub fn type_keys(search: &mut Search, terms: &mut [Terms], schema: &Schema) -> R
             child.insert_str(0, "cardinality#");
         }
     }
-    search.metrics = std::mem::take(&mut search.metrics)
+    type_metrics(&mut search.metrics);
+    search.filter_aggregations = std::mem::take(&mut search.filter_aggregations)
+        .into_iter()
+        .map(|(mut name, mut filter)| {
+            name.insert_str(0, "filter#");
+            type_metrics(&mut filter.metrics);
+            (name, filter)
+        })
+        .collect();
+    Ok(())
+}
+
+fn type_metrics(metrics: &mut BTreeMap<String, Metric>) {
+    *metrics = std::mem::take(metrics)
         .into_iter()
         .map(|(mut name, metric)| {
             let prefix = match metric.kind {
@@ -704,7 +775,6 @@ pub fn type_keys(search: &mut Search, terms: &mut [Terms], schema: &Schema) -> R
             (name, metric)
         })
         .collect();
-    Ok(())
 }
 
 pub fn output(

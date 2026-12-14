@@ -184,6 +184,8 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
             raise AssertionError("Unexpected histogram counts")
         if not any(item["sort"] == [5, "1"] and item["_score"] is None for item in response["hits"]["hits"]):
             raise AssertionError("Expected stable cursor on ticket 1")
+        if metrics["printers"] != {"doc_count": 1, "duration": expected}:
+            raise AssertionError("Unexpected printer count or duration")
         if metrics["stats_minutes"] != expected:
             raise AssertionError("Unexpected ticket duration statistics")
         for key, value in expected.items():

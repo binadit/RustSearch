@@ -397,6 +397,9 @@
                     },
                     "minutes": {
                       "type": "long"
+                    },
+                    "device": {
+                      "type": "keyword"
                     }
                   }
                 }
@@ -1462,7 +1465,7 @@
               "schema": {
                 "$ref": "#/components/schemas/BulkRequest"
               },
-              "example": "{\"index\":{\"_id\":\"1\"}}\n{\"subject\":\"Printer offline\",\"open\":true,\"minutes\":[5,15,15]}\n{\"create\":{}}\n{\"subject\":\"Scanner offline\",\"open\":true}\n"
+              "example": "{\"index\":{\"_id\":\"1\"}}\n{\"subject\":\"Printer offline\",\"open\":true,\"device\":\"printer\",\"minutes\":[5,15,15]}\n{\"create\":{}}\n{\"subject\":\"Scanner offline\",\"open\":true}\n"
             }
           }
         }
@@ -1554,7 +1557,7 @@
               "schema": {
                 "$ref": "#/components/schemas/BulkRequest"
               },
-              "example": "{\"index\":{\"_id\":\"1\"}}\n{\"subject\":\"Printer offline\",\"open\":true,\"minutes\":[5,15,15]}\n{\"create\":{}}\n{\"subject\":\"Scanner offline\",\"open\":true}\n"
+              "example": "{\"index\":{\"_id\":\"1\"}}\n{\"subject\":\"Printer offline\",\"open\":true,\"device\":\"printer\",\"minutes\":[5,15,15]}\n{\"create\":{}}\n{\"subject\":\"Scanner offline\",\"open\":true}\n"
             }
           }
         }
@@ -1968,6 +1971,20 @@
                       "extended_bounds": {
                         "min": 0,
                         "max": 20
+                      }
+                    }
+                  },
+                  "printers": {
+                    "filter": {
+                      "term": {
+                        "device": "printer"
+                      }
+                    },
+                    "aggs": {
+                      "duration": {
+                        "stats": {
+                          "field": "minutes"
+                        }
                       }
                     }
                   }
@@ -7626,6 +7643,9 @@
           },
           {
             "$ref": "#/components/schemas/DateHistogramAggregation"
+          },
+          {
+            "$ref": "#/components/schemas/FilterAggregation"
           }
         ]
       },
@@ -7987,6 +8007,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/HistogramResult"
+                },
+                {
+                  "$ref": "#/components/schemas/FilterResult"
                 }
               ]
             }
@@ -10416,6 +10439,90 @@
           "sort"
         ],
         "additionalProperties": false
+      },
+      "FilterAggregation": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "object",
+            "properties": {
+              "term": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 1,
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 8192,
+                  "description": "Exact keyword, at most 8192 UTF-8 bytes."
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "term"
+            ]
+          },
+          "aggs": {
+            "type": "object",
+            "maxProperties": 16,
+            "propertyNames": {
+              "pattern": "\\S",
+              "not": {
+                "const": "doc_count"
+              }
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricAggregation"
+            }
+          },
+          "aggregations": {
+            "type": "object",
+            "maxProperties": 16,
+            "propertyNames": {
+              "pattern": "\\S",
+              "not": {
+                "const": "doc_count"
+              }
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricAggregation"
+            }
+          }
+        },
+        "required": [
+          "filter"
+        ],
+        "not": {
+          "required": [
+            "aggs",
+            "aggregations"
+          ]
+        },
+        "additionalProperties": false,
+        "description": "One keyword term over the full selection. Up to 16 child metrics across all filters."
+      },
+      "FilterResult": {
+        "type": "object",
+        "properties": {
+          "doc_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "doc_count"
+        ],
+        "additionalProperties": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/MetricResult"
+            },
+            {
+              "$ref": "#/components/schemas/StatsResult"
+            }
+          ]
+        }
       }
     }
   }

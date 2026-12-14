@@ -31,7 +31,7 @@ mod metrics;
 mod minimum;
 pub use minimum::minimum_should_match;
 mod nested;
-pub use metrics::{DateInterval, Metric, MetricKind};
+pub use metrics::{DateInterval, FilterAggregation, Metric, MetricKind};
 mod search;
 mod vectors;
 pub use mapping::{validate_mapping, visit_values};
@@ -119,6 +119,8 @@ pub struct Search {
     pub filters: BTreeMap<String, Value>,
     pub facets: Vec<String>,
     pub metrics: BTreeMap<String, Metric>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub filter_aggregations: BTreeMap<String, FilterAggregation>,
     /// Count a single group identifier per hit. Reject hits missing this identifier.
     pub distinct_by: Option<String>,
     /// Count each distinct keyword in the bucket, skipping absent values.
@@ -140,6 +142,7 @@ impl Default for Search {
             filters: BTreeMap::new(),
             facets: Vec::new(),
             metrics: BTreeMap::new(),
+            filter_aggregations: BTreeMap::new(),
             distinct_by: None,
             cardinality: None,
             sort: None,

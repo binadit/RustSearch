@@ -53,6 +53,7 @@ if [[ ${RUSTSEARCH_TEST_POSTGRESQL:-0} == 1 ]]; then
   node benchmarks/postgres-outbox.mjs
 fi
 node benchmarks/metrics.mjs "$port"
+node benchmarks/filter-aggregation.mjs "$port"
 node benchmarks/histogram.mjs "$port"
 node benchmarks/date-histogram.mjs "$port"
 node benchmarks/search-after.mjs "$port"
