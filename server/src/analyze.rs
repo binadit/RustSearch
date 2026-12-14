@@ -58,6 +58,8 @@ async fn run(
                 "default" | "standard" => Analyzer::Standard,
                 "keyword" => Analyzer::Keyword,
                 rustsearch_core::analyze::FOLD_NAME => Analyzer::FoldV1,
+                rustsearch_core::analyze::NL_NAME => Analyzer::DutchV1,
+                rustsearch_core::analyze::EN_NAME => Analyzer::EnglishV1,
                 _ => return Err(invalid("unsupported analyzer")),
             },
             _ => return Err(invalid("choose field or analyzer")),

@@ -8427,8 +8427,12 @@
                 ]
               },
               "analyzer": {
-                "const": "rs_fold_v1",
-                "description": "Opt-in ASCII folding for a new text field. Upgrade all readers and restore tools before enabling."
+                "description": "Opt in to ASCII folding or Snowball stemming for a new text field. Upgrade all readers and restore tools before enabling.",
+                "enum": [
+                  "rs_fold_v1",
+                  "rs_nl_stem_v1",
+                  "rs_en_stem_v1"
+                ]
               }
             },
             "additionalProperties": false,
@@ -10375,7 +10379,9 @@
               "default",
               "standard",
               "keyword",
-              "rs_fold_v1"
+              "rs_fold_v1",
+              "rs_nl_stem_v1",
+              "rs_en_stem_v1"
             ]
           }
         },
@@ -12057,7 +12063,9 @@
               "default",
               "standard",
               "keyword",
-              "rs_fold_v1"
+              "rs_fold_v1",
+              "rs_nl_stem_v1",
+              "rs_en_stem_v1"
             ]
           }
         },

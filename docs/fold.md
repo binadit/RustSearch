@@ -61,9 +61,9 @@ ordinary text keep their previous behavior.
   fields and preserve per-token field weights.
 - Prefix, wildcard and fuzzy queries compare against indexed terms.
   Use the folded, lowercase spelling in those requests.
-- Only explicit `text` mappings may set this analyzer. Other analyzer
-  names in mappings, separate search analyzers and arbitrary analysis
-  settings are unsupported.
+- Only explicit `text` mappings may set this analyzer. For language-specific
+  word stems choose a [stemming profile](stemming.md) instead. Separate
+  search analyzers and arbitrary analysis settings are unsupported.
 
 ## Migration and compatibility
 

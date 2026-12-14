@@ -4,30 +4,40 @@ use serde::Serialize;
 use std::sync::LazyLock;
 use tantivy::schema::{IndexRecordOption, TextFieldIndexing, TextOptions};
 use tantivy::tokenizer::{
-    AsciiFoldingFilter, LowerCaser, RemoveLongFilter, SimpleTokenizer, TextAnalyzer,
-    TokenizerManager,
+    AsciiFoldingFilter, Language, LowerCaser, RemoveLongFilter, SimpleTokenizer, Stemmer,
+    TextAnalyzer, TokenizerManager,
 };
 
 pub const FOLD_NAME: &str = "rs_fold_v1";
-pub(super) const MARKER: &str = "_rs_fold_v1";
+pub const NL_NAME: &str = "rs_nl_stem_v1";
+pub const EN_NAME: &str = "rs_en_stem_v1";
 
-pub(super) fn fold_options() -> TextOptions {
+// Each versioned tokenizer has its own downgrade guard, present once per index.
+pub(super) const PROFILES: [(FieldType, &str, &str); 3] = [
+    (FieldType::FoldedText, FOLD_NAME, "_rs_fold_v1"),
+    (FieldType::DutchText, NL_NAME, "_rs_nl_stem_v1"),
+    (FieldType::EnglishText, EN_NAME, "_rs_en_stem_v1"),
+];
+
+pub(super) fn options(name: &str) -> TextOptions {
     TextOptions::default().set_indexing_options(
         TextFieldIndexing::default()
-            .set_tokenizer(FOLD_NAME)
+            .set_tokenizer(name)
             .set_index_option(IndexRecordOption::WithFreqsAndPositions),
     )
 }
 
 pub(super) fn register(manager: &TokenizerManager) {
-    manager.register(
-        FOLD_NAME,
+    // All profiles preserve the same token positions for mixed-field queries.
+    let base = || {
         TextAnalyzer::builder(SimpleTokenizer::default())
             .filter(RemoveLongFilter::limit(40))
             .filter(LowerCaser)
-            .filter(AsciiFoldingFilter)
-            .build(),
-    );
+    };
+    manager.register(FOLD_NAME, base().filter(AsciiFoldingFilter).build());
+    for (name, language) in [(NL_NAME, Language::Dutch), (EN_NAME, Language::English)] {
+        manager.register(name, base().filter(Stemmer::new(language)).build());
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +45,8 @@ pub enum Analyzer<'a> {
     Field(&'a str),
     Standard,
     FoldV1,
+    DutchV1,
+    EnglishV1,
     Keyword,
 }
 
@@ -93,19 +105,20 @@ impl Analyzer<'_> {
                     kind == FieldType::Keyword,
                 )
             }
-            Analyzer::Standard | Analyzer::Keyword | Analyzer::FoldV1 => {
+            named => {
                 static DEFAULTS: LazyLock<TokenizerManager> = LazyLock::new(|| {
                     let manager = TokenizerManager::default();
                     register(&manager);
                     manager
                 });
-                let keyword = matches!(self, Analyzer::Keyword);
-                let name = if keyword {
-                    "raw"
-                } else if matches!(self, Analyzer::FoldV1) {
-                    FOLD_NAME
-                } else {
-                    "default"
+                let keyword = matches!(named, Analyzer::Keyword);
+                let name = match named {
+                    Analyzer::Standard => "default",
+                    Analyzer::Keyword => "raw",
+                    Analyzer::FoldV1 => FOLD_NAME,
+                    Analyzer::DutchV1 => NL_NAME,
+                    Analyzer::EnglishV1 => EN_NAME,
+                    Analyzer::Field(_) => return Err(Error::Corrupt),
                 };
                 (DEFAULTS.get(name).ok_or(Error::Corrupt)?, keyword)
             }

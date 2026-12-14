@@ -50,6 +50,7 @@ For [MCP on main](docs/mcp.md), use the optional local stdio bridge with one ded
 | Summarize numbers (main only) | Top-level stats, min, max, avg, sum or value_count in /{index}/_search | Only long and double fields. Count every non-null value including array duplicates. An empty average is null. |
 | Match a code or named entity | term or terms filter | Inspect mapping first. Use a keyword field or its virtual .keyword subfield. Preserve case and leading zeros. |
 | Filter numeric or time values | range filter with gt, gte, lt or lte | Use numeric values for numbers and mapped dates for dates. Store money in minor units. |
+| Match Dutch or English word forms (main only) | [Stemming](docs/stemming.md) | Choose rs_nl_stem_v1 or rs_en_stem_v1 on a new text field. Keep product codes as keywords. Upgrade readers first. |
 | Find Café using cafe (main only) | [rs_fold_v1](docs/fold.md) | Opt in at mapping creation. Check reader and restore tool compatibility first. Keep exact identifiers as keywords. |
 | Inspect built-in analysis on main | [POST /_analyze](docs/analyze.md) | Admin only. Prefer the index route for the actual field and a scoped token. |
 | Check token boundaries on main | POST /{index}/_analyze with `{"field":"subject","text":"Printer OFFLINE"}` | Use a read grant. Only text or keyword fields. UTF-16 offsets. |

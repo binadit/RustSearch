@@ -28,7 +28,12 @@ fn exact(field: Field, kind: FieldType, value: &Value) -> Result<Term> {
         FieldType::Double => Term::from_field_f64(field, value.as_f64().ok_or_else(bad)?),
         FieldType::Boolean => Term::from_field_bool(field, value.as_bool().ok_or_else(bad)?),
         FieldType::Date => Term::from_field_date(field, date(value).ok_or_else(bad)?),
-        FieldType::Vector(_) | FieldType::Nested | FieldType::Text | FieldType::FoldedText => {
+        FieldType::Vector(_)
+        | FieldType::Nested
+        | FieldType::Text
+        | FieldType::FoldedText
+        | FieldType::DutchText
+        | FieldType::EnglishText => {
             return Err(Error::Invalid(
                 "exact filters require a keyword or scalar field".into(),
             ));
@@ -109,6 +114,7 @@ impl Index {
         }
         let mut options: Vec<Box<dyn Query>> = Vec::new();
         let mut text_fields = Vec::new();
+        let mut analyzers = Vec::new();
         let selected = if let Some(weighted) = weighted {
             weighted
         } else if fields.is_empty() {
@@ -134,7 +140,19 @@ impl Index {
                     IndexRecordOption::Basic,
                     weight,
                 )),
-                FieldType::Text | FieldType::FoldedText => text_fields.push((field, weight, kind)),
+                FieldType::Text
+                | FieldType::FoldedText
+                | FieldType::DutchText
+                | FieldType::EnglishText => {
+                    let profile = match analyzers.iter().position(|(profile, _)| *profile == kind) {
+                        Some(i) => i,
+                        None => {
+                            analyzers.push((kind, self.engine.tokenizer_for_field(field)?));
+                            analyzers.len() - 1
+                        }
+                    };
+                    text_fields.push((field, weight, profile));
+                }
                 _ if fields.is_empty() => (),
                 _ => return Err(Error::Invalid(format!("cannot search {name} as text"))),
             }
@@ -145,36 +163,28 @@ impl Index {
             }
             return Ok(Box::new(AllQuery));
         }
-        if let Some(&(first, _, first_kind)) = text_fields.first() {
-            // Both profiles split and drop tokens identically. Analyze once
-            // per profile and keep AND/minimum semantics across field types.
-            let mut other = text_fields
-                .iter()
-                .find(|(_, _, kind)| *kind != first_kind)
-                .map(|(field, _, _)| self.engine.tokenizer_for_field(*field))
-                .transpose()?;
-            let mut alternate = other.as_mut().map(|analyzer| analyzer.token_stream(q));
-            let mut analyzer = self.engine.tokenizer_for_field(first)?;
-            let mut stream = analyzer.token_stream(q);
+        if !text_fields.is_empty() {
+            // Analyze once per profile. All analyzers have identical token
+            // boundaries and drop rules. Keep the original field/boost order.
+            let mut streams = analyzers
+                .iter_mut()
+                .map(|(_, a)| a.token_stream(q))
+                .collect::<Vec<_>>();
             let mut words = Vec::new();
-            while stream.advance() {
+            while streams[0].advance() {
                 if words.len() >= 64 {
                     return Err(Error::Invalid("too many query terms".into()));
                 }
-                let token = stream.token();
-                let second = if let Some(extra) = &mut alternate {
-                    if !extra.advance() || extra.token().position != token.position {
+                let position = streams[0].token().position;
+                for extra in streams.iter_mut().skip(1) {
+                    if !extra.advance() || extra.token().position != position {
                         return Err(Error::Corrupt);
                     }
-                    extra.token()
-                } else {
-                    token
-                };
+                }
                 let terms = text_fields
                     .iter()
-                    .map(|&(field, weight, kind)| {
-                        let value = if kind == first_kind { token } else { second };
-                        let term = Term::from_field_text(field, &value.text);
+                    .map(|&(field, weight, profile)| {
+                        let term = Term::from_field_text(field, &streams[profile].token().text);
                         (
                             Occur::Should,
                             crate::boost::term(term, IndexRecordOption::WithFreqs, weight),
@@ -183,7 +193,7 @@ impl Index {
                     .collect();
                 words.push(Box::new(BooleanQuery::new(terms)) as Box<dyn Query>);
             }
-            if alternate.as_mut().is_some_and(|stream| stream.advance()) {
+            if streams.iter_mut().skip(1).any(|s| s.advance()) {
                 return Err(Error::Corrupt);
             }
             if !all || minimum.is_some() {

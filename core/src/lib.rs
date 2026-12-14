@@ -65,6 +65,10 @@ pub enum FieldType {
     Text,
     #[serde(rename = "rs_fold_v1")]
     FoldedText,
+    #[serde(rename = "rs_nl_stem_v1")]
+    DutchText,
+    #[serde(rename = "rs_en_stem_v1")]
+    EnglishText,
     Keyword,
     Long,
     Double,
@@ -76,7 +80,10 @@ pub enum FieldType {
 
 impl FieldType {
     pub fn is_text(self) -> bool {
-        matches!(self, Self::Text | Self::FoldedText)
+        matches!(
+            self,
+            Self::Text | Self::FoldedText | Self::DutchText | Self::EnglishText
+        )
     }
 }
 
@@ -312,13 +319,21 @@ impl Index {
         builder.add_text_field("_id", STRING | STORED | FAST);
         builder.add_bytes_field("_source", STORED);
         nested::add_slots(&mut builder, &types)?;
-        let folded = types.values().any(|kind| *kind == FieldType::FoldedText);
+        let enabled = analyze::PROFILES.map(|(kind, _, _)| types.values().any(|v| *v == kind));
         for (name, kind) in types {
             match kind {
                 FieldType::Vector(n) => builder.add_bytes_field(&vectors::column(&name, n), FAST),
                 FieldType::Nested => builder.add_bytes_field(&name, INDEXED),
                 FieldType::Text => builder.add_text_field(&name, TEXT),
-                FieldType::FoldedText => builder.add_text_field(&name, analyze::fold_options()),
+                FieldType::FoldedText => {
+                    builder.add_text_field(&name, analyze::options(analyze::FOLD_NAME))
+                }
+                FieldType::DutchText => {
+                    builder.add_text_field(&name, analyze::options(analyze::NL_NAME))
+                }
+                FieldType::EnglishText => {
+                    builder.add_text_field(&name, analyze::options(analyze::EN_NAME))
+                }
                 FieldType::Keyword => builder.add_text_field(&name, STRING | FAST),
                 FieldType::Long => builder.add_i64_field(&name, INDEXED | FAST),
                 FieldType::Double => builder.add_f64_field(&name, INDEXED | FAST),
@@ -331,10 +346,13 @@ impl Index {
                 ),
             };
         }
-        if folded {
+        for ((_, _, marker), present) in analyze::PROFILES.into_iter().zip(enabled) {
+            if !present {
+                continue;
+            }
             // Old readers treat every non-fast string as ordinary text. They
             // reject this schema-only marker instead of mislabelling snapshots.
-            builder.add_bytes_field(analyze::MARKER, tantivy::schema::BytesOptions::default());
+            builder.add_bytes_field(marker, tantivy::schema::BytesOptions::default());
         }
         std::fs::create_dir_all(&path)?;
         Self::attach(tantivy::Index::create_in_dir(path, builder.build())?, true)
@@ -351,7 +369,7 @@ impl Index {
         let id = schema.get_field("_id")?;
         let source = schema.get_field("_source")?;
         let mut types = BTreeMap::new();
-        let mut marker = false;
+        let mut markers = [false; analyze::PROFILES.len()];
         for (field, entry) in schema.fields() {
             if field == id || field == source || entry.name().starts_with(nested::PREFIX) {
                 continue;
@@ -359,12 +377,17 @@ impl Index {
             let kind = match entry.field_type() {
                 Kind::Str(_) if entry.is_fast() => FieldType::Keyword,
                 Kind::Str(options) if options == &TEXT => FieldType::Text,
-                Kind::Str(options) if options == &analyze::fold_options() => FieldType::FoldedText,
-                Kind::Bytes(opts)
-                    if entry.name() == analyze::MARKER
-                        && opts == &tantivy::schema::BytesOptions::default() =>
-                {
-                    marker = true;
+                Kind::Str(options) => analyze::PROFILES
+                    .iter()
+                    .find(|(_, name, _)| options == &analyze::options(name))
+                    .map(|(kind, _, _)| *kind)
+                    .ok_or(Error::Corrupt)?,
+                Kind::Bytes(opts) if opts == &tantivy::schema::BytesOptions::default() => {
+                    let i = analyze::PROFILES
+                        .iter()
+                        .position(|(_, _, marker)| entry.name() == *marker)
+                        .ok_or(Error::Corrupt)?;
+                    markers[i] = true;
                     continue;
                 }
                 Kind::I64(_) => FieldType::Long,
@@ -389,13 +412,14 @@ impl Index {
             }
         }
         validate_mapping(&types)?;
-        if marker != types.values().any(|kind| *kind == FieldType::FoldedText) {
+        if markers != analyze::PROFILES.map(|(kind, _, _)| types.values().any(|v| *v == kind)) {
             return Err(Error::Corrupt);
         }
-        if marker {
+        let marker_count = markers.iter().filter(|v| **v).count();
+        if marker_count > 0 {
             analyze::register(engine.tokenizers());
         }
-        let nested = nested::slots(&schema, &types, 2 + usize::from(marker))?;
+        let nested = nested::slots(&schema, &types, 2 + marker_count)?;
         let writer = engine.writer_with_num_threads(1, 16_000_000)?;
         let (clock, deleted) = match engine.load_metas()?.payload {
             Some(data) => deletes::load(&data, deletes::now_ms()?)?,
@@ -658,9 +682,10 @@ impl Index {
         let invalid = || Error::Invalid(format!("invalid {kind:?} value for {name}"));
         match kind {
             FieldType::Vector(_) | FieldType::Nested => return Err(invalid()),
-            FieldType::Text | FieldType::FoldedText => {
-                doc.add_text(field, value.as_str().ok_or_else(invalid)?)
-            }
+            FieldType::Text
+            | FieldType::FoldedText
+            | FieldType::DutchText
+            | FieldType::EnglishText => doc.add_text(field, value.as_str().ok_or_else(invalid)?),
             FieldType::Keyword => doc.add_text(
                 field,
                 value

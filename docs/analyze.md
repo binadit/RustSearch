@@ -32,7 +32,8 @@ input as a single case-sensitive token of type `word`, even for empty input.
 
 - Supply one string in `text`. Omitting `analyzer`, setting it to `standard`
   or setting it to `default` selects Tantivy's default tokenizer. Use
-  `keyword` for one literal token or [rs_fold_v1](fold.md) for ASCII folding.
+  `keyword` for one literal token, [rs_fold_v1](fold.md) for ASCII folding
+  or [rs_nl_stem_v1 and rs_en_stem_v1](stemming.md) for language stemming.
 - On the scoped route, replace `analyzer` with `field` for a mapped text
   or keyword field. A virtual `.keyword` field skips values over 8192 UTF-8
   bytes, matching its indexing behavior.

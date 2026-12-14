@@ -1,5 +1,6 @@
 //! Translate the supported request shapes. An ignored condition would silently broaden results.
 use super::{ApiError, Result, invalid};
+use rustsearch_core::analyze::{EN_NAME, FOLD_NAME, NL_NAME};
 use rustsearch_core::{Boolean, Clause, FieldType, Metric, MetricKind, Search, SearchResult, Sort};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -110,11 +111,12 @@ fn add_properties(schema: &mut Schema, prefix: &str, properties: &Value) -> Resu
             let kind: FieldType = serde_json::from_value(spec["type"].clone())
                 .map_err(|_| invalid("unsupported field type"))?;
             let kind = match (kind, item.get("analyzer")) {
-                (FieldType::Text, Some(value)) if value == rustsearch_core::analyze::FOLD_NAME => {
-                    FieldType::FoldedText
-                }
-                (FieldType::FoldedText, _) | (_, Some(_)) => {
-                    return Err(invalid("expected rs_fold_v1 analyzer on text"));
+                (FieldType::Text, Some(value)) if value == FOLD_NAME => FieldType::FoldedText,
+                (FieldType::Text, Some(value)) if value == NL_NAME => FieldType::DutchText,
+                (FieldType::Text, Some(value)) if value == EN_NAME => FieldType::EnglishText,
+                (FieldType::FoldedText | FieldType::DutchText | FieldType::EnglishText, _)
+                | (_, Some(_)) => {
+                    return Err(invalid("expected a supported analyzer on text"));
                 }
                 (kind, None) => kind,
             };
@@ -150,8 +152,10 @@ pub fn describe(schema: &Schema) -> Value {
             if path.peek().is_none() {
                 *current = match kind {
                     FieldType::FoldedText => {
-                        json!({"type":"text","analyzer":rustsearch_core::analyze::FOLD_NAME})
+                        json!({"type":"text","analyzer":FOLD_NAME})
                     }
+                    FieldType::DutchText => json!({"type":"text","analyzer":NL_NAME}),
+                    FieldType::EnglishText => json!({"type":"text","analyzer":EN_NAME}),
                     FieldType::Vector(n) => json!({"type":"knn_vector","dimension":n}),
                     _ => json!({"type":kind}),
                 };
