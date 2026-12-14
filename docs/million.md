@@ -165,3 +165,60 @@ inventory errors, including 429, remain fatal. A successful exit can
 include reported search rejections. Compare complete runs only.
 
 See the [measured concurrency results](sweep-results.md) for both data sizes.
+
+## Optional ten-million run
+
+Prepare a disposable host as above. The offline check can also run without
+either server, the JDK or environment variables. Run the first two checks
+before scheduling the much longer final command.
+
+```sh
+node benchmarks/million.mjs --ten-million --check
+nice -n 10 node benchmarks/million.mjs --ten-million --smoke > high-ids.jsonl
+nice -n 10 node benchmarks/million.mjs --ten-million > ten-million.jsonl
+```
+
+Only the bare `--ten-million` form runs the full scale. Each engine imports
+once, restarts for the serial passes and concurrency sweep, then rebuilds
+once from scratch after the first directory has been removed. The sweep
+therefore follows the serial checks. The separate `--concurrency` modes
+start without those serial checks. The smoke form loads only IDs 9,990,000
+through 9,999,999 and uses the short serial and concurrency workloads.
+
+### Input contract
+
+- IDs 0 through 9,999,999 form 100,000 complete series of 100 variants.
+  The first 12 EAN digits are the decimal ID plus 100 padded with zeros.
+  This prefix is injective throughout the range. Appending a check digit
+  preserves uniqueness. The endpoints are `0000000001007` and
+  `0000100000993`. These synthetic numbers imply no product registration.
+- The generator checks both endpoints of all 2,000 batches for prefix,
+  check digit and duplicates. It validates 1,650 query IDs, expected
+  per-series selectivity and coverage of all ten ID bands in the first
+  500 queries. The ten-million variant uses stride 79,193, coprime to
+  the catalogue size. The smaller benchmarks retain stride 7,919.
+- Each bulk payload contains 5,000 actions and at most 618,000 bytes,
+  below the 10,000-action and 8 MiB server limits. A full build streams
+  exactly 1,233,777,890 bytes. Only one batch is prepared at a time.
+  Every action must create the intended ID. Counts, exact byte totals
+  and equal input digests across builds are mandatory.
+
+### Resource boundaries
+
+The same filesystem checks apply at this scale. Before each batch, free
+space must exceed 10% of the volume plus 25 GiB. Never disable native
+OpenSearch watermarks to complete the test. The additional 10M checks
+sample memory before setup, every ten batches and before search passes.
+The script stops if client RSS reaches 1 GiB, server RSS reaches 4 GiB,
+a required reading fails, or the host margin falls below 15%. The host
+margin is the percentage from `/usr/bin/memory_pressure -Q` on macOS and
+MemAvailable divided by MemTotal in `/proc/meminfo` on Linux. Both need
+`/bin/ps`. These indicators are platform-specific. They do not measure
+a container's memory quota or impose hard resource limits.
+
+The `memory_samples` rows report the lowest sampled host percentage and
+largest sampled server and Node client RSS in bytes for each engine.
+Samples may miss transient peaks and do not account for child processes.
+A sampled limit violation aborts the run and triggers normal cleanup.
+No retries, cache clearing, system tuning or changes to existing services
+are attempted. Reserve a quiet window for this opt-in comparison.

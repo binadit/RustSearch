@@ -1,6 +1,6 @@
 // Local, sequential and disposable. No URL argument and no external catalogue.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {closeSync,cpSync,existsSync,lstatSync,mkdirSync,mkdtempSync,openSync,readFileSync,readdirSync,rmSync,statfsSync,writeFileSync} from 'node:fs';
@@ -11,23 +11,31 @@ import {setTimeout as delay} from 'node:timers/promises';
 
 const dist=process.env.OPENSEARCH_DIST;
 const java=process.env.OPENSEARCH_JAVA_HOME;
-assert.ok(dist && java && existsSync(join(dist,'lib','opensearch-3.9.0.jar')) && existsSync(join(java,'bin','java')),
-  'Set OPENSEARCH_DIST to a trusted OpenSearch 3.9.0 archive installation and OPENSEARCH_JAVA_HOME to JDK 21');
-const binary=resolve('target/release/rustsearch');
-assert.ok(existsSync(binary),'Build RustSearch in release mode first');
 const args=process.argv.slice(2);
 const concurrent=args[0]==='--concurrency';
-const size=concurrent?args[1]:args[0];
-assert.ok(concurrent
-  ? args.length===2 && ['--smoke','100000','1000000'].includes(size)
-  : args.length===0 || (args.length===1 && size==='--smoke'),
-  'Usage: node benchmarks/million.mjs [--smoke | --concurrency {--smoke|100000|1000000}]');
+const ten=args[0]==='--ten-million';
+const size=concurrent || ten?args[1]:args[0];
+assert.ok(ten
+  ? args.length===1 || (args.length===2 && ['--check','--smoke'].includes(size))
+  : concurrent
+    ? args.length===2 && ['--smoke','100000','1000000'].includes(size)
+    : args.length===0 || (args.length===1 && size==='--smoke'),
+  'Usage: node benchmarks/million.mjs [--smoke | --concurrency {--smoke|100000|1000000} | --ten-million [--check|--smoke]]');
 const smoke=size==='--smoke';
-const count=smoke?10000:concurrent?Number(size):1_000_000;
+const checkOnly=size==='--check';
+const maximum=10_000_000;
+const count=smoke?10000:ten?maximum:concurrent?Number(size):1_000_000;
+const first=ten && smoke?maximum-count:0;
+const binary=resolve('target/release/rustsearch');
+if(!checkOnly){
+  assert.ok(dist && java && existsSync(join(dist,'lib','opensearch-3.9.0.jar')) && existsSync(join(java,'bin','java')),
+    'Set OPENSEARCH_DIST to a trusted OpenSearch 3.9.0 archive installation and OPENSEARCH_JAVA_HOME to JDK 21');
+  assert.ok(existsSync(binary),'Build RustSearch in release mode first');
+}
 class Rejected extends Error {}
 const batch=5000;
 const gib=1024**3;
-const root=mkdtempSync(join(tmpdir(),'million-'));
+const root=checkOnly?'':mkdtempSync(join(tmpdir(),'million-'));
 const cluster='million-'+randomUUID();
 const catalog='/products-'+randomUUID();
 const emit=row=>console.log(JSON.stringify(row));
@@ -39,6 +47,29 @@ function guard(){
   assert.ok(!aborted,'benchmark interrupted');
   const {blocks,bavail,bsize}=statfsSync(root);
   assert.ok((bavail-blocks*0.10)*bsize>25*gib,'less than 25 GiB headroom before 90% usage');
+}
+// Ten-million mode only. Sample outside individual requests, abort on a failed reading.
+let minHostPct=100,peakServer=0,peakClient=0;
+function memoryGuard(){
+  if(!ten)return;
+  const opts={timeout:3000,maxBuffer:16384,encoding:'utf8',env:{LC_ALL:'C'}};
+  let pct;
+  if(process.platform==='darwin'){
+    const report=execFileSync('/usr/bin/memory_pressure',['-Q'],opts);
+    pct=Number(report.match(/System-wide memory free percentage:\s*(\d+)%/)?.[1]);
+  }else if(process.platform==='linux'){
+    const info=readFileSync('/proc/meminfo','utf8');
+    pct=100*Number(info.match(/^MemAvailable:\s*(\d+)/m)?.[1])/Number(info.match(/^MemTotal:\s*(\d+)/m)?.[1]);
+  }
+  assert.ok(pct>=15 && pct<=100,'low or unavailable system memory headroom');
+  minHostPct=Math.min(minHostPct,pct);
+  peakClient=Math.max(peakClient,process.memoryUsage.rss());
+  assert.ok(peakClient<gib,'monitoring client reached 1 GiB RSS');
+  if(active){
+    const rss=Number(execFileSync('/bin/ps',['-o','rss=','-p',String(active.pid)],opts))*1024;
+    assert.ok(rss>0 && rss<4*gib,'invalid server RSS or 4 GiB limit reached');
+    peakServer=Math.max(peakServer,rss);
+  }
 }
 function bytes(dir){
   let total=0;
@@ -52,6 +83,7 @@ function bytes(dir){
 }
 function prepare(){
   guard();
+  memoryGuard();
   mkdirSync(osHome);
   for(const part of ['bin','lib','agent','modules'])cpSync(join(dist,part),join(osHome,part),{recursive:true});
   for(const part of ['config','config/jvm.options.d','logs','plugins','tmp'])mkdirSync(join(osHome,part));
@@ -131,6 +163,7 @@ async function withServer(engine,data,operation){
 }
 
 function ean(id){
+  assert.ok(Number.isSafeInteger(id) && id>=0 && id<maximum);
   const digits=String(id+100).padStart(12,'0');
   const checksum=[...digits].reduce((sum,d,i)=>sum+Number(d)*(i%2?3:1),0);
   return digits+(10-checksum%10)%10;
@@ -141,6 +174,13 @@ function product(id){
 }
 const properties=Object.fromEntries(Object.entries({name:'text',ean:'keyword',size:'long',color:'keyword',price:'long'})
   .map(([field,type])=>[field,{type}]));
+function payloadFor(start){
+  const rows=[];
+  for(let id=start;id<start+batch;id++){
+    rows.push(JSON.stringify({index:{_id:String(id)}}),JSON.stringify(product(id)));
+  }
+  return rows.join('\n')+'\n';
+}
 let expectedHash;
 async function populate(engine,data,phase){
   await withServer(engine,data,async(send,startup_ms,version)=>{
@@ -153,14 +193,12 @@ async function populate(engine,data,phase){
     for(let i=0;i<count;i+=batch){
       guard();
       if(i%(batch*10)===0){
+        memoryGuard();
         // A background merge may unlink a file during this periodic check.
         try{bytes(data)}catch(error){if(error.code!=='ENOENT')throw error}
       }
-      const rows=[];
-      for(let id=i;id<i+batch;id++){
-        rows.push(JSON.stringify({index:{_id:String(id)}}),JSON.stringify(product(id)));
-      }
-      const payload=rows.join('\n')+'\n';
+      const payload=payloadFor(first+i);
+      if(ten)assert.ok(Buffer.byteLength(payload)<=618000);
       hash.update(payload);
       source_bytes+=Buffer.byteLength(payload);
       const before=performance.now();
@@ -168,9 +206,10 @@ async function populate(engine,data,phase){
       elapsed+=performance.now()-before;
       assert.equal(result.errors,false);
       assert.equal(result.items.length,batch);
-      assert.ok(result.items.every(({index},j)=>index.status===201 && index._id===String(i+j)));
+      assert.ok(result.items.every(({index},j)=>index.status===201 && index._id===String(first+i+j)));
       if((i+batch)%100000===0)console.error(engine,phase,i+batch);
     }
+    if(ten)assert.equal(source_bytes,smoke?1_236_000:1_233_777_890);
     const digest=hash.digest('hex');
     expectedHash??=digest;
     assert.equal(digest,expectedHash);
@@ -184,8 +223,12 @@ async function populate(engine,data,phase){
 }
 
 const types=['ean','match','filter','sort','facet'];
+function queryId(i){
+  // Coprime strides visit the entire range. The 10M serial sample spans all deciles.
+  return first+(i*(ten?79193:7919))%count;
+}
 function fixture(i){
-  const id=i*7919%count;
+  const id=queryId(i);
   const row=product(id);
   const match={match:{name:'serie'+Math.floor(id/100)}};
   const filters=[match,{term:{size:row.size}}];
@@ -219,6 +262,7 @@ async function serial(engine,send){
     const queries=Array.from({length:smoke?25:500},(_,i)=>fixture(i));
     for(const phase of ['first_pass','warm_1','warm_2','warm_3']){
       guard();
+      memoryGuard();
       const latencies=[],errors=[];
       const start=performance.now();
       for(const [i,q] of queries.entries()){
@@ -247,6 +291,7 @@ async function serial(engine,send){
 // cannot silently shift the remaining query mix or the latency samples.
 async function pass(engine,send,queries,concurrency,round){
   guard();
+  memoryGuard();
   let next=0;
   const controller=new AbortController();
   const latencies=Array(queries.length).fill(null);
@@ -303,8 +348,8 @@ async function sweep(engine,send){
 async function measure(engine,data){
   await withServer(engine,data,async(send,startup_ms)=>{
     emit({engine,phase:'restart',startup_ms});
-    if(concurrent)await sweep(engine,send);
-    else await serial(engine,send);
+    if(!concurrent)await serial(engine,send);
+    if(concurrent || ten)await sweep(engine,send);
     const segments=(await send('GET',catalog+'/_segments')).indices[catalog.slice(1)].shards['0'][0].segments;
     const visible=Object.values(segments).filter(s=>s.search);
     assert.equal(visible.reduce((sum,s)=>sum+s.num_docs,0),count);
@@ -312,9 +357,51 @@ async function measure(engine,data){
   });
 }
 
-try{
+function checkGenerator(){
+  assert.equal(maximum%batch,0);
+  assert.equal(batch%100,0);
+  assert.equal(ean(0),'0000000001007');
+  assert.equal(ean(maximum-1),'0000100000993');
+  assert.throws(()=>ean(-1));
+  assert.throws(()=>ean(maximum));
+  const checked=new Set();
+  for(let i=0;i<maximum;i+=batch){
+    for(const id of [i,i+batch-1]){
+      const code=ean(id);
+      assert.match(code,/^\d{13}$/);
+      assert.equal(Number(code.slice(0,12)),id+100);
+      let sum=0;
+      for(let pos=12;pos>=0;pos--)sum+=Number(code[pos])*(pos%2?3:1);
+      assert.equal(sum%10,0);
+      assert.ok(!checked.has(code));
+      checked.add(code);
+    }
+  }
+  assert.equal(Buffer.byteLength(payloadFor(maximum-batch)),618000);
+  const deciles=new Set(),ids=new Set();
+  for(let i=0;i<1650;i++){
+    const id=queryId(i);
+    assert.ok(Number.isSafeInteger(id) && id>=first && id<first+count && !ids.has(id));
+    ids.add(id);
+    if(i<500)deciles.add(Math.floor((id-first)*10/count));
+    const series=Math.floor(id/100)*100;
+    const matches=Array.from({length:100},(_,j)=>product(series+j));
+    const item=product(id);
+    assert.equal(matches.filter(r=>r.size===item.size && r.color===item.color).length,1);
+    assert.equal(matches.filter(r=>r.size===item.size && r.price<11000).length,5);
+    assert.equal(matches.filter(r=>r.color===item.color).length,10);
+  }
+  assert.equal(deciles.size,10);
+  emit({phase:'generator',products:maximum,batch,batches:maximum/batch,
+    sampled_codes:checked.size,query_ids:ids.size,first_id:first,documents:count});
+}
+
+if(checkOnly)checkGenerator();
+else try{
+  if(ten)checkGenerator();
   prepare();
   for(const engine of ['rustsearch','opensearch']){
+    minHostPct=100;peakServer=peakClient=0;
     for(const phase of concurrent?['import']:['import','rebuild']){
       const data=join(root,engine+'-'+phase);
       mkdirSync(data);
@@ -322,6 +409,7 @@ try{
       if(phase==='import')await measure(engine,data);
       rmSync(data,{recursive:true});
     }
+    if(ten)emit({engine,phase:'memory_samples',minHostPct,peakServer,peakClient});
   }
 }finally{
   rmSync(root,{recursive:true,force:true});
