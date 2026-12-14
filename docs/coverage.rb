@@ -27,7 +27,7 @@ templates = ['GET /_index_template'] + %w[GET HEAD PUT POST DELETE].map { |metho
 aliases = ['POST /_aliases','HEAD /_alias/{name}','GET /_alias/{name}']
 copies = ['POST /_reindex']
 explanations = ['GET /{index}/_explain/{id}','POST /{index}/_explain/{id}']
-analysis = ['GET /{index}/_analyze','POST /{index}/_analyze']
+analysis = ['GET /_analyze','POST /_analyze','GET /{index}/_analyze','POST /{index}/_analyze']
 ingest = ['GET /_ingest/pipeline', 'GET /_ingest/pipeline/{id}', 'PUT /_ingest/pipeline/{id}',
           'DELETE /_ingest/pipeline/{id}', 'GET /_ingest/pipeline/_simulate', 'POST /_ingest/pipeline/_simulate',
           'GET /_ingest/pipeline/{id}/_simulate', 'POST /_ingest/pipeline/{id}/_simulate']

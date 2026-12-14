@@ -79,11 +79,15 @@ fn cli_enforces_bearer_scopes() {
         401,
     );
     send("GET", "/healthz", &admin, "", "", 200);
+    for method in ["GET", "POST"] {
+        send(method, "/_analyze", "", "", "{}", 401);
+        send(method, "/_analyze", &admin, "", r#"{"text":"ok"}"#, 200);
+    }
     for token in [&reader, &writer] {
         for method in ["PUT", "POST"] {
             send(method, "/_bulk", token, "", "{}", 403);
         }
-        for route in ["/_mget", "/_msearch"] {
+        for route in ["/_mget", "/_msearch", "/_analyze"] {
             for method in ["GET", "POST"] {
                 send(method, route, token, "", "{}", 403);
             }

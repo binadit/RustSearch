@@ -31,6 +31,7 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 | Summarize numbers (main only) | Top-level stats, min, max, avg, sum or value_count in /{index}/_search | Only long and double fields. Count every non-null value including array duplicates. An empty average is null. |
 | Match a code or named entity | term or terms filter | Inspect mapping first. Use a keyword field or its virtual .keyword subfield. Preserve case and leading zeros. |
 | Filter numeric or time values | range filter with gt, gte, lt or lte | Use numeric values for numbers and mapped dates for dates. Store money in minor units. |
+| Inspect built-in analysis on main | [POST /_analyze](docs/analyze.md) | Admin only. Prefer the index route for the actual field and a scoped token. |
 | Check token boundaries on main | POST /{index}/_analyze with `{"field":"subject","text":"Printer OFFLINE"}` | Use a read grant. Only text or keyword fields. UTF-16 offsets. |
 | Count matches | POST /{index}/_count with a query | Use the returned count, not the length of a search page. |
 | Distinguish variants and products | terms aggregation with a cardinality child | Use one document per variant. Object arrays are flattened, so filters may match different elements. |

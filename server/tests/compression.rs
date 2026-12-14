@@ -116,6 +116,7 @@ async fn compressed_and_expanded_limits_reject_even_valid_json_before_execution(
         ("/_reindex", 16 * 1024),
         ("/_aliases", 128 * 1024),
         ("/_index_template/catalog", 128 * 1024),
+        ("/_analyze", 64 * 1024),
         ("/tickets/_analyze", 64 * 1024),
         ("/tickets/_msearch", 1024 * 1024),
         ("/_msearch", 1024 * 1024),

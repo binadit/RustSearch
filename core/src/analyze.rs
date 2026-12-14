@@ -1,6 +1,8 @@
 //! Inspect terms produced by the same tokenizer registry used for indexing.
 use super::{Error, FieldType, Index, Result, mapping::MAX_KEYWORD_BYTES};
 use serde::Serialize;
+use std::sync::LazyLock;
+use tantivy::tokenizer::TokenizerManager;
 
 #[derive(Debug, Clone, Copy)]
 pub enum Analyzer<'a> {
@@ -27,12 +29,25 @@ pub struct Token {
 
 impl Index {
     pub fn analyze(&self, analyzer: Analyzer<'_>, text: &str) -> Result<Analysis> {
+        analyzer.run(Some(self), text)
+    }
+}
+
+/// Run a built-in analyzer without opening an index. Fields require an index.
+pub fn global(analyzer: Analyzer<'_>, text: &str) -> Result<Analysis> {
+    analyzer.run(None, text)
+}
+
+impl Analyzer<'_> {
+    fn run(self, index: Option<&Index>, text: &str) -> Result<Analysis> {
         if text.len() > 16 * 1024 {
             return Err(Error::Invalid("analysis text exceeds 16 KiB".into()));
         }
-        let (mut tokenizer, keyword) = match analyzer {
+        let (mut tokenizer, keyword) = match self {
             Analyzer::Field(name) => {
-                let (field, kind) = self.field(name)?;
+                let index =
+                    index.ok_or_else(|| Error::Invalid("field requires an index".into()))?;
+                let (field, kind) = index.field(name)?;
                 if !matches!(kind, FieldType::Text | FieldType::Keyword) {
                     return Err(Error::Invalid(
                         "analysis requires a text or keyword field".into(),
@@ -42,22 +57,25 @@ impl Index {
                 if text.len() > MAX_KEYWORD_BYTES
                     && name
                         .strip_suffix(".keyword")
-                        .is_some_and(|parent| self.types.get(parent) == Some(&FieldType::Text))
+                        .is_some_and(|parent| index.types.get(parent) == Some(&FieldType::Text))
                 {
                     return Ok(Analysis { tokens: Vec::new() });
                 }
                 (
-                    self.engine.tokenizer_for_field(field)?,
+                    index.engine.tokenizer_for_field(field)?,
                     kind == FieldType::Keyword,
                 )
             }
             Analyzer::Standard | Analyzer::Keyword => {
-                let keyword = matches!(analyzer, Analyzer::Keyword);
+                static DEFAULTS: LazyLock<TokenizerManager> =
+                    LazyLock::new(TokenizerManager::default);
+                let manager = match index {
+                    Some(index) => index.engine.tokenizers(),
+                    None => &DEFAULTS,
+                };
+                let keyword = matches!(self, Analyzer::Keyword);
                 let name = if keyword { "raw" } else { "default" };
-                (
-                    self.engine.tokenizers().get(name).ok_or(Error::Corrupt)?,
-                    keyword,
-                )
+                (manager.get(name).ok_or(Error::Corrupt)?, keyword)
             }
         };
         if keyword && text.len() > MAX_KEYWORD_BYTES {

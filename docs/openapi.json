@@ -4976,6 +4976,148 @@
           }
         ]
       }
+    },
+    "/_analyze": {
+      "get": {
+        "operationId": "getGlobalAnalyze",
+        "summary": "Inspect a built-in analyzer without an index",
+        "x-required-grant": "admin",
+        "description": "Admin only. No field or index selection. Request up to 64 KiB with one string up to 16 KiB, at most 4096 tokens. Offsets count UTF-16 code units. The default and standard names select the local Tantivy analyzer. Token boundaries may differ from Lucene.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalAnalyzeRequest"
+              },
+              "example": {
+                "text": "Printer OFFLINE",
+                "analyzer": "standard"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postGlobalAnalyze",
+        "summary": "Inspect a built-in analyzer without an index",
+        "x-required-grant": "admin",
+        "description": "Admin only. No field or index selection. Request up to 64 KiB with one string up to 16 KiB, at most 4096 tokens. Offsets count UTF-16 code units. The default and standard names select the local Tantivy analyzer. Token boundaries may differ from Lucene.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalAnalyzeRequest"
+              },
+              "example": {
+                "text": "Printer OFFLINE",
+                "analyzer": "standard"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -8639,6 +8781,25 @@
         "additionalProperties": false,
         "required": [
           "component_templates"
+        ]
+      },
+      "GlobalAnalyzeRequest": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "analyzer": {
+            "enum": [
+              "default",
+              "standard",
+              "keyword"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "text"
         ]
       }
     }

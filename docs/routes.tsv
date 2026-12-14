@@ -75,7 +75,7 @@ GET /	info.0	1.0	partial	benchmarks/parity.mjs
 GET /_alias	indices.get_alias.0	1.0	unverified	-
 GET /_alias/{name}	indices.get_alias.1	1.0	partial	benchmarks/aliases.mjs
 GET /_aliases	indices.get_alias.4	1.0	unverified	-
-GET /_analyze	indices.analyze.0	1.0	unverified	-
+GET /_analyze	indices.analyze.0	1.0	partial	benchmarks/analyze.mjs
 GET /_cat	cat.help.0	1.0	unverified	-
 GET /_cat/aliases	cat.aliases.0	1.0	unverified	-
 GET /_cat/aliases/{name}	cat.aliases.1	1.0	unverified	-
@@ -462,7 +462,7 @@ PATCH /_plugins/_security/api/tenants/{tenant}	security.patch_tenant.0	1.0	unver
 POST /_alias/{name}	indices.put_alias.1	1.0	unverified	-
 POST /_aliases	indices.update_aliases.0	1.0	partial	benchmarks/aliases.mjs
 POST /_aliases/{name}	indices.put_alias.3	1.0	unverified	-
-POST /_analyze	indices.analyze.1	1.0	unverified	-
+POST /_analyze	indices.analyze.1	1.0	partial	benchmarks/analyze.mjs
 POST /_blockcache/prune	block_cache.prune.0	3.7	unverified	-
 POST /_bulk	bulk.0	1.0	partial	benchmarks/global-bulk.mjs
 POST /_bulk/stream	bulk_stream.0	2.17	unverified	-

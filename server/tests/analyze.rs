@@ -153,3 +153,58 @@ async fn rejects_unknown_fields_options_and_oversize_analysis() {
     .await;
     assert_eq!(accepted["tokens"].as_array().unwrap().len(), 4096);
 }
+
+#[tokio::test]
+async fn global_analysis_needs_no_index_and_preserves_input_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let path = "/_analyze";
+    for method in ["GET", "POST"] {
+        for body in [
+            json!({"text":"𐐀 Café"}),
+            json!({"text":"𐐀 Café","analyzer":"standard"}),
+            json!({"text":"𐐀 Café","analyzer":"default"}),
+        ] {
+            assert_eq!(
+                call(&api, method, path, body, 200).await,
+                json!({"tokens":[
+                    {"token":"𐐨","start_offset":0,"end_offset":2,"position":0,"type":"<ALPHANUM>"},
+                    {"token":"café","start_offset":3,"end_offset":7,"position":1,"type":"<ALPHANUM>"}
+                ]})
+            );
+        }
+        assert_eq!(
+            call(
+                &api,
+                method,
+                path,
+                json!({"text":"🐱 B","analyzer":"keyword"}),
+                200
+            )
+            .await,
+            json!({"tokens":[{"token":"🐱 B","start_offset":0,"end_offset":4,"position":0,"type":"word"}]})
+        );
+        for body in [
+            json!({}),
+            json!({"text":["x"]}),
+            json!({"text":"x","field":"title"}),
+            json!({"text":"x","analyzer":"unknown"}),
+            json!({"text":"x","explain":true}),
+            json!({"text":"x","filter":["lowercase"]}),
+            json!({"text":"x".repeat(16385)}),
+            json!({"text":"x ".repeat(4097)}),
+            json!({"text":"x".repeat(8193),"analyzer":"keyword"}),
+        ] {
+            call(&api, method, path, body, 400).await;
+        }
+        call(
+            &api,
+            method,
+            "/_analyze?field=title",
+            json!({"text":"x"}),
+            400,
+        )
+        .await;
+        call(&api, method, path, json!({"text":"x".repeat(65536)}), 413).await;
+    }
+}

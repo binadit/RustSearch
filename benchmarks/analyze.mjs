@@ -21,14 +21,22 @@ const cases = [
   [{text: '', field: 'code'}, [token('', 0, 0, 0, 'word')]]
 ];
 
+const globalCases = [
+  ...cases.filter(([input]) => !('field' in input)),
+  [{text: '𐐀 Café', analyzer: 'standard'}, [token('𐐨', 0, 2, 0), token('café', 3, 7, 1)]],
+  [{text: ''}, []],
+  [{text: '', analyzer: 'keyword'}, [token('', 0, 0, 0, 'word')]]
+];
+const rejected = [{}, {text:'abc',field:'title'}, {text:'abc',analyzer:'unknown_analyzer'}];
+
 for (const port of ports) {
   assert.match(port, /^[1-9][0-9]{0,4}$/);
   assert.ok(+port <= 65535);
   const base = '/analyze-' + randomUUID();
-  function call(method, path, input) {
+  function call(method, path, input, status = 200, prefix = base) {
     const body = input ? JSON.stringify(input) : '';
     return new Promise((resolve, reject) => {
-      const req = request({hostname:'127.0.0.1', port, path:base + path, method,
+      const req = request({hostname:'127.0.0.1', port, path:prefix + path, method,
         signal:AbortSignal.timeout(15000), headers:{
           'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)
         }}, res => {
@@ -38,7 +46,7 @@ for (const port of ports) {
         res.on('error', reject);
         res.on('end', () => {
           try {
-            assert.equal(res.statusCode, 200, method + ' ' + path + ' ' + data.slice(0,200));
+            assert.equal(res.statusCode, status, method + ' ' + path + ' ' + data.slice(0,200));
             resolve(JSON.parse(data));
           } catch (error) { reject(error); }
         });
@@ -47,6 +55,17 @@ for (const port of ports) {
       req.end(body);
     });
   }
+  for (const method of ['GET','POST']) {
+    for (const [input,tokens] of globalCases) {
+      const result = await call(method, '/_analyze', input, 200, '');
+      assert.deepEqual(result.tokens, tokens);
+    }
+    for (const input of rejected) {
+      const result = await call(method, '/_analyze', input, 400, '');
+      assert.ok(result.error);
+    }
+  }
+  console.log(port, 2 * (globalCases.length + rejected.length), 'global analysis checks passed');
   await call('PUT', '', {mappings:{properties:{title:{type:'text'},code:{type:'keyword'}}}});
   try {
     for (const method of ['GET','POST']) {

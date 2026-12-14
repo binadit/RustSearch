@@ -414,6 +414,12 @@ fn open_catalog(
         .route("/healthz", get(|| async { Json(json!({"ok":true})) }))
         .route("/{index}", put(handle).get(handle).delete(handle))
         .route(
+            "/_analyze",
+            get(analyze::global)
+                .post(analyze::global)
+                .layer(DefaultBodyLimit::max(65536)),
+        )
+        .route(
             "/{index}/_analyze",
             get(analyze::handle)
                 .post(analyze::handle)

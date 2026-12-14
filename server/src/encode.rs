@@ -92,7 +92,7 @@ fn read_only(method: &Method, path: &str) -> bool {
     if *method != Method::POST {
         return *method == Method::GET;
     }
-    if matches!(path, "/_mget" | "/_msearch") {
+    if matches!(path, "/_mget" | "/_msearch" | "/_analyze") {
         return true;
     }
     let mut parts = path.split('/').skip(1);

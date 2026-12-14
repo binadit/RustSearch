@@ -1,4 +1,4 @@
-//! Single-string analysis against the active index generation.
+//! Single-string analysis with built-ins or the active index generation.
 use super::{ApiError, Catalog, Result, admission, invalid, parse_json, query, valid_name};
 use axum::{
     Json,
@@ -16,11 +16,32 @@ pub(super) async fn handle(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Json<Analysis>> {
+    run(catalog, Some(name), options, headers, bytes).await
+}
+
+pub(super) async fn global(
+    State(catalog): State<Arc<Catalog>>,
+    RawQuery(options): RawQuery,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Json<Analysis>> {
+    run(catalog, None, options, headers, bytes).await
+}
+
+async fn run(
+    catalog: Arc<Catalog>,
+    name: Option<String>,
+    options: Option<String>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Json<Analysis>> {
     if headers.contains_key("origin")
-        || !valid_name(&name)
+        || name.as_deref().is_some_and(|n| !valid_name(n))
         || options.is_some_and(|v| !v.is_empty())
     {
-        return Err(invalid("expected one local index and no query parameters"));
+        return Err(invalid(
+            "invalid analysis target, origin or query parameters",
+        ));
     }
     let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
     tokio::task::spawn_blocking(move || {
@@ -39,6 +60,9 @@ pub(super) async fn handle(
                 _ => return Err(invalid("unsupported analyzer")),
             },
             _ => return Err(invalid("choose field or analyzer")),
+        };
+        let Some(name) = name else {
+            return Ok(Json(rustsearch_core::analyze::global(analyzer, text)?));
         };
         let indexes = catalog.indices.read().map_err(|_| ApiError::internal())?;
         let resolved = catalog.aliases.resolve(&name)?;

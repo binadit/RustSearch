@@ -23,7 +23,7 @@ putSearchPipeline getSearchPipeline listSearchPipelines deleteSearchPipeline
 putPipeline getPipeline listPipelines getInlineSimulation postInlineSimulation getIngestSimulation postIngestSimulation deletePipeline
 putComponentTemplate postComponentTemplate componentTemplateExists getComponentTemplate listComponentTemplates
 putTemplate postTemplate templateExists getTemplate listTemplates deleteTemplate deleteComponentTemplate
-createIndex getIndex indexExists getMapping getAnalyze postAnalyze indexDocument addDocument
+createIndex getIndex indexExists getMapping getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
 getSearch postSearch getMultiSearch postMultiSearch getCount postCount postReindex changeAliases getAlias aliasExists getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex
@@ -129,7 +129,7 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
     if name in ("getExplain", "postExplain"):
         if not response["matched"] or response["explanation"]["value"] <= 0:
             raise AssertionError("Expected a positive score for printer")
-    if name in ("getAnalyze","postAnalyze"):
+    if name in ("getAnalyze","postAnalyze","getGlobalAnalyze","postGlobalAnalyze"):
         if [t["token"] for t in response["tokens"]] != ["printer","offline"]:
             raise AssertionError("Unexpected token stream")
     if name in ("getComponentTemplate", "listComponentTemplates"):
