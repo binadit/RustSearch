@@ -88,7 +88,7 @@ GET /_cat/fielddata	cat.fielddata.0	1.0	unverified	-
 GET /_cat/fielddata/{fields}	cat.fielddata.1	1.0	unverified	-
 GET /_cat/health	cat.health.0	1.0	unverified	-
 GET /_cat/indices	cat.indices.0	1.0	partial	benchmarks/parity.mjs
-GET /_cat/indices/{index}	cat.indices.1	1.0	unverified	-
+GET /_cat/indices/{index}	cat.indices.1	1.0	partial	benchmarks/cat-indices.mjs
 GET /_cat/master	cat.master.0	1.0	unverified	-
 GET /_cat/nodeattrs	cat.nodeattrs.0	1.0	unverified	-
 GET /_cat/nodes	cat.nodes.0	1.0	unverified	-

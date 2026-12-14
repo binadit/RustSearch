@@ -3,14 +3,15 @@
 use super::{ApiError, Catalog, Result, admission, invalid};
 use axum::{
     Json, Router,
-    extract::{Query, Request, State},
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{StatusCode, Uri, header, uri::Authority},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
 };
 use serde_json::{Value, json};
-use std::{net::IpAddr, sync::Arc};
+use std::{collections::HashMap, net::IpAddr, sync::Arc};
 
 pub(super) fn routes() -> Router<Arc<Catalog>> {
     Router::new()
@@ -27,7 +28,14 @@ pub(super) fn routes() -> Router<Arc<Catalog>> {
             get(|| async { asset("text/javascript", include_str!("dashboard.js")) }),
         )
         .route("/_cluster/health", get(inventory))
-        .route("/_cat/indices", get(inventory))
+        .route(
+            "/_cat/indices",
+            get(indices).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/_cat/indices/{index}",
+            get(indices).layer(DefaultBodyLimit::max(1024)),
+        )
         .route("/_nodes", get(inventory))
         .route("/_nodes/_local", get(inventory))
         .route_layer(middleware::from_fn(local))
@@ -86,10 +94,7 @@ async fn inventory(
     uri: Uri,
     Query(options): Query<Vec<(String, String)>>,
 ) -> Result<Json<Value>> {
-    let cat = uri.path() == "/_cat/indices";
-    if !options.is_empty()
-        && !(cat && options.len() == 1 && options[0].0 == "format" && options[0].1 == "json")
-    {
+    if !options.is_empty() {
         return Err(invalid("unsupported inventory parameter"));
     }
     let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
@@ -97,31 +102,15 @@ async fn inventory(
         let _slot = slot;
         let entries = catalog.indices.read().map_err(|_| ApiError::internal())?;
         let streams = catalog.streams.all()?;
-        let mut rows = Vec::new();
         let mut total = 0;
-        for (name, entry) in entries
-            .iter()
-            .chain(streams.iter().flat_map(|s| s.targets()))
-        {
-            let count = entry.read()?.index.num_docs();
-            total += count;
-            if cat {
-                rows.push((name, count));
-            }
+        for entry in entries.values().chain(
+            streams
+                .iter()
+                .flat_map(|s| s.targets().map(|(_, entry)| entry)),
+        ) {
+            total += entry.read()?.index.num_docs();
         }
         let count = entries.len() + streams.iter().map(|s| s.len()).sum::<usize>();
-        if cat {
-            rows.sort_unstable_by_key(|row| row.0);
-            return Ok(Json(Value::Array(
-                rows.into_iter()
-                    .map(|(name, n)| {
-                        json!({
-                            "index":name,"docs.count":n.to_string(),"status":"open","health":"green"
-                        })
-                    })
-                    .collect(),
-            )));
-        }
         drop(entries);
         let value = if uri.path() == "/_cluster/health" {
             json!({"cluster_name":"rustsearch-local","scope":"local_readers","status":"green",
@@ -136,4 +125,68 @@ async fn inventory(
     })
     .await
     .map_err(|_| ApiError::internal())?
+}
+
+async fn indices(
+    State(catalog): State<Arc<Catalog>>,
+    Path(path): Path<HashMap<String, String>>,
+    Query(options): Query<Vec<(String, String)>>,
+    body: Bytes,
+) -> Result<Response> {
+    let target = path.get("index").cloned();
+    if !body.is_empty() || target.as_deref().is_some_and(|s| !super::valid_name(s)) {
+        return Err(invalid(
+            "expected at most one exact inventory target and no body",
+        ));
+    }
+    let columns = super::cat::Table::Indices.columns(&options)?;
+    let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
+    super::worker(slot, move |cancelled| {
+        // Keep the catalog stable and hold all selected stream generations
+        // until every count has been collected. Aliases never add global rows.
+        let entries = catalog.indices.read().map_err(|_| ApiError::internal())?;
+        let streams = if let Some(name) = &target {
+            catalog.streams.get(name)?.into_iter().collect()
+        } else {
+            catalog.streams.all()?
+        };
+        let mut readers = Vec::new();
+        if let Some(name) = target {
+            if streams.is_empty() {
+                let physical = catalog.aliases.resolve(&name)?.unwrap_or(name);
+                readers.push(entries.get_key_value(&physical).ok_or_else(|| {
+                    ApiError(
+                        StatusCode::NOT_FOUND,
+                        "index_not_found_exception",
+                        "unknown index".into(),
+                    )
+                })?);
+            }
+        } else {
+            readers.extend(entries.iter());
+        }
+        readers.extend(streams.iter().flat_map(|s| s.targets()));
+        readers.sort_unstable_by_key(|row| row.0);
+        let mut rows = Vec::with_capacity(readers.len());
+        for (name, entry) in readers {
+            if cancelled() {
+                return Err(ApiError::internal());
+            }
+            let count = entry.read()?.index.num_docs().to_string();
+            let mut row = serde_json::Map::new();
+            for &(label, kind) in &columns {
+                let value = match kind {
+                    "index" => name.as_str(),
+                    "docs.count" => count.as_str(),
+                    "status" => "open",
+                    "health" => "green",
+                    _ => return Err(ApiError::internal()),
+                };
+                row.insert(label.to_owned(), Value::String(value.to_owned()));
+            }
+            rows.push(row);
+        }
+        Ok(Json(rows).into_response())
+    })
+    .await
 }

@@ -166,7 +166,7 @@
         "operationId": "listIndices",
         "summary": "List open indexes and live document counts",
         "x-required-grant": "admin",
-        "description": "Required grant when authentication is enabled: admin.",
+        "description": "Local admin. Optional h columns with format=json. Default columns are index, docs.count, status and health.",
         "responses": {
           "200": {
             "description": "Success",
@@ -203,6 +203,15 @@
           },
           {
             "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns. Alternate names include i, idx, dc, docsCount, s and h."
           }
         ]
       }
@@ -7735,6 +7744,72 @@
           }
         }
       }
+    },
+    "/_cat/indices/{index}": {
+      "get": {
+        "operationId": "listNamedIndices",
+        "summary": "List local readers for one exact index, alias or stream",
+        "x-required-grant": "admin",
+        "description": "Local admin. Optional h columns with format=json. Default columns are index, docs.count, status and health.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexInventory"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Format"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns. Alternate names include i, idx, dc, docsCount, s and h."
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -8062,11 +8137,8 @@
           "properties": {
             "index": {
               "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
-              "description": "Lowercase index name, excluding healthz.",
-              "not": {
-                "const": "healthz"
-              }
+              "minLength": 1,
+              "description": "Physical index or stream backing name."
             },
             "docs.count": {
               "type": "string",
@@ -8083,15 +8155,40 @@
               "enum": [
                 "green"
               ]
+            },
+            "i": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Physical index or stream backing name."
+            },
+            "idx": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Physical index or stream backing name."
+            },
+            "dc": {
+              "type": "string",
+              "pattern": "^\\d+$"
+            },
+            "docsCount": {
+              "type": "string",
+              "pattern": "^\\d+$"
+            },
+            "s": {
+              "type": "string",
+              "enum": [
+                "open"
+              ]
+            },
+            "h": {
+              "type": "string",
+              "enum": [
+                "green"
+              ]
             }
           },
           "additionalProperties": false,
-          "required": [
-            "index",
-            "docs.count",
-            "status",
-            "health"
-          ]
+          "minProperties": 1
         }
       },
       "NodeInfo": {

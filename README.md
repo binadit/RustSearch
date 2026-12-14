@@ -154,6 +154,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | Workflow | HTTP routes under `/{index}` | Semantics |
 | --- | --- | --- |
 | [Global refresh](docs/refresh.md) (main only) | GET or POST /_refresh | Admin only. Local readers. |
+| [CAT indices](docs/cat-indices.md) (main only) | GET /_cat/indices/{index} | Admin only. One exact index, alias or stream. |
 | [CAT aliases](docs/cat-aliases.md) (main only) | GET /_cat/aliases?format=json | Admin only. Inspect local bindings and write status. |
 | [CAT count](docs/cat-count.md) (main only) | GET /_cat/count?format=json | Admin only. Count all live documents or select one target. |
 | [Document statistics](docs/stats.md) (main only) | GET `/{index}/_stats/docs` or `/_stats/docs` | Physical deletions vary after merges. Global counts require admin. |

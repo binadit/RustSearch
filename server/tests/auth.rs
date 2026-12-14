@@ -263,6 +263,7 @@ fn cli_enforces_bearer_scopes() {
         "/_cluster/health",
         "/_nodes",
         "/_cat/indices?format=json",
+        "/_cat/indices/catalog?format=json&h=i,dc",
         "/_rustsearch/replication",
     ] {
         send("GET", route, "", "", "", 401);

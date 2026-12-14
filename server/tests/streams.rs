@@ -553,6 +553,18 @@ async fn stream_rollover_requires_an_exact_uuid_and_preserves_every_generation()
     let api = app(dir.path()).unwrap();
     let streams = call(&api, "GET", STREAM, "", 200).await;
     assert_eq!(streams["data_streams"][0]["generation"], 2);
+    let cat = call(
+        &api,
+        "GET",
+        "/_cat/indices/events?format=json&h=i,dc",
+        "",
+        200,
+    )
+    .await;
+    assert_eq!(
+        cat,
+        json!([{"i":BACKING,"dc":"1"},{"i":".ds-events-000002","dc":"1"}])
+    );
     let next = streams["data_streams"][0]["indices"][1]["index_uuid"].to_string();
     let query = r#"{"sort":[{"@timestamp":"asc"},{"_id":"asc"},{"_index":"asc"}]}"#;
     let page = call(&api, "POST", "/events/_search", query, 200).await;

@@ -1,8 +1,9 @@
-//! Strict JSON column selection shared by the count and alias tables.
+//! Strict JSON column selection shared by the count, index and alias tables.
 use super::{Result, invalid};
 
 pub(super) enum Table {
     Count,
+    Indices,
     Aliases,
 }
 
@@ -11,6 +12,12 @@ impl Table {
     /// retain the requested JSON key, even when selecting the same value.
     fn schema(&self) -> &'static [&'static [&'static str]] {
         match self {
+            Self::Indices => &[
+                &["index", "i", "idx"],
+                &["docs.count", "dc", "docsCount"],
+                &["status", "s"],
+                &["health", "h"],
+            ],
             Self::Count => &[
                 &["epoch", "t", "time"],
                 &["timestamp", "ts", "hms", "hhmmss"],
@@ -48,7 +55,8 @@ impl Table {
                 _ => return Err(invalid("unsupported or repeated CAT parameter")),
             }
         }
-        if !format {
+        // The dashboard has always allowed /_cat/indices without options.
+        if !(format || matches!(self, Self::Indices) && options.is_empty()) {
             return Err(invalid("CAT requires format=json"));
         }
         let mut selected = Vec::new();
