@@ -4,7 +4,8 @@ RustSearch is designed as an alternative to OpenSearch for local full-text searc
 
 Run this synthetic acceptance test only against a disposable, unauthenticated
 OpenSearch instance on 127.0.0.1. It was tested with OpenSearch 3.9.0 and
-Node.js 26. The [fixture](../benchmarks/cutover.mjs) starts a separate
+Node.js 26 on macOS. Run on Unix with directory fsync support.
+The [fixture](../benchmarks/cutover.mjs) starts a separate
 authenticated RustSearch CLI on a random loopback port. It never uses an
 existing RustSearch catalog, credentials or application traffic.
 
@@ -23,8 +24,8 @@ directory. An abrupt termination can leave test data behind.
 A private append-only NDJSON log describes ten synthetic writes. Each
 line is flushed to disk before projecting the event. Both engines consume
 the same ordered changes, including deletions, with the event sequence
-as the external document version. Each independent in-memory cursor
-advances only after the engine confirms the expected ID and version.
+as the external document version. Each projection runs in a separate
+Node.js process with its own on-disk checkpoint.
 The fixture explicitly refreshes each updated index before searching.
 
 Before sending reads to an engine, the test checks its cursor against the
@@ -41,6 +42,34 @@ checks. For requests numbered 0 through 49 the router computes
 `(37 * request) % 50`. It selects RustSearch for buckets below half
 the requested percentage. At 10 percent, each of the five query shapes
 goes to RustSearch once. Every response is checked against the log.
+
+## Restart and replay
+
+Before a write, the worker stores an intent with the last completed offset
+and a pending flag. After confirmation it advances the offset and clears
+the flag. Each record is written to a new file, flushed, atomically renamed
+in the same directory and followed by a directory fsync. Records bind the
+source UUID, engine role, index name, unique target marker and SHA-256 of
+the JSON event prefix, including any pending event. Each worker reads the
+checkpoint from disk and checks the live mapping marker before projecting.
+The marker survives the RustSearch restart even when its loopback port changes.
+
+The test kills a worker with SIGKILL after the engine response but before
+checkpoint advancement on both an update and a deletion for each engine.
+It checks the previous offset, pending intent and visible document state.
+A fresh worker then resumes. For an already applied update it requires an
+exact match on ID, source object and external version. For a missing deleted
+ID it reissues DELETE with `external_gte` and the event version. Both engines
+must return `not_found`, the correct ID and that exact external version.
+A newer retained version conflicts and fails the run. This reasserts the
+tombstone even if the previous one expired. It does not infer a historical
+delete version from a missing GET or promise unchanged internal sequence
+numbers. Other writes use strict `external` ordering.
+
+The fixture also rejects an altered pending event, a different source UUID
+and an incorrect identifier for the actual live index. The two identity
+checks run in fresh workers against each pending deletion. The saved offset
+and intent must remain unchanged.
 
 ## Expected sequence
 
@@ -60,14 +89,29 @@ four final live IDs on both engines. The two deletions must stay absent.
 A failure exits nonzero. The initial and final live counts alone would
 miss an update or a delete paired with an insert.
 
+## Simulated acceptance
+
+The old projection remains available after full cutover, through rollback
+and the additional write. The rehearsal refuses retirement without approval
+and with approval for a previous checkpoint. After both projections pass
+verification, the fixture writes a simulated acceptance record bound to
+both final checkpoints. It rechecks both identities and contents before
+removing the disposable OpenSearch index. This gate simulates an operator
+decision. It does not authorize retirement of an existing installation.
+On test failure, fixture teardown independently checks the random marker
+before cleaning up its own temporary index.
+
 ## Boundaries
 
 This is a test harness with staged writes between fixed batches. Its
 router does not control any running application. Stopping RustSearch is
 a controlled process outage. The old engine stays running until final
-verification. Neither the test cursors nor the router configuration
-survive loss of the harness. It does not reconcile ambiguous write
-acknowledgements, test concurrent source writers, compare relevance
-scores or measure capacity. Production adoption needs independent
-durable checkpoints, access checks, replay and failure procedures, and
-an agreed retention period for the previous installation.
+verification. Only projection workers are crash-tested. The parent
+router and acceptance simulation run in memory and the private fixture
+is removed after the run. There is one projector per target, no concurrent
+source or admin mutations and no authentication of checkpoint contents
+against tampering. Marker checks are separate from writes. This test does
+not measure relevance, capacity, host power loss or rollback of a live
+installation. Production adoption needs durable coordination, access
+checks, replay and failure procedures, and an agreed retention period for
+the previous installation.

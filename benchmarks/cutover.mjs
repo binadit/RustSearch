@@ -1,25 +1,30 @@
 // One synthetic append-only source, two isolated projections and a test-only router.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {fork,spawn} from 'node:child_process';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {isDeepStrictEqual} from 'node:util';
-import {appendFileSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {appendFileSync,closeSync,fsyncSync,openSync,renameSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 
-const [port]=process.argv.slice(2);
-assert.ok(process.argv.length===3 && /^[1-9]\d{0,4}$/.test(port) && Number(port)<=65535,
+const [port,mode]=process.argv.slice(2);
+const child=mode==='--project' && process.send && process.argv.length===4;
+assert.ok((process.argv.length===3 || child) && /^[1-9]\d{0,4}$/.test(port) && Number(port)<=65535,
   'Usage: node benchmarks/cutover.mjs OPENSEARCH_PORT');
 const root=fileURLToPath(new URL('../',import.meta.url));
 const binary=resolve(process.env.CARGO_TARGET_DIR||join(root,'target'),'debug/rustsearch');
-const name='cutover-'+randomUUID();
-const dir=mkdtempSync(join(tmpdir(),'cutover-'));
+const job=child?(await once(process,'message'))[0]:null;
+if (child) process.disconnect();
+const name=job?.name??'cutover-'+randomUUID();
+const source=job?.source??randomUUID();
+const dir=job?.dir??mkdtempSync(join(tmpdir(),'cutover-'));
 const log=join(dir,'source.ndjson'),auth=join(dir,'keys');
-const secret=randomBytes(32).toString('hex');
-const old={port,offset:0}, next={offset:0};
+const secret=child?readFileSync(auth,'utf8').split(' ')[0]:randomBytes(32).toString('hex');
+const old={port,role:'old'},next={role:'next'};
+for (const engine of [old,next]) engine.target=randomBytes(32).toString('hex');
 let cli,created=false;
 const mappings={properties:{title:{type:'text'},kind:{type:'keyword'},rank:{type:'long'}}};
 async function start() {
@@ -42,16 +47,25 @@ async function call(engine,method,path,body,status=200) {
   if (engine===next) headers.authorization='Bearer '+secret;
   const response=await fetch('http://127.0.0.1:'+engine.port+'/'+name+path,{
     method,headers,body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(10000)});
-  assert.equal(response.status,status,method+' '+path);
+  assert.ok([status].flat().includes(response.status),method+' '+path+' returned '+response.status);
   return response.json();
 }
 function events() {
-  return readFileSync(log,'utf8').trimEnd().split('\n').filter(Boolean).map(line=>JSON.parse(line));
+  const data=readFileSync(log,'utf8');
+  if (!data) return [];
+  assert.ok(data.endsWith('\n'));
+  return data.slice(0,-1).split('\n').map((line,i)=>{
+    const row=JSON.parse(line);
+    assert.equal(row.source,source,'wrong source');
+    assert.equal(row.seq,i+1);
+    assert.match(row.id,/^[a-z]$/);
+    return row;
+  });
 }
 function append(...items) {
   let seq=events().length;
   for (const [id,doc] of items) {
-    appendFileSync(log,JSON.stringify({seq:++seq,id,doc})+'\n',{flush:true});
+    appendFileSync(log,JSON.stringify({source,seq:++seq,id,doc})+'\n',{flush:true});
   }
 }
 function state() {
@@ -62,19 +76,111 @@ function state() {
   }
   return rows;
 }
-async function catchUp(engine) {
+// One writer per projection. Publish only complete, flushed records.
+function persist(path,value) {
+  const temp=path+'.'+randomUUID();
+  writeFileSync(temp,JSON.stringify(value),{mode:0o600,flag:'wx',flush:true});
+  renameSync(temp,path);
+  const fd=openSync(dir,'r');
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+function checkpoint(engine) { return join(dir,engine.role+'.json'); }
+function record(engine,rows,offset,pending=false) {
+  const covered=offset+Number(pending);
+  assert.ok(Number.isSafeInteger(offset) && offset>=0 && covered<=rows.length);
+  const digest=createHash('sha256').update(JSON.stringify(rows.slice(0,covered))).digest('hex');
+  return {source,role:engine.role,name,target:engine.target,offset,pending,digest};
+}
+function load(engine,rows) {
+  const saved=JSON.parse(readFileSync(checkpoint(engine),'utf8'));
+  assert.ok(typeof saved.pending==='boolean');
+  assert.deepEqual(saved,record(engine,rows,saved.offset,saved.pending),'checkpoint identity or history changed');
+  return saved;
+}
+async function checkTarget(engine) {
+  const result=await call(engine,'GET','/_mapping');
+  assert.equal(result[name]?.mappings?._meta?.rustsearch_import_id,engine.target,'index identity changed');
+}
+
+// A pending intent can mean either side of the HTTP acknowledgement.
+// Strict external writes reject newer versions. A missing GET alone is
+// insufficient for a delete, so reassert that version with external_gte.
+async function apply(engine,{seq,id,doc},exists,retry) {
+  const path='/_doc/'+id;
+  let mode='external',status=exists?200:201;
+  if (retry) {
+    const current=await call(engine,'GET',path,undefined,[200,404]);
+    assert.equal(current._id,id);
+    if (doc!==null && current.found && current._version===seq) {
+      assert.deepEqual(current._source,doc);
+      return;
+    }
+    if (doc===null && current.found===false) {
+      mode='external_gte';
+      status=404;
+    }
+  }
+  const result=await call(engine,doc===null?'DELETE':'PUT',
+    path+'?version='+seq+'&version_type='+mode,doc??undefined,status);
+  assert.equal(result._id,id);
+  assert.equal(result._version,seq);
+  if (doc===null) assert.equal(result.result,status===404?'not_found':'deleted');
+}
+async function project(engine,crash) {
   const rows=events();
-  for (const {seq,id,doc} of rows.slice(engine.offset)) {
-    assert.equal(seq,engine.offset+1);
-    const exists=rows.slice(0,seq-1).findLast(e=>e.id===id)?.doc;
-    const result=await call(engine,doc===null?'DELETE':'PUT',
-      '/_doc/'+id+'?version='+seq+'&version_type=external',doc??undefined,exists?200:201);
-    assert.equal(result._id,id);
-    assert.equal(result._version,seq);
-    engine.offset=seq;
+  await checkTarget(engine);
+  const saved=load(engine,rows);
+  for (let i=saved.offset;i<rows.length;i++) {
+    const row=rows[i];
+    assert.equal(row.seq,i+1);
+    const retry=i===saved.offset && saved.pending;
+    if (!retry) persist(checkpoint(engine),record(engine,rows,i,true));
+    const exists=rows.slice(0,i).findLast(e=>e.id===row.id)?.doc;
+    await apply(engine,row,exists,retry);
+    if (row.seq===crash) process.kill(process.pid,'SIGKILL');
+    persist(checkpoint(engine),record(engine,rows,i+1));
   }
   const reply=await call(engine,'POST','/_refresh');
   assert.equal(reply._shards.failed,0);
+}
+async function launch(engine,crash,mismatch) {
+  const worker=fork(fileURLToPath(import.meta.url),[port,'--project'],{
+    stdio:['ignore','inherit','inherit','ipc'],timeout:30000,execArgv:[]});
+  const exit=once(worker,'exit');
+  worker.send({dir,name,role:engine.role,port:engine.port,crash,mismatch,
+    source:mismatch==='source'?randomUUID():source,
+    target:mismatch==='target'?randomBytes(32).toString('hex'):engine.target});
+  assert.deepEqual(await exit,crash?[null,'SIGKILL']:[0,null]);
+}
+async function catchUp(engine,crashes=[]) {
+  for (const seq of crashes) {
+    await launch(engine,seq);
+    const saved=load(engine,events());
+    assert.equal(saved.offset,seq-1);
+    assert.equal(saved.pending,true);
+    const {id,doc}=events()[seq-1];
+    const visible=await call(engine,'GET','/_doc/'+id,undefined,doc===null?404:200);
+    assert.equal(visible.found,doc!==null);
+    if (doc!==null) {
+      assert.deepEqual(visible._source,doc);
+      assert.equal(visible._version,seq);
+    }
+    if (doc===null) {
+      // Run the same resume path against a different source identity and
+      // an incorrect marker for the actual live index. Neither may advance.
+      for (const mismatch of ['source','target']) {
+        await launch(engine,undefined,mismatch);
+        assert.deepEqual(load(engine,events()),saved);
+      }
+    }
+    const changed=events();
+    changed[seq-1].id='changed';
+    assert.throws(()=>load(engine,changed),/history changed/);
+  }
+  await launch(engine);
+  const saved=load(engine,events());
+  assert.equal(saved.pending,false);
+  assert.equal(saved.offset,events().length);
 }
 
 const queries=[
@@ -100,12 +206,14 @@ async function search(engine,[query]) {
 // Compare indexed values independently against the source replay. The
 // cursor alone cannot detect a stale search reader or an incorrect delete.
 async function ready(engine) {
+  await checkTarget(engine);
   const end=events().length;
   let differences=0;
   for (const query of queries) {
     if (!isDeepStrictEqual(await search(engine,query),expected(query))) differences++;
   }
-  return engine.offset===end && differences===0;
+  const saved=load(engine,events());
+  return !saved.pending && saved.offset===end && differences===0;
 }
 
 async function route(percent) {
@@ -142,9 +250,11 @@ async function run() {
   writeFileSync(auth,secret+' admin\n',{mode:0o600});
   writeFileSync(log,'',{mode:0o600});
   await start();
-  await call(next,'PUT','',{mappings});
-  await call(old,'PUT','',{settings:{number_of_shards:1,number_of_replicas:0},mappings});
+  const schema=engine=>({...mappings,_meta:{rustsearch_import_id:engine.target}});
+  await call(next,'PUT','',{mappings:schema(next)});
+  await call(old,'PUT','',{settings:{number_of_shards:1,number_of_replicas:0},mappings:schema(old)});
   created=true;
+  for (const engine of [old,next]) persist(checkpoint(engine),record(engine,[],0));
   append(['a',{title:'blue guide',kind:'book',rank:10}],
     ['b',{title:'green guide',kind:'book',rank:20}],
     ['c',{title:'blue pen',kind:'pen',rank:30}]);
@@ -160,10 +270,10 @@ async function run() {
   await catchUp(old);
   await route(0);
   await start();
-  assert.equal(events().length-next.offset,3);
+  assert.equal(events().length-load(next,events()).offset,3);
   assert.notDeepEqual(await search(next,queries[0]),expected(queries[0]));
   await assert.rejects(route(10),/RustSearch behind/);
-  await catchUp(next);
+  await catchUp(next,[4,5]);
   await verifyIDs(next);
   for (const percent of [10,50,100]) await route(percent);
 
@@ -173,10 +283,11 @@ async function run() {
     ['e',{title:'blue manual',kind:'book',rank:25}]);
   await catchUp(next);
   await route(100);
-  assert.equal(events().length-old.offset,3);
+  await assert.rejects(retire(),/approval required/);
+  assert.equal(events().length-load(old,events()).offset,3);
   assert.notDeepEqual(await search(old,queries[0]),expected(queries[0]));
   await assert.rejects(route(0),/OpenSearch behind/);
-  await catchUp(old);
+  await catchUp(old,[7,8]);
   await verifyIDs(old);
   await verifyIDs(next);
   await route(0);
@@ -189,11 +300,46 @@ async function run() {
   await verifyIDs(next);
   await route(0);
   assert.deepEqual([...state().keys()],['b','c','e','f']);
+  await assert.rejects(retire(),/approval required/);
+  const stale=record(old,events(),events().length-1);
+  persist(approval,{accepted:true,old:stale,next:load(next,events())});
+  await assert.rejects(retire(),/approval is stale/);
+  persist(approval,{accepted:true,old:load(old,events()),next:load(next,events())});
+  await retire();
+  console.log('4 projector crashes recovered, refused source and target mismatch, retirement approval verified');
   console.log('Verified 10 events, 400 routed reads, both stale-route refusals and rollback');
 }
-try { await run(); }
+const approval=join(dir,'accepted.json');
+async function retire() {
+  let decision;
+  try { decision=JSON.parse(readFileSync(approval,'utf8')); }
+  catch (error) {
+    if (error.code==='ENOENT') throw new Error('approval required');
+    throw error;
+  }
+  assert.deepEqual(decision,{accepted:true,old:load(old,events()),next:load(next,events())},'approval is stale');
+  for (const engine of [old,next]) {
+    await checkTarget(engine);
+    await verifyIDs(engine);
+  }
+  await call(old,'DELETE','');
+  created=false;
+}
+
+if (child) {
+  assert.ok(job.role==='next' || job.role==='old');
+  assert.match(job.port,/^[1-9]\d{0,4}$/);
+  const engine=job.role==='next'?next:old;
+  engine.port=job.port;
+  engine.target=job.target;
+  if (job.mismatch) {
+    await assert.rejects(project(engine),job.mismatch==='source'?/wrong source/:/index identity changed/);
+  } else await project(engine,job.crash);
+} else try { await run(); }
 finally {
-  try { if (created) await call(old,'DELETE',''); }
+  // Failed fixture teardown is separate from simulated retirement. Never
+  // remove a replacement index just because it has the same name.
+  try { if (created) { await checkTarget(old); await call(old,'DELETE',''); } }
   finally {
     await stop();
     rmSync(dir,{recursive:true,force:true});
