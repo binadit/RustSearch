@@ -134,9 +134,9 @@ GET /_component_template/{name}	cluster.get_component_template.1	1.0	partial	ben
 GET /_count	count.0	1.0	unverified	-
 GET /_dangling	dangling_indices.list_dangling_indices.0	1.0	unverified	-
 GET /_data_stream	indices.get_data_stream.0	1.0	partial	benchmarks/streams.mjs
-GET /_data_stream/_stats	indices.data_streams_stats.0	1.0	unverified	-
+GET /_data_stream/_stats	indices.data_streams_stats.0	1.0	partial	benchmarks/streams.mjs
 GET /_data_stream/{name}	indices.get_data_stream.1	1.0	partial	benchmarks/streams.mjs
-GET /_data_stream/{name}/_stats	indices.data_streams_stats.1	1.0	unverified	-
+GET /_data_stream/{name}/_stats	indices.data_streams_stats.1	1.0	partial	benchmarks/streams.mjs
 GET /_field_caps	field_caps.0	1.0	unverified	-
 GET /_flush	indices.flush.0	1.0	unverified	-
 GET /_flush/synced	indices.synced_flush.0	1.0	unverified	-

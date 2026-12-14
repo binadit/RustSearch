@@ -70,6 +70,8 @@ fn cli_enforces_bearer_scopes() {
     };
     for (method, path) in [
         ("GET", "/_data_stream"),
+        ("GET", "/_data_stream/_stats"),
+        ("GET", "/_data_stream/events/_stats"),
         ("GET", "/_data_stream/events"),
         ("PUT", "/_data_stream/events"),
     ] {
@@ -86,6 +88,8 @@ fn cli_enforces_bearer_scopes() {
         200,
     );
     send("PUT", "/_data_stream/events", &admin, "", "", 200);
+    send("GET", "/_data_stream/_stats", &admin, "", "", 200);
+    send("GET", "/_data_stream/events/_stats", &admin, "", "", 200);
     let stamp = r#"{"@timestamp":"2026-03-19T13:45:00Z"}"#;
     send("PUT", "/events/_create/a", &reader, "", stamp, 403);
     send("PUT", "/events/_create/a", &writer, "", stamp, 201);

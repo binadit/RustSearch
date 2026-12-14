@@ -6703,6 +6703,113 @@
           }
         ]
       }
+    },
+    "/_data_stream/{name}/_stats": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getStreamStats",
+        "summary": "Measure one local stream",
+        "x-required-grant": "admin",
+        "description": "Standalone admin only. No options or body. Reports logical committed segment bytes and maximum timestamp in milliseconds, zero when empty or before the epoch. At most 128 segments per stream.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_data_stream/_stats": {
+      "get": {
+        "operationId": "listStreamStats",
+        "summary": "Measure all local streams",
+        "x-required-grant": "admin",
+        "description": "Standalone admin only. No options or body. Reports logical committed segment bytes and maximum timestamp in milliseconds, zero when empty or before the epoch. At most 128 segments per stream.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -11301,6 +11408,87 @@
           }
         },
         "required": [
+          "data_streams"
+        ],
+        "additionalProperties": false
+      },
+      "StreamStats": {
+        "type": "object",
+        "properties": {
+          "_shards": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32
+              },
+              "successful": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32
+              },
+              "failed": {
+                "const": 0
+              }
+            },
+            "required": [
+              "total",
+              "successful",
+              "failed"
+            ],
+            "additionalProperties": false
+          },
+          "data_stream_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "backing_indices": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "total_store_size_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "data_streams": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "properties": {
+                "data_stream": {
+                  "type": "string"
+                },
+                "backing_indices": {
+                  "const": 1
+                },
+                "store_size_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "maximum_timestamp": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "data_stream",
+                "backing_indices",
+                "store_size_bytes",
+                "maximum_timestamp"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "_shards",
+          "data_stream_count",
+          "backing_indices",
+          "total_store_size_bytes",
           "data_streams"
         ],
         "additionalProperties": false

@@ -411,6 +411,50 @@ impl Index {
         (searcher.num_docs(), deleted)
     }
 
+    /// Segment bytes and maximum timestamp in Unix milliseconds for an append-only
+    /// stream. Both are sampled from one reader, without retrieving document sources.
+    pub fn stream_stats(&self, cancelled: &dyn Fn() -> bool) -> Result<(u64, i64)> {
+        let searcher = self.reader.searcher();
+        let cancel = cancel::Cancellation(Some(cancelled));
+        cancel.check()?;
+        let segments = searcher.segment_readers();
+        if segments.len() > 128 {
+            return Err(Error::Invalid(
+                "stream statistics exceed 128 segments".into(),
+            ));
+        }
+        if self.types.get("@timestamp") != Some(&FieldType::Date) {
+            return Err(Error::Invalid(
+                "stream statistics require a date field @timestamp".into(),
+            ));
+        }
+        // OpenSearch initializes the maximum at zero, even for pre-epoch data.
+        let (mut bytes, mut maximum) = (0u64, 0i64);
+        for segment in segments {
+            cancel.check()?;
+            // Column maxima may include deleted values on mutable indexes.
+            if segment.num_deleted_docs() != 0 {
+                return Err(Error::Invalid(
+                    "stream statistics require append-only segments".into(),
+                ));
+            }
+            if segment.num_docs() > 0 {
+                let timestamps = segment.fast_fields().date("@timestamp")?;
+                if timestamps.get_cardinality() != tantivy::columnar::Cardinality::Full
+                    || timestamps.num_docs() != segment.num_docs()
+                {
+                    return Err(Error::Corrupt);
+                }
+                maximum = maximum.max(timestamps.max_value().into_timestamp_millis());
+            }
+            bytes = bytes
+                .checked_add(segment.space_usage()?.total().get_bytes())
+                .ok_or(Error::Corrupt)?;
+        }
+        cancel.check()?;
+        Ok((bytes, maximum))
+    }
+
     /// Stream one committed snapshot, excluding deletions and superseded rows.
     pub fn visit_documents(&self, mut f: impl FnMut(String, Value) -> Result<()>) -> Result<()> {
         self.visit_revisions(self.reader.searcher(), |id, source, _, _| f(id, source))

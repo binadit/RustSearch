@@ -26,7 +26,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexT
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams
+getSearch postSearch openPit getPitPage postPitPage closePit getMultiSearch postMultiSearch getCount postCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats
 """.split()
 
 
@@ -88,7 +88,7 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     name = operation["operationId"]
     url = path.format(alias="current", new_index="tickets-fresh", index="tickets-copy" if name in ("getIndexAlias", "headGetIndexAlias") else "tickets", name="current", id=name if "CreateDocument" in name else "1")
 
-    if name in ("createDataStream", "getDataStream"):
+    if name in ("createDataStream", "getDataStream", "getStreamStats"):
         url = path.format(name="audit-events")
     if name == "postGlobalBulk":
         pipeline = {"processors":[{"uppercase":{"field":"subject"}}]}
@@ -154,6 +154,10 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     response = json.loads(data)
     schema = operation["responses"][str(status)]["content"]["application/json"]["schema"]
     check(schema, response)
+    if name in ("getStreamStats","listStreamStats"):
+        row, = response["data_streams"]
+        if row["data_stream"] != "audit-events" or row["maximum_timestamp"] != 0 or response["total_store_size_bytes"] != row["store_size_bytes"]:
+            raise AssertionError("Unexpected empty stream statistics")
     if name in ("getDataStream","listDataStreams"):
         row, = response["data_streams"]
         if row["name"] != "audit-events" or row["template"] != "events" or row["indices"][0]["index_name"] != ".ds-audit-events-000001":

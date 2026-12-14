@@ -235,3 +235,83 @@ async fn stream_checks_the_transformed_timestamp_on_single_and_bulk_create() {
         2
     );
 }
+
+#[tokio::test]
+async fn stream_stats_use_pinned_segments_and_maximum_event_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let global = "/_data_stream/_stats";
+    let named = "/_data_stream/events/_stats";
+    let empty = call(&api, "GET", global, "", 200).await;
+    assert_eq!(
+        empty,
+        json!({"_shards":{"total":0,"successful":0,"failed":0},
+        "data_stream_count":0,"backing_indices":0,"total_store_size_bytes":0,"data_streams":[]})
+    );
+    assert_eq!(
+        call(&api, "GET", named, "", 404).await["error"]["type"],
+        "index_not_found_exception"
+    );
+    install(&api).await;
+    call(&api, "PUT", STREAM, "", 200).await;
+    call(&api, "PUT", "/_data_stream/events2", "", 200).await;
+    let initial = call(&api, "GET", named, "", 200).await;
+    assert_eq!(initial["data_streams"][0]["maximum_timestamp"], 0);
+    assert_eq!(initial["data_streams"][0]["store_size_bytes"], 0);
+    call(
+        &api,
+        "POST",
+        "/events/_doc",
+        r#"{"@timestamp":"2026-01-02T04:04:05.123456+01:00"}"#,
+        201,
+    )
+    .await;
+    call(
+        &api,
+        "POST",
+        "/events/_doc",
+        r#"{"@timestamp":"2020-06-02T03:04:05Z"}"#,
+        201,
+    )
+    .await;
+    call(
+        &api,
+        "POST",
+        "/events2/_doc",
+        r#"{"@timestamp":"1967-01-02T03:04:05Z"}"#,
+        201,
+    )
+    .await;
+    let result = call(&api, "GET", named, "", 200).await;
+    assert_eq!(result["data_stream_count"], 1);
+    assert_eq!(result["data_streams"][0]["data_stream"], "events");
+    assert_eq!(
+        result["data_streams"][0]["maximum_timestamp"],
+        1767323045123i64
+    );
+    assert_eq!(
+        result["data_streams"][0]["store_size_bytes"],
+        result["total_store_size_bytes"]
+    );
+    assert!(result["total_store_size_bytes"].as_u64().unwrap() > 0);
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    let all = call(&api, "GET", global, "", 200).await;
+    assert_eq!(all["_shards"], json!({"total":2,"successful":2,"failed":0}));
+    assert_eq!(all["data_stream_count"], 2);
+    assert_eq!(all["backing_indices"], 2);
+    assert_eq!(all["data_streams"][0], result["data_streams"][0]);
+    assert_eq!(all["data_streams"][1]["maximum_timestamp"], 0);
+    let total: u64 = all["data_streams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["store_size_bytes"].as_u64().unwrap())
+        .sum();
+    assert_eq!(all["total_store_size_bytes"], total);
+    for route in [named, global] {
+        call(&api, "GET", route, "{}", 400).await;
+        call(&api, "GET", &format!("{route}?human=true"), "", 400).await;
+    }
+    call(&api, "GET", "/_data_stream/*/_stats", "", 400).await;
+}

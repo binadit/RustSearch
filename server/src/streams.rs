@@ -9,6 +9,7 @@ use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Path, RawQuery, State},
     http::{HeaderMap, Method, StatusCode},
+    response::{IntoResponse, Response},
     routing::get,
 };
 use rustsearch_core::{FieldType, Index};
@@ -234,8 +235,60 @@ pub(super) fn timestamp(doc: &Value) -> bool {
 pub(super) fn routes() -> Router<Arc<Catalog>> {
     Router::new()
         .route("/_data_stream", get(handle))
+        .route("/_data_stream/_stats", get(stats))
+        .route("/_data_stream/{name}/_stats", get(stats))
         .route("/_data_stream/{name}", get(handle).put(handle))
         .layer(DefaultBodyLimit::max(1024))
+}
+
+async fn stats(
+    State(c): State<Arc<Catalog>>,
+    Path(path): Path<BTreeMap<String, String>>,
+    RawQuery(options): RawQuery,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response> {
+    let name = path.get("name");
+    if !c.streams.enabled
+        || headers.contains_key("origin")
+        || !body.is_empty()
+        || options.is_some()
+        || name.is_some_and(|s| !valid_name(s))
+    {
+        return Err(invalid(
+            "expected standalone stream stats without body or options",
+        ));
+    }
+    let slot = admission(&c.slots, &c.waiting, false).await?;
+    super::worker(slot, move |cancelled| {
+        let streams = if let Some(name) = path.get("name") {
+            vec![c.streams.get(name)?.ok_or_else(|| {
+                ApiError(
+                    StatusCode::NOT_FOUND,
+                    "index_not_found_exception",
+                    "missing data stream".into(),
+                )
+            })?]
+        } else {
+            c.streams.all()?
+        };
+        let count = streams.len();
+        let mut rows = Vec::with_capacity(count);
+        let mut total = 0u64;
+        for stream in streams {
+            let (bytes, maximum) = stream.entry.read()?.index.stream_stats(cancelled)?;
+            total = total.checked_add(bytes).ok_or_else(ApiError::internal)?;
+            rows.push(json!({"data_stream":stream.name,"backing_indices":1,
+                "store_size_bytes":bytes,"maximum_timestamp":maximum}));
+        }
+        Ok(Json(
+            json!({"_shards":{"total":count,"successful":count,"failed":0},
+            "data_stream_count":count,"backing_indices":count,
+            "total_store_size_bytes":total,"data_streams":rows}),
+        )
+        .into_response())
+    })
+    .await
 }
 
 async fn handle(

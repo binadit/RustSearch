@@ -27,11 +27,32 @@ async function run(port) {
   const name='events-'+randomUUID(), stream='/_data_stream/'+name, template='/_index_template/'+name;
   const at='2026-03-19T13:45:00+01:00';
   const event=kind=>({'@timestamp':at,kind});
+  async function stats(maximum) {
+    for(const route of [stream+'/_stats','/_data_stream/_stats']) {
+      const result=await call('GET',route);
+      const own=result.data_streams.filter(row=>row.data_stream===name);
+      assert.equal(own.length,1);
+      const [row]=own;
+      assert.equal(row.backing_indices,1);
+      assert.equal(row.maximum_timestamp,maximum);
+      assert.ok(Number.isSafeInteger(row.store_size_bytes) && row.store_size_bytes>=0);
+      if(maximum>0) assert.ok(row.store_size_bytes>0);
+      assert.equal(result.data_stream_count,result.data_streams.length);
+      assert.equal(result.backing_indices,result.data_streams.reduce((sum,s)=>sum+s.backing_indices,0));
+      assert.equal(result.total_store_size_bytes,result.data_streams.reduce((sum,s)=>sum+s.store_size_bytes,0));
+      if(route===stream+'/_stats') {
+        assert.equal(result.data_stream_count,1);
+        assert.equal(result._shards.failed,0);
+      }
+    }
+  }
+  assert.equal((await call('GET',stream+'/_stats',undefined,404)).error.type,'index_not_found_exception');
   let created=false;
   await call('PUT',template,{index_patterns:[name+'*'],data_stream:{},template:{mappings:{properties:{'@timestamp':{type:'date'},kind:{type:'keyword'}}}}});
   try {
     assert.equal((await call('PUT',stream)).acknowledged,true);
     created=true;
+    await stats(0);
     const info=(await call('GET',stream)).data_streams;
     assert.equal(info.length,1);
     const [meta]=info;
@@ -69,7 +90,10 @@ async function run(port) {
       assert.equal((await call('GET','/_stats/docs')).indices[backing].primaries.docs.count,3);
       assert.ok((await call('GET','/_cat/indices?format=json')).some(row=>row.index===backing && row['docs.count']==='3'));
     }
-    console.log(port,'Single-generation stream metadata, append, conflict, failed writes, mixed bulk, counts, search and mapping passed');
+    await stats(Date.parse(at));
+    await call('POST',path+'/_doc?refresh=true',{'@timestamp':'2020-01-01T00:00:00Z'},201);
+    await stats(Date.parse(at));
+    console.log(port,'Single-generation stream stats, metadata, append, conflict, failed writes, mixed bulk, counts, search and mapping passed');
   } finally {
     if(reference && created) await call('DELETE',stream);
     if(reference || !created) await call('DELETE',template);
