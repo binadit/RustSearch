@@ -1,46 +1,7 @@
-//! Administrative fan-out over explicit indexes or every live local reader.
+//! Administrative fan-out over ordinary local indexes only.
 use super::{ApiError, Catalog, Result, invalid, parse_json, query, valid_name};
-use axum::{
-    Extension,
-    body::Bytes,
-    extract::{RawQuery, State},
-    http::{HeaderMap, Method, StatusCode},
-    response::Response,
-};
+use axum::http::StatusCode;
 use serde_json::{Value, json};
-use std::sync::Arc;
-
-pub(super) async fn global(
-    State(catalog): State<Arc<Catalog>>,
-    RawQuery(options): RawQuery,
-    scoped: Option<Extension<super::ScopedGrant>>,
-    method: Method,
-    headers: HeaderMap,
-    bytes: Bytes,
-) -> Result<Response> {
-    if scoped.is_some() || headers.contains_key("x-rustsearch-physical-read") {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "security_exception",
-            "global count requires admin".into(),
-        ));
-    }
-    if method == Method::HEAD || headers.contains_key("origin") || options.is_some() {
-        return Err(invalid("expected GET or POST without options"));
-    }
-    let slot = super::admission(&catalog.slots, &catalog.waiting, true).await?;
-    super::worker(slot, move |cancelled| {
-        // Keep the catalog stable through execution. Resolve live stream
-        // generations once, including any unavailable slot as a hard failure.
-        let indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
-        let streams = catalog.streams.all()?;
-        let targets = indices
-            .iter()
-            .chain(streams.iter().flat_map(|stream| stream.targets()));
-        super::read_set("_count", targets, &bytes, cancelled)
-    })
-    .await
-}
 
 pub(super) fn run(
     catalog: &Catalog,

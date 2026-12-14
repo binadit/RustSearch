@@ -14,6 +14,7 @@ mod ingest;
 mod mget;
 mod msearch;
 mod multi_count;
+mod multi_read;
 mod multi_search;
 mod pipelines;
 mod pit;
@@ -560,7 +561,16 @@ fn router(catalog: Arc<Catalog>) -> Router {
                 .layer(DefaultBodyLimit::max(1024)),
         )
         .route("/{index}/_refresh", get(handle).post(handle))
+        .route(
+            "/_mapping",
+            get(multi_read::global).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/_mappings",
+            get(multi_read::global).layer(DefaultBodyLimit::max(1024)),
+        )
         .route("/{index}/_mapping", get(handle))
+        .route("/{index}/_mappings", get(handle))
         .route("/_cat/aliases", get(aliases::cat_aliases))
         .route("/_cat/aliases/{name}", get(aliases::cat_aliases))
         .route("/_cat/count", get(stats::cat_count))
@@ -584,8 +594,8 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .route("/{index}/_search", post(handle).get(handle))
         .route(
             "/_count",
-            get(multi_count::global)
-                .post(multi_count::global)
+            get(multi_read::global)
+                .post(multi_read::global)
                 .layer(DefaultBodyLimit::max(65536)),
         )
         .route("/{index}/_count", post(handle).get(handle))
@@ -632,7 +642,10 @@ async fn handle(
     let slot = admission(&catalog.slots, &catalog.waiting, queueable).await?;
     worker(slot, move |cancelled| {
         let name = path.get("index").ok_or_else(|| invalid("missing index"))?;
-        let action = uri.path().split('/').nth(2).unwrap_or("");
+        let action = match uri.path().split('/').nth(2) {
+            Some("_mappings") => "_mapping",
+            other => other.unwrap_or(""),
+        };
         let multi = matches!(action, "_count" | "_search") && name.contains(',');
         if !multi && !valid_name(name) {
             return Err(invalid("invalid index name"));
@@ -1062,15 +1075,7 @@ fn read_set<'a>(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Response> {
     if action.is_empty() || action == "_mapping" {
-        let mut mappings = serde_json::Map::new();
-        for (target, entry) in targets {
-            let mut mapping = query::describe(entry.read()?.index.schema());
-            if let Some(id) = &entry.import_id {
-                mapping["_meta"] = json!({"rustsearch_import_id":id});
-            }
-            mappings.insert(target.to_owned(), json!({"mappings":mapping}));
-        }
-        return Ok(Json(mappings).into_response());
+        return multi_read::mappings(targets, cancelled);
     }
     if action == "_stats" {
         if !bytes.is_empty() {

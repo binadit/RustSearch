@@ -75,6 +75,8 @@ fn cli_enforces_bearer_scopes() {
         ("GET", "/_cat/aliases/events?format=json"),
         ("GET", "/_cat/count?format=json"),
         ("GET", "/_cat/count/events?format=json"),
+        ("GET", "/_mapping"),
+        ("GET", "/_mappings"),
         ("GET", "/_count"),
         ("POST", "/_count"),
         ("GET", "/_refresh"),
@@ -99,6 +101,13 @@ fn cli_enforces_bearer_scopes() {
         200,
     );
     send("PUT", "/_data_stream/events", &admin, "", "", 200);
+    for url in ["/_mapping", "/_mappings"] {
+        send("GET", url, &admin, "", "", 200);
+    }
+    send("GET", "/events/_mappings", &reader, "", "", 200);
+    send("GET", "/events/_mappings", &writer, "", "", 403);
+    send("GET", "/other/_mappings", &reader, "", "", 403);
+    send("GET", "/.ds-events-000001/_mappings", &reader, "", "", 403);
     send("GET", "/_count", &admin, "", "", 200);
     send("POST", "/_count", &admin, "", "{}", 200);
     send("GET", "/_refresh", &admin, "", "", 200);

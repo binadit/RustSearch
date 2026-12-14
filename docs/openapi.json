@@ -8075,6 +8075,167 @@
           }
         ]
       }
+    },
+    "/_mapping": {
+      "get": {
+        "operationId": "globalMapping",
+        "summary": "Read field definitions",
+        "x-required-grant": "admin",
+        "description": "Admin only. Return each live physical reader once, including stream generations. No body or query parameters. Responses over 4 MiB fail as a whole.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "minProperties": 0,
+                  "maxProperties": 32,
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/CreateIndex"
+                  },
+                  "description": "One entry per local reader."
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_mappings": {
+      "get": {
+        "operationId": "globalMappings",
+        "summary": "Read field definitions",
+        "x-required-grant": "admin",
+        "description": "Admin only. Return each live physical reader once, including stream generations. No body or query parameters. Responses over 4 MiB fail as a whole.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "minProperties": 0,
+                  "maxProperties": 32,
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/CreateIndex"
+                  },
+                  "description": "One entry per local reader."
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/{index}/_mappings": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getMappings",
+        "summary": "Read field definitions",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexMetadata"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -8824,10 +8985,11 @@
       "IndexMetadata": {
         "type": "object",
         "minProperties": 1,
-        "maxProperties": 1,
+        "maxProperties": 16,
         "additionalProperties": {
           "$ref": "#/components/schemas/CreateIndex"
-        }
+        },
+        "description": "A single physical index, or one record per selected alias or stream member."
       },
       "IndexCreated": {
         "type": "object",

@@ -77,6 +77,7 @@ async fn complete_reads_survive_restart_and_atomic_switch() {
     for url in [
         "/orders",
         "/orders/_mapping",
+        "/orders/_mappings",
         "/_alias/orders",
         "/orders/_alias",
     ] {

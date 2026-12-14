@@ -172,9 +172,9 @@ GET /_ltr/{store}/_featureset	ltr.search_featuresets.1	2.19	unverified	-
 GET /_ltr/{store}/_featureset/{id}	ltr.get_featureset.1	2.19	unverified	-
 GET /_ltr/{store}/_model	ltr.search_models.1	2.19	unverified	-
 GET /_ltr/{store}/_model/{id}	ltr.get_model.1	2.19	unverified	-
-GET /_mapping	indices.get_mapping.0	1.0	unverified	-
+GET /_mapping	indices.get_mapping.0	1.0	partial	benchmarks/global-mapping.mjs
 GET /_mapping/field/{fields}	indices.get_field_mapping.0	1.0	unverified	-
-GET /_mappings	indices.get_mapping.2	1.0	unverified	-
+GET /_mappings	indices.get_mapping.2	1.0	partial	benchmarks/global-mapping.mjs
 GET /_mget	mget.0	1.0	partial	benchmarks/global-mget.mjs
 GET /_msearch	msearch.0	1.0	partial	benchmarks/global-msearch.mjs
 GET /_msearch/template	msearch_template.0	1.0	unverified	-
@@ -407,7 +407,7 @@ GET /{index}/_flush	indices.flush.2	1.0	unverified	-
 GET /{index}/_flush/synced	indices.synced_flush.2	1.0	unverified	-
 GET /{index}/_mapping	indices.get_mapping.1	1.0	partial	benchmarks/parity.mjs
 GET /{index}/_mapping/field/{fields}	indices.get_field_mapping.1	1.0	unverified	-
-GET /{index}/_mappings	indices.get_mapping.3	1.0	unverified	-
+GET /{index}/_mappings	indices.get_mapping.3	1.0	partial	benchmarks/global-mapping.mjs
 GET /{index}/_mget	mget.2	1.0	partial	benchmarks/parity.mjs
 GET /{index}/_msearch	msearch.2	1.0	partial	benchmarks/msearch.mjs
 GET /{index}/_msearch/template	msearch_template.2	1.0	unverified	-
