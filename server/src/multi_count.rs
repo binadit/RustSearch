@@ -3,18 +3,19 @@ use super::{ApiError, Catalog, Result, invalid, parse_json, query, valid_name};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-pub(super) fn count(
+pub(super) fn run(
     catalog: &Catalog,
     names: &str,
     bytes: &[u8],
     scoped: bool,
+    search: Option<std::time::Instant>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Value> {
     if scoped {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
             "security_exception",
-            "multi-index counts require admin".into(),
+            "multi-index requests require admin".into(),
         ));
     }
     let mut targets = Vec::with_capacity(16);
@@ -29,9 +30,12 @@ pub(super) fn count(
     } else {
         parse_json(bytes)?
     };
-    let (query, _) = query::parse(&body, true)?;
+    let request = match search {
+        Some(_) => super::multi_search::parse(body)?,
+        None => (query::parse(&body, true)?.0, 0),
+    };
     // Hold the catalog read guard across preflight and execution so a delete
-    // and recreate cannot replace a target. Acquire only one generation at a time.
+    // and recreate cannot replace a target.
     let indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
     let entries = targets
         .iter()
@@ -45,6 +49,16 @@ pub(super) fn count(
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    let (query, keys) = request;
+    if let Some(start) = search {
+        return super::multi_search::page(
+            targets.into_iter().zip(entries).collect(),
+            query,
+            keys,
+            start,
+            cancelled,
+        );
+    }
     let shards = entries.len();
     let mut count = 0usize;
     for entry in entries {

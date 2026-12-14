@@ -117,6 +117,13 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
             check({"$ref":"#/components/schemas/CountResponse"},result)
             if status != 200 or result["count"] != 12 or result["_shards"] != {"total":2,"successful":2,"failed":0}:
                 raise AssertionError("Unexpected multi-index count")
+            query = {"sort":[{"minutes":"asc"},{"_id":"asc"},{"_index":"asc"}],"size":2}
+            check({"$ref":"#/components/schemas/MultiIndexRequest"},query)
+            status, data = call(port,verb,"/tickets,tickets-copy/_search",json.dumps(query).encode(),"application/json",tokens["admin"],compress)
+            result = json.loads(data)
+            check({"$ref":"#/components/schemas/MultiIndexResponse"},result)
+            if status != 200 or [row["sort"] for row in result["hits"]["hits"]] != [[5,"1","tickets"],[5,"1","tickets-copy"]]:
+                raise AssertionError("Unexpected multi-index page")
     body = media = None
     if "requestBody" in operation:
         (media, content), = operation["requestBody"]["content"].items()

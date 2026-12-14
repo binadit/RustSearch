@@ -1717,7 +1717,27 @@
     "/{index}/_search": {
       "parameters": [
         {
-          "$ref": "#/components/parameters/Index"
+          "name": "index",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                "description": "Lowercase index name, excluding healthz.",
+                "not": {
+                  "const": "healthz"
+                }
+              },
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}(,[a-z0-9][a-z0-9_.-]{0,127}){1,15}$",
+                "description": "Admin only. Use 2 through 16 distinct physical index names. No aliases, streams, wildcards or healthz."
+              }
+            ]
+          },
+          "example": "tickets"
         },
         {
           "name": "typed_keys",
@@ -1732,14 +1752,21 @@
         "operationId": "getSearch",
         "summary": "Search and aggregate documents",
         "x-required-grant": "read:{index}",
-        "description": "Prefer POST for clients that cannot send GET bodies. Required grant when authentication is enabled: read:{index}.",
+        "description": "Prefer POST for clients that cannot send GET bodies. Required grant when authentication is enabled: read:{index}. For comma-separated targets use admin authority, MultiIndexRequest and no URL options. Returns MultiIndexResponse. Do not retry denied calls with elevated credentials.",
         "responses": {
           "200": {
             "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SearchResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SearchResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MultiIndexResponse"
+                    }
+                  ]
                 }
               }
             }
@@ -1780,12 +1807,19 @@
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
+                "anyOf": [
                   {
-                    "$ref": "#/components/schemas/SearchRequest"
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/SearchRequest"
+                      },
+                      {
+                        "$ref": "#/components/schemas/KnnRequest"
+                      }
+                    ]
                   },
                   {
-                    "$ref": "#/components/schemas/KnnRequest"
+                    "$ref": "#/components/schemas/MultiIndexRequest"
                   }
                 ]
               },
@@ -1859,14 +1893,21 @@
         "operationId": "postSearch",
         "summary": "Search and aggregate documents",
         "x-required-grant": "read:{index}",
-        "description": "Required grant when authentication is enabled: read:{index}.",
+        "description": "Required grant when authentication is enabled: read:{index}. For comma-separated targets use admin authority, MultiIndexRequest and no URL options. Returns MultiIndexResponse. Do not retry denied calls with elevated credentials.",
         "responses": {
           "200": {
             "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SearchResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SearchResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MultiIndexResponse"
+                    }
+                  ]
                 }
               }
             }
@@ -1907,12 +1948,19 @@
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
+                "anyOf": [
                   {
-                    "$ref": "#/components/schemas/SearchRequest"
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/SearchRequest"
+                      },
+                      {
+                        "$ref": "#/components/schemas/KnnRequest"
+                      }
+                    ]
                   },
                   {
-                    "$ref": "#/components/schemas/KnnRequest"
+                    "$ref": "#/components/schemas/MultiIndexRequest"
                   }
                 ]
               },
@@ -11567,6 +11615,224 @@
           "data_streams"
         ],
         "additionalProperties": false
+      },
+      "MultiIndexHit": {
+        "type": "object",
+        "properties": {
+          "_index": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          },
+          "_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Opaque identifier, at most 512 UTF-8 bytes."
+          },
+          "_score": {
+            "type": "null"
+          },
+          "_source": {
+            "$ref": "#/components/schemas/Document"
+          },
+          "sort": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "prefixItems": [
+              {
+                "type": "integer",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              },
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                "description": "Lowercase index name, excluding healthz.",
+                "not": {
+                  "const": "healthz"
+                }
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "_index",
+          "_id",
+          "_score",
+          "_source",
+          "sort"
+        ]
+      },
+      "MultiIndexResponse": {
+        "type": "object",
+        "properties": {
+          "took": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timed_out": {
+            "type": "boolean"
+          },
+          "hits": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "relation": {
+                    "type": "string",
+                    "enum": [
+                      "eq"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "relation"
+                ]
+              },
+              "hits": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MultiIndexHit"
+                }
+              },
+              "max_score": {
+                "type": "null"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "total",
+              "hits",
+              "max_score"
+            ]
+          },
+          "_shards": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 16
+              },
+              "successful": {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 16
+              },
+              "failed": {
+                "const": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "total",
+              "successful",
+              "failed"
+            ],
+            "description": "One shard per target. Successful equals total."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "took",
+          "timed_out",
+          "hits",
+          "_shards"
+        ]
+      },
+      "MultiIndexRequest": {
+        "type": "object",
+        "properties": {
+          "sort": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SortKey"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SortKey"
+                },
+                "minItems": 1,
+                "maxItems": 1
+              },
+              {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "prefixItems": [
+                  {
+                    "$ref": "#/components/schemas/SortKey"
+                  },
+                  {
+                    "const": {
+                      "_id": "asc"
+                    }
+                  }
+                ],
+                "description": "First field must be a mapped long. Cursor pages require from=0."
+              },
+              {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "prefixItems": [
+                  {
+                    "$ref": "#/components/schemas/SortKey"
+                  },
+                  {
+                    "const": {
+                      "_id": "asc"
+                    }
+                  },
+                  {
+                    "const": {
+                      "_index": "asc"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "query": {
+            "const": {
+              "match_all": {}
+            }
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "from": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "sort"
+        ],
+        "additionalProperties": false,
+        "description": "Use with a comma-separated path only. Long field first. Sum of from and size at most 1000."
       }
     }
   }

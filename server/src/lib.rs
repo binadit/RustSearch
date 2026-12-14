@@ -13,6 +13,7 @@ mod ingest;
 mod mget;
 mod msearch;
 mod multi_count;
+mod multi_search;
 mod pipelines;
 mod pit;
 pub use pit::PitOwner;
@@ -578,7 +579,7 @@ async fn handle(
     worker(slot, move |cancelled| {
         let name = path.get("index").ok_or_else(|| invalid("missing index"))?;
         let action = uri.path().split('/').nth(2).unwrap_or("");
-        let multi = action == "_count" && name.contains(',');
+        let multi = matches!(action, "_count" | "_search") && name.contains(',');
         if !multi && !valid_name(name) {
             return Err(invalid("invalid index name"));
         }
@@ -661,11 +662,15 @@ async fn handle(
             })
             .transpose()?;
         if multi {
-            return Ok(Json(multi_count::count(
+            if typed_keys.is_some() || pipeline.is_some() {
+                return Err(invalid("multi-index search does not support URL options"));
+            }
+            return Ok(Json(multi_count::run(
                 &catalog,
                 name,
                 &bytes,
                 scoped.is_some(),
+                (action == "_search").then_some(start),
                 cancelled,
             )?)
             .into_response());

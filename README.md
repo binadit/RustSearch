@@ -171,6 +171,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Numeric histograms](docs/histogram.md) (main only) | Top-level histogram over long or double fields | Up to 1,024 positions, counting a document once per bucket. |
 | [Exact vector search](docs/vectors.md) (main only) | knn on one mapped field | Squared L2 with one optional term filter. No approximate graph or embedding generation. |
 | [Field weights](docs/field-boost.md) (main only) | multi_match with title^3 | Add weighted matches per token. All query tokens must match. |
+| [Multi-index search](docs/multi-search.md) (main only) | GET or POST /first,second/_search | Admin only. Match all, sort by a long field. No score merging or aggregations. |
 | [Multi-index counts](docs/multi-count.md) (main only) | GET or POST /first,second/_count | Admin only. Up to 16 physical indexes. A missing target fails the request. |
 | [Keyword patterns](docs/regexp.md) (main only) | One bounded regexp | Two literal characters first, 128 matched terms at most. |
 | [Autocomplete](docs/autocomplete.md) (main only) | One match_bool_prefix clause | Up to 128 distinct completions. A trailing space completes the last text token. |

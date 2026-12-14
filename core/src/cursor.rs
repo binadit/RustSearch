@@ -1,12 +1,12 @@
 //! Cursor paging for an explicit long sort followed by ascending document ID.
 //! Keep only a page per segment and a page across segments, regardless of depth.
 use super::{
-    Cursor, Error, FieldType, Hit, Index, Result, Search, cancel::Cancellation, validate_id,
+    Cursor, Error, FieldType, Hit, Index, Result, Search, Sort, cancel::Cancellation, validate_id,
 };
 use std::{collections::BinaryHeap, ops::Bound};
 use tantivy::{
     COLLECT_BLOCK_BUFFER_LEN, DocAddress, DocSet, Searcher,
-    query::{EnableScoring, Query},
+    query::{AllQuery, EnableScoring, Query},
 };
 
 fn retain<T: Ord>(heap: &mut BinaryHeap<T>, item: T, limit: usize) {
@@ -17,6 +17,8 @@ fn retain<T: Ord>(heap: &mut BinaryHeap<T>, item: T, limit: usize) {
         heap.push(item);
     }
 }
+
+type Page = BinaryHeap<(i64, String, DocAddress)>;
 
 impl Index {
     pub(super) fn cursor_page(
@@ -39,13 +41,108 @@ impl Index {
         if let Some((_, id)) = &cursor.after {
             validate_id(id)?;
         }
-        // Bitwise inversion reverses the complete signed range without overflow.
-        // MIN in descending order thus shares the MAX key used for absent values.
-        let order = |value: i64| if sort.desc { !value } else { value };
+        let (total, page) = Self::candidates(sort, cursor, request.size, searcher, query, cancel)?;
+        let mut remaining = 16 * 1024 * 1024;
+        let mut hits = Vec::with_capacity(page.len());
+        for (key, id, address) in page.into_sorted_vec() {
+            cancel.check()?;
+            let hit = self.cursor_hit(searcher, address, ordered(sort, key), id, &mut remaining)?;
+            hits.push(hit);
+        }
+        Ok((total, hits))
+    }
+
+    /// Merge match-all pages for 2..16 physical indexes with distinct names.
+    /// Each reader is pinned for the request, without a common commit boundary.
+    /// Ties use ascending document ID and then ascending index name.
+    pub fn multi_match_all<'a>(
+        targets: &[(&'a str, &Self)],
+        sort: &Sort,
+        from: usize,
+        size: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(usize, Vec<(&'a str, Hit)>)> {
+        let cancel = Cancellation(Some(cancelled));
+        cancel.check()?;
+        let limit = from.saturating_add(size);
+        if !(2..=16).contains(&targets.len()) || limit > 1000 {
+            return Err(Error::Invalid(
+                "expected 2 to 16 indexes and from + size <= 1000".into(),
+            ));
+        }
+        for (i, (name, index)) in targets.iter().enumerate() {
+            if name.is_empty()
+                || targets[..i].iter().any(|(other, _)| other == name)
+                || index.field(&sort.field)?.1 != FieldType::Long
+            {
+                return Err(Error::Invalid(
+                    "expected distinct indexes with the same long sort field".into(),
+                ));
+            }
+        }
+        let readers: Vec<_> = targets
+            .iter()
+            .map(|(_, index)| index.reader.searcher())
+            .collect();
+        let mut total = 0usize;
+        let mut page = BinaryHeap::new();
+        // Keep document addresses until the global window is known. Discarded
+        // candidates never consume the shared page source budget.
+        let k = if size == 0 { 0 } else { limit };
+        for (i, reader) in readers.iter().enumerate() {
+            cancel.check()?;
+            let (count, local) =
+                Self::candidates(sort, &Cursor::default(), k, reader, &AllQuery, cancel)?;
+            total = total.checked_add(count).ok_or(Error::Corrupt)?;
+            for (key, id, addr) in local {
+                retain(&mut page, (key, id, targets[i].0, i, addr), k);
+            }
+        }
+        let mut hits = Vec::with_capacity(size);
+        let mut remaining = 16 * 1024 * 1024;
+        for (key, id, name, i, addr) in page.into_sorted_vec().into_iter().skip(from) {
+            cancel.check()?;
+            let hit = targets[i].1.cursor_hit(
+                &readers[i],
+                addr,
+                ordered(sort, key),
+                id,
+                &mut remaining,
+            )?;
+            hits.push((name, hit));
+        }
+        cancel.check()?;
+        Ok((total, hits))
+    }
+
+    fn cursor_hit(
+        &self,
+        reader: &Searcher,
+        addr: DocAddress,
+        key: i64,
+        id: String,
+        remaining: &mut usize,
+    ) -> Result<Hit> {
+        let mut hit = self.hit(reader, addr, 0., Some(remaining))?;
+        if hit.id != id {
+            return Err(Error::Corrupt);
+        }
+        hit.sort = Some((key, id));
+        Ok(hit)
+    }
+    fn candidates(
+        sort: &Sort,
+        cursor: &Cursor,
+        size: usize,
+        searcher: &Searcher,
+        query: &dyn Query,
+        cancel: Cancellation<'_>,
+    ) -> Result<(usize, Page)> {
+        let order = |value| ordered(sort, value);
         let weight = query.weight(EnableScoring::disabled_from_searcher(searcher))?;
         let mut total = 0;
         let mut page = BinaryHeap::new();
-        let size = request.size;
+
         for (segment, reader) in searcher.segment_readers().iter().enumerate() {
             cancel.check()?;
             if reader.num_docs() == 0 {
@@ -115,17 +212,13 @@ impl Index {
                 );
             }
         }
-        let mut remaining = 16 * 1024 * 1024;
-        let mut hits = Vec::with_capacity(page.len());
-        for (key, id, address) in page.into_sorted_vec() {
-            cancel.check()?;
-            let mut hit = self.hit(searcher, address, 0., Some(&mut remaining))?;
-            if hit.id != id {
-                return Err(Error::Corrupt);
-            }
-            hit.sort = Some((order(key), id));
-            hits.push(hit);
-        }
-        Ok((total, hits))
+
+        Ok((total, page))
     }
+}
+
+// Bitwise inversion reverses the signed range without overflow. Missing
+// values share the maximum sort key with MAX ascending and MIN descending.
+fn ordered(sort: &Sort, value: i64) -> i64 {
+    if sort.desc { !value } else { value }
 }

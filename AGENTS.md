@@ -22,6 +22,7 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 | Require a subset of terms (main only) | [minimum_should_match](docs/minimum-match.md) in bool or text match | Keep mandatory criteria in a filter. Use exact keyword terms for identifiers. |
 | Find similar vectors (main only) | [knn](docs/vectors.md) via index-scoped _search | Supply vectors from the same model and dimension. Similarity does not verify an identifier. |
 | Weight title matches (main only) | [multi_match](docs/field-boost.md) with title^3 | Check scores with _explain. Matching fields contribute additively. |
+| Page across indexes (main only) | [multi-index search](docs/multi-search.md) | Admin only. Use match_all and a shared long sort. Ascending ID and index break ties. |
 | Count across indexes (main only) | [multi-index count](docs/multi-count.md) | Requires admin access and 2 through 16 distinct physical names. Never escalate a scoped grant. |
 | Find a code format (main only) | [regexp](docs/regexp.md) on a keyword | Match the entire value. Narrow broad prefixes. Confirm individual identifiers with term. |
 | Complete a search (main only) | [match_bool_prefix](docs/autocomplete.md) | Preserve trailing spaces. Treat approximate hits as suggestions. Ask for more input if a prefix is too broad. |
