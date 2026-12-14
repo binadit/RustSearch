@@ -40,16 +40,19 @@ rustsearch --data "$HOME/.local/share/rustsearch/demo" --bind 127.0.0.1:19264
 
 [Inspect the installer](install.sh) · [Prerelease files](https://github.com/binadit/RustSearch/releases/tag/v0.2.0-beta.1) · [Troubleshooting](docs/installation.md)
 
-**Prefer building from source?** Use Git, a native compiler, Rust 1.98.1 and Cargo.
+**Build main from source.** Use Git, a native compiler, Rust 1.98.1 and Cargo via rustup. These commands build a local executable and leave installed copies untouched. For the published beta source, see [Build from source](docs/installation.md#build-from-source).
 
 ```sh
 git clone https://github.com/binadit/RustSearch.git
 cd RustSearch
-cargo install --locked --path server
-rustsearch --data "$HOME/.local/share/rustsearch/demo" --bind 127.0.0.1:19264
+cargo +1.98.1 build --locked --release -p rustsearch-server --target-dir target
+./target/release/rustsearch --version
+demo=$(mktemp -d)
+printf 'Demo directory: %s\n' "$demo"
+./target/release/rustsearch --data "$demo" --bind 127.0.0.1:19264
 ```
 
-Leave this terminal open. Port 19264 keeps the demo separate from an existing OpenSearch instance. The default port is 9200. To run directly from a checkout, use `cargo run --locked -p rustsearch-server -- --data ./target/demo --bind 127.0.0.1:19264`.
+This checkout reports `rustsearch 0.2.0-beta.1+main`. Keep the printed directory path for the restart test. Leave this terminal open. Port 19264 keeps the demo separate from an existing OpenSearch instance. The default port is 9200. To run directly from a checkout, use `cargo run --locked -p rustsearch-server -- --data ./target/demo --bind 127.0.0.1:19264`.
 
 ## Index and search JSON in three requests
 

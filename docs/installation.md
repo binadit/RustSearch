@@ -30,9 +30,9 @@ The installer needs curl, tar, gzip, sha256sum, cmp, install and mktemp. It sele
 
 For a reviewable installation, download [the script](https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.1/install.sh) first, inspect it and run `sh install.sh`. Pick an absolute alternate path with `RUSTSEARCH_BIN_DIR=/path/to/bin sh install.sh`. To upgrade, keep the old binary and data copy before using `RUSTSEARCH_REPLACE=1 sh install.sh`. The installer refuses to overwrite symlinks. Checksums cover download integrity. They are not independent publisher signatures.
 
-### Build from source
+## Build from source
 
-The example pins the published beta. For multi-search, numeric metrics and local active/passive failover, stay on `main` by omitting the `git switch --detach` line below. Build in the checkout to keep the released installation intact. Use a disposable data directory when trying development builds.
+The example pins the published beta. To build `main` as in the README, omit the `git switch --detach` line. The development branch includes multi-search, numeric metrics and local active/passive failover. Build in the checkout to preserve any installed release. Use a separate, disposable data directory for each build.
 
 On macOS install Apple Command Line Tools with `xcode-select --install` if missing. On Debian or Ubuntu use `sudo apt-get install build-essential git curl ca-certificates`. On other Linux distributions install the equivalent C/C++ toolchain, Git and curl.
 
@@ -44,17 +44,21 @@ rustup toolchain install 1.98.1 --profile minimal
 git clone https://github.com/binadit/RustSearch.git
 cd RustSearch
 git switch --detach v0.2.0-beta.1
-cargo +1.98.1 install --locked --path server
-rustsearch --help
+cargo +1.98.1 build --locked --release -p rustsearch-server --target-dir target
+./target/release/rustsearch --version
+./target/release/rustsearch --help
 ```
 
-For a local build without installing on PATH, use `cargo +1.98.1 build --locked --release -p rustsearch-server` and run `./target/release/rustsearch` instead.
+Expect `rustsearch 0.2.0-beta.1` for the tag or `rustsearch 0.2.0-beta.1+main` for this checkout. Record `git rev-parse HEAD` as well. Several development revisions can share a version string. For a build from an exported source tree, start at the Cargo command and record the archive revision separately.
 
 ## Start a private test index
 
+The example uses the executable built above. For a Homebrew or Linux installation, replace `./target/release/rustsearch` with the installed command or its absolute path. Keep the printed directory path for the restart test.
+
 ```sh
-mkdir -p "$HOME/.local/share/rustsearch"
-rustsearch --data "$HOME/.local/share/rustsearch/demo" --bind 127.0.0.1:19264
+demo=$(mktemp -d)
+printf 'Demo directory: %s\n' "$demo"
+./target/release/rustsearch --data "$demo" --bind 127.0.0.1:19264
 ```
 
 Leave this terminal open. From a second terminal run the following check.
@@ -67,16 +71,16 @@ Expect `{"ok":true}`. Follow the [ticket example](../README.md#index-and-search-
 
 ## Verify and update
 
-Record the build with `git rev-parse HEAD`. Before an update, stop the server, keep the old executable and copy the data directory. Keep the original JSON as well. For a source installation fetch tags with `git fetch --tags`, switch to a reviewed tag and repeat the install command. Try the new binary on a copy first. Check known searches before switching. To roll back, use the saved binary and its matching data copy. Replay any subsequent writes from your original data.
+Record the build with `git rev-parse HEAD`. Before an update, stop the server, keep the old executable and copy the data directory. Keep the original JSON as well. For a source installation fetch tags with `git fetch --tags`, switch to a reviewed tag and repeat the locked build. Try the new binary on a copy first. Check known searches before switching. To roll back, use the saved binary and its matching data copy. Replay any subsequent writes from your original data.
 
 | Symptom | Action |
 | --- | --- |
-| Command not found | Check `cargo install --list` and add the Cargo bin directory to PATH in this terminal. |
+| Command not found | For a local build run `./target/release/rustsearch` from the checkout. For an installed command check `command -v rustsearch` and your PATH. |
 | Address in use | Change the port in both the server command and the client. The default is 9200. |
 | Data directory locked | Stop the other process using that directory or choose a fresh directory. |
-| Unknown field | The first document or batch fixes the mapping. Create a fresh index with all fields and import the original JSON again. |
+| Unknown field | Automatic mappings can add fields on later writes. Check the field name and `GET /{index}/_mapping`. For a strict mapping or a type change, create a fresh index and import the original JSON again. |
 | HTTP 429 | Reduce concurrency and retry reads with backoff. Check item results before repeating writes. |
 
 ## Development checks
 
-With the default Rust toolchain selected, install rustfmt and Clippy using `rustup component add rustfmt clippy` and cargo-audit using `cargo install --locked cargo-audit`. Install Bash, OpenSSL, curl, jq, ps and Node.js 22.13+ with node:sqlite. Run `./check.sh` from the checkout. The tests use temporary loopback ports. Java is only relevant if you separately start an OpenSearch reference server for comparisons.
+With the default Rust toolchain selected, install rustfmt and Clippy using `rustup component add rustfmt clippy` and cargo-audit using `cargo install --locked cargo-audit`. Install Bash, OpenSSL, curl, jq, ps, either `sha256sum` or `shasum`, and Node.js 22.13+ with node:sqlite. Run `./check.sh` from the checkout. The tests use temporary loopback ports. Java is only relevant if you separately start an OpenSearch reference server for comparisons.
