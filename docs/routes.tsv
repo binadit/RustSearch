@@ -375,7 +375,7 @@ GET /_snapshot/{repository}/{snapshot}	snapshot.get.0	1.0	unverified	-
 GET /_snapshot/{repository}/{snapshot}/_status	snapshot.status.2	1.0	unverified	-
 GET /_snapshot/{repository}/{snapshot}/{index}/_status	snapshot.status.3	2.17	unverified	-
 GET /_stats	indices.stats.0	1.0	unverified	-
-GET /_stats/{metric}	indices.stats.1	1.0	unverified	-
+GET /_stats/{metric}	indices.stats.1	1.0	partial	benchmarks/stats.mjs
 GET /_tasks	tasks.list.0	1.0	unverified	-
 GET /_tasks/{task_id}	tasks.get.0	1.0	unverified	-
 GET /_template	indices.get_template.0	1.0	unverified	-
@@ -425,7 +425,7 @@ GET /{index}/_settings/{name}	indices.get_settings.3	1.0	unverified	-
 GET /{index}/_shard_stores	indices.shard_stores.1	1.0	unverified	-
 GET /{index}/_source/{id}	get_source.0	1.0	partial	benchmarks/dynamic.mjs
 GET /{index}/_stats	indices.stats.2	1.0	unverified	-
-GET /{index}/_stats/{metric}	indices.stats.3	1.0	unverified	-
+GET /{index}/_stats/{metric}	indices.stats.3	1.0	partial	benchmarks/stats.mjs
 GET /{index}/_termvectors	termvectors.0	1.0	unverified	-
 GET /{index}/_termvectors/{id}	termvectors.2	1.0	unverified	-
 GET /{index}/_tier	indices.get_tier_status.0	3.7	unverified	-

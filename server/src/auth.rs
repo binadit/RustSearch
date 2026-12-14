@@ -141,6 +141,7 @@ impl Key {
         let route = (segments.next(), segments.next(), segments.next());
         let grants = match (method, route) {
             (&Method::GET | &Method::HEAD, (None | Some("_mapping"), None, None))
+            | (&Method::GET | &Method::HEAD, (Some("_stats"), Some("docs"), None))
             | (&Method::GET | &Method::HEAD | &Method::POST, (Some("_explain"), Some(_), None))
             | (&Method::GET | &Method::HEAD, (Some("_doc" | "_source"), Some(_), None))
             | (

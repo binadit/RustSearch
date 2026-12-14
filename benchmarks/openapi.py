@@ -24,7 +24,7 @@ putPipeline getPipeline listPipelines getInlineSimulation postInlineSimulation g
 putComponentTemplate postComponentTemplate componentTemplateExists getComponentTemplate listComponentTemplates
 putTemplate postTemplate templateExists getTemplate listTemplates deleteTemplate deleteComponentTemplate
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
-putCreateDocument postCreateDocument getDocument getSource getExplain postExplain documentExists sourceExists postRefresh getRefresh
+putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
 getSearch postSearch getMultiSearch postMultiSearch getCount postCount postReindex changeAliases getAlias aliasExists getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex
 """.split()
@@ -129,6 +129,9 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
     if name in ("getExplain", "postExplain"):
         if not response["matched"] or response["explanation"]["value"] <= 0:
             raise AssertionError("Expected a positive score for printer")
+    if name in ("getDocStats", "getGlobalDocStats"):
+        if response["indices"]["tickets"]["primaries"]["docs"]["count"] < 1:
+            raise AssertionError("Expected live tickets")
     if name in ("getAnalyze","postAnalyze","getGlobalAnalyze","postGlobalAnalyze"):
         if [t["token"] for t in response["tokens"]] != ["printer","offline"]:
             raise AssertionError("Unexpected token stream")

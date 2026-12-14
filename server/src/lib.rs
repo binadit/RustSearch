@@ -17,6 +17,7 @@ mod query;
 mod reindex;
 mod replication;
 mod search_pipeline;
+mod stats;
 mod templates;
 mod vectors;
 mod versions;
@@ -429,6 +430,8 @@ fn open_catalog(
         )
         .route("/{index}/_refresh", get(handle).post(handle))
         .route("/{index}/_mapping", get(handle))
+        .route("/_stats/docs", get(stats::global))
+        .route("/{index}/_stats/docs", get(handle))
         .route("/{index}/_source/{id}", get(handle))
         .route("/{index}/_explain/{id}", get(handle).post(handle))
         .route(
@@ -706,6 +709,12 @@ async fn handle(
                     mapping["_meta"] = json!({"rustsearch_import_id":id});
                 }
                 json!({name:{"mappings":mapping}})
+            }
+            "_stats" => {
+                if !bytes.is_empty() {
+                    return Err(invalid("document stats does not accept a body"));
+                }
+                stats::report([(name, index.doc_stats())])
             }
             "_refresh" => {
                 index.refresh()?;

@@ -165,6 +165,7 @@ fn cli_enforces_bearer_scopes() {
         send("GET", asset, "", "", "", 200);
     }
     for route in [
+        "/_stats/docs",
         "/_cluster/health",
         "/_nodes",
         "/_cat/indices?format=json",
@@ -198,6 +199,14 @@ fn cli_enforces_bearer_scopes() {
     send("POST", "/_aliases", &reader, "", add, 403);
     send("POST", "/_aliases", &writer, "", add, 403);
     send("POST", "/_aliases", &admin, "", add, 200);
+    for method in ["GET", "HEAD"] {
+        send(method, "/catalog/_stats/docs", &reader, "", "", 200);
+        send(method, "/other/_stats/docs", &reader, "", "", 403);
+        send(method, "/other/_stats/docs", &writer, "", "", 200);
+        send(method, "/catalog/_stats/docs", &writer, "", "", 403);
+        send(method, "/_stats/docs", &writer, "", "", 403);
+        send(method, "/%6fther/_stats/docs", &reader, "", "", 403);
+    }
     send("GET", "/_alias/other", &reader, "", "", 403);
     send("GET", "/other/_doc/1", &reader, "", "", 403);
     send("GET", "/other/_doc/1", &writer, "", "", 200);

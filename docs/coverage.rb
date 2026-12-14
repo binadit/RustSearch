@@ -23,6 +23,7 @@ writes = ['GET /{index}/_doc/{id}', 'DELETE /{index}/_doc/{id}']
 dynamic = ['PUT /{index}/_doc/{id}', 'POST /{index}/_mget', 'GET /{index}/_source/{id}']
 client = ['GET /{index}/_count', 'HEAD /{index}', 'PUT /{index}/_bulk', 'POST /{index}/_update/{id}']
 components = ['GET /_component_template'] + %w[GET HEAD PUT POST DELETE].map { |method| "#{method} /_component_template/{name}" }
+stats = ['GET /_stats/{metric}', 'GET /{index}/_stats/{metric}']
 templates = ['GET /_index_template'] + %w[GET HEAD PUT POST DELETE].map { |method| "#{method} /_index_template/{name}" }
 aliases = ['POST /_aliases','HEAD /_alias/{name}','GET /_alias/{name}']
 copies = ['POST /_reindex']
@@ -49,6 +50,7 @@ register = routes.sort.map do |method, path, operation, version|
   evidence = 'benchmarks/dynamic.mjs' if dynamic.include?(key)
   evidence = 'benchmarks/client.cjs' if client.include?(key)
   evidence = 'benchmarks/components.mjs' if components.include?(key)
+  evidence = 'benchmarks/stats.mjs' if stats.include?(key)
   evidence = 'benchmarks/templates.mjs' if templates.include?(key)
   evidence = 'benchmarks/aliases.mjs' if aliases.include?(key)
   evidence = 'benchmarks/reindex.mjs' if copies.include?(key)
@@ -64,7 +66,7 @@ register = routes.sort.map do |method, path, operation, version|
   { route: key, operation: operation, added: version,
     status: evidence ? 'partial' : 'unverified', evidence: evidence }
 end
-missing = (compared + writes + dynamic + client + multi + global_multi + global_get + global_bulk + ingest + search_pipelines + parity + copies + analysis + aliases + explanations + templates + components) - register.map { |row| row.fetch(:route) }
+missing = (compared + writes + dynamic + client + multi + global_multi + global_get + global_bulk + ingest + search_pipelines + parity + copies + analysis + aliases + explanations + templates + components + stats) - register.map { |row| row.fetch(:route) }
 abort "Reference routes changed: #{missing.join(', ')}" unless missing.empty?
 if ARGV[1] == '--tsv'
   puts "route\toperation\tadded\tstatus\tevidence"

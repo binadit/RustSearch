@@ -5118,6 +5118,103 @@
           }
         ]
       }
+    },
+    "/_stats/docs": {
+      "get": {
+        "operationId": "getGlobalDocStats",
+        "summary": "Read document counts across local indexes",
+        "x-required-grant": "admin",
+        "description": "Each reader reports visible documents and physically retained deleted rows. The latter can decrease after a segment merge. No global snapshot or remote replicas.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/{index}/_stats/docs": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getDocStats",
+        "summary": "Read document counts for one index or alias",
+        "x-required-grant": "read:{index}",
+        "description": "Each reader reports visible documents and physically retained deleted rows. The latter can decrease after a segment merge. No global snapshot or remote replicas.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -8912,6 +9009,192 @@
         "required": [
           "text"
         ]
+      },
+      "DocStats": {
+        "type": "object",
+        "properties": {
+          "_shards": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "successful": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "const": 0
+              }
+            },
+            "required": [
+              "total",
+              "successful",
+              "failed"
+            ],
+            "additionalProperties": false
+          },
+          "_all": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "primaries": {
+                    "type": "object",
+                    "properties": {
+                      "docs": {
+                        "type": "object",
+                        "properties": {
+                          "count": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "deleted": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "count",
+                          "deleted"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "docs"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "total": {
+                    "type": "object",
+                    "properties": {
+                      "docs": {
+                        "type": "object",
+                        "properties": {
+                          "count": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "deleted": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "count",
+                          "deleted"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "docs"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "primaries",
+                  "total"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "primaries": {
+                    "type": "object",
+                    "maxProperties": 0
+                  },
+                  "total": {
+                    "type": "object",
+                    "maxProperties": 0
+                  }
+                },
+                "required": [
+                  "primaries",
+                  "total"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "indices": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "primaries": {
+                  "type": "object",
+                  "properties": {
+                    "docs": {
+                      "type": "object",
+                      "properties": {
+                        "count": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "deleted": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "count",
+                        "deleted"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "docs"
+                  ],
+                  "additionalProperties": false
+                },
+                "total": {
+                  "type": "object",
+                  "properties": {
+                    "docs": {
+                      "type": "object",
+                      "properties": {
+                        "count": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "deleted": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "count",
+                        "deleted"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "docs"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "primaries",
+                "total"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "_shards",
+          "_all",
+          "indices"
+        ],
+        "additionalProperties": false
       }
     }
   }

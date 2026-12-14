@@ -393,6 +393,17 @@ impl Index {
         self.reader.searcher().num_docs()
     }
 
+    /// Live documents and physically retained deleted rows in one reader snapshot.
+    pub fn doc_stats(&self) -> (u64, u64) {
+        let searcher = self.reader.searcher();
+        let deleted = searcher
+            .segment_readers()
+            .iter()
+            .map(|segment| u64::from(segment.num_deleted_docs()))
+            .sum();
+        (searcher.num_docs(), deleted)
+    }
+
     /// Stream one committed snapshot, excluding deletions and superseded rows.
     pub fn visit_documents(&self, mut f: impl FnMut(String, Value) -> Result<()>) -> Result<()> {
         self.visit_revisions(self.reader.searcher(), |id, source, _, _| f(id, source))
