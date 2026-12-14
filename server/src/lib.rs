@@ -708,6 +708,7 @@ async fn handle(
                 if action == "_search" && body["query"].get("knn").is_some() {
                     let result = index.knn_checked(vectors::parse(&body)?, cancelled)?;
                     return Ok(Json(query::output(
+                        &rustsearch_core::Search::default(),
                         name,
                         result,
                         vec![],
@@ -723,7 +724,7 @@ async fn handle(
                 if action == "_count" {
                     json!({"count":result.total,"_shards":shards()})
                 } else {
-                    query::output(name, result, terms, start.elapsed().as_millis())?
+                    query::output(&query, name, result, terms, start.elapsed().as_millis())?
                 }
             }
             _ => return Err(invalid("unsupported operation")),

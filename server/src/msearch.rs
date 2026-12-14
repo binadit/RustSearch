@@ -126,7 +126,7 @@ fn run(
             })?;
             entry.read()?.index.search_checked(&query, &cancelled)?
         };
-        query::output(name, result, aggs, now.elapsed().as_millis())
+        query::output(&query, name, result, aggs, now.elapsed().as_millis())
     })
 }
 

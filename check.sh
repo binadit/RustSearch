@@ -44,6 +44,7 @@ node benchmarks/import.mjs
 node benchmarks/metrics.mjs "$port"
 node benchmarks/histogram.mjs "$port"
 node benchmarks/msearch.mjs "$port"
+node benchmarks/fuzzy.mjs "$port"
 node benchmarks/vectors.mjs --require-knn "$port"
 node benchmarks/minimum.mjs "$port"
 node benchmarks/response-gzip.mjs "$port"

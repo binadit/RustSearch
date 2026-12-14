@@ -139,6 +139,8 @@ def check_operation(spec, port, tokens, path, method, operation, compress):
     if name == "postReindex":
         if not response["created"] or response["total"] != response["created"] or response["failures"]:
             raise AssertionError("Reindex did not copy every document")
+    if name == "getSearch" and not (response["_rustsearch"]["approximate"] and response["hits"]["hits"]):
+        raise AssertionError("Expected marked fuzzy candidates")
     if name == "postSearch":
         metrics = response["aggregations"]
         bands = [(b["key"], b["doc_count"]) for b in metrics["bands"]["buckets"]]

@@ -172,9 +172,15 @@ impl Index {
         Ok(Box::new(BooleanQuery::union(options)))
     }
 
-    fn clause(&self, clause: &Clause) -> Result<Box<dyn Query>> {
+    fn clause(
+        &self,
+        clause: &Clause,
+        searcher: &Searcher,
+        cancel: Cancellation<'_>,
+    ) -> Result<Box<dyn Query>> {
         match clause {
             Clause::Nested { path, filter } => self.nested_query(path, filter),
+            Clause::Fuzzy(name, spec) => self.fuzzy_query(name, spec, searcher, cancel),
             Clause::All => Ok(Box::new(AllQuery)),
             Clause::Match(fields, q) => self.text_query(q, fields, None),
             Clause::MatchMinimum(field, q, minimum) => {
@@ -269,13 +275,21 @@ impl Index {
         filter(field, kind, value)
     }
 
-    fn boolean(&self, b: &Boolean) -> Result<BooleanQuery> {
+    fn boolean(
+        &self,
+        b: &Boolean,
+        searcher: &Searcher,
+        cancel: Cancellation<'_>,
+    ) -> Result<BooleanQuery> {
         let all = b
             .must
             .iter()
             .chain(&b.filter)
             .chain(&b.should)
             .chain(&b.must_not);
+        if b.fuzzy_count() > 1 {
+            return Err(Error::Invalid("at most one fuzzy clause per query".into()));
+        }
         if all.clone().count() > 32
             || all
                 .clone()
@@ -316,7 +330,10 @@ impl Index {
         for item in &b.filter {
             clauses.push((
                 Occur::Must,
-                Box::new(ConstScoreQuery::new(self.clause(item)?, 0.0)),
+                Box::new(ConstScoreQuery::new(
+                    self.clause(item, searcher, cancel)?,
+                    0.0,
+                )),
             ));
         }
         for (occur, items) in [
@@ -325,7 +342,7 @@ impl Index {
             (Occur::Should, &b.should),
         ] {
             for item in items {
-                clauses.push((occur, self.clause(item)?));
+                clauses.push((occur, self.clause(item, searcher, cancel)?));
             }
         }
         // Validate every clause before rewriting an impossible disjunction.
@@ -337,14 +354,19 @@ impl Index {
         ))
     }
 
-    fn compile_query(&self, request: &Search) -> Result<BooleanQuery> {
+    fn compile_query(
+        &self,
+        request: &Search,
+        searcher: &Searcher,
+        cancel: Cancellation<'_>,
+    ) -> Result<BooleanQuery> {
         if let Some(boolean) = &request.boolean {
             if !request.q.is_empty() || !request.fields.is_empty() || !request.filters.is_empty() {
                 return Err(Error::Invalid(
                     "use either boolean or q/fields/filters".into(),
                 ));
             }
-            self.boolean(boolean)
+            self.boolean(boolean, searcher, cancel)
         } else {
             let mut parts = vec![self.text_query(&request.q, &request.fields, None)?];
             for (name, value) in &request.filters {
@@ -361,8 +383,8 @@ impl Index {
     /// document address, term statistics and score all belong to one snapshot.
     /// A zero score can be a valid match, for example for a filter-only query.
     pub fn explain(&self, id: &str, request: &Search) -> Result<Option<Explanation>> {
-        let query = self.compile_query(request)?;
         let searcher = self.reader.searcher();
+        let query = self.compile_query(request, &searcher, Cancellation::default())?;
         let Some(address) = self.address(&searcher, id)? else {
             return Ok(None);
         };
@@ -417,8 +439,8 @@ impl Index {
                 )));
             }
         }
-        let query = self.compile_query(request)?;
         let searcher = self.reader.searcher();
+        let query = self.compile_query(request, &searcher, cancel)?;
         let top = TopDocs::with_limit(request.size.max(1)).and_offset(request.from);
         // Index merges may change document addresses. An external ID gives page boundaries
         // a stable tie breaker whenever scores or user-selected values are equal.
@@ -654,6 +676,12 @@ fn explain_match(
             }
         }
         Ok(Some(tree))
+    } else if query.is::<tantivy::query::DisjunctionMaxQuery>() {
+        // Explaining every expansion would seek backwards on later terms.
+        Ok(Some(ScoreTree::new(
+            "Best fuzzy term, 3 minus edit distance",
+            score,
+        )))
     } else if query.is::<ConstScoreQuery>() {
         Ok(Some(ScoreTree::new("Filter, constant score", score)))
     } else {

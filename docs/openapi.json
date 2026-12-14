@@ -1716,26 +1716,10 @@
               },
               "example": {
                 "query": {
-                  "bool": {
-                    "must": {
-                      "match": {
-                        "subject": "printer"
-                      }
-                    },
-                    "filter": [
-                      {
-                        "term": {
-                          "open": true
-                        }
-                      }
-                    ]
-                  }
-                },
-                "size": 10,
-                "aggs": {
-                  "status": {
-                    "terms": {
-                      "field": "open"
+                  "fuzzy": {
+                    "subject": {
+                      "value": "printre",
+                      "fuzziness": 1
                     }
                   }
                 }
@@ -5611,6 +5595,46 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/Range"
             }
+          },
+          "fuzzy": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "\\S"
+                },
+                "fuzziness": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2
+                },
+                "prefix_length": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 64
+                },
+                "max_expansions": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 50
+                },
+                "transpositions": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "value",
+                "fuzziness"
+              ],
+              "additionalProperties": false
+            },
+            "description": "One explicit fuzzy term per search. Candidate results cannot establish an exact identifier match."
           }
         },
         "additionalProperties": false,
@@ -5996,6 +6020,18 @@
           },
           "_shards": {
             "$ref": "#/components/schemas/ShardSummary"
+          },
+          "_rustsearch": {
+            "type": "object",
+            "properties": {
+              "approximate": {
+                "const": true
+              }
+            },
+            "required": [
+              "approximate"
+            ],
+            "additionalProperties": false
           }
         },
         "additionalProperties": false,
@@ -6238,6 +6274,18 @@
           },
           "_shards": {
             "$ref": "#/components/schemas/ShardSummary"
+          },
+          "_rustsearch": {
+            "type": "object",
+            "properties": {
+              "approximate": {
+                "const": true
+              }
+            },
+            "required": [
+              "approximate"
+            ],
+            "additionalProperties": false
           }
         },
         "additionalProperties": false,

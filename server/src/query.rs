@@ -171,6 +171,43 @@ fn leaf(clause: &Value) -> Result<Clause> {
     }
     let (field, value) = single(body)?;
     match kind {
+        "fuzzy" => {
+            let options = object(
+                value,
+                &[
+                    "value",
+                    "fuzziness",
+                    "prefix_length",
+                    "transpositions",
+                    "max_expansions",
+                ],
+            )?;
+            let spec = rustsearch_core::Fuzzy {
+                value: string(&value["value"])?.to_owned(),
+                fuzziness: u8::try_from(number(&value["fuzziness"])?)
+                    .map_err(|_| invalid("expected 0 to 2 edits"))?,
+                prefix_length: options
+                    .get("prefix_length")
+                    .map(number)
+                    .transpose()?
+                    .unwrap_or(0),
+                transpositions: options
+                    .get("transpositions")
+                    .map(|v| {
+                        v.as_bool()
+                            .ok_or_else(|| invalid("expected boolean transpositions"))
+                    })
+                    .transpose()?
+                    .unwrap_or(true),
+                max_expansions: options
+                    .get("max_expansions")
+                    .map(number)
+                    .transpose()?
+                    .unwrap_or(50),
+            };
+            spec.validate()?;
+            return Ok(Clause::Fuzzy(field.to_owned(), spec));
+        }
         "match" if value.is_object() => {
             object(value, &["query", "minimum_should_match"])?;
             let text = string(&value["query"])?;
@@ -527,6 +564,7 @@ pub fn type_keys(search: &mut Search, terms: &mut [Terms], schema: &Schema) -> R
 }
 
 pub fn output(
+    request: &Search,
     index: &str,
     mut result: SearchResult,
     terms: Vec<Terms>,
@@ -538,6 +576,9 @@ pub fn output(
         .map(|h| json!({"_index":index,"_id":h.id,"_score":h.score,"_source":h.source}))
         .collect();
     let mut out = json!({"took":took,"_shards":super::shards(),"timed_out":false,"hits":{"total":{"value":result.total,"relation":"eq"},"hits":hits}});
+    if request.uses_fuzzy() {
+        out["_rustsearch"] = json!({"approximate":true});
+    }
     if !terms.is_empty() || !result.metrics.is_empty() {
         let mut aggs: Object = result.metrics.into_iter().collect();
         let counts = if terms.iter().any(|term| term.cardinality_name.is_some()) {

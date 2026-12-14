@@ -19,6 +19,8 @@ use time::{
 pub mod analyze;
 mod cancel;
 mod deletes;
+mod fuzzy;
+pub use fuzzy::Fuzzy;
 mod mapping;
 mod metrics;
 mod minimum;
@@ -82,6 +84,7 @@ pub enum Clause {
     MatchMinimum(String, String, Value),
     Condition(String, Value),
     Phrase(String, String),
+    Fuzzy(String, Fuzzy),
     Prefix(String, String),
     Wildcard(String, String),
 }
