@@ -897,6 +897,19 @@ impl Index {
         Ok(errors)
     }
 
+    /// On Unix, synchronize the directory holding the committed segment metadata.
+    /// No new commit, reader reload, merge drain or recovery is performed.
+    pub fn flush_committed(&self) -> Result<()> {
+        use tantivy::Directory;
+        if !cfg!(unix) {
+            return Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into());
+        }
+        let guard = self.writer.lock().map_err(|_| Error::WriterUnavailable)?;
+        let writer = guard.as_ref().ok_or(Error::WriterUnavailable)?;
+        writer.inner.index().directory().sync_directory()?;
+        Ok(())
+    }
+
     /// Reopen the current committed generation, including after a failed reload.
     pub fn refresh(&self) -> Result<()> {
         self.reader.reload()?;

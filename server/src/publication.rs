@@ -17,6 +17,18 @@ use std::{
 #[derive(Default)]
 pub(super) struct Barrier(AtomicBool);
 impl Barrier {
+    /// Fail closed without retrying an earlier unconfirmed publication.
+    pub(super) fn require_confirmed(&self) -> Result<()> {
+        if self.0.load(Ordering::Acquire) {
+            return Err(ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "publication_uncertain",
+                "previous publication needs confirmation, verify state before retrying".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn confirm(&self, dir: &Path) -> Result<()> {
         self.0.store(true, Ordering::Release);
         self.retry(dir)

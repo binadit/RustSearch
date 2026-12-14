@@ -138,7 +138,7 @@ GET /_data_stream/_stats	indices.data_streams_stats.0	1.0	partial	benchmarks/str
 GET /_data_stream/{name}	indices.get_data_stream.1	1.0	partial	benchmarks/streams.mjs
 GET /_data_stream/{name}/_stats	indices.data_streams_stats.1	1.0	partial	benchmarks/streams.mjs
 GET /_field_caps	field_caps.0	1.0	unverified	-
-GET /_flush	indices.flush.0	1.0	unverified	-
+GET /_flush	indices.flush.0	1.0	partial	benchmarks/flush.mjs
 GET /_flush/synced	indices.synced_flush.0	1.0	unverified	-
 GET /_index_template	indices.get_index_template.0	1.0	partial	benchmarks/templates.mjs
 GET /_index_template/{name}	indices.get_index_template.1	1.0	partial	benchmarks/templates.mjs
@@ -403,7 +403,7 @@ GET /{index}/_count	count.2	1.0	partial	benchmarks/client.cjs
 GET /{index}/_doc/{id}	get.0	1.0	partial	benchmarks/write.mjs
 GET /{index}/_explain/{id}	explain.0	1.0	partial	benchmarks/explain.mjs
 GET /{index}/_field_caps	field_caps.2	1.0	unverified	-
-GET /{index}/_flush	indices.flush.2	1.0	unverified	-
+GET /{index}/_flush	indices.flush.2	1.0	partial	benchmarks/flush.mjs
 GET /{index}/_flush/synced	indices.synced_flush.2	1.0	unverified	-
 GET /{index}/_mapping	indices.get_mapping.1	1.0	partial	benchmarks/parity.mjs
 GET /{index}/_mapping/field/{fields}	indices.get_field_mapping.1	1.0	unverified	-
@@ -479,7 +479,7 @@ POST /_data_stream/_modify	indices.modify_data_stream.0	3.8	unverified	-
 POST /_delete_by_query/{task_id}/_rethrottle	delete_by_query_rethrottle.0	1.0	unverified	-
 POST /_field_caps	field_caps.1	1.0	unverified	-
 POST /_filecache/prune	file_cache.prune.0	3.4	unverified	-
-POST /_flush	indices.flush.1	1.0	unverified	-
+POST /_flush	indices.flush.1	1.0	partial	benchmarks/flush.mjs
 POST /_flush/synced	indices.synced_flush.1	1.0	unverified	-
 POST /_forcemerge	indices.forcemerge.0	1.0	unverified	-
 POST /_index_template/_simulate	indices.simulate_template.0	1.0	unverified	-
@@ -657,7 +657,7 @@ POST /{index}/_doc	index.0	1.0	partial	benchmarks/parity.mjs
 POST /{index}/_doc/{id}	index.1	1.0	unverified	-
 POST /{index}/_explain/{id}	explain.1	1.0	partial	benchmarks/explain.mjs
 POST /{index}/_field_caps	field_caps.3	1.0	unverified	-
-POST /{index}/_flush	indices.flush.3	1.0	unverified	-
+POST /{index}/_flush	indices.flush.3	1.0	partial	benchmarks/flush.mjs
 POST /{index}/_flush/synced	indices.synced_flush.3	1.0	unverified	-
 POST /{index}/_forcemerge	indices.forcemerge.1	1.0	unverified	-
 POST /{index}/_mapping	indices.put_mapping.0	1.0	unverified	-

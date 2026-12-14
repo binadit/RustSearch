@@ -79,6 +79,10 @@ fn cli_enforces_bearer_scopes() {
         ("GET", "/_mappings"),
         ("GET", "/_count"),
         ("POST", "/_count"),
+        ("GET", "/_flush"),
+        ("POST", "/_flush"),
+        ("GET", "/events/_flush"),
+        ("POST", "/events/_flush"),
         ("GET", "/_refresh"),
         ("POST", "/_refresh"),
         ("GET", "/_data_stream"),
@@ -110,6 +114,11 @@ fn cli_enforces_bearer_scopes() {
     send("GET", "/.ds-events-000001/_mappings", &reader, "", "", 403);
     send("GET", "/_count", &admin, "", "", 200);
     send("POST", "/_count", &admin, "", "{}", 200);
+    #[cfg(unix)]
+    for path in ["/_flush", "/events/_flush"] {
+        send("GET", path, &admin, "", "", 200);
+        send("POST", path, &admin, "", "", 200);
+    }
     send("GET", "/_refresh", &admin, "", "", 200);
     send("POST", "/_refresh", &admin, "", "", 200);
     send("GET", "/_data_stream/_stats", &admin, "", "", 200);

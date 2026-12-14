@@ -6,6 +6,7 @@ mod compression;
 mod dashboard;
 mod encode;
 mod explain;
+mod flush;
 mod global_bulk;
 mod highlight;
 mod increment;
@@ -581,6 +582,18 @@ fn router(catalog: Arc<Catalog>) -> Router {
             get(analyze::handle)
                 .post(analyze::handle)
                 .layer(DefaultBodyLimit::max(65536)),
+        )
+        .route(
+            "/_flush",
+            get(flush::handle)
+                .post(flush::handle)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/{index}/_flush",
+            get(flush::handle)
+                .post(flush::handle)
+                .layer(DefaultBodyLimit::max(1024)),
         )
         .route(
             "/_refresh",

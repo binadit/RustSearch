@@ -8236,6 +8236,287 @@
           }
         ]
       }
+    },
+    "/_flush": {
+      "get": {
+        "operationId": "getGlobalFlush",
+        "summary": "Synchronize committed local directories",
+        "x-required-grant": "admin",
+        "description": "Unix writer, admin only. No options or body. No new transaction, no pending publication recovery. Use an exact physical index or stream for the named route.",
+        "responses": {
+          "200": {
+            "description": "Local reader totals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "_shards"
+                  ],
+                  "properties": {
+                    "_shards": {
+                      "type": "object",
+                      "required": [
+                        "total",
+                        "successful",
+                        "failed"
+                      ],
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "successful": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "failed": {
+                          "const": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postGlobalFlush",
+        "summary": "Synchronize committed local directories",
+        "x-required-grant": "admin",
+        "description": "Unix writer, admin only. No options or body. No new transaction, no pending publication recovery. Use an exact physical index or stream for the named route.",
+        "responses": {
+          "200": {
+            "description": "Local reader totals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "_shards"
+                  ],
+                  "properties": {
+                    "_shards": {
+                      "type": "object",
+                      "required": [
+                        "total",
+                        "successful",
+                        "failed"
+                      ],
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "successful": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "failed": {
+                          "const": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          }
+        }
+      }
+    },
+    "/{index}/_flush": {
+      "get": {
+        "operationId": "getFlush",
+        "summary": "Synchronize committed local directories",
+        "x-required-grant": "admin",
+        "description": "Unix writer, admin only. No options or body. No new transaction, no pending publication recovery. Use an exact physical index or stream for the named route.",
+        "responses": {
+          "200": {
+            "description": "Local reader totals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "_shards"
+                  ],
+                  "properties": {
+                    "_shards": {
+                      "type": "object",
+                      "required": [
+                        "total",
+                        "successful",
+                        "failed"
+                      ],
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "successful": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "failed": {
+                          "const": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postFlush",
+        "summary": "Synchronize committed local directories",
+        "x-required-grant": "admin",
+        "description": "Unix writer, admin only. No options or body. No new transaction, no pending publication recovery. Use an exact physical index or stream for the named route.",
+        "responses": {
+          "200": {
+            "description": "Local reader totals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "_shards"
+                  ],
+                  "properties": {
+                    "_shards": {
+                      "type": "object",
+                      "required": [
+                        "total",
+                        "successful",
+                        "failed"
+                      ],
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "successful": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "failed": {
+                          "const": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ]
     }
   },
   "components": {

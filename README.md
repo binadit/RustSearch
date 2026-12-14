@@ -164,6 +164,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [CAT indices](docs/cat-indices.md) (main only) | GET /_cat/indices/{index} | Admin only. One exact index, alias or stream. |
 | [Global count](docs/global-count.md) (main only) | GET or POST /_count | Admin only. One count across local readers. |
 | [Global mappings](docs/global-mapping.md) (main only) | GET /_mapping or /_mappings | Admin only. Scoped reads also support /{index}/_mappings. |
+| [Flush](docs/flush.md) (main only) | GET or POST /_flush and /{index}/_flush | Unix writer, admin only. Synchronizes committed directories. |
 | [CAT aliases](docs/cat-aliases.md) (main only) | GET /_cat/aliases?format=json | Admin only. Inspect local bindings and write status. |
 | [CAT count](docs/cat-count.md) (main only) | GET /_cat/count?format=json | Admin only. Count all live documents or select one target. |
 | [Document statistics](docs/stats.md) (main only) | GET `/{index}/_stats/docs` or `/_stats/docs` | Physical deletions vary after merges. Global counts require admin. |

@@ -388,3 +388,61 @@ async fn alias_rename_and_rollover_require_catalog_confirmation() {
         assert_eq!(send(&api, "GET", "/next/_count", "", 200).await["count"], 0);
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn flush_never_retries_or_resets_pending_publications() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    for (path, id, body) in [
+        (dir.path().to_owned(), "a", r#"{"n":1}"#),
+        (
+            dir.path().join("index-items"),
+            "b",
+            r#"{"n":1,"flag":true}"#,
+        ),
+    ] {
+        let fault = Fault::at(&path);
+        send(&api, "PUT", &format!("/items/_doc/{id}"), body, 500).await;
+        drop(fault);
+        for route in ["/_flush", "/items/_flush"] {
+            let error = send(&api, "POST", route, "", 500).await;
+            assert!(error.get("_shards").is_none());
+        }
+        let fault = Fault::at(&path);
+        send(&api, "PUT", "/items/_doc/wait", r#"{"n":2}"#, 500).await;
+        drop(fault);
+        send(
+            &api,
+            "PUT",
+            &format!("/items/_doc/ok-{id}"),
+            r#"{"n":2}"#,
+            201,
+        )
+        .await;
+        send(&api, "GET", "/_flush", "", 200).await;
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn explicit_flush_fails_if_either_parent_sync_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    send(&api, "PUT", "/items/_doc/a", r#"{"n":1}"#, 201).await;
+    for target in [dir.path().join("index-items"), dir.path().to_owned()] {
+        let fault = Fault::at(&target);
+        let req = Request::post("/_flush").body(Body::empty()).unwrap();
+        let reply = api.clone().oneshot(req).await.unwrap();
+        assert_eq!(reply.status(), 500);
+        let data: Value =
+            serde_json::from_slice(&to_bytes(reply.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(data["error"]["type"], "flush_failed");
+        assert!(data.get("_shards").is_none());
+        drop(fault);
+        assert_eq!(
+            send(&api, "POST", "/items/_flush", "", 200).await["_shards"]["successful"],
+            1
+        );
+    }
+}

@@ -60,7 +60,7 @@ impl Directory for Trace {
         // A best-effort GC sync from an indexing thread is not a caller fence.
         if self.caller == thread::current().id() {
             let mut events = self.events.lock().unwrap();
-            if events.contains(&"rename") {
+            if events.contains(&"rename") || events.contains(&"armed") {
                 events.push("sync");
                 if self.fault == Fault::Sync {
                     return Err(io::Error::other("sync fault"));
@@ -125,6 +125,11 @@ fn probe(fault: Fault) {
             }
         );
         index.refresh().unwrap();
+        #[cfg(unix)]
+        assert!(matches!(
+            index.flush_committed(),
+            Err(Error::WriterUnavailable)
+        ));
         assert!(matches!(
             index.put("a", json!({"qty":12})),
             Err(Error::WriterUnavailable)
@@ -195,4 +200,47 @@ fn failed_history_sync_disqualifies_staging_writer() {
     ));
     assert_eq!(live.deleted_version("gone").unwrap(), Some(1));
     live.put("a", json!({"qty":10})).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn explicit_flush_syncs_without_publishing_a_new_commit() {
+    for fault in [Fault::None, Fault::Sync] {
+        let dir = tempfile::tempdir().unwrap();
+        let initial = Index::create(
+            dir.path(),
+            std::collections::BTreeMap::from([("qty".to_owned(), FieldType::Long)]),
+        )
+        .unwrap();
+        initial.put("a", json!({"qty":10})).unwrap();
+        initial.delete("gone").unwrap();
+        let rev = initial.last_revision();
+        initial.close().unwrap();
+        let meta = dir.path().join("meta.json");
+        let before = std::fs::read(&meta).unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let trace = Trace {
+            inner: MmapDirectory::open(dir.path()).unwrap(),
+            events: events.clone(),
+            caller: thread::current().id(),
+            fault,
+        };
+        let index = Index::attach(tantivy::Index::open(trace).unwrap(), false).unwrap();
+        // Arm the caller-side fault probe after the writer is open.
+        events.lock().unwrap().push("armed");
+        let result = index.flush_committed();
+        assert_eq!(*events.lock().unwrap(), ["armed", "sync"]);
+        if fault == Fault::None {
+            result.unwrap();
+        } else {
+            assert!(matches!(result, Err(Error::Io(_))));
+        }
+        assert_eq!(std::fs::read(&meta).unwrap(), before);
+        assert_eq!(index.last_revision(), rev);
+        assert_eq!(index.deleted_version("gone").unwrap(), Some(1));
+        index.close().unwrap();
+        let recovered = Index::open(dir.path()).unwrap();
+        assert_eq!(recovered.last_revision(), rev);
+        assert_eq!(recovered.deleted_version("gone").unwrap(), Some(1));
+    }
 }
