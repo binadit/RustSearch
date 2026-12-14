@@ -68,8 +68,8 @@ DELETE /_wlm/query_group/{name}	wlm.delete_query_group.0	2.17	unverified	-
 DELETE /_wlm/workload_group/{name}	wlm.delete_workload_group.0	3.0.0	unverified	-
 DELETE /views/{view_name}	views.delete.0	3.0	unverified	-
 DELETE /{index}	indices.delete.0	1.0	partial	benchmarks/catalog.mjs
-DELETE /{index}/_alias/{name}	indices.delete_alias.0	1.0	unverified	-
-DELETE /{index}/_aliases/{name}	indices.delete_alias.1	1.0	unverified	-
+DELETE /{index}/_alias/{name}	indices.delete_alias.0	1.0	partial	benchmarks/write-alias.mjs
+DELETE /{index}/_aliases/{name}	indices.delete_alias.1	1.0	partial	benchmarks/write-alias.mjs
 DELETE /{index}/_doc/{id}	delete.0	1.0	partial	benchmarks/write.mjs
 GET /	info.0	1.0	partial	benchmarks/parity.mjs
 GET /_alias	indices.get_alias.0	1.0	partial	benchmarks/aliases.mjs
@@ -642,8 +642,8 @@ POST /views	views.create.0	3.0	unverified	-
 POST /views/{view_name}/_search	views.search.1	3.0	unverified	-
 POST /{alias}/_rollover	indices.rollover.0	1.0	unverified	-
 POST /{alias}/_rollover/{new_index}	indices.rollover.1	1.0	partial	benchmarks/rollover.mjs
-POST /{index}/_alias/{name}	indices.put_alias.6	1.0	unverified	-
-POST /{index}/_aliases/{name}	indices.put_alias.9	1.0	unverified	-
+POST /{index}/_alias/{name}	indices.put_alias.6	1.0	partial	benchmarks/write-alias.mjs
+POST /{index}/_aliases/{name}	indices.put_alias.9	1.0	partial	benchmarks/write-alias.mjs
 POST /{index}/_analyze	indices.analyze.3	1.0	partial	benchmarks/analyze.mjs
 POST /{index}/_bulk	bulk.2	1.0	partial	benchmarks/catalog.mjs
 POST /{index}/_bulk/stream	bulk_stream.2	2.17	unverified	-
@@ -768,9 +768,9 @@ PUT /_wlm/workload_group/{name}	wlm.update_workload_group.0	3.0.0	unverified	-
 PUT /views/{view_name}	views.update.0	3.0	unverified	-
 PUT /{index}	indices.create.0	1.0	partial	benchmarks/catalog.mjs
 PUT /{index}/_alias	indices.put_alias.5	1.0	unverified	-
-PUT /{index}/_alias/{name}	indices.put_alias.7	1.0	unverified	-
+PUT /{index}/_alias/{name}	indices.put_alias.7	1.0	partial	benchmarks/write-alias.mjs
 PUT /{index}/_aliases	indices.put_alias.8	1.0	unverified	-
-PUT /{index}/_aliases/{name}	indices.put_alias.10	1.0	unverified	-
+PUT /{index}/_aliases/{name}	indices.put_alias.10	1.0	partial	benchmarks/write-alias.mjs
 PUT /{index}/_block/{block}	indices.add_block.0	1.0	unverified	-
 PUT /{index}/_bulk	bulk.3	1.0	partial	benchmarks/client.cjs
 PUT /{index}/_bulk/stream	bulk_stream.3	2.17	unverified	-

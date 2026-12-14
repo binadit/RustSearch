@@ -16,6 +16,21 @@ To create the alias, send this JSON to `POST /_aliases` with admin authority.
 
 A grant for `read:current` follows the alias across switches. Review grants before reusing a name. The target's own read token does not automatically grant access to the alias. Read hits expose the physical name. Keep using the alias for requests if that is the authorized name.
 
+## Change one binding on main
+
+For a single alias, administrators can use PUT, POST or DELETE on either `/{index}/_alias/{name}` or `/{index}/_aliases/{name}`. Use the exact physical index and alias names. The singular route also supports GET and HEAD.
+
+```http
+PUT /catalog-v1/_alias/current
+Content-Type: application/json
+
+{"is_write_index":true}
+```
+
+PUT and POST add the binding or replace its write flag on the same target. An empty body, `{}` or `{"is_write_index":false}` leaves the binding read-only. Only a JSON boolean is accepted for the flag. DELETE requires an empty body and returns 404 if the binding is absent on that target. A missing physical index also returns 404.
+
+Each request allows at most 1 KiB, both on the wire and after gzip decoding. Query options, Origin headers, patterns, routing, filters and body overrides of either name are rejected. Only the local writer accepts changes. A request to attach a second target fails without changing the existing binding. To switch targets atomically, use one batch as shown below.
+
 ## Cut over and roll back
 
 Use one request to remove the expected previous binding and add its replacement. All actions validate before publication.
@@ -47,7 +62,7 @@ The authenticated CLI requires admin for alias writes, even with write grants fo
 
 A switch waits for writes already pinned to the previous binding, including a complete scoped bulk. Queued requests and retries may resolve to the new target. Reconcile data before switching. Requiring an alias checks its presence and does not guarantee a particular target.
 
-Compare explicit flags and cutover with `node benchmarks/write-alias.mjs RUST_PORT OPENSEARCH_PORT` on disposable local servers. The probe creates and removes randomly named fixtures.
+Compare both named mutation routes, explicit flags and cutover with `node benchmarks/write-alias.mjs RUST_PORT OPENSEARCH_PORT` on disposable local servers. The probe creates and removes randomly named fixtures.
 
 ## Inspect bindings
 
@@ -60,6 +75,6 @@ Wildcard expansion, comma lists and query options are unsupported.
 
 ## Supported scope
 
-- Up to 256 aliases and 256 actions per request. Request limit 128 KiB.
+- Up to 256 aliases and 256 actions per request. The batch route `POST /_aliases` accepts up to 128 KiB.
 - Index and mapping reads, document and source reads, multi-get, search, multi-search, count, score explanation and analysis. A multi-search uses the alias named in its URL. An item cannot switch indexes.
 - No multiple targets, patterns, filters, routing, nested aliases or automatic replication of aliases. Reindexing requires physical names.

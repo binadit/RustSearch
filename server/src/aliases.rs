@@ -6,10 +6,10 @@ use super::{
     sync_directory, valid_name,
 };
 use axum::{
-    Json,
+    Extension, Json,
     body::Bytes,
     extract::{Path, RawQuery, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, Method, StatusCode},
 };
 use serde_json::{Value, json};
 use std::{
@@ -227,12 +227,49 @@ pub(super) async fn lookup(
     .map_err(|_| ApiError::internal())?
 }
 
+// Normalize the exact-name routes to a single batch action. Path names are
+// authoritative. The body may never replace them or supply a second action.
+fn named_action(path: &BTreeMap<String, String>, method: Method, body: &[u8]) -> Result<Value> {
+    let index = path
+        .get("index")
+        .filter(|s| valid_name(s))
+        .ok_or_else(|| invalid("expected exact index"))?;
+    let alias = path
+        .get("name")
+        .filter(|s| valid_name(s))
+        .ok_or_else(|| invalid("expected exact alias"))?;
+    let mut fields = json!({"index":index,"alias":alias});
+    if method == Method::DELETE {
+        if !body.is_empty() {
+            return Err(invalid("expected empty alias deletion body"));
+        }
+        return Ok(json!({"actions":[{"remove":fields}]}));
+    }
+    if !body.is_empty() {
+        let input = parse_json(body)?;
+        if let Some(flag) = query::object(&input, &["is_write_index"])?.get("is_write_index") {
+            fields["is_write_index"] = flag.clone();
+        }
+    }
+    Ok(json!({"actions":[{"add":fields}]}))
+}
+
 pub(super) async fn change(
     State(c): State<Arc<Catalog>>,
+    Path(path): Path<BTreeMap<String, String>>,
+    method: Method,
+    scoped: Option<Extension<ScopedGrant>>,
     RawQuery(params): RawQuery,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<Value>> {
+    if scoped.is_some() {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "security_exception",
+            "alias changes require admin".into(),
+        ));
+    }
     if headers.contains_key("origin") || params.is_some() {
         return Err(invalid("unsupported alias request"));
     }
@@ -240,7 +277,12 @@ pub(super) async fn change(
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
         c.mirror.require_writer()?;
-        let input = parse_json(&body)?;
+        let named = !path.is_empty();
+        let input = if named {
+            named_action(&path, method, &body)?
+        } else {
+            parse_json(&body)?
+        };
         query::object(&input, &["actions"])?;
         let actions = input["actions"]
             .as_array()
@@ -266,6 +308,13 @@ pub(super) async fn change(
             let fields = query::object(params, keys)?;
             let index = query::string(&params["index"])?;
             let alias = query::string(&params["alias"])?;
+            if named && !indices.contains_key(index) {
+                return Err(ApiError(
+                    StatusCode::NOT_FOUND,
+                    "index_not_found_exception",
+                    "missing index".into(),
+                ));
+            }
             if !valid_name(alias) || indices.contains_key(alias) || !indices.contains_key(index) {
                 return Err(invalid("expected a free alias and existing local index"));
             }
@@ -293,6 +342,13 @@ pub(super) async fn change(
                 }
                 "remove" if next.get(alias).is_some_and(|v| v == index) => {
                     next.0.remove(alias);
+                }
+                "remove" if named => {
+                    return Err(ApiError(
+                        StatusCode::NOT_FOUND,
+                        "aliases_not_found_exception",
+                        "missing alias on target".into(),
+                    ));
                 }
                 _ => return Err(invalid("unsupported alias action or conflicting target")),
             }

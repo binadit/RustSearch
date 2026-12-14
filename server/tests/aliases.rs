@@ -532,3 +532,112 @@ async fn listings_return_every_binding_and_empty_index_without_expanding_pattern
         assert_eq!(call(&api, "GET", path, "").await.0, 400);
     }
 }
+
+#[tokio::test]
+async fn named_alias_methods_share_atomic_updates_and_protect_other_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    setup(&api).await;
+    for route in ["_alias", "_aliases"] {
+        let path = format!("/blue/{route}/current");
+        let wrong = format!("/green/{route}/current");
+        assert_eq!(
+            ok(&api, "PUT", &path, "").await,
+            json!({"acknowledged":true})
+        );
+        assert_eq!(
+            ok(&api, "GET", "/blue/_alias/current", "").await,
+            json!({"blue":{"aliases":{"current":{}}}})
+        );
+        assert_eq!(
+            call(
+                &api,
+                "PUT",
+                "/current/_doc/a?require_alias=true",
+                json!({"edition":"new"})
+            )
+            .await
+            .0,
+            400
+        );
+        ok(&api, "POST", &path, json!({"is_write_index":true})).await;
+        for (method, other, body, expected) in [
+            ("POST", wrong.clone(), "{}", 400),
+            ("DELETE", wrong, "", 404),
+            ("PUT", path.clone(), r#"{"is_write_index":"false"}"#, 400),
+            ("PUT", path.clone(), r#"{"index":"green"}"#, 400),
+            ("POST", path.clone(), r#"{"alias":"another"}"#, 400),
+            ("POST", path.clone(), r#"{"filter":{}}"#, 400),
+            ("PUT", format!("{path}?is_write_index=false"), "", 400),
+            ("DELETE", path.clone(), "{}", 400),
+            ("DELETE", format!("/blue/{route}/*"), "", 400),
+            ("POST", format!("/absent/{route}/current"), "{}", 404),
+        ] {
+            assert_eq!(
+                call(&api, method, &other, body).await.0,
+                expected,
+                "{method} {other}"
+            );
+        }
+        assert_eq!(
+            ok(&api, "GET", "/blue/_alias/current", "").await,
+            json!({"blue":{"aliases":{"current":{"is_write_index":true}}}})
+        );
+        ok(&api, "PUT", &path, json!({"is_write_index":false})).await;
+        assert_eq!(
+            ok(&api, "DELETE", &path, "").await,
+            json!({"acknowledged":true})
+        );
+        let (status, error) = call(&api, "DELETE", &path, "").await;
+        assert_eq!(status, 404);
+        assert_eq!(error["error"]["type"], "aliases_not_found_exception");
+    }
+}
+
+#[tokio::test]
+async fn named_alias_access_and_wire_limits() {
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    setup(&api).await;
+    for path in ["/blue/_alias/current", "/blue/_aliases/current"] {
+        for req in [
+            Request::put(path).header("origin", "http://localhost"),
+            Request::post(path).header("origin", "null"),
+            Request::delete(path).header("origin", "http://localhost"),
+        ] {
+            let response = api
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 400);
+        }
+        let req = Request::put(path)
+            .extension(rustsearch_server::ScopedGrant)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(api.clone().oneshot(req).await.unwrap().status(), 403);
+        for (size, level, expected) in [
+            (1025, Compression::fast(), 413),
+            (1024, Compression::none(), 413),
+            (1024, Compression::fast(), 200),
+        ] {
+            let mut gzip = GzEncoder::new(Vec::new(), level);
+            write!(gzip, "{{}}{}", " ".repeat(size - 2)).unwrap();
+            let req = Request::put(path)
+                .header("content-encoding", "gzip")
+                .body(Body::from(gzip.finish().unwrap()))
+                .unwrap();
+            assert_eq!(api.clone().oneshot(req).await.unwrap().status(), expected);
+        }
+        assert_eq!(
+            call(&api, "POST", path, format!("{{}}{}", " ".repeat(1023)))
+                .await
+                .0,
+            413
+        );
+        ok(&api, "DELETE", path, "").await;
+    }
+}

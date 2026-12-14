@@ -428,7 +428,18 @@ fn open_catalog(
         )
         .route(
             "/{index}/_alias/{name}",
-            get(aliases::lookup).layer(DefaultBodyLimit::max(1024)),
+            get(aliases::lookup)
+                .put(aliases::change)
+                .post(aliases::change)
+                .delete(aliases::change)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/{index}/_aliases/{name}",
+            put(aliases::change)
+                .post(aliases::change)
+                .delete(aliases::change)
+                .layer(DefaultBodyLimit::max(1024)),
         )
         .route(
             "/_alias/{name}",

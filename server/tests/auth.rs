@@ -202,6 +202,13 @@ fn cli_enforces_bearer_scopes() {
             403,
         );
     }
+    for route in ["/catalog/_alias/other", "/catalog/_aliases/other"] {
+        for method in ["PUT", "POST", "DELETE"] {
+            send(method, route, &reader, "", "", 403);
+            send(method, route, &writer, "", "", 403);
+            send(method, route, &admin, "", "", 200);
+        }
+    }
     let add = r#"{"actions":[{"add":{"index":"catalog","alias":"other"}}]}"#;
     send("POST", "/_aliases", &reader, "", add, 403);
     send("POST", "/_aliases", &writer, "", add, 403);

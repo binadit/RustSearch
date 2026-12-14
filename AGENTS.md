@@ -113,6 +113,8 @@ Inspect [index templates](docs/templates.md) with an admin grant before a recurr
 
 For [rollover](docs/rollover.md), preview with dry_run=true. Obtain explicit authority before switching all alias reads and writes to an empty index. Never set the single-target header automatically.
 
+Direct alias mutations on main require admin access. Use one POST /_aliases request for a coordinated switch. Separate removal and creation leave a gap.
+
 A [read alias](docs/aliases.md) can change physical targets. Authorize the logical name separately. Use physical names for scoped writes. Only with explicit administrator authority and a verified write alias, set require_alias=true on supported writes. Never retry a write across an alias switch without reconciling its original result. Confirm the current target before deciding whether to retry a switch.
 
 Reindex on main is an explicit administrative write. Only use a fresh, authorized local destination. The source stays live, so subsequent changes are absent from the copy. Never switch traffic or delete a source based on a successful copy alone.

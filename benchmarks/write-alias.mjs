@@ -42,6 +42,21 @@ async function probe(port) {
       await send('PUT', index, {mappings:{properties:{tag:{type:'keyword'}}}});
       own.push(index);
     }
+    for (const route of ['_alias', '_aliases']) {
+      const path = blue + '/' + route + '/' + alias;
+      const added = await send('PUT', path);
+      target = blue;
+      assert.equal(added.acknowledged, true);
+      assert.deepEqual(await send('GET', blue + '/_alias/' + alias), {[blue]:{aliases:{[alias]:{}}}});
+      for (const [method, is_write_index] of [['POST', true], ['PUT', false]]) {
+        assert.equal((await send(method, path, {is_write_index})).acknowledged, true);
+        assert.deepEqual(await send('GET', '_alias/' + alias), {[blue]:{aliases:{[alias]:{is_write_index}}}});
+      }
+      assert.equal((await send('DELETE', path)).acknowledged, true);
+      target = undefined;
+      const missing = await send('DELETE', path, undefined, 404);
+      assert.equal(missing.error.type, 'aliases_not_found_exception');
+    }
     await bind(blue, false);
     await send('PUT', alias + '/_doc/1' + required, doc, 400);
     await bind(blue, true);
@@ -65,7 +80,7 @@ async function probe(port) {
     await bind();
     await send('PUT', alias + '/_doc/1' + required, doc, 404);
     await send('GET', alias, undefined, 404);
-    console.log(port, 'Explicit write flags, required alias, scoped writes, cutover and removal passed');
+    console.log(port, 'Named alias methods, explicit write flags, required alias, scoped writes, cutover and removal passed');
   } finally {
     if (target) await bind();
     const cleanup = await Promise.allSettled(own.map(index => send('DELETE', index)));
