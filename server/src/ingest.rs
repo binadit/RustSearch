@@ -1,4 +1,5 @@
 //! Local ingest definitions. A single immutable definition is pinned per request.
+mod convert;
 use super::{
     ApiError, Catalog, Result, admission, invalid, parse_json,
     pipelines::{self, Definition},
@@ -30,6 +31,7 @@ enum Op {
     Lower,
     Upper,
     Rename(String),
+    Convert(convert::Kind, Option<String>),
     Remove,
     Set(Value),
 }
@@ -62,6 +64,7 @@ impl Definition for Pipeline {
         for processor in processors {
             let (name, params) = query::single(processor)?;
             let keys: &[&str] = match name {
+                "convert" => &["field", "type", "target_field", "ignore_missing"],
                 "rename" => &["field", "target_field", "ignore_missing"],
                 "set" => &["field", "value"],
                 _ => &["field", "ignore_missing"],
@@ -74,6 +77,10 @@ impl Definition for Pipeline {
                     .ok_or_else(|| invalid("expected boolean ignore_missing"))?,
             };
             let op = match name {
+                "convert" => Op::Convert(
+                    convert::Kind::parse(&params["type"])?,
+                    args.get("target_field").map(field).transpose()?,
+                ),
                 "trim" => Op::Trim,
                 "lowercase" => Op::Lower,
                 "uppercase" => Op::Upper,
@@ -126,6 +133,7 @@ impl Pipeline {
         let doc = source
             .as_object_mut()
             .ok_or_else(|| invalid("expected object source"))?;
+        let mut budget = convert::Budget::default();
         for Step {
             field,
             ignore_missing,
@@ -140,6 +148,14 @@ impl Pipeline {
                 && (!doc.contains_key(field)
                     || (doc[field].is_null() && !matches!(op, Op::Remove | Op::Rename(_))))
             {
+                continue;
+            }
+            if let Op::Convert(kind, target) = op {
+                let input = doc
+                    .get(field)
+                    .ok_or_else(|| invalid("missing processor field"))?;
+                let output = kind.apply(input, &mut budget)?;
+                doc.insert(target.as_ref().unwrap_or(field).clone(), output);
                 continue;
             }
             let v = doc

@@ -4204,13 +4204,20 @@
                       "lowercase": {
                         "field": "name"
                       }
+                    },
+                    {
+                      "convert": {
+                        "field": "stock",
+                        "type": "integer"
+                      }
                     }
                   ]
                 },
                 "docs": [
                   {
                     "_source": {
-                      "name": " PRINTER "
+                      "name": " PRINTER ",
+                      "stock": "007"
                     }
                   },
                   {
@@ -4296,13 +4303,20 @@
                       "lowercase": {
                         "field": "name"
                       }
+                    },
+                    {
+                      "convert": {
+                        "field": "stock",
+                        "type": "integer"
+                      }
                     }
                   ]
                 },
                 "docs": [
                   {
                     "_source": {
-                      "name": " PRINTER "
+                      "name": " PRINTER ",
+                      "stock": "007"
                     }
                   },
                   {
@@ -9297,6 +9311,41 @@
                   },
                   "required": [
                     "set"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "convert": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                        },
+                        "ignore_missing": {
+                          "type": "boolean"
+                        },
+                        "target_field": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+                        },
+                        "type": {
+                          "type": "string",
+                          "pattern": "^(?:[iI][nN][tT][eE][gG][eE][rR]|[lL][oO][nN][gG]|[bB][oO][oO][lL][eE][aA][nN]|[sS][tT][rR][iI][nN][gG])$"
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "type"
+                      ],
+                      "additionalProperties": false,
+                      "description": "At most 1024 scalar values and 64 KiB of input text across conversions per document. Flat arrays only. Signed decimal integers and true or false. A target field may be overwritten."
+                    }
+                  },
+                  "required": [
+                    "convert"
                   ],
                   "additionalProperties": false
                 }

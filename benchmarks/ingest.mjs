@@ -33,6 +33,18 @@ async function probe(port) {
       req.on('error',reject).end(data);
     });
   }
+  const convert = {processors:[
+    {convert:{field:'raw',type:'integer',target_field:'qty'}},
+    {convert:{field:'large',type:'long'}},
+    {convert:{field:'enabled',type:'boolean'}},
+    {convert:{field:'key',type:'string',ignore_missing:true}}
+  ]};
+  const valid = {raw:['+0042','-2147483648'],qty:0,large:'2147483648',enabled:'TrUe',key:123};
+  const result = {...valid,qty:[42,-2147483648],large:2147483648,enabled:true,key:'123'};
+  const rejected = [
+    {raw:['2','2147483648']}, {raw:' 21'}, {large:'9223372036854775808'},
+    {large:1.75}, {enabled:'yes'}, {enabled:1}, {key:['ok',null]}
+  ].map(patch => ({...valid,...patch}));
   let created=false;
   await call('PUT',path,pipeline);
   try {
@@ -45,7 +57,10 @@ async function probe(port) {
         assert.equal(result.docs[1].error.type,'illegal_argument_exception');
       }
     }
-    await call('PUT',index,{mappings:{properties:{label:{type:'keyword'},sku:{type:'keyword'},kind:{type:'keyword'}}}});
+    await call('PUT',index,{mappings:{properties:{
+      label:{type:'keyword'},sku:{type:'keyword'},kind:{type:'keyword'},
+      raw:{type:'keyword'},qty:{type:'long'},large:{type:'long'},enabled:{type:'boolean'},key:{type:'keyword'}
+    }}});
     created=true;
     const url=index+'/_doc/a?pipeline='+name+'&refresh=true';
     await call('PUT',url,source,201);
@@ -60,12 +75,27 @@ async function probe(port) {
     assert.ok(batch.items[1].index.error);
     for(const id of ['a','b','c'])
       assert.deepEqual((await call('GET',index+'/_doc/'+id))._source,expected);
+    await call('PUT',path,convert);
+    const preview=await call('POST',path+'/_simulate',{
+      docs:[valid,...rejected].map(_source=>({_source}))
+    });
+    assert.deepEqual(preview.docs[0].doc._source,result);
+    for(const row of preview.docs.slice(1)) assert.ok(row.error);
+    await call('PUT',url,valid);
+    await call('PUT',url,rejected[0],400);
+    const mixed=await call('POST',bulk,[
+      {index:{_id:'a'}},rejected[2],{create:{_id:'d'}},valid
+    ].map(row=>JSON.stringify(row)).join('\n')+'\n');
+    assert.equal(mixed.errors,true);
+    assert.deepEqual(mixed.items.map(x=>Object.values(x)[0].status),[400,201]);
+    for (const id of ['a','d'])
+      assert.deepEqual((await call('GET',index+'/_doc/'+id))._source,result);
   } finally {
     try { if(created) await call('DELETE',index); }
     finally { await call('DELETE',path); }
   }
   await call('GET',path,undefined,404);
-  console.log(port,'Ingest CRUD, inline and named simulations, stored source, mixed bulk and failed replacement passed');
+  console.log(port,'Ingest CRUD, inline and named simulations, stored source, mixed bulk, convert and failed replacement passed');
 }
 assert.ok(process.argv.length>2);
 for(const port of process.argv.slice(2)) await probe(port);

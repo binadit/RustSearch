@@ -154,3 +154,164 @@ async fn bulk_transform_is_bounded_and_excludes_failed_items_from_mapping() {
     assert_eq!(call(&api, "POST", url, large).await.0, 413);
     assert_eq!(call(&api, "GET", "/items/_doc/big0", "").await.0, 404);
 }
+#[tokio::test]
+async fn convert_precise_integral_ranges_and_invalid_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    for (kind, good, expected, bad) in [
+        (
+            "integer",
+            json!(["-2147483648", "+0007", 2147483647]),
+            json!([-2147483648_i64, 7, 2147483647]),
+            json!([
+                "-2147483649",
+                "2147483648",
+                2147483648_i64,
+                true,
+                1.0,
+                "0xff",
+                "٢",
+                "2e1",
+                " 2",
+                "",
+                ["+1", "x"]
+            ]),
+        ),
+        (
+            "LONG",
+            json!(["-9223372036854775808", "9223372036854775807", 42]),
+            json!([i64::MIN, i64::MAX, 42]),
+            json!([
+                "-9223372036854775809",
+                "9223372036854775808",
+                u64::MAX,
+                1.5,
+                "1.0",
+                false
+            ]),
+        ),
+        (
+            "boolean",
+            json!(["TRUE", "fAlSe", true]),
+            json!([true, false, true]),
+            json!(["1", "0", 1, 0, "yes", " true", "false "]),
+        ),
+        (
+            "string",
+            json!([true, false, "001", i64::MIN, i64::MAX]),
+            json!([
+                "true",
+                "false",
+                "001",
+                "-9223372036854775808",
+                "9223372036854775807"
+            ]),
+            json!([1.0, 1.5, u64::MAX, ["a", {}]]),
+        ),
+    ] {
+        let mut docs = vec![json!({"_source":{"x":good}}), json!({"_source":{"x":[]}})];
+        for v in bad.as_array().unwrap().iter().chain([
+            &Value::Null,
+            &json!({}),
+            &json!([null]),
+            &json!([[]]),
+            &json!(vec![true; 1025]),
+            &json!("1".repeat(65537)),
+        ]) {
+            docs.push(json!({"_source":{"x":v}}));
+        }
+        let req =
+            json!({"pipeline":{"processors":[{"convert":{"field":"x","type":kind}}]},"docs":docs});
+        let v = ok(&api, "POST", "/_ingest/pipeline/_simulate", req).await;
+        assert_eq!(v["docs"][0]["doc"]["_source"]["x"], expected);
+        assert_eq!(v["docs"][1]["doc"]["_source"]["x"], json!([]));
+        for row in &v["docs"].as_array().unwrap()[2..] {
+            assert_eq!(row["error"]["type"], "illegal_argument_exception", "{kind}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn convert_targets_missing_inputs_and_invalid_configuration() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let processor =
+        json!({"field":"raw","target_field":"amount","type":"integer","ignore_missing":true});
+    ok(
+        &api,
+        "PUT",
+        PATH,
+        json!({"processors":[{"convert":processor}]}),
+    )
+    .await;
+    for patch in [
+        json!({"field":"x.y"}),
+        json!({"type":"auto"}),
+        json!({"type":"float"}),
+        json!({"type":null}),
+        json!({"target_field":""}),
+        json!({"target_field":"x.y"}),
+        json!({"ignore_missing":1}),
+        json!({"ignore_failure":true}),
+    ] {
+        let mut config = processor.clone();
+        config
+            .as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        assert_eq!(
+            call(
+                &api,
+                "PUT",
+                PATH,
+                json!({"processors":[{"convert":config}]})
+            )
+            .await
+            .0,
+            400
+        );
+    }
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    let data = json!({"docs":[{"_source":{"raw":"007","amount":42}},{"_source":{"amount":9}},{"_source":{"raw":null,"amount":3}},{"_source":{"raw":"not-a-number"}}]});
+    let result = ok(&api, "POST", &format!("{PATH}/_simulate"), data.clone()).await;
+    assert_eq!(
+        result["docs"][0]["doc"]["_source"],
+        json!({"raw":"007","amount":7})
+    );
+    for n in [1, 2] {
+        assert_eq!(
+            result["docs"][n]["doc"]["_source"],
+            data["docs"][n]["_source"]
+        );
+    }
+    assert!(result["docs"][3]["error"].is_object());
+    let url = "/items/_doc/1?pipeline=clean";
+    assert_eq!(call(&api, "PUT", url, json!({"raw":"42"})).await.0, 201);
+    assert_eq!(call(&api, "PUT", url, json!({"raw":"bad"})).await.0, 400);
+    assert_eq!(
+        ok(&api, "GET", "/items/_doc/1", "").await["_source"],
+        json!({"raw":"42","amount":42})
+    );
+}
+
+#[tokio::test]
+async fn convert_copy_budget_is_shared_across_steps_per_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let docs = [
+        json!("a".repeat(32768)),
+        json!("a".repeat(32769)),
+        json!(vec![1; 512]),
+        json!(vec![1; 513]),
+    ]
+    .map(|x| json!({"_source":{"x":x}}));
+    let req = json!({"pipeline":{"processors":[
+        {"convert":{"field":"x","type":"string","target_field":"a"}},
+        {"convert":{"field":"x","type":"string","target_field":"b"}}
+    ]},"docs":docs});
+    let result = ok(&api, "POST", "/_ingest/pipeline/_simulate", req).await;
+    for (i, row) in result["docs"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(row["error"].is_object(), i % 2 == 1);
+    }
+}

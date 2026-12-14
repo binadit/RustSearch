@@ -163,7 +163,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | Index analysis (main) | GET or POST `/{index}/_analyze` | Read grant. Use one text string with either a text or keyword field or a supported analyzer. Offsets are UTF-16 code units. |
 | Refresh (main) | GET or POST `/_refresh` | Write permission. Reopen the committed local reader. Writes already refresh synchronously. A follower stays on its current snapshot. |
 | Retrieval | GET or HEAD `/_source/{id}`, GET or POST `/_mget` | Up to 256 IDs and 16 MiB per multi-get response. [Global multi-get](docs/global-mget.md) on main requires admin access and one target per ID. |
-| [Ingest pipelines](docs/ingest.md) (main only) | Admin CRUD and simulation | Six processors on explicit single-document and index-scoped bulk writes. Definitions stay local. |
+| [Ingest pipelines](docs/ingest.md) (main only) | Admin CRUD and simulation | Seven processors including strict type conversion on explicit single-document and index-scoped bulk writes. Definitions stay local. |
 | [Minimum matches](docs/minimum-match.md) (main only) | bool and text match | Signed counts, percentages and conditional rules. |
 | [Date histograms](docs/date-histogram.md) (main only) | Calendar or fixed intervals in UTC | Up to 1,024 positions with millisecond keys and UTC labels. |
 | [Numeric histograms](docs/histogram.md) (main only) | Top-level histogram over long or double fields | Up to 1,024 positions, counting a document once per bucket. |

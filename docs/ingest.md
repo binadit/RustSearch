@@ -26,7 +26,36 @@ The first simulated source becomes `{"label":"café"}`. The second item has an e
 - Supply `pipeline` once on a single index or create write. The server pins one definition before mapping inference. Processor errors stop that write.
 - On an existing physical index, PUT or POST to `/{index}/_bulk?pipeline=catalog-clean` to apply one pinned definition to all index and create actions. Delete actions pass through unchanged. Inspect each item. A processor failure returns status 400 for that item and leaves its previous document unchanged. Other valid items can still commit. Each transformed source is limited to 1 MiB. More than 8 MiB of combined transformed sources rejects the entire request before any write with HTTP 413.
 - No automatic pipeline, import marker, update, reindex, global bulk or per-item pipeline selection.
-- Use 1 to 16 processors on simple top-level fields. The supported names are `trim`, `lowercase`, `uppercase`, `rename` with `target_field`, `remove` and `set` with a literal number, boolean or string up to 1024 bytes. Only set lacks `ignore_missing`. Rename rejects existing targets. String transforms accept up to 64 KiB. No field paths, arrays for text transforms, scripts, templates or failure handlers.
+- Use 1 to 16 processors on simple top-level fields. The supported names are `trim`, `lowercase`, `uppercase`, `rename` with `target_field`, `remove`, `convert` (see below) and `set` with a literal number, boolean or string up to 1024 bytes. Only set lacks `ignore_missing`. Rename rejects existing targets. String transforms accept up to 64 KiB. No field paths, arrays for trim or case changes, scripts, templates or failure handlers.
 - Up to 64 definitions of at most 16 KiB each, 1 MiB catalog. Simulation requests and transformed single writes have a 1 MiB input limit. A transformed write also has a 1 MiB output limit. The definitions persist locally in the data directory. They are outside document replication and snapshot restore. Recreate them on other writers before switching traffic.
 
-Run `node benchmarks/ingest.mjs RUST_PORT REFERENCE_PORT` against disposable servers. It checks stored definitions, inline and named previews with both methods, transformed source, failed replacement and removal.
+Run `node benchmarks/ingest.mjs RUST_PORT REFERENCE_PORT` against disposable servers. It checks stored definitions, inline and named previews with both methods, transformed source, failed replacement, conversion, mixed bulk outcomes and removal.
+
+## Convert values on main
+
+Preview a conversion with `POST /_ingest/pipeline/_simulate` before using it on a live feed.
+
+```json
+{
+  "pipeline": {
+    "processors": [
+      {"convert":{"field":"raw","type":"integer","target_field":"quantity"}},
+      {"convert":{"field":"available","type":"boolean","ignore_missing":true}}
+    ]
+  },
+  "docs":[{"_source":{"raw":"007","available":"TRUE"}}]
+}
+```
+
+The result keeps `raw` as `"007"`, writes the number 7 to `quantity` and stores `available` as true. Without `target_field`, conversion replaces the input. A specified target is overwritten on success. Use a separate target to preserve identifiers with significant leading zeros.
+
+| Type | Accepted inputs |
+| --- | --- |
+| `integer` | Signed 32-bit integer or decimal text within that range |
+| `long` | Signed 64-bit integer or decimal text within that range |
+| `boolean` | JSON boolean or the strings true and false, ignoring ASCII case |
+| `string` | Text, signed 64-bit integer or boolean. Booleans become lowercase text. |
+
+Type names ignore ASCII case. Decimal text permits a leading plus or minus and ASCII digits. Whitespace, fractions, exponent notation, hex and non-ASCII digits fail numeric conversion. JSON floating-point inputs, objects and nested arrays fail conversion. OpenSearch 3.9.0 accepts some additional forms such as hexadecimal integers and object-to-string conversion.
+
+A flat array converts element by element. An invalid or null element fails the whole document. Empty arrays stay empty. With `ignore_missing: true`, a missing or null field leaves the target unchanged. Invalid values still fail. Each document has a shared budget of 1024 scalar inputs and 64 KiB of input string data across all convert steps. Repeated conversions count again. In simulation an error belongs to that document. A failed write leaves a previous version intact.

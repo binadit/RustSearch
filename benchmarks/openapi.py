@@ -207,7 +207,10 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
             raise AssertionError("Missing index must return an item error")
     if "Simulation" in name:
         first, second = response["docs"]
-        if first["doc"]["_source"] != {"name": "printer"} or "error" not in second:
+        expected = {"name": "printer"}
+        if "Inline" in name:
+            expected["stock"] = 7
+        if first["doc"]["_source"] != expected or "error" not in second:
             raise AssertionError("Unexpected ingest simulation")
     if "GlobalBulk" in name:
         items = [row["index"] for row in response["items"]]
