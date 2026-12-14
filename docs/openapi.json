@@ -6742,6 +6742,33 @@
                 "maxLength": 512
               }
             ]
+          },
+          "highlight": {
+            "type": "object",
+            "required": [
+              "encoder",
+              "number_of_fragments",
+              "fields"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "encoder": {
+                "const": "html"
+              },
+              "number_of_fragments": {
+                "const": 0
+              },
+              "fields": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 1,
+                "additionalProperties": {
+                  "type": "object",
+                  "maxProperties": 0
+                }
+              }
+            },
+            "description": "One text field, matching the same field in a string match query. Whole HTML-escaped values with em tags."
           }
         },
         "additionalProperties": false,
@@ -6776,6 +6803,27 @@
               },
               "from": {
                 "const": 0
+              }
+            }
+          },
+          "highlight": {
+            "required": [
+              "query"
+            ],
+            "properties": {
+              "query": {
+                "type": "object",
+                "required": [
+                  "match"
+                ],
+                "properties": {
+                  "match": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                }
               }
             }
           }
@@ -6852,6 +6900,18 @@
                 "maxLength": 512
               }
             ]
+          },
+          "highlight": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            }
           }
         },
         "additionalProperties": false,

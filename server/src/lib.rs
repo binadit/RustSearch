@@ -6,6 +6,7 @@ mod dashboard;
 mod encode;
 mod explain;
 mod global_bulk;
+mod highlight;
 mod infer;
 mod ingest;
 mod mget;
@@ -719,7 +720,7 @@ async fn handle(
             })?,
             "_mget" => return mget::multi_get(index, name, &bytes),
             "_search" | "_count" => {
-                let body = if bytes.is_empty() {
+                let mut body = if bytes.is_empty() {
                     json!({})
                 } else {
                     parse_json(&bytes)?
@@ -738,6 +739,11 @@ async fn handle(
                     )?)
                     .into_response());
                 }
+                let highlight = if action == "_search" {
+                    highlight::take(index, &mut body)?
+                } else {
+                    None
+                };
                 let (mut query, mut terms) = query::parse(&body, action == "_count")?;
                 if let Some(pipeline) = pipeline {
                     pipeline.apply(&mut query, index.schema())?;
@@ -749,7 +755,13 @@ async fn handle(
                 if action == "_count" {
                     json!({"count":result.total,"_shards":shards()})
                 } else {
-                    query::output(&query, name, result, terms, start.elapsed().as_millis())?
+                    let mut out =
+                        query::output(&query, name, result, terms, start.elapsed().as_millis())?;
+                    if let Some(highlight) = highlight {
+                        highlight.apply(index, &mut out, cancelled)?;
+                        out["took"] = json!(start.elapsed().as_millis());
+                    }
+                    out
                 }
             }
             _ => return Err(invalid("unsupported operation")),

@@ -25,6 +25,7 @@ Target: the current `main` checkout. The published `0.2.0-beta.1` binary lacks e
 | Suggest spelling candidates (main only) | [fuzzy](docs/fuzzy.md) with explicit fuzziness | Results marked _rustsearch.approximate need independent exact verification. Never substitute them for identifier matches. |
 | Continue a long-field sort (main only) | [search_after](docs/search-after.md) | Reuse both sort values exactly. The next page can reflect intervening writes. |
 | Require all words (main only) | [match operator](docs/minimum-match.md) | Set operator to and. A plain text match now defaults to or. Review must_not when migrating. |
+| Show matched text (main only) | [highlight](docs/highlight.md) with one string match | Preserve HTML escaping. Use _source for evidence or quotations. |
 | Search natural language | POST /{index}/_search with a match or match_phrase query | Use a text field. A score measures relevance, not factual certainty. |
 | Run several queries (main only) | POST /{index}/_msearch | Use a read grant. Send 1 to 32 newline-terminated NDJSON header/body pairs with `{}` headers. Inspect every status in response order. Searches may see different generations. |
 | Count documents by time (main only) | [date_histogram](docs/date-histogram.md) | Check the field is date. Use UTC and one calendar or fixed interval. |
