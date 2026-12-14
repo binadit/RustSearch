@@ -326,6 +326,23 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     if name == "getSearch" and not (response["_rustsearch"]["approximate"] and response["hits"]["hits"]):
         raise AssertionError("Expected marked fuzzy and autocomplete candidates with phrase proximity")
     if name in ("getSearch","postSearch"):
+        page={"sources":[{"tag":{"terms":{"field":"device","order":"asc"}}}],"size":1}
+        for attempt in range(32):
+            request={"size":0,"aggs":{"devices":{"composite":page}}}
+            check({"$ref":"#/components/schemas/SearchRequest"},request)
+            code,raw=call(port,method,"/tickets/_search",json.dumps(request).encode(),"application/json",tokens[required],compress)
+            result=json.loads(raw)
+            check({"$ref":"#/components/schemas/SearchResponse"},result)
+            group=result["aggregations"]["devices"]
+            if code!=200 or not group["buckets"]:
+                if code!=200 or not attempt or "after_key" in group:
+                    raise AssertionError("Unexpected empty composite page")
+                break
+            if group["after_key"]!=group["buckets"][-1]["key"]:
+                raise AssertionError("Unexpected composite cursor")
+            page["after"]=group["after_key"]
+        else:
+            raise AssertionError("Composite traversal failed to terminate")
         suggestion={"suggest":{"spell":{"text":"printr","term":{"field":"subject"}}}}
         check({"$ref":"#/components/schemas/SuggestionRequest"},suggestion)
         code,raw=call(port,method,"/tickets/_search",json.dumps(suggestion).encode(),"application/json",tokens[required],compress)

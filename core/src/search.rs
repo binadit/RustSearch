@@ -532,6 +532,9 @@ impl Index {
                 "maximum result window 10000 and 16 aggregations".into(),
             ));
         }
+        if let Some(page) = &request.composite {
+            page.validate(self, request)?;
+        }
         let mut remaining = 16usize;
         for (name, filter) in &request.filter_aggregations {
             if request.metrics.contains_key(name) {
@@ -665,6 +668,7 @@ impl Index {
         if request.facets.is_empty()
             && request.metrics.is_empty()
             && request.filter_aggregations.is_empty()
+            && request.composite.is_none()
         {
             return Ok(Default::default());
         }
@@ -687,6 +691,14 @@ impl Index {
         cancel.check()?;
         addresses.sort_unstable();
         cancel.check()?;
+        if let Some(page) = &request.composite {
+            let result = page.collect(searcher, &addresses, &mut bytes_remaining, cancel)?;
+            return Ok((
+                BTreeMap::new(),
+                BTreeMap::new(),
+                BTreeMap::from([(page.name.clone(), result)]),
+            ));
+        }
         let mut metrics = self.metrics(
             &request.metrics,
             searcher,

@@ -79,6 +79,7 @@ if [[ ${RUSTSEARCH_TEST_POSTGRESQL:-0} == 1 ]]; then
   node benchmarks/postgres-outbox.mjs --snapshot
 fi
 node benchmarks/metrics.mjs "$port"
+node benchmarks/composite.mjs "$port"
 node benchmarks/filter-aggregation.mjs "$port"
 node benchmarks/bucket-pipeline.mjs "$port"
 node benchmarks/histogram.mjs "$port"

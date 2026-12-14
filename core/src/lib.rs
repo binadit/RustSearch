@@ -20,6 +20,8 @@ pub mod analyze;
 mod autocomplete;
 mod boost;
 mod cancel;
+mod composite;
+pub use composite::Composite;
 mod cursor;
 mod deletes;
 mod dictionary;
@@ -145,6 +147,9 @@ pub struct Search {
     pub metrics: BTreeMap<String, Metric>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub filter_aggregations: BTreeMap<String, FilterAggregation>,
+    /// Optional standalone page of exact keyword buckets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub composite: Option<Composite>,
     /// Count a single group identifier per hit. Reject hits missing this identifier.
     pub distinct_by: Option<String>,
     /// Count each distinct keyword in the bucket, skipping absent values.
@@ -167,6 +172,7 @@ impl Default for Search {
             facets: Vec::new(),
             metrics: BTreeMap::new(),
             filter_aggregations: BTreeMap::new(),
+            composite: None,
             distinct_by: None,
             cardinality: None,
             sort: None,

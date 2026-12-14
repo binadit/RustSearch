@@ -427,6 +427,53 @@ pub struct Terms {
     cardinality_name: Option<String>,
 }
 
+fn composite(name: &str, agg: &Value) -> Result<rustsearch_core::Composite> {
+    object(agg, &["composite"])?;
+    let opts = object(&agg["composite"], &["size", "sources", "after"])?;
+    let [source] = opts
+        .get("sources")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    else {
+        return Err(invalid("expected one composite source"));
+    };
+    let (label, definition) = single(source)?;
+    object(definition, &["terms"])?;
+    let terms = object(&definition["terms"], &["field", "order"])?;
+    if terms.get("order").is_some_and(|order| order != "asc") {
+        return Err(invalid("composite supports only ascending order"));
+    }
+    let field = string(&definition["terms"]["field"])?;
+    let size = opts.get("size").map(number).transpose()?.unwrap_or(10);
+    let after = opts
+        .get("after")
+        .map(|cursor| {
+            let (key, value) = single(cursor)?;
+            value
+                .as_str()
+                .filter(|s| key == label && s.len() <= 8192)
+                .map(str::to_owned)
+                .ok_or_else(|| invalid("expected after with one matching keyword key"))
+        })
+        .transpose()?;
+    if name.trim().is_empty()
+        || name.len() > 128
+        || label.trim().is_empty()
+        || label.len() > 128
+        || field.len() > 128
+    {
+        return Err(invalid("expected composite names of 1 to 128 bytes"));
+    }
+    Ok(rustsearch_core::Composite {
+        name: name.to_owned(),
+        source: label.to_owned(),
+        field: field.to_owned(),
+        size,
+        after,
+    })
+}
+
 fn aggregations(body: &Object) -> Result<Option<&Value>> {
     match (body.get("aggs"), body.get("aggregations")) {
         (Some(_), Some(_)) => Err(invalid("duplicate aggregations")),
@@ -745,6 +792,13 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Projection>)> {
             .ok_or_else(|| invalid("expected at most 16 aggregations"))?;
         let mut remaining = 16usize;
         for (name, agg) in aggs {
+            if agg.get("composite").is_some() {
+                if aggs.len() != 1 {
+                    return Err(invalid("composite must be the only aggregation"));
+                }
+                search.composite = Some(composite(name, agg)?);
+                continue;
+            }
             if agg.get("filter").is_some() {
                 let filter = filter_aggregation(agg, &mut remaining)?;
                 search.filter_aggregations.insert(name.clone(), filter);
@@ -828,6 +882,9 @@ pub fn type_keys(
                 }
             }
         }
+    }
+    if let Some(page) = &mut search.composite {
+        page.name.insert_str(0, "composite#");
     }
     type_metrics(&mut search.metrics);
     search.filter_aggregations = std::mem::take(&mut search.filter_aggregations)
