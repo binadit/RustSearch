@@ -1817,6 +1817,15 @@
                           }
                         }
                       }
+                    ],
+                    "filter": [
+                      {
+                        "regexp": {
+                          "device": {
+                            "value": "pr[a-z]+"
+                          }
+                        }
+                      }
                     ]
                   }
                 }
@@ -7477,6 +7486,36 @@
               ]
             },
             "description": "One autocomplete clause per search. Marked as approximate. A trailing separator completes the last text token."
+          },
+          "regexp": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 128,
+                  "description": "At most 128 UTF-8 bytes and 63 atoms, beginning with two literal characters. Only dot, one dot-star, and [0-9], [a-z] or [A-Z] with optional plus are special. See docs/regexp.md."
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "minLength": 2,
+                      "maxLength": 128,
+                      "description": "At most 128 UTF-8 bytes and 63 atoms, beginning with two literal characters. Only dot, one dot-star, and [0-9], [a-z] or [A-Z] with optional plus are special. See docs/regexp.md."
+                    }
+                  },
+                  "required": [
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
           }
         },
         "additionalProperties": false,

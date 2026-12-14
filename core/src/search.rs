@@ -190,6 +190,7 @@ impl Index {
     ) -> Result<Box<dyn Query>> {
         match clause {
             Clause::Nested { path, filter } => self.nested_query(path, filter),
+            Clause::Regexp(name, pattern) => self.regexp_query(name, pattern, searcher, cancel),
             Clause::Fuzzy(name, spec) => self.fuzzy_query(name, spec, searcher, cancel),
             Clause::All => Ok(Box::new(AllQuery)),
             Clause::MatchBoolPrefix { field, query, all } => {
@@ -338,6 +339,14 @@ impl Index {
                 "at most one positive slop clause per query".into(),
             ));
         }
+        if all
+            .clone()
+            .filter(|c| matches!(c, Clause::Regexp(..)))
+            .count()
+            > 1
+        {
+            return Err(Error::Invalid("at most one regexp clause per query".into()));
+        }
         if b.fuzzy_count() > 1 {
             return Err(Error::Invalid("at most one fuzzy clause per query".into()));
         }
@@ -352,7 +361,10 @@ impl Index {
                 .filter(|c| {
                     matches!(
                         c,
-                        Clause::Prefix(..) | Clause::Wildcard(..) | Clause::MatchBoolPrefix { .. }
+                        Clause::Prefix(..)
+                            | Clause::Wildcard(..)
+                            | Clause::Regexp(..)
+                            | Clause::MatchBoolPrefix { .. }
                     )
                 })
                 .count()

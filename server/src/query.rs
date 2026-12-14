@@ -261,7 +261,7 @@ fn leaf(clause: &Value) -> Result<Clause> {
                 _ => return Err(invalid("expected slop between 0 and 8")),
             });
         }
-        "match_phrase" | "prefix" | "wildcard" => {
+        "match_phrase" | "prefix" | "wildcard" | "regexp" => {
             let key = if kind == "match_phrase" {
                 "query"
             } else {
@@ -276,6 +276,7 @@ fn leaf(clause: &Value) -> Result<Clause> {
             return Ok(match kind {
                 "match_phrase" => Clause::Phrase(field.into(), text.into()),
                 "prefix" => Clause::Prefix(field.into(), text.into()),
+                "regexp" => Clause::Regexp(field.into(), text.into()),
                 _ => Clause::Wildcard(field.into(), text.into()),
             });
         }

@@ -169,6 +169,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Date histograms](docs/date-histogram.md) (main only) | Calendar or fixed intervals in UTC | Up to 1,024 positions with millisecond keys and UTC labels. |
 | [Numeric histograms](docs/histogram.md) (main only) | Top-level histogram over long or double fields | Up to 1,024 positions, counting a document once per bucket. |
 | [Exact vector search](docs/vectors.md) (main only) | knn on one mapped field | Squared L2 with one optional term filter. No approximate graph or embedding generation. |
+| [Keyword patterns](docs/regexp.md) (main only) | One bounded regexp | Two literal characters first, 128 matched terms at most. |
 | [Autocomplete](docs/autocomplete.md) (main only) | One match_bool_prefix clause | Up to 128 distinct completions. A trailing space completes the last text token. |
 | [Point in time](docs/pit.md) (main only) | Stable match-all exports for admins | One physical index, up to 20,000 documents and 8 MiB of source and IDs. Fixed lifetime up to 60 seconds. |
 | [Highlights](docs/highlight.md) (main only) | Whole text values for a single string match | HTML-escaped output with fixed em tags. Use _source for original text. |

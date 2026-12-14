@@ -26,9 +26,14 @@ pub(super) fn visit_prefix(
             }
             visits += 1;
             bytes += terms.key().len();
-            if visits > 4096 || bytes > 512 * 1024 {
+            if visits > 4096 {
                 return Err(Error::Invalid(
-                    "dictionary budget exceeded, use a longer prefix".into(),
+                    "dictionary budget exceeded (4096 term visits), use a longer prefix".into(),
+                ));
+            }
+            if bytes > 512 * 1024 {
+                return Err(Error::Invalid(
+                    "dictionary budget exceeded (512 KiB), use a longer prefix".into(),
                 ));
             }
             if visits.is_multiple_of(64) {

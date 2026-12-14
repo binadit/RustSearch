@@ -25,6 +25,7 @@ mod dictionary;
 mod fuzzy;
 pub mod pit;
 mod proximity;
+mod regexp;
 pub use fuzzy::Fuzzy;
 mod mapping;
 mod metrics;
@@ -108,6 +109,7 @@ pub enum Clause {
     Fuzzy(String, Fuzzy),
     Prefix(String, String),
     Wildcard(String, String),
+    Regexp(String, String),
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
