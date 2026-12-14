@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Independent checks. No external service or existing catalog required.
+set -euo pipefail
+cd "$(dirname "$0")"
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo audit --quiet
+cargo build --locked -p rustsearch-server
+bash benchmarks/isolation.sh
+scratch=$(mktemp -d)
+pid=
+cleanup() {
+  if [[ -n $pid ]]; then
+    kill -INT "$pid" 2>/dev/null || true
+    wait "$pid" || true
+  fi
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+"${CARGO_TARGET_DIR:-target}/debug/rustsearch" --data "$scratch/data" --bind 127.0.0.1:0 >"$scratch/listen" &
+pid=$!
+for _ in {1..100}; do
+  if [[ -s $scratch/listen ]]; then break; fi
+  kill -0 "$pid"
+  sleep 0.1
+done
+read -r line <"$scratch/listen"
+port=${line##*:}
+bash server/demo.sh "$port"
+node benchmarks/catalog.mjs "$port"
+node benchmarks/write.mjs "$port"
+node benchmarks/dynamic.mjs "$port"

@@ -1,0 +1,353 @@
+use rustsearch_facets::DistinctCounts;
+use serde_json::Value;
+use std::{collections::BTreeMap, ops::Bound};
+use tantivy::{
+    DocAddress, Order, Searcher, Term,
+    collector::{Collector, Count, DocSetCollector, TopDocs},
+    query::{AllQuery, BooleanQuery, ConstScoreQuery, EmptyQuery, Query, RangeQuery, TermQuery},
+    schema::{Field, IndexRecordOption},
+};
+
+use tantivy::collector::sort_key::{SortBySimilarityScore, SortByStaticFastValue, SortByString};
+
+use super::{Error, FacetCounts, FieldType, Index, Result, Search, SearchResult, date};
+
+fn exact(field: Field, kind: FieldType, value: &Value) -> Result<Term> {
+    let bad = || Error::Invalid(format!("invalid filter for {kind:?}"));
+    Ok(match kind {
+        FieldType::Keyword => Term::from_field_text(field, value.as_str().ok_or_else(bad)?),
+        FieldType::Long => Term::from_field_i64(field, value.as_i64().ok_or_else(bad)?),
+        FieldType::Double => Term::from_field_f64(field, value.as_f64().ok_or_else(bad)?),
+        FieldType::Boolean => Term::from_field_bool(field, value.as_bool().ok_or_else(bad)?),
+        FieldType::Date => Term::from_field_date(field, date(value).ok_or_else(bad)?),
+        FieldType::Text => {
+            return Err(Error::Invalid(
+                "exact filters require a keyword or scalar field".into(),
+            ));
+        }
+    })
+}
+
+fn filter(field: Field, kind: FieldType, value: &Value) -> Result<Box<dyn Query>> {
+    if let Some(options) = value.as_array() {
+        if options.is_empty() {
+            return Ok(Box::new(EmptyQuery));
+        }
+        if options.len() > 4096 || matches!(kind, FieldType::Date) {
+            return Err(Error::Invalid("expected up to 4096 non-date terms".into()));
+        }
+        let terms = options
+            .iter()
+            .map(|value| exact(field, kind, value))
+            .collect::<Result<Vec<_>>>()?;
+        return Ok(Box::new(tantivy::query::TermSetQuery::new(terms)));
+    }
+    if let Some(bounds) = value.as_object() {
+        if bounds.is_empty()
+            || !matches!(kind, FieldType::Long | FieldType::Double | FieldType::Date)
+        {
+            return Err(Error::Invalid("expected a numeric or date range".into()));
+        }
+        let mut lower = Bound::Unbounded;
+        let mut upper = Bound::Unbounded;
+        for (op, val) in bounds {
+            let term = exact(field, kind, val)?;
+            match op.as_str() {
+                "gte" if matches!(lower, Bound::Unbounded) => lower = Bound::Included(term),
+                "gt" if matches!(lower, Bound::Unbounded) => lower = Bound::Excluded(term),
+                "lte" if matches!(upper, Bound::Unbounded) => upper = Bound::Included(term),
+                "lt" if matches!(upper, Bound::Unbounded) => upper = Bound::Excluded(term),
+                _ => {
+                    return Err(Error::Invalid(format!(
+                        "invalid or duplicate range bound {op}"
+                    )));
+                }
+            }
+        }
+        return Ok(Box::new(RangeQuery::new(lower, upper)));
+    }
+    let term = exact(field, kind, value)?;
+    if kind == FieldType::Date {
+        return Ok(Box::new(RangeQuery::new(
+            Bound::Included(term.clone()),
+            Bound::Included(term),
+        )));
+    }
+    Ok(Box::new(TermQuery::new(term, IndexRecordOption::Basic)))
+}
+
+impl Index {
+    fn text_query(&self, request: &Search) -> Result<Box<dyn Query>> {
+        let q = request.q.trim();
+        if q.len() > 4096 || request.fields.len() > 256 {
+            return Err(Error::Invalid("query too large".into()));
+        }
+        let mut options: Vec<Box<dyn Query>> = Vec::new();
+        let mut text_fields = Vec::new();
+        let selected = if request.fields.is_empty() {
+            self.types.keys().collect::<Vec<_>>()
+        } else {
+            request.fields.iter().collect()
+        };
+        for name in selected {
+            let (field, kind) = self.field(name)?;
+            match kind {
+                FieldType::Keyword => options.push(Box::new(TermQuery::new(
+                    Term::from_field_text(field, q),
+                    IndexRecordOption::Basic,
+                ))),
+                FieldType::Text => text_fields.push(field),
+                _ if request.fields.is_empty() => (),
+                _ => return Err(Error::Invalid(format!("cannot search {name} as text"))),
+            }
+        }
+        if q.is_empty() {
+            return Ok(Box::new(AllQuery));
+        }
+        if let Some(&first) = text_fields.first() {
+            let mut analyzer = self.engine.tokenizer_for_field(first)?;
+            let mut stream = analyzer.token_stream(q);
+            let mut words = Vec::new();
+            while stream.advance() {
+                if words.len() >= 64 {
+                    return Err(Error::Invalid("too many query terms".into()));
+                }
+                let terms = text_fields
+                    .iter()
+                    .map(|field| Term::from_field_text(*field, &stream.token().text))
+                    .collect();
+                words.push(Box::new(BooleanQuery::new_multiterms_query(terms)) as Box<dyn Query>);
+            }
+            if !words.is_empty() {
+                options.push(Box::new(BooleanQuery::intersection(words)));
+            }
+        }
+        if options.is_empty() {
+            return Ok(Box::new(EmptyQuery));
+        }
+        Ok(Box::new(BooleanQuery::union(options)))
+    }
+
+    pub fn search(&self, request: &Search) -> Result<SearchResult> {
+        if request.from.saturating_add(request.size) > 10_000 || request.facets.len() > 16 {
+            return Err(Error::Invalid(
+                "maximum result window 10000 and 16 facets".into(),
+            ));
+        }
+        if let Some(key) = &request.cardinality {
+            if request.distinct_by.is_some() {
+                return Err(Error::Invalid(
+                    "choose either distinct_by or cardinality".into(),
+                ));
+            }
+            if self.field(key)?.1 != FieldType::Keyword {
+                return Err(Error::Invalid(
+                    "cardinality requires a keyword field".into(),
+                ));
+            }
+        }
+        for name in request.facets.iter().chain(&request.distinct_by) {
+            if self.field(name)?.1 == FieldType::Text {
+                return Err(Error::Invalid(format!(
+                    "use a keyword field to aggregate {name}"
+                )));
+            }
+        }
+        let mut parts = vec![self.text_query(request)?];
+        for (name, value) in &request.filters {
+            let (field, kind) = if name == "_id" {
+                (self.id, FieldType::Keyword)
+            } else {
+                self.field(name)?
+            };
+            parts.push(Box::new(ConstScoreQuery::new(
+                filter(field, kind, value)?,
+                0.0,
+            )));
+        }
+        let query = BooleanQuery::intersection(parts);
+        let searcher = self.reader.searcher();
+        let top = TopDocs::with_limit(request.size.max(1)).and_offset(request.from);
+        // Index merges may change document addresses. An external ID gives page boundaries
+        // a stable tie breaker whenever scores or user-selected values are equal.
+        let by_id = (SortByString::for_field("_id"), Order::Asc);
+        let (total, addresses) = if let Some(sort) = &request.sort {
+            let name = &sort.field;
+            let order = if sort.desc { Order::Desc } else { Order::Asc };
+            match self.field(name)?.1 {
+                FieldType::Long => sorted(
+                    &searcher,
+                    &query,
+                    top.order_by((
+                        (SortByStaticFastValue::<i64>::for_field(name), order),
+                        by_id,
+                    )),
+                )?,
+                FieldType::Double => sorted(
+                    &searcher,
+                    &query,
+                    top.order_by((
+                        (SortByStaticFastValue::<f64>::for_field(name), order),
+                        by_id,
+                    )),
+                )?,
+                FieldType::Date => sorted(
+                    &searcher,
+                    &query,
+                    top.order_by((
+                        (
+                            SortByStaticFastValue::<tantivy::DateTime>::for_field(name),
+                            order,
+                        ),
+                        by_id,
+                    )),
+                )?,
+                FieldType::Keyword => sorted(
+                    &searcher,
+                    &query,
+                    top.order_by(((SortByString::for_field(name), order), by_id)),
+                )?,
+                _ => return Err(Error::Invalid(format!("cannot sort by {name}"))),
+            }
+        } else {
+            let collector = top.order_by(((SortBySimilarityScore, Order::Desc), by_id));
+            let (total, docs) = searcher.search(&query, &(Count, collector))?;
+            (
+                total,
+                docs.into_iter()
+                    .map(|((score, _), addr)| (score, addr))
+                    .collect(),
+            )
+        };
+        let hits = addresses
+            .into_iter()
+            .take(request.size)
+            .map(|(score, addr)| self.hit(&searcher, addr, score))
+            .collect::<Result<_>>()?;
+        let (facets, variant_facets) = self.facets(request, &searcher, &query, total)?;
+        Ok(SearchResult {
+            hits,
+            total,
+            facets,
+            variant_facets,
+        })
+    }
+
+    fn facets(
+        &self,
+        request: &Search,
+        searcher: &Searcher,
+        query: &dyn Query,
+        total: usize,
+    ) -> Result<(FacetCounts, FacetCounts)> {
+        if request.facets.is_empty() {
+            return Ok((BTreeMap::new(), BTreeMap::new()));
+        }
+        // Count on the same reader generation as the hits. Bound the exact distinct set
+        // before collecting document addresses, and never return sampled counts.
+        if total > 100_000 {
+            return Err(Error::Invalid(
+                "narrow the query to 100000 matches for exact facets".into(),
+            ));
+        }
+        let grouped = request.distinct_by.is_some() || request.cardinality.is_some();
+        let mut variants = DistinctCounts::default();
+        let mut groups = DistinctCounts::default();
+        let mut bytes_remaining = 64_000_000usize;
+        let mut addresses: Vec<_> = searcher
+            .search(query, &DocSetCollector)?
+            .into_iter()
+            .collect();
+        // Keep compressed document blocks hot while reading the matching variants.
+        addresses.sort_unstable();
+        for addr in addresses {
+            let hit = self.hit(searcher, addr, 0.0)?;
+            let mut fields = BTreeMap::<&str, Vec<&Value>>::new();
+            self.mapped_values(&hit.source, |name, value, multi| {
+                if multi && request.distinct_by.as_deref() == Some(name) {
+                    return Err(Error::Invalid(format!(
+                        "{name} must contain one group key per hit"
+                    )));
+                }
+                if request.facets.iter().any(|field| field == name)
+                    || request.distinct_by.as_deref() == Some(name)
+                    || request.cardinality.as_deref() == Some(name)
+                {
+                    fields.entry(name).or_default().push(value);
+                }
+                Ok(())
+            })?;
+            let values = |name: &str| fields.get(name).map(Vec::as_slice).unwrap_or_default();
+            let group_scalar;
+            let keys = if let Some(group) = &request.distinct_by {
+                let value = values(group).first().copied().unwrap_or(&Value::Null);
+                if !value.is_string() && !value.is_number() {
+                    return Err(Error::Invalid(format!(
+                        "{group} must contain one group key per hit"
+                    )));
+                }
+                group_scalar = value.to_string();
+                vec![group_scalar.as_str()]
+            } else if let Some(group) = &request.cardinality {
+                values(group).iter().filter_map(|v| v.as_str()).collect()
+            } else {
+                Vec::new()
+            };
+            for field in &request.facets {
+                for value in values(field) {
+                    let scalar;
+                    let label = if let Some(s) = value.as_str() {
+                        s
+                    } else {
+                        scalar = value.to_string();
+                        &scalar
+                    };
+                    let mut record = |counts: &mut DistinctCounts, key: &str| -> Result<()> {
+                        // Bound the combined work even for two large arrays in a single document.
+                        bytes_remaining = bytes_remaining
+                            .checked_sub(128 + label.len() + key.len())
+                            .ok_or_else(|| {
+                                Error::Invalid("too many facet values, narrow the query".into())
+                            })?;
+                        counts.insert(field, label, key);
+                        Ok(())
+                    };
+                    record(&mut variants, &hit.id)?;
+                    for key in &keys {
+                        record(&mut groups, key)?;
+                    }
+                }
+            }
+        }
+        let mut raw = variants.counts();
+        for field in &request.facets {
+            raw.entry(field.clone()).or_default();
+        }
+        if !grouped {
+            return Ok((raw, BTreeMap::new()));
+        }
+        let mut distinct = groups.counts();
+        for (field, buckets) in &raw {
+            let counts = distinct.entry(field.clone()).or_default();
+            for label in buckets.keys() {
+                counts.entry(label.clone()).or_default();
+            }
+        }
+        Ok((distinct, raw))
+    }
+}
+
+fn sorted<T>(
+    searcher: &Searcher,
+    query: &dyn Query,
+    collector: impl Collector<Fruit = Vec<(T, DocAddress)>>,
+) -> Result<(usize, Vec<(f32, DocAddress)>)>
+where
+    T: Send + 'static,
+{
+    let (total, docs) = searcher.search(query, &(Count, collector))?;
+    Ok((
+        total,
+        docs.into_iter().map(|(_, addr)| (0.0, addr)).collect(),
+    ))
+}

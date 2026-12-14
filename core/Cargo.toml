@@ -1,0 +1,17 @@
+[package]
+name = "rustsearch-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "UNLICENSED"
+
+[dependencies]
+rustsearch-facets = { path = "../facets" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
+tantivy = { version = "0.26.2", default-features = false, features = ["mmap", "lz4-compression"] }
+thiserror = "2"
+time = { version = "0.3", features = ["parsing", "macros"] }
+
+[dev-dependencies]
+tempfile = "3"

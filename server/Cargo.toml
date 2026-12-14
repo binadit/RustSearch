@@ -1,0 +1,20 @@
+[package]
+name = "rustsearch-server"
+edition = "2024"
+version = "0.1.0"
+publish = false
+license = "UNLICENSED"
+
+[[bin]]
+name = "rustsearch"
+path = "src/main.rs"
+
+[dependencies]
+rustsearch-core = { path = "../core" }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
+serde_json = "1.0.157"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+tempfile = "3"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
