@@ -186,7 +186,7 @@ GET /_nodes/stats/{metric}	nodes.stats.1	1.0	unverified	-
 GET /_nodes/stats/{metric}/{index_metric}	nodes.stats.2	1.0	unverified	-
 GET /_nodes/usage	nodes.usage.0	1.0	unverified	-
 GET /_nodes/usage/{metric}	nodes.usage.1	1.0	unverified	-
-GET /_nodes/{node_id_or_metric}	nodes.info.1	1.0	unverified	-
+GET /_nodes/{node_id_or_metric}	nodes.info.1	1.0	partial	benchmarks/parity.mjs
 GET /_nodes/{node_id}/hot_threads	nodes.hot_threads.6	1.0	unverified	-
 GET /_nodes/{node_id}/info/{metric}	nodes.info.2	1.0	unverified	-
 GET /_nodes/{node_id}/stats	nodes.stats.3	1.0	unverified	-

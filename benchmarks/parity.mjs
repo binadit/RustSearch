@@ -19,7 +19,7 @@ for (const port of process.argv.slice(2)) {
       res.on('error', reject);
       res.on('end', () => {
         try {
-          assert.equal(res.statusCode, status, method+' '+path+' '+text.slice(0,200));
+          assert.equal(res.statusCode, status, method+' '+path);
           resolve(text ? JSON.parse(text) : {});
         } catch (e) { reject(e); }
       });
@@ -31,7 +31,22 @@ for (const port of process.argv.slice(2)) {
   await call('HEAD','/',200);
   assert.ok((await call('GET','/',200)).version.number);
   assert.equal((await call('GET','/_cluster/health',200)).number_of_nodes,1);
-  assert.equal(Object.keys((await call('GET','/_nodes',200)).nodes).length,1);
+  // Compare stable identity only. OpenSearch also reports paths and host data.
+  async function singleDataNode(path) {
+    const {_nodes, nodes} = await call('GET',path,200);
+    assert.deepEqual(_nodes,{total:1,successful:1,failed:0});
+    const ids = Object.keys(nodes);
+    assert.equal(ids.length,1);
+    const [id] = ids;
+    const {name,version,roles} = nodes[id];
+    for (const value of [id,name,version]) assert.ok(typeof value==='string' && value.length);
+    assert.ok(Array.isArray(roles) && roles.includes('data'));
+    return {id,name,version};
+  }
+  const all = await singleDataNode('/_nodes');
+  const local = await singleDataNode('/_nodes/_local');
+  assert.ok(all.id===local.id && all.name===local.name && all.version===local.version,
+    'Local node identity differs from single-node inventory');
   const mappings = {properties:{code:{type:'keyword'}}};
   await call('PUT',base,200,{mappings});
   try {
