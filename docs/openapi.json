@@ -1752,7 +1752,7 @@
         "operationId": "getSearch",
         "summary": "Search and aggregate documents",
         "x-required-grant": "read:{index}",
-        "description": "Prefer POST for clients that cannot send GET bodies. Required grant when authentication is enabled: read:{index}. For comma-separated targets use admin authority, MultiIndexRequest and no URL options. Returns MultiIndexResponse. Do not retry denied calls with elevated credentials. Reading one stream with a long field, _id and _index in the sort uses the same page shape with ordinary stream read authority.",
+        "description": "Prefer POST for clients that cannot send GET bodies. Required grant when authentication is enabled: read:{index}. For comma-separated targets use admin authority, MultiIndexRequest and no URL options. Returns MultiIndexResponse. Do not retry denied calls with elevated credentials. Reading one stream with a long field, _id and _index in the sort uses the same page shape with ordinary stream read authority. SuggestionRequest requires read authority on one physical index, no URL parameters and at most 4096 bytes. No document hits.",
         "responses": {
           "200": {
             "description": "Success",
@@ -1765,6 +1765,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/MultiIndexResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SuggestionResponse"
                     }
                   ]
                 }
@@ -1820,6 +1823,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/MultiIndexRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SuggestionRequest"
                   }
                 ]
               },
@@ -1893,7 +1899,7 @@
         "operationId": "postSearch",
         "summary": "Search and aggregate documents",
         "x-required-grant": "read:{index}",
-        "description": "Required grant when authentication is enabled: read:{index}. For comma-separated targets use admin authority, MultiIndexRequest and no URL options. Returns MultiIndexResponse. Do not retry denied calls with elevated credentials. Reading one stream with a long field, _id and _index in the sort uses the same page shape with ordinary stream read authority.",
+        "description": "Required grant when authentication is enabled: read:{index}. For comma-separated targets use admin authority, MultiIndexRequest and no URL options. Returns MultiIndexResponse. Do not retry denied calls with elevated credentials. Reading one stream with a long field, _id and _index in the sort uses the same page shape with ordinary stream read authority. SuggestionRequest requires read authority on one physical index, no URL parameters and at most 4096 bytes. No document hits.",
         "responses": {
           "200": {
             "description": "Success",
@@ -1906,6 +1912,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/MultiIndexResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SuggestionResponse"
                     }
                   ]
                 }
@@ -1961,6 +1970,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/MultiIndexRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SuggestionRequest"
                   }
                 ]
               },
@@ -12256,6 +12268,170 @@
             "description": "Backing name returned through the data stream. Never address it directly."
           }
         ]
+      },
+      "SuggestionRequest": {
+        "type": "object",
+        "properties": {
+          "size": {
+            "const": 0
+          },
+          "suggest": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "propertyNames": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 39,
+                  "description": "One alphanumeric token, at most 39 UTF-8 bytes."
+                },
+                "term": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10
+                    },
+                    "prefix_length": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 8
+                    },
+                    "max_edits": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2
+                    },
+                    "suggest_mode": {
+                      "const": "missing"
+                    }
+                  },
+                  "required": [
+                    "field"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "text",
+                "term"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "suggest"
+        ],
+        "additionalProperties": false
+      },
+      "SuggestionResponse": {
+        "type": "object",
+        "properties": {
+          "took": {
+            "type": "integer"
+          },
+          "timed_out": {
+            "const": false
+          },
+          "_shards": {
+            "$ref": "#/components/schemas/ShardSummary"
+          },
+          "_rustsearch": {
+            "const": {
+              "approximate": true
+            }
+          },
+          "hits": {
+            "const": {
+              "total": {
+                "value": 0,
+                "relation": "eq"
+              },
+              "max_score": null,
+              "hits": []
+            }
+          },
+          "suggest": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "propertyNames": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "additionalProperties": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "offset": {
+                    "type": "integer"
+                  },
+                  "length": {
+                    "type": "integer"
+                  },
+                  "options": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        },
+                        "score": {
+                          "type": "number"
+                        },
+                        "freq": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      },
+                      "required": [
+                        "text",
+                        "score",
+                        "freq"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "text",
+                  "offset",
+                  "length",
+                  "options"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "required": [
+          "took",
+          "timed_out",
+          "_shards",
+          "_rustsearch",
+          "hits",
+          "suggest"
+        ],
+        "additionalProperties": false
       }
     }
   }

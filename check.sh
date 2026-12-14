@@ -67,6 +67,7 @@ node benchmarks/multi-count.mjs --private "${CARGO_TARGET_DIR:-target}/debug/rus
 node benchmarks/msearch.mjs "$port"
 node benchmarks/regexp.mjs "$port"
 node benchmarks/field-boost.mjs "$port"
+node benchmarks/suggest.mjs "$port"
 node benchmarks/fuzzy.mjs "$port"
 node benchmarks/autocomplete.mjs "$port"
 node benchmarks/phrase.mjs "$port"

@@ -1,7 +1,7 @@
 //! Expand only the requested prefix on the pinned search generation. Charge
 //! repeated terms across segments, even if a later step deduplicates them.
 use super::{Error, Result, cancel::Cancellation};
-use tantivy::{Searcher, schema::Field};
+use tantivy::{InvertedIndexReader, Searcher, SegmentReader, postings::TermInfo, schema::Field};
 
 pub(super) fn visit_prefix(
     searcher: &Searcher,
@@ -9,6 +9,18 @@ pub(super) fn visit_prefix(
     prefix: &str,
     cancel: Cancellation<'_>,
     mut visit: impl FnMut(&str, &str) -> Result<()>,
+) -> Result<()> {
+    visit_entries(searcher, field, prefix, cancel, |word, tail, _, _, _| {
+        visit(word, tail)
+    })
+}
+
+pub(super) fn visit_entries(
+    searcher: &Searcher,
+    field: Field,
+    prefix: &str,
+    cancel: Cancellation<'_>,
+    mut visit: impl FnMut(&str, &str, &SegmentReader, &InvertedIndexReader, &TermInfo) -> Result<()>,
 ) -> Result<()> {
     let mut bytes = 0;
     let mut visits = 0usize;
@@ -40,7 +52,13 @@ pub(super) fn visit_prefix(
                 cancel.check()?;
             }
             let word = std::str::from_utf8(terms.key()).map_err(|_| Error::Corrupt)?;
-            visit(word, &word[prefix.len()..])?;
+            visit(
+                word,
+                &word[prefix.len()..],
+                reader,
+                &inverted,
+                terms.value(),
+            )?;
         }
     }
     Ok(())

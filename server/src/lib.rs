@@ -23,6 +23,7 @@ mod replication;
 mod search_pipeline;
 mod stats;
 mod streams;
+mod suggest;
 mod templates;
 mod vectors;
 mod versions;
@@ -943,6 +944,19 @@ async fn handle(
                 } else {
                     parse_json(&bytes)?
                 };
+                if body.get("suggest").is_some() {
+                    if bytes.len() > 4096
+                        || typed_keys.is_some()
+                        || pipeline.is_some()
+                        || stream.is_some()
+                        || resolved.is_some()
+                    {
+                        return Err(invalid(
+                            "suggest requires a physical index, no options and at most 4 KiB",
+                        ));
+                    }
+                    return Ok(Json(suggest::run(index, &body, start, cancelled)?).into_response());
+                }
                 if stream.as_ref().is_some_and(|s| {
                     s.len() > 1
                         || body["sort"].as_array().is_some_and(|keys| {

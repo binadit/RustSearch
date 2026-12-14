@@ -275,6 +275,14 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
             raise AssertionError("Reindex did not copy every document")
     if name == "getSearch" and not (response["_rustsearch"]["approximate"] and response["hits"]["hits"]):
         raise AssertionError("Expected marked fuzzy and autocomplete candidates with phrase proximity")
+    if name in ("getSearch","postSearch"):
+        suggestion={"suggest":{"spell":{"text":"printr","term":{"field":"subject"}}}}
+        check({"$ref":"#/components/schemas/SuggestionRequest"},suggestion)
+        code,raw=call(port,method,"/tickets/_search",json.dumps(suggestion).encode(),"application/json",tokens[required],compress)
+        result=json.loads(raw)
+        check({"$ref":"#/components/schemas/SuggestionResponse"},result)
+        if code!=200 or result["suggest"]["spell"][0]["options"][0]["text"]!="printer":
+            raise AssertionError("Missing printer suggestion")
     if name == "postSearch":
         metrics = response["aggregations"]
         bands = [(b["key"], b["doc_count"]) for b in metrics["bands"]["buckets"]]

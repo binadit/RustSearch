@@ -9,7 +9,7 @@ use tantivy::{
     schema::IndexRecordOption,
 };
 
-const MAX_CHARS: usize = 64;
+pub(super) const MAX_CHARS: usize = 64;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -58,7 +58,7 @@ impl Search {
 
 // Banded optimal string alignment on Unicode scalar values. Only three rows
 // are needed to allow adjacent transpositions without reusing an edit.
-fn distance(query: &[char], term: &str, edits: u8, swaps: bool) -> Option<u8> {
+pub(super) fn distance(query: &[char], term: &str, edits: u8, swaps: bool) -> Option<u8> {
     let limit = usize::from(edits);
     if query.len().abs_diff(term.chars().count()) > limit {
         return None;

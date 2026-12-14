@@ -35,6 +35,7 @@ pub use minimum::minimum_should_match;
 mod nested;
 pub use metrics::{DateInterval, FilterAggregation, Metric, MetricKind};
 mod search;
+pub mod suggest;
 mod vectors;
 pub use mapping::{validate_mapping, visit_values};
 pub use vectors::Knn;
