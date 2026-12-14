@@ -18,10 +18,10 @@ SPEC = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
 # Examples share the tickets index. Read after creating, before deleting.
 ORDER = """
 getServer ping health clusterHealth listIndices nodes localNode replicationStatus
-createIndex getIndex indexExists getMapping indexDocument addDocument
+createIndex getIndex indexExists getMapping getAnalyze postAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch getMultiSearch postMultiSearch getCount postCount deleteDocument deleteIndex
+getSearch postSearch getMultiSearch postMultiSearch getCount postCount postReindex deleteDocument deleteIndex
 """.split()
 
 
@@ -110,6 +110,12 @@ def check_operation(spec, port, tokens, path, method, operation):
     check(schema, response)
     # The bulk examples index one ticket with minutes [5, 15, 15].
     expected = {"count": 3, "min": 5, "max": 15, "sum": 35, "avg": 35 / 3}
+    if name in ("getAnalyze","postAnalyze"):
+        if [t["token"] for t in response["tokens"]] != ["printer","offline"]:
+            raise AssertionError("Unexpected token stream")
+    if name == "postReindex":
+        if not response["created"] or response["total"] != response["created"] or response["failures"]:
+            raise AssertionError("Reindex did not copy every document")
     if name == "postSearch":
         metrics = response["aggregations"]
         if metrics["stats_minutes"] != expected:

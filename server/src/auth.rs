@@ -144,7 +144,7 @@ impl Key {
             | (&Method::GET | &Method::HEAD, (Some("_doc" | "_source"), Some(_), None))
             | (
                 &Method::GET | &Method::HEAD | &Method::POST,
-                (Some("_search" | "_count" | "_mget" | "_msearch"), None, None),
+                (Some("_search" | "_count" | "_mget" | "_msearch" | "_analyze"), None, None),
             ) => &self.read,
             (&Method::GET | &Method::POST, (Some("_refresh"), None, None))
             | (&Method::POST, (Some("_doc"), None, None))

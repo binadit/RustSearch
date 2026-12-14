@@ -1,8 +1,10 @@
 //! Single-node, loopback-only subset of the OpenSearch HTTP API.
+mod analyze;
 mod dashboard;
 mod infer;
 mod msearch;
 mod query;
+mod reindex;
 mod replication;
 use axum::{
     Json, Router,
@@ -298,8 +300,18 @@ fn open_catalog(
                 Json(json!({"name":"RustSearch","version":{"number":env!("CARGO_PKG_VERSION")}}))
             }),
         )
+        .route(
+            "/_reindex",
+            post(reindex::handle).layer(DefaultBodyLimit::max(16 * 1024)),
+        )
         .route("/healthz", get(|| async { Json(json!({"ok":true})) }))
         .route("/{index}", put(handle).get(handle).delete(handle))
+        .route(
+            "/{index}/_analyze",
+            get(analyze::handle)
+                .post(analyze::handle)
+                .layer(DefaultBodyLimit::max(65536)),
+        )
         .route("/{index}/_refresh", get(handle).post(handle))
         .route("/{index}/_mapping", get(handle))
         .route("/{index}/_source/{id}", get(handle))
@@ -493,9 +505,9 @@ async fn handle(
                 } else {
                     parse_json(&bytes)?
                 };
-                let (query, terms) = query::parse(&body, action == "_count")?;
-                if typed_keys == Some(true) && (!terms.is_empty() || !query.metrics.is_empty()) {
-                    return Err(invalid("typed aggregation names are unsupported"));
+                let (mut query, mut terms) = query::parse(&body, action == "_count")?;
+                if typed_keys == Some(true) {
+                    query::type_keys(&mut query, &mut terms, index.schema())?;
                 }
                 let result = index.search(&query)?;
                 if action == "_count" {

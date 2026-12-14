@@ -1310,7 +1310,7 @@
           "schema": {
             "type": "boolean"
           },
-          "description": "On main, true is accepted for searches without aggregations. Typed aggregation names are unsupported."
+          "description": "On main, prefix response aggregation names with the type and #. Supports top-level numeric metrics, keyword terms and cardinality children."
         }
       ],
       "get": {
@@ -1821,6 +1821,194 @@
             "$ref": "#/components/responses/Error500"
           }
         }
+      }
+    },
+    "/{index}/_analyze": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getAnalyze",
+        "summary": "Inspect local tokenizer output",
+        "x-required-grant": "read:{index}",
+        "description": "Requires index read access. Request up to 64 KiB with one string up to 16 KiB, at most 4096 tokens. Offsets count UTF-16 code units. The default and standard names select the local Tantivy analyzer. Token boundaries may differ from Lucene.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalyzeRequest"
+              },
+              "example": {
+                "text": "Printer OFFLINE",
+                "field": "subject"
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postAnalyze",
+        "summary": "Inspect local tokenizer output",
+        "x-required-grant": "read:{index}",
+        "description": "Requires index read access. Request up to 64 KiB with one string up to 16 KiB, at most 4096 tokens. Offsets count UTF-16 code units. The default and standard names select the local Tantivy analyzer. Token boundaries may differ from Lucene.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalyzeRequest"
+              },
+              "example": {
+                "text": "Printer OFFLINE",
+                "field": "subject"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/_reindex": {
+      "post": {
+        "operationId": "postReindex",
+        "summary": "Copy a local snapshot into a new index",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use a fresh destination. Synchronous local copy, up to 100000 documents and 256 MiB. IDs, sources and mapping mode are preserved. Revisions are new. No remote sources, scripts, filters, existing destinations or automatic traffic switch.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReindexResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReindexRequest"
+              },
+              "example": {
+                "source": {
+                  "index": "tickets"
+                },
+                "dest": {
+                  "index": "tickets-copy"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "wait_for_completion",
+            "in": "query",
+            "schema": {
+              "const": true
+            }
+          }
+        ]
       }
     }
   },
@@ -3659,6 +3847,205 @@
           "failed": 0
         },
         "description": "One local shard. No cross-node replication is implied."
+      },
+      "AnalyzeRequest": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "analyzer": {
+            "enum": [
+              "default",
+              "standard",
+              "keyword"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "text"
+        ],
+        "not": {
+          "required": [
+            "field",
+            "analyzer"
+          ]
+        }
+      },
+      "Token": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "start_offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "type": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "token",
+          "start_offset",
+          "end_offset",
+          "type",
+          "position"
+        ]
+      },
+      "AnalyzeResponse": {
+        "type": "object",
+        "properties": {
+          "tokens": {
+            "type": "array",
+            "maxItems": 4096,
+            "items": {
+              "$ref": "#/components/schemas/Token"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tokens"
+        ]
+      },
+      "ReindexRequest": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                "description": "Lowercase index name, excluding healthz.",
+                "not": {
+                  "const": "healthz"
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "index"
+            ]
+          },
+          "dest": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                "description": "Lowercase index name, excluding healthz.",
+                "not": {
+                  "const": "healthz"
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "index"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "dest"
+        ]
+      },
+      "ReindexResponse": {
+        "type": "object",
+        "properties": {
+          "took": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deleted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "batches": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "version_conflicts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "noops": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "throttled_millis": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "throttled_until_millis": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timed_out": {
+            "type": "boolean"
+          },
+          "requests_per_second": {
+            "type": "number"
+          },
+          "retries": {
+            "type": "object",
+            "properties": {
+              "bulk": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "search": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "bulk",
+              "search"
+            ]
+          },
+          "failures": {
+            "type": "array",
+            "maxItems": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "total",
+          "created",
+          "batches",
+          "failures"
+        ]
       }
     }
   }

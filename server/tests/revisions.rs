@@ -222,7 +222,10 @@ async fn java_search_flags_are_checked_before_search() {
     assert_eq!(status, 200);
     assert_eq!(result["_shards"]["successful"], 1);
     let agg = r#"{"aggs":{"total":{"sum":{"field":"n"}}}}"#;
-    assert_eq!(call(&api, "POST", path, agg).await.0, 400);
+    assert_eq!(
+        call(&api, "POST", path, agg).await.1["aggregations"]["sum#total"]["value"].as_f64(),
+        Some(1.0)
+    );
     assert_eq!(
         call(&api, "POST", "/jobs/_search?typed_keys=false", agg)
             .await

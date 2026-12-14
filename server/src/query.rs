@@ -1,6 +1,6 @@
 //! Translate the supported request shapes. An ignored condition would silently broaden results.
 use super::{ApiError, Result, invalid};
-use rustsearch_core::{Boolean, Clause, FieldType, Metric, Search, SearchResult, Sort};
+use rustsearch_core::{Boolean, Clause, FieldType, Metric, MetricKind, Search, SearchResult, Sort};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -322,6 +322,39 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Terms>)> {
         }
     }
     Ok((search, terms))
+}
+
+/// Typed response keys identify the result variant to the Java client. Prefix
+/// labels before execution so repeated child names count toward the output budget.
+pub fn type_keys(search: &mut Search, terms: &mut [Terms], schema: &Schema) -> Result<()> {
+    if terms
+        .iter()
+        .any(|term| schema.get(&term.field) != Some(&FieldType::Keyword))
+    {
+        return Err(invalid("typed terms require a keyword field"));
+    }
+    for term in terms {
+        term.name.insert_str(0, "sterms#");
+        if let Some(child) = &mut term.cardinality_name {
+            child.insert_str(0, "cardinality#");
+        }
+    }
+    search.metrics = std::mem::take(&mut search.metrics)
+        .into_iter()
+        .map(|(mut name, metric)| {
+            let prefix = match metric.kind {
+                MetricKind::Avg => "avg#",
+                MetricKind::Min => "min#",
+                MetricKind::Max => "max#",
+                MetricKind::Sum => "sum#",
+                MetricKind::ValueCount => "value_count#",
+                MetricKind::Stats => "stats#",
+            };
+            name.insert_str(0, prefix);
+            (name, metric)
+        })
+        .collect();
+    Ok(())
 }
 
 pub fn output(

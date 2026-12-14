@@ -27,6 +27,9 @@ Each server receives writes to a new, randomly named index. The probe deletes th
 - A missing ID returns `found() == false`. Creating a duplicate ID raises a transport exception with status 409. A subsequent GET must return the original record.
 - Two writes with refresh enabled return typed responses and the index contains two records.
 - Phrase search returns exactly one expected ID and the original typed record. The Java client automatically sends `typed_keys=true` on this request.
+- A second search with `size: 0` returns typed `stats`, `value_count`, `avg`, `min`, `max` and `sum` results. A keyword terms bucket contains two tickets and one distinct owner, checked through the client's typed cardinality accessor.
 - Deleting a document changes the result of its existence check.
 
-A successful run prints one line per server. The reference environment uses OpenSearch 3.9.0. This test covers a phrase search without aggregations. It does not check typed aggregation keys, bulk responses, authentication, cancellation, compression, TLS, version discovery or cluster behavior. See [the other client probes](clients.md) for additional coverage.
+A successful run prints one line per server. The reference environment uses OpenSearch 3.9.0. With `typed_keys=true`, RustSearch prefixes response names with their result types. For example, the wire response contains `stats#times`, `sterms#teams` and `cardinality#owners`. The client exposes these as `times`, `teams` and `owners`. Typed terms require a keyword field. A numeric terms field returns HTTP 400, even though numeric metric aggregations are supported. Requests that omit `typed_keys` or set it to false keep the original labels.
+
+This test does not check bulk responses, authentication, cancellation, compression, TLS, version discovery or cluster behavior. See [the other client probes](clients.md) for additional coverage.

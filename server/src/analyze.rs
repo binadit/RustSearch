@@ -1,0 +1,55 @@
+//! Single-string analysis against the active index generation.
+use super::{ApiError, Catalog, Result, admission, invalid, parse_json, query, valid_name};
+use axum::{
+    Json,
+    body::Bytes,
+    extract::{Path, RawQuery, State},
+    http::{HeaderMap, StatusCode},
+};
+use rustsearch_core::analyze::{Analysis, Analyzer};
+use std::sync::Arc;
+
+pub(super) async fn handle(
+    State(catalog): State<Arc<Catalog>>,
+    Path(name): Path<String>,
+    RawQuery(options): RawQuery,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Json<Analysis>> {
+    if headers.contains_key("origin")
+        || !valid_name(&name)
+        || options.is_some_and(|v| !v.is_empty())
+    {
+        return Err(invalid("expected one local index and no query parameters"));
+    }
+    let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        let input = parse_json(&bytes)?;
+        let body = query::object(&input, &["text", "field", "analyzer"])?;
+        let text = input["text"]
+            .as_str()
+            .ok_or_else(|| invalid("expected one text string"))?;
+        let analyzer = match (body.get("field"), body.get("analyzer")) {
+            (Some(field), None) => Analyzer::Field(query::string(field)?),
+            (None, None) => Analyzer::Standard,
+            (None, Some(name)) => match query::string(name)? {
+                "default" | "standard" => Analyzer::Standard,
+                "keyword" => Analyzer::Keyword,
+                _ => return Err(invalid("unsupported analyzer")),
+            },
+            _ => return Err(invalid("choose field or analyzer")),
+        };
+        let indexes = catalog.indices.read().map_err(|_| ApiError::internal())?;
+        let entry = indexes.get(&name).ok_or_else(|| {
+            ApiError(
+                StatusCode::NOT_FOUND,
+                "index_not_found_exception",
+                "unknown index".into(),
+            )
+        })?;
+        Ok(Json(entry.read()?.index.analyze(analyzer, text)?))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+}

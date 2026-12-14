@@ -155,12 +155,17 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | Index management | PUT, GET, HEAD and DELETE on the index, GET `/_mapping` | Explicit mappings are strict. DELETE removes the index. |
 | Documents | PUT, GET and DELETE `/_doc/{id}`, POST `/_update/{id}` | PUT replaces a document. Update requires an existing document. |
 | Create only | POST `/_doc` for a generated ID, PUT or POST `/_create/{id}` for a known ID | A create-only collision returns HTTP 409. Save the generated `_id` for later retrieval. |
+| Analysis (main) | GET or POST `/_analyze` | Read grant. Use one text string with either a text or keyword field or a supported analyzer. Offsets are UTF-16 code units. |
 | Refresh (main) | GET or POST `/_refresh` | Write permission. Reopen the committed local reader. Writes already refresh synchronously. A follower stays on its current snapshot. |
 | Retrieval | GET or HEAD `/_source/{id}`, GET or POST `/_mget` | Up to 256 IDs and 16 MiB per multi-get response. |
 | Bulk | PUT or POST `/_bulk` | NDJSON, one index, up to 10,000 actions. Use `index`, `create` or `delete` once per ID. Only delete always requires `_id`. |
 | Search and count | GET or POST `/_search` and `/_count` with JSON | `match_all`, `match`, `multi_match`, `match_phrase`, `prefix`, `wildcard`, `term`, `terms`, `ids`, `range` and `bool`. One sort key. |
 | Aggregations | `aggs` or `aggregations` in `/_search` | Terms buckets with optional distinct keyword counts. Numeric metrics require main. |
 | Multi-search (main only) | GET or POST `/_msearch` | One index, 1 to 32 searches per NDJSON request. Inspect every result. |
+
+**Check the tokenizer (main only).** Try `POST /tickets/_analyze` with `{"field":"subject","text":"Printer OFFLINE"}`. The two tokens are `printer` and `offline`. The standard analyzer uses the Tantivy index tokenizer. Punctuation and Unicode boundaries can differ from Lucene. Text tokens of 40 UTF-8 bytes or longer are skipped. The limits are 16 KiB of input text and 4,096 tokens.
+
+**Copy an index (main only).** On an authorized local writer, send `POST /_reindex` with `{"source":{"index":"tickets"},"dest":{"index":"tickets-copy"}}`. Requires admin when authentication is enabled. This copies one committed snapshot to a new name, preserving IDs, JSON and mapping mode. Revisions start afresh. Stop upstream writes if you need a consistent cutover. Check the returned counts, verify the destination and retain the original. The copy is synchronous and limited to 100,000 documents and 256 MiB of IDs and encoded JSON. Existing targets, remote sources, scripts, filters and asynchronous jobs are rejected.
 
 **Prevent lost changes (main only).** Read `GET /tickets/_doc/1` from the writer. Copy both returned integers into the query string of a PUT, DELETE or partial update. For example, if the response contains `"_seq_no":17` and `"_primary_term":4`, use `POST /tickets/_update/1?if_seq_no=17&if_primary_term=4` with `{"doc":{"open":false}}`. On HTTP 409 fetch again and reconcile the change. See the [agent guide](AGENTS.md) for missing tokens and retries.
 

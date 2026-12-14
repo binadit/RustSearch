@@ -398,7 +398,7 @@ GET /views/{view_name}/_search	views.search.0	3.0	unverified	-
 GET /{index}	indices.get.0	1.0	partial	benchmarks/parity.mjs
 GET /{index}/_alias	indices.get_alias.2	1.0	unverified	-
 GET /{index}/_alias/{name}	indices.get_alias.3	1.0	unverified	-
-GET /{index}/_analyze	indices.analyze.2	1.0	unverified	-
+GET /{index}/_analyze	indices.analyze.2	1.0	partial	benchmarks/analyze.mjs
 GET /{index}/_count	count.2	1.0	partial	benchmarks/client.cjs
 GET /{index}/_doc/{id}	get.0	1.0	partial	benchmarks/write.mjs
 GET /{index}/_explain/{id}	explain.0	1.0	unverified	-
@@ -613,7 +613,7 @@ POST /_plugins/geospatial/geojson/_upload	geospatial.geojson_upload_post.0	2.11	
 POST /_plugins/ubi/initialize	ubi.initialize.0	1.0	unverified	-
 POST /_rank_eval	rank_eval.1	1.0	unverified	-
 POST /_refresh	indices.refresh.1	1.0	unverified	-
-POST /_reindex	reindex.0	1.0	unverified	-
+POST /_reindex	reindex.0	1.0	partial	benchmarks/reindex.mjs
 POST /_reindex/{task_id}/_rethrottle	reindex_rethrottle.0	1.0	unverified	-
 POST /_remotestore/_restore	remote_store.restore.0	1.0	unverified	-
 POST /_render/template	render_search_template.1	1.0	unverified	-
@@ -644,7 +644,7 @@ POST /{alias}/_rollover	indices.rollover.0	1.0	unverified	-
 POST /{alias}/_rollover/{new_index}	indices.rollover.1	1.0	unverified	-
 POST /{index}/_alias/{name}	indices.put_alias.6	1.0	unverified	-
 POST /{index}/_aliases/{name}	indices.put_alias.9	1.0	unverified	-
-POST /{index}/_analyze	indices.analyze.3	1.0	unverified	-
+POST /{index}/_analyze	indices.analyze.3	1.0	partial	benchmarks/analyze.mjs
 POST /{index}/_bulk	bulk.2	1.0	partial	benchmarks/catalog.mjs
 POST /{index}/_bulk/stream	bulk_stream.2	2.17	unverified	-
 POST /{index}/_cache/clear	indices.clear_cache.1	1.0	unverified	-

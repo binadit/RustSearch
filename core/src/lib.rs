@@ -16,6 +16,7 @@ use time::{
     Date, OffsetDateTime, format_description::well_known::Rfc3339, macros::format_description,
 };
 
+pub mod analyze;
 mod mapping;
 mod metrics;
 pub use metrics::{Metric, MetricKind};

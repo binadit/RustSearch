@@ -2,7 +2,7 @@
 
 Use a disposable local index to check the calls your application needs. The probes use the official clients without custom transports or response adapters. Passing these examples covers the operations below. It does not imply full OpenSearch compatibility.
 
-See the [typed Java probe](java-client.md) for JDK 21. The HTTP server accepts `typed_keys=true` on searches without aggregations. Requests for typed aggregation keys return HTTP 400.
+See the [typed Java probe](java-client.md) for JDK 21. On main, `typed_keys=true` works with the six numeric metrics, keyword terms and cardinality children. Typed terms on numeric fields return HTTP 400.
 
 ## Python
 
