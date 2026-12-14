@@ -146,6 +146,12 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     if name in ("getExplain", "postExplain"):
         if not response["matched"] or response["explanation"]["value"] <= 0:
             raise AssertionError("Expected a positive score for printer")
+    if name == "getExplain":
+        state["base_score"] = response["explanation"]["value"]
+    if name == "postExplain":
+        expected_score = 3 * state.pop("base_score")
+        if abs(response["explanation"]["value"] - expected_score) > expected_score * 1e-5:
+            raise AssertionError("Expected three times the unweighted score")
     if name in ("getDocStats", "getGlobalDocStats"):
         if response["indices"]["tickets"]["primaries"]["docs"]["count"] < 1:
             raise AssertionError("Expected live tickets")

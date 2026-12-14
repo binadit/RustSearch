@@ -18,6 +18,7 @@ use time::{
 
 pub mod analyze;
 mod autocomplete;
+mod boost;
 mod cancel;
 mod cursor;
 mod deletes;

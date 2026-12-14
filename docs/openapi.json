@@ -3098,8 +3098,11 @@
               },
               "example": {
                 "query": {
-                  "match": {
-                    "subject": "printer"
+                  "multi_match": {
+                    "fields": [
+                      "subject^3"
+                    ],
+                    "query": "printer"
                   }
                 }
               }
@@ -7238,8 +7241,8 @@
                 "items": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 128,
-                  "description": "Mapped field path, up to 128 UTF-8 bytes and 16 dot-separated segments."
+                  "maxLength": 136,
+                  "description": "Mapped path of up to 128 UTF-8 bytes with an optional ^factor from 0.001 through 100. At most three decimal places. Use unique fields in a weighted list."
                 },
                 "minItems": 1,
                 "maxItems": 256

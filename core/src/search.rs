@@ -92,35 +92,49 @@ impl Index {
         minimum: Option<&Value>,
         all: bool,
     ) -> Result<Box<dyn Query>> {
+        self.text_with_weights(q, fields, minimum, all, None)
+    }
+
+    fn text_with_weights(
+        &self,
+        q: &str,
+        fields: &[String],
+        minimum: Option<&Value>,
+        all: bool,
+        weighted: Option<Vec<(&str, f32)>>,
+    ) -> Result<Box<dyn Query>> {
         let q = q.trim();
         if q.len() > 4096 || fields.len() > 256 {
             return Err(Error::Invalid("query too large".into()));
         }
         let mut options: Vec<Box<dyn Query>> = Vec::new();
         let mut text_fields = Vec::new();
-        let selected = if fields.is_empty() {
+        let selected = if let Some(weighted) = weighted {
+            weighted
+        } else if fields.is_empty() {
             self.types
                 .iter()
                 .filter_map(|(name, kind)| {
                     (!matches!(kind, FieldType::Vector(_) | FieldType::Nested)
                         && !self.nested.contains_key(name))
-                    .then_some(name)
+                    .then_some((name.as_str(), 1.0))
                 })
                 .collect::<Vec<_>>()
         } else {
-            fields.iter().collect()
+            fields.iter().map(|name| (name.as_str(), 1.0)).collect()
         };
-        for name in selected {
+        for (name, weight) in selected {
             let (field, kind) = self.field(name)?;
             if minimum.is_some() && kind != FieldType::Text {
                 return Err(Error::Invalid("match minimum requires a text field".into()));
             }
             match kind {
-                FieldType::Keyword => options.push(Box::new(TermQuery::new(
+                FieldType::Keyword => options.push(crate::boost::term(
                     Term::from_field_text(field, q),
                     IndexRecordOption::Basic,
-                ))),
-                FieldType::Text => text_fields.push(field),
+                    weight,
+                )),
+                FieldType::Text => text_fields.push((field, weight)),
                 _ if fields.is_empty() => (),
                 _ => return Err(Error::Invalid(format!("cannot search {name} as text"))),
             }
@@ -131,7 +145,7 @@ impl Index {
             }
             return Ok(Box::new(AllQuery));
         }
-        if let Some(&first) = text_fields.first() {
+        if let Some(&(first, _)) = text_fields.first() {
             let mut analyzer = self.engine.tokenizer_for_field(first)?;
             let mut stream = analyzer.token_stream(q);
             let mut words = Vec::new();
@@ -141,9 +155,15 @@ impl Index {
                 }
                 let terms = text_fields
                     .iter()
-                    .map(|field| Term::from_field_text(*field, &stream.token().text))
+                    .map(|&(field, weight)| {
+                        let term = Term::from_field_text(field, &stream.token().text);
+                        (
+                            Occur::Should,
+                            crate::boost::term(term, IndexRecordOption::WithFreqs, weight),
+                        )
+                    })
                     .collect();
-                words.push(Box::new(BooleanQuery::new_multiterms_query(terms)) as Box<dyn Query>);
+                words.push(Box::new(BooleanQuery::new(terms)) as Box<dyn Query>);
             }
             if !all || minimum.is_some() {
                 // A minimum only counts optional tokens. With AND there are
@@ -196,7 +216,9 @@ impl Index {
             Clause::MatchBoolPrefix { field, query, all } => {
                 self.autocomplete_query(field, query, *all, searcher, cancel)
             }
-            Clause::Match(fields, q) => self.text_query(q, fields, None, true),
+            Clause::Match(fields, q) => {
+                self.text_with_weights(q, fields, None, true, crate::boost::fields(fields)?)
+            }
             Clause::MatchMinimum(field, q, minimum) => {
                 self.text_query(q, std::slice::from_ref(field), Some(minimum), false)
             }
