@@ -17,6 +17,7 @@ Build the current checkout and run as a non-root user with Node.js 22.13+,
 cargo build --locked -p rustsearch-server
 node benchmarks/postgres-outbox.mjs
 node benchmarks/postgres-outbox.mjs --expiry
+node benchmarks/postgres-outbox.mjs --snapshot
 ```
 
 The [probe](../benchmarks/postgres-outbox.mjs) starts PostgreSQL in a private
@@ -35,6 +36,53 @@ acknowledgements with actual stored documents and verifies:
 - With `--expiry`, the probe restarts its private PostgreSQL server, waits 65
   seconds after deletion and checks that all three old events still exist but
   no request resends them. The document remains absent until a new insert.
+
+## Snapshot catch-up on main
+
+The optional `--snapshot` probe starts with 70 synthetic products. It inserts
+them **before** creating the triggers in the same private setup transaction.
+No writer can enter between those steps. The test never disables a trigger
+and accepts no existing table, connection or trigger configuration.
+
+The [snapshot helper](../tools/postgres-snapshot.sql) is a one-time extension
+for that fixture. It uses the original outbox and dispatcher.
+
+1. Choose and persist one UUID for the snapshot before starting. Call
+   `rs_feed.capture_snapshot(uuid)` once. One PostgreSQL statement copies
+   all products without a clock to a persistent staging table. Products with
+   a visible clock already have an event history. Retrying with the same UUID
+   returns zero and leaves the staged rows untouched, even after completion.
+   A different UUID fails. The UUID identifies the operation and confers no
+   permissions.
+2. Call `rs_feed.backfill_snapshot(uuid)` once per transaction, committing
+   each batch. Each call consumes up to 32 staged rows and returns the
+   number consumed, including rows superseded by newer events. Stop at
+   zero. Interrupted batches roll back their clocks, events and staging
+   changes together. Resume with the original UUID.
+3. Run the existing dispatcher during or after the backfill. Each snapshot
+   row can create version 1 only when it wins the unique per-SKU clock.
+   A racing insert, update or delete that claimed the clock first wins
+   instead. Later changes on an already staged and queued key increment
+   the same clock. A permanent clock prevents a stale snapshot candidate
+   from recreating a deleted product.
+
+The first capture is a full materialization in one transaction. Budget for
+its duration, WAL, the full snapshot payload and retained outbox history.
+The 32-row limit applies to subsequent backfill and delivery batches.
+A snapshot payload above 32 KiB aborts capture. Keep the fixture schema
+fixed and use the same exclusive target throughout. A zero backfill count
+does not imply that delivery has caught up or that all source transactions
+have committed. Keep dispatching new events. The fixture has no general
+WAL reader, automatic snapshot scheduler or atomic cutover.
+
+On PostgreSQL 16.15 the probe observed a blocked second batch through
+`pg_blocking_pids` before releasing the transaction holding the earliest
+ticket. It also checked a rolled-back batch, updates and deletions on both
+sides of the batch boundary, a new product, a dispatcher crash after an
+HTTP commit and a PostgreSQL restart. Batches consumed 32, 32 and 6 rows.
+The final checks compared all fields and external versions of 69 live
+documents, confirmed two deletions and verified that retrying did not
+extend the 73-event history or issue another bulk request.
 
 ## Try it manually
 

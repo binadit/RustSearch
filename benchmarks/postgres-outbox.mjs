@@ -1,16 +1,16 @@
 // Optional local-only integration. No supplied database, service or credentials.
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
-import {mkdtempSync,writeFileSync,rmSync,existsSync} from 'node:fs';
+import {mkdtempSync,readFileSync,writeFileSync,rmSync,existsSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {join,resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
-assert.ok(process.argv.length===2 || (process.argv.length===3 && process.argv[2]==='--expiry'));
+assert.ok(process.argv.length===2 || (process.argv.length===3 && ['--expiry','--snapshot'].includes(process.argv[2])));
 assert.notEqual(process.getuid(),0);
 const root=fileURLToPath(new URL('../',import.meta.url));
 const dir=mkdtempSync('/tmp/rs-outbox-'), db=join(dir,'pg');
@@ -112,18 +112,7 @@ async function until(test) {
   throw Error('timed out waiting for fixture state');
 }
 const ack=()=>sql("SELECT acknowledged FROM rs_feed.clock WHERE sku='000042'");
-try{
-  execute('initdb',['-D',db,'--auth-local=trust','--auth-host=reject','--encoding=UTF8','--locale=C','--username=fixture']);
-  execute('pg_ctl',['-D',db,'-l',join(dir,'pg.log'),'-o',"-c listen_addresses='' -k "+dir+' -p 5432','-w','start']);
-  assert.equal(sql('SHOW listen_addresses'),'');
-  execute('psql',[...psql,'-f',join(root,'tools/postgres-outbox.sql')]);
-  const auth=join(dir,'auth');
-  writeFileSync(auth,token+' admin\n',{mode:0o600});
-  rust=child(resolve(process.env.CARGO_TARGET_DIR||join(root,'target'),'debug/rustsearch'),
-    ['--data',join(dir,'data'),'--bind','127.0.0.1:0','--auth-file',auth]);
-  port=(await waitLine(rust,/^RustSearch listening on http:\/\/127\.0\.0\.1:[0-9]+$/)).split(':').at(-1);
-  relay.listen(0,'127.0.0.1');
-  await once(relay,'listening');
+async function liveProbe() {
   const late=child('psql',psql);
   late.stdin.write("BEGIN; INSERT INTO rs_feed.products VALUES ('late','hidden',0,false); SELECT 'staged';\n");
   await waitLine(late,/^staged$/);
@@ -195,6 +184,133 @@ try{
   await run(1);
   assert.equal(ack(),'5');
   console.log('PostgreSQL outbox passed: late commit, rollback, crash/retry, partial failure, delete, ID reuse, follow, missing and replaced targets'+(process.argv[2]?', 65s expiry':''));
+}
+
+function install() {
+  const path=join(root,'tools/postgres-outbox.sql');
+  if (process.argv[2]!=='--snapshot') return execute('psql',[...psql,'-f',path]);
+  const script=readFileSync(path,'utf8');
+  // Populate only this new private table inside its creation transaction.
+  // Never disable an existing trigger or touch any external table.
+  const boundary='CREATE TRIGGER product_event ';
+  assert.equal(script.split(boundary).length,2);
+  sql(script.replace(boundary,`
+    INSERT INTO rs_feed.products
+    SELECT 'p'||lpad(i::text,3,'0'), 'Item '||i, i*10, i%2=0 FROM generate_series(1,70) i;
+    `+boundary));
+  assert.equal(sql('SELECT count(*) FROM rs_feed.products'),'70');
+  assert.equal(sql('SELECT count(*) FROM rs_feed.events'),'0');
+}
+
+async function snapshotProbe() {
+  execute('psql',[...psql,'-f',join(root,'tools/postgres-snapshot.sql')]);
+  const id=randomUUID();
+  const capture=`SELECT rs_feed.capture_snapshot('${id}');`;
+  const step=`SELECT rs_feed.backfill_snapshot('${id}');`;
+  const pending=()=>sql('SELECT count(*) FROM rs_feed.snapshot_rows');
+  const events=()=>sql('SELECT count(*) FROM rs_feed.events');
+  const wrongIdentity=fn=>{
+    const cmd=spawnSync('psql',psql,{env,encoding:'utf8',timeout:5000,
+      input:`SELECT rs_feed.${fn}('${randomUUID()}');`});
+    assert.equal(cmd.status,3);
+    assert.match(cmd.stderr,/snapshot identity mismatch/);
+  };
+  wrongIdentity('backfill_snapshot');
+  // Capture an older version of p040 while its update holds ticket 1.
+  const late=child('psql',psql);
+  late.stdin.write("BEGIN; UPDATE rs_feed.products SET label='late' WHERE sku='p040'; SELECT 'staged';\n");
+  await waitLine(late,/^staged$/);
+  assert.equal(sql(capture),'70');
+  assert.equal(sql("SELECT payload->>'label' FROM rs_feed.snapshot_rows WHERE sku='p040'"),'Item 40');
+  assert.equal(sql('BEGIN; '+step+' ROLLBACK;'),'32');
+  assert.equal(pending(),'70');
+  assert.equal(events(),'0');
+  assert.equal(sql(step),'32');
+  assert.equal(pending(),'38');
+  assert.equal(sql(capture),'0');
+  assert.equal(pending(),'38');
+  // Change previously processed and still pending keys in one transaction.
+  sql(`BEGIN;
+    UPDATE rs_feed.products SET label=NULL,amount=9007199254740993 WHERE sku='p001';
+    DELETE FROM rs_feed.products WHERE sku IN ('p002','p053');
+    UPDATE rs_feed.products SET available=false,amount=-9223372036854775808 WHERE sku='p052';
+    INSERT INTO rs_feed.products VALUES ('p071','added',0,true);
+    COMMIT;`);
+  await crash();
+  assert.equal(sql('SELECT sum(acknowledged) FROM rs_feed.clock'),'0');
+  await run();
+  assert.equal((await request('/feed/_doc/p040')).status,404);
+  assert.equal(sql('SELECT count(*) FROM rs_feed.clock WHERE acknowledged>0'),'35');
+
+  // Observe the actual lock wait, rather than relying on a sleep. This batch
+  // would resurrect stale snapshot data without the per-key clock check.
+  const batch=child('psql',psql);
+  const closed=once(batch,'close');
+  let consumed='';
+  batch.stdout.on('data',chunk=>{consumed+=chunk;});
+  batch.stdin.end("SET application_name='fixture-backfill'; SET statement_timeout='15s'; "+step+"\n");
+  await until(async()=>sql(`SELECT count(*) FROM pg_stat_activity
+    WHERE application_name='fixture-backfill' AND cardinality(pg_blocking_pids(pid))>0`)==='1');
+  const committed=once(late,'close');
+  late.stdin.end('COMMIT;\n');
+  assert.equal((await committed)[0],0);
+  assert.equal((await closed)[0],0);
+  assert.equal(consumed.trim(),'32');
+  assert.equal(sql("SELECT ticket FROM rs_feed.events WHERE sku='p040'"),'1');
+  assert.equal(pending(),'6');
+  execute('pg_ctl',['-D',db,'-l',join(dir,'pg.log'),'-o',"-c listen_addresses='' -k "+dir+' -p 5432','-m','fast','-w','restart']);
+  assert.equal(sql(capture),'0');
+  wrongIdentity('capture_snapshot');
+  wrongIdentity('backfill_snapshot');
+  assert.equal(pending(),'6');
+  assert.equal(sql(step),'6');
+  assert.equal(sql(step),'0');
+  assert.equal(sql(capture),'0');
+  assert.equal(events(),'73');
+  await run();
+  const before=writes;
+  assert.equal(sql(step),'0');
+  await run();
+  assert.equal(writes,before);
+  assert.equal(events(),'73');
+  assert.equal(sql('SELECT count(*) FROM rs_feed.clock WHERE issued<>acknowledged'),'0');
+  assert.equal(sql('SELECT count(*) FROM rs_feed.products'),'69');
+  assert.equal(sql(`SELECT count(*) FROM rs_feed.events
+    WHERE (sku='p040' AND payload->>'label'='late')
+       OR (sku='p053' AND payload IS NULL)
+       OR (sku='p052' AND payload->>'amount'='-9223372036854775808')`),'3');
+  // Check every live key, field and exact version. The count excludes extras.
+  const expected=sql(`SELECT json_build_array(p.sku,p.label,p.amount::text,p.available,c.issued)
+    FROM rs_feed.products p JOIN rs_feed.clock c USING (sku) ORDER BY p.sku`).split('\n');
+  assert.equal(expected.length,69);
+  assert.equal(JSON.parse((await request('/feed/_count')).text).count,expected.length);
+  for(const line of expected) {
+    const [sku,label,amount,available,version]=JSON.parse(line);
+    const reply=await request('/feed/_doc/'+sku);
+    assert.equal(reply.status,200);
+    const row=JSON.parse(reply.text,(key,value,ctx)=>key==='amount'?ctx.source:value);
+    assert.equal(row._id,sku);
+    assert.equal(row._version,version);
+    assert.deepEqual(row._source,{sku,label,amount,available});
+  }
+  for(const sku of ['p002','p053']) assert.equal((await request('/feed/_doc/'+sku)).status,404);
+  console.log('Snapshot catch-up passed: 70 staged, batches 32/32/6, 73 events, 69 exact documents, two absent IDs, no replay');
+}
+
+try{
+  execute('initdb',['-D',db,'--auth-local=trust','--auth-host=reject','--encoding=UTF8','--locale=C','--username=fixture']);
+  execute('pg_ctl',['-D',db,'-l',join(dir,'pg.log'),'-o',"-c listen_addresses='' -k "+dir+' -p 5432','-w','start']);
+  assert.equal(sql('SHOW listen_addresses'),'');
+  install();
+  const auth=join(dir,'auth');
+  writeFileSync(auth,token+' admin\n',{mode:0o600});
+  rust=child(resolve(process.env.CARGO_TARGET_DIR||join(root,'target'),'debug/rustsearch'),
+    ['--data',join(dir,'data'),'--bind','127.0.0.1:0','--auth-file',auth]);
+  port=(await waitLine(rust,/^RustSearch listening on http:\/\/127\.0\.0\.1:[0-9]+$/)).split(':').at(-1);
+  relay.listen(0,'127.0.0.1');
+  await once(relay,'listening');
+  if (process.argv[2]==='--snapshot') await snapshotProbe();
+  else await liveProbe();
 }finally{
   relay.closeAllConnections();
   relay.close();

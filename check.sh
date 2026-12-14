@@ -51,6 +51,7 @@ node benchmarks/csv.mjs
 if [[ ${RUSTSEARCH_TEST_POSTGRESQL:-0} == 1 ]]; then
   bash benchmarks/postgresql.sh
   node benchmarks/postgres-outbox.mjs
+  node benchmarks/postgres-outbox.mjs --snapshot
 fi
 node benchmarks/metrics.mjs "$port"
 node benchmarks/filter-aggregation.mjs "$port"
