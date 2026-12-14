@@ -206,6 +206,7 @@ impl Revision {
 struct Writer {
     inner: IndexWriter,
     deleted: deletes::History,
+    can_restore: bool,
 }
 
 pub struct Index {
@@ -261,15 +262,15 @@ impl Index {
             };
         }
         std::fs::create_dir_all(&path)?;
-        Self::attach(tantivy::Index::create_in_dir(path, builder.build())?)
+        Self::attach(tantivy::Index::create_in_dir(path, builder.build())?, true)
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::attach(tantivy::Index::open_in_dir(path)?)
+        Self::attach(tantivy::Index::open_in_dir(path)?, false)
     }
 
     // Derive the mapping from Tantivy's committed schema, avoiding a second metadata file.
-    fn attach(engine: tantivy::Index) -> Result<Self> {
+    fn attach(engine: tantivy::Index, can_restore: bool) -> Result<Self> {
         use tantivy::schema::FieldType as Kind;
         let schema = engine.schema();
         let id = schema.get_field("_id")?;
@@ -306,6 +307,7 @@ impl Index {
             reader,
             writer: Mutex::new(Some(Writer {
                 inner: writer,
+                can_restore,
                 deleted,
             })),
             types,
@@ -324,14 +326,73 @@ impl Index {
 
     /// Stream one committed snapshot, excluding deletions and superseded rows.
     pub fn visit_documents(&self, mut f: impl FnMut(String, Value) -> Result<()>) -> Result<()> {
-        self.visit_revisions(|id, source, _, _| f(id, source))
+        self.visit_revisions(self.reader.searcher(), |id, source, _, _| f(id, source))
+    }
+
+    /// Stream one committed snapshot and return its unexpired deletion markers.
+    /// Keep a reader generation and its history together, but release the writer
+    /// before the first callback. Restore with a new, independent primary term.
+    pub fn visit_versioned(
+        &self,
+        mut f: impl FnMut(String, Value, u64) -> Result<()>,
+    ) -> Result<Value> {
+        let (searcher, mut history) = {
+            let guard = self.writer.lock().map_err(|_| Error::WriterUnavailable)?;
+            let writer = guard.as_ref().ok_or(Error::WriterUnavailable)?;
+            (self.reader.searcher(), writer.deleted.clone())
+        };
+        self.visit_revisions(searcher, |id, source, _, version| {
+            if version > i64::MAX as u64 {
+                return Err(Error::Corrupt);
+            }
+            f(id, source, version)
+        })?;
+        let now = deletes::now_ms()?;
+        history.retain(|_, marker| marker.active(now));
+        serde_json::to_value(history).map_err(|_| Error::Corrupt)
+    }
+
+    /// Finalize a freshly created, unpublished staging index after importing
+    /// each live ID once. Discard the staging directory on any restore error.
+    pub fn restore_deletions(&self, history: Value) -> Result<()> {
+        let mut guard = self.writer.lock().map_err(|_| Error::WriterUnavailable)?;
+        let writer = guard.as_mut().ok_or(Error::WriterUnavailable)?;
+        let clock = Revision {
+            seq_no: self.next.load(Ordering::Relaxed),
+            primary_term: self.term,
+        };
+        if !writer.can_restore || !writer.deleted.is_empty() || clock.seq_no != self.num_docs() {
+            return Err(Error::Invalid(
+                "restore requires a fresh staging index with unique IDs".into(),
+            ));
+        }
+        let (history, payload) = deletes::restored(clock, history, deletes::now_ms()?)?;
+        if !history.is_empty() {
+            let terms = history.keys().map(|id| Term::from_field_text(self.id, id));
+            let query = tantivy::query::TermSetQuery::new(terms);
+            if self
+                .reader
+                .searcher()
+                .search(&query, &tantivy::collector::Count)?
+                != 0
+            {
+                return Err(Error::Corrupt);
+            }
+            if let Err(error) = Self::commit_clock(&mut writer.inner, &payload) {
+                *guard = None;
+                return Err(error);
+            }
+            writer.deleted = history;
+        }
+        writer.can_restore = false;
+        Ok(())
     }
 
     fn visit_revisions(
         &self,
+        searcher: tantivy::Searcher,
         mut f: impl FnMut(String, Value, Option<Revision>, u64) -> Result<()>,
     ) -> Result<()> {
-        let searcher = self.reader.searcher();
         for (segment, reader) in searcher.segment_readers().iter().enumerate() {
             for id in reader.doc_ids_alive() {
                 let address = tantivy::DocAddress::new(segment as u32, id);
@@ -369,6 +430,7 @@ impl Index {
         {
             let mut guard = target.writer.lock().map_err(|_| Error::WriterUnavailable)?;
             let writer = guard.as_mut().ok_or(Error::WriterUnavailable)?;
+            writer.can_restore = false;
             let original = self.writer.lock().map_err(|_| Error::WriterUnavailable)?;
             writer.deleted = original
                 .as_ref()
@@ -376,7 +438,7 @@ impl Index {
                 .deleted
                 .clone();
             drop(original);
-            self.visit_revisions(|id, source, rev, version| {
+            self.visit_revisions(self.reader.searcher(), |id, source, rev, version| {
                 let mut doc = target.document(&id, source)?;
                 if let Some(rev) = rev {
                     rev.store(&mut doc, target.source, version);
@@ -500,8 +562,12 @@ impl Index {
         let mut staged = Vec::with_capacity(changes.len());
         let mut errors = Vec::with_capacity(changes.len());
         for (id, source, version) in changes {
-            let doc = validate_id(&id)
-                .and_then(|_| source.map(|value| self.document(&id, value)).transpose());
+            let doc = validate_id(&id).and_then(|_| {
+                if version.is_some_and(|v| v > i64::MAX as u64) {
+                    return Err(Error::Invalid("version out of range".into()));
+                }
+                source.map(|value| self.document(&id, value)).transpose()
+            });
             match doc {
                 Ok(doc) => {
                     staged.push((id, doc, version));
@@ -550,7 +616,10 @@ impl Index {
                 } else {
                     0
                 };
-                prior.checked_add(1).ok_or(Error::WriterUnavailable)?
+                prior
+                    .checked_add(1)
+                    .filter(|v| *v <= i64::MAX as u64)
+                    .ok_or(Error::WriterUnavailable)?
             };
             operations.push(UserOperation::Delete(Term::from_field_text(self.id, &id)));
             if let Some(mut doc) = doc {

@@ -35,8 +35,9 @@ replica=$!
 r=$(endpoint "$work/r")
 until_count 1
 [[ $(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$r/books") == 403 ]]
-call -X PUT "$p/books/_doc/b" -d '{"title":"Travel","year":2024}' >/dev/null
+call -X PUT "$p/books/_doc/b?version=88&version_type=external" -d '{"title":"Travel","year":2024}' >/dev/null
 until_count 2
+call "$r/books/_doc/b" | jq -e '._version==88'
 call "$r/books/_source/b" | jq -e '.year==2024'
 call -X DELETE "$p/books/_doc/a" >/dev/null
 until_count 1
@@ -49,6 +50,7 @@ if "$binary" --restore "$work/feed/current.rsnap" --data "$work/restored" 2>/dev
 "$binary" --bind 127.0.0.1:0 --data "$work/restored" >"$work/restored.log" &
 primary=$!
 restored=$(endpoint "$work/restored.log")
+call "$restored/books/_doc/b" | jq -e '._version==88'
 call "$restored/books/_source/b" | jq -e '.year==2024'
 call -X PUT "$restored/books/_doc/c" -d '{"author":"John"}' | jq -e '.result=="created"'
 echo broken >"$work/feed/current.rsnap"

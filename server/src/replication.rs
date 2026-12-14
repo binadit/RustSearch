@@ -153,7 +153,7 @@ fn synchronize(c: &Catalog, feed: &Feed) -> Outcome<()> {
 
 fn export(c: &Catalog, dir: &Path) -> Outcome<String> {
     let mut file = tempfile::Builder::new()
-        .prefix("rs1-")
+        .prefix("rs2-")
         .rand_bytes(20)
         .tempfile_in(dir)?;
     let id = file
@@ -181,10 +181,11 @@ fn export(c: &Catalog, dir: &Path) -> Outcome<String> {
                 gen_data.index.schema(),
                 gen_data.path.is_some()
             ]))?;
-            gen_data.index.visit_documents(|key, doc| {
-                row(json!([null, key, doc]))?;
+            let deleted = gen_data.index.visit_versioned(|key, doc, version| {
+                row(json!([null, key, doc, version]))?;
                 Ok(())
             })?;
+            row(json!([null, deleted]))?;
         }
         writeln!(writer, "{}", crc.finalize())?;
         writer.flush()?;
@@ -238,6 +239,7 @@ fn decode(file: &Path, parent: &Path, previous: &str) -> Outcome<Option<Snapshot
     let mut storage = None;
     let mut indexes = HashMap::new();
     let mut id = String::new();
+    let mut versioned = false;
     let mut current = None;
     let mut batch = Vec::new();
     let mut bytes = 0;
@@ -260,7 +262,10 @@ fn decode(file: &Path, parent: &Path, previous: &str) -> Outcome<Option<Snapshot
                 return Err("bad snapshot checksum".into());
             }
             if let Some((name, index)) = current.take() {
-                finish(&mut indexes, name, index, batch)?
+                if versioned {
+                    return Err("missing deletion history".into());
+                }
+                finish(&mut indexes, name, index, batch, None)?
             }
             break;
         }
@@ -273,9 +278,10 @@ fn decode(file: &Path, parent: &Path, previous: &str) -> Outcome<Option<Snapshot
             1 if id.is_empty() => {
                 id = fields[0]
                     .as_str()
-                    .filter(|s| s.starts_with("rs1-") && s.len() == 24)
+                    .filter(|s| (s.starts_with("rs1-") || s.starts_with("rs2-")) && s.len() == 24)
                     .ok_or("unknown snapshot format")?
                     .to_owned();
+                versioned = id.starts_with("rs2-");
                 if previous == id {
                     return Ok(None);
                 }
@@ -287,7 +293,10 @@ fn decode(file: &Path, parent: &Path, previous: &str) -> Outcome<Option<Snapshot
             }
             3 if !id.is_empty() && fields[0].is_string() => {
                 if let Some((name, index)) = current.take() {
-                    finish(&mut indexes, name, index, std::mem::take(&mut batch))?
+                    if versioned {
+                        return Err("missing deletion history".into());
+                    }
+                    finish(&mut indexes, name, index, std::mem::take(&mut batch), None)?
                 }
                 let name = fields[0]
                     .as_str()
@@ -315,15 +324,33 @@ fn decode(file: &Path, parent: &Path, previous: &str) -> Outcome<Option<Snapshot
                 ));
                 bytes = 0;
             }
-            3 if fields[0].is_null() => {
+            2 if versioned && fields[0].is_null() && fields[1].is_object() => {
+                let (name, index) = current.take().ok_or("missing snapshot index")?;
+                finish(
+                    &mut indexes,
+                    name,
+                    index,
+                    std::mem::take(&mut batch),
+                    Some(fields[1].take()),
+                )?;
+            }
+            n if n == (if versioned { 4 } else { 3 }) && fields[0].is_null() => {
                 let (_, index) = current.as_ref().ok_or("missing schema")?;
                 batch.push((
                     fields[1].as_str().ok_or("missing id")?.to_owned(),
                     Some(fields[2].take()),
+                    if versioned {
+                        fields[3]
+                            .as_u64()
+                            .filter(|v| *v <= i64::MAX as u64)
+                            .ok_or("invalid document version")?
+                    } else {
+                        1
+                    },
                 ));
                 bytes += buf.len();
                 if batch.len() >= 1000 || bytes >= 8 * 1024 * 1024 {
-                    index.bulk(std::mem::take(&mut batch))?;
+                    index.write_versioned(std::mem::take(&mut batch), false)?;
                     bytes = 0;
                 }
             }
@@ -340,10 +367,14 @@ fn finish(
     indexes: &mut HashMap<String, Entry>,
     name: String,
     index: Index,
-    batch: Vec<(String, Option<serde_json::Value>)>,
+    batch: super::Changes,
+    deleted: Option<Value>,
 ) -> Outcome<()> {
     if !batch.is_empty() {
-        index.bulk(batch)?;
+        index.write_versioned(batch, false)?;
+    }
+    if let Some(history) = deleted {
+        index.restore_deletions(history)?;
     }
     indexes.insert(name, Entry::new(index, None));
     Ok(())

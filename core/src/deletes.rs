@@ -9,6 +9,7 @@ const MAX_ENTRIES: usize = 32_768;
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Marker {
     pub version: u64,
     expires_ms: u64,
@@ -56,6 +57,37 @@ pub(super) fn load(data: &str, now: u64) -> Result<(Revision, History)> {
     }
     deleted.retain(|_, marker| marker.active(now));
     Ok((clock, deleted))
+}
+
+/// Validate the entire input before discarding expired entries. Even an old
+/// snapshot must meet the same byte and count limits as a live commit.
+pub(super) fn restored(
+    clock: Revision,
+    value: serde_json::Value,
+    now: u64,
+) -> Result<(History, String)> {
+    if value.as_object().ok_or(Error::Corrupt)?.len() > MAX_ENTRIES {
+        return Err(Error::DeleteCapacity);
+    }
+    let mut history: History = serde_json::from_value(value).map_err(|_| Error::Corrupt)?;
+    for (id, marker) in &history {
+        validate_id(id)?;
+        if marker.version > i64::MAX as u64
+            || marker.expires_ms == 0
+            || marker.expires_ms > now.saturating_add(TTL_MS)
+        {
+            return Err(Error::Corrupt);
+        }
+    }
+    let encoded = payload(clock, &history)?;
+    let count = history.len();
+    history.retain(|_, marker| marker.active(now));
+    let encoded = if count == history.len() {
+        encoded
+    } else {
+        payload(clock, &history)?
+    };
+    Ok((history, encoded))
 }
 
 pub(super) fn payload(clock: Revision, deleted: &History) -> Result<String> {

@@ -31,6 +31,14 @@ curl -fsS http://127.0.0.1:19265/books/_source/1
 
 A write can succeed before it reaches the feed. Poll for the document you wrote before relying on a follower. Equal generation IDs alone do not prove that the primary is alive or that recent changes were exported.
 
+## Snapshot compatibility on main
+
+Upgrade followers before the publisher. New readers accept legacy `rs1-` and current `rs2-` generations. Older readers cannot read rs2. An older running follower can keep serving stale data when the writer changes format. Verify `error: false`, check the new generation prefix and read back a recent document and its version.
+
+Each rs2 index includes live source versions and a required deletion history from the same committed reader state. The original expiry times are absolute. Keep system clocks aligned. An expired deletion no longer blocks stale writes. Older snapshots contain no history and restored documents start at version 1. In both formats the restored index issues new local revision tokens. Read fresh tokens from the new writer before attempting conditional updates.
+
+Back up the last trusted rs1 file before switching publishers if you need to roll back to an older binary. Use an isolated feed and a fresh destination for recovery. Reconcile subsequent changes from your authoritative source before resuming writes. A snapshot excludes local aliases, import ownership markers and authentication configuration. Never resume an import on a restored copy.
+
 ## Behavior during failure
 
 - The publisher takes an exclusive writer lock on the feed. Use a new dedicated feed for each dataset. Never reuse an existing feed with a different primary. A publisher replaces the feed snapshot on startup.
@@ -67,3 +75,7 @@ The first process serves requests. The second prints a waiting message and block
 The first run pins the address and canonical credential file path in `.failover.json` without storing credentials there. Keep that path stable. Stop both processes before changing configuration. To leave this mode, stop the standby first, stop the writer, back up the directory and move the marker outside the directory before restarting with explicit authentication. Older binaries ignore this marker. Never edit or remove lock files.
 
 A hung process can retain the lock. There is no host, disk or network failover, quorum or live copying in this mode. Use only a trusted local filesystem. Do not combine with publishing, following or restoring. Run `bash benchmarks/failover.sh target/debug/rustsearch` for the disposable crash and credential reload test.
+
+## Rehearse a reader-first upgrade
+
+Run `bash benchmarks/snapshot-upgrade.sh target/debug/rustsearch /path/to/rs1-cli` with trusted binaries. The comparison used an rs1 executable built from 5c98549. It starts with a new follower reading a legacy feed. Version 88 initially appears as 1 because the old feed omits versions. After upgrading the publisher against its original data directory, the same running follower must read version 88. The test also checks that the old executable refuses rs2 recovery and that the new one can still restore a saved rs1 file.
