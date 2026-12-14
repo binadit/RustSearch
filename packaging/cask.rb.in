@@ -1,0 +1,13 @@
+cask "rustsearch-cli" do
+  version "@VERSION@"
+  sha256 "@MAC_ARM@"
+
+  url "https://github.com/binadit/RustSearch/releases/download/v#{version}/rustsearch-#{version}-macos-aarch64-notarized.tar.gz"
+  name "RustSearch CLI"
+  desc "Local JSON search server with a subset of the OpenSearch HTTP API"
+  homepage "https://github.com/binadit/RustSearch"
+
+  depends_on arch: :arm64
+
+  binary "rustsearch"
+end

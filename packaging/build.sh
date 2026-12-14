@@ -13,7 +13,8 @@ archive() {
   COPYFILE_DISABLE=1 tar -czf "$asset" LICENSE -C "$PWD/$out" THIRD-PARTY-NOTICES.txt -C "$PWD/target/$2/release" rustsearch
   shasum -a 256 "$asset" | awk '{print $1}'
 }
-mac=$(archive macos-aarch64 aarch64-apple-darwin)
+bash packaging/sign-macos.sh
+mac=$(archive macos-aarch64-notarized signed)
 arm=$(archive linux-aarch64 aarch64-unknown-linux-musl)
 intel=$(archive linux-x86_64 x86_64-unknown-linux-musl)
 render() {
@@ -21,6 +22,7 @@ render() {
 }
 render packaging/install.sh.in install.sh
 render packaging/formula.rb.in Formula/rustsearch.rb
+render packaging/cask.rb.in Casks/rustsearch-cli.rb
 chmod +x install.sh
 cp install.sh "$out/"
 (cd "$out" && shasum -a 256 ./*.tar.gz install.sh >SHA256SUMS && shasum -a 256 -c SHA256SUMS)

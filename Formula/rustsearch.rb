@@ -6,8 +6,8 @@ class Rustsearch < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.1/rustsearch-0.2.0-beta.1-macos-aarch64.tar.gz"
-      sha256 "e173e415cd8289378a01e263ea0e8845d93de7ace6d21050b00c79d32748b17a"
+      url "https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.1/rustsearch-0.2.0-beta.1-macos-aarch64-notarized.tar.gz"
+      sha256 "f9e58a45d6c9149f46b476625a2d77da40af93b25c5f7fa2dc19b40d2f90b0e2"
     end
     on_intel do
       url "https://github.com/binadit/RustSearch.git", tag: "v0.2.0-beta.1"

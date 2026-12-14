@@ -6,7 +6,7 @@ class Rustsearch < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/binadit/RustSearch/releases/download/v@VERSION@/rustsearch-@VERSION@-macos-aarch64.tar.gz"
+      url "https://github.com/binadit/RustSearch/releases/download/v@VERSION@/rustsearch-@VERSION@-macos-aarch64-notarized.tar.gz"
       sha256 "@MAC_ARM@"
     end
     on_intel do

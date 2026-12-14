@@ -4,15 +4,17 @@ RustSearch is a local HTTP search engine. You need Git, Rust with Cargo and a na
 
 ## Install the 0.2.0-beta.1 prerelease
 
-### Homebrew
+### Homebrew on Apple Silicon
 
 ```sh
 brew tap binadit/rustsearch https://github.com/binadit/RustSearch.git
-brew install binadit/rustsearch/rustsearch
+brew install --cask binadit/rustsearch/rustsearch-cli
 rustsearch --version
 ```
 
-The tap lives in the same repository as the code. Apple Silicon and Linux use SHA-256 checked release archives. Intel macOS uses the tagged Rust sources and requires a compiler. Intel macOS has not been tested on hardware. If you already installed with Cargo, check `command -v rustsearch` before updating.
+This cask uses the Developer ID signed and Apple-notarized command-line binary. The original beta archive without the `-notarized` suffix is superseded. Verify the signed archive with the matching .sha256 file on the release page.
+
+The tap lives in the same repository as the code. With the tap installed, Linux and Intel macOS users can use `brew install binadit/rustsearch/rustsearch`. Choose one installation method to avoid duplicate executables. The Apple Silicon cask and Linux installer use SHA-256 checked release archives. Intel macOS uses the tagged Rust sources and requires a compiler. Intel macOS has not been tested on hardware. If you already installed with Cargo, check `command -v rustsearch` before updating.
 
 ### Linux x86-64 or ARM64
 

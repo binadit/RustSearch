@@ -14,12 +14,14 @@ A practical detail matters for search results. Twelve matching shoe sizes might 
 
 ## Install RustSearch
 
-**Homebrew**
+**Homebrew on Apple Silicon**
 
 ```sh
 brew tap binadit/rustsearch https://github.com/binadit/RustSearch.git
-brew install binadit/rustsearch/rustsearch
+brew install --cask binadit/rustsearch/rustsearch-cli
 ```
+
+The cask installs the Developer ID signed and Apple-notarized CLI. For other Homebrew platforms see [installation options](docs/installation.md).
 
 **Linux x86-64 and ARM64**
 
