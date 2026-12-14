@@ -31,6 +31,7 @@ bash server/demo.sh "$port"
 node benchmarks/catalog.mjs "$port"
 node benchmarks/parity.mjs "$port"
 node benchmarks/analyze.mjs "$port"
+node benchmarks/aliases.mjs "$port"
 node benchmarks/reindex.mjs "$port"
 node benchmarks/revisions.mjs "$port"
 node benchmarks/compare.mjs --self-test

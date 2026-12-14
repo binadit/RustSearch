@@ -4,6 +4,8 @@ Use a disposable local index to check the calls your application needs. The prob
 
 See the [typed Java probe](java-client.md) for JDK 21. On main, `typed_keys=true` works with the six numeric metrics, keyword terms and cardinality children. Typed terms on numeric fields return HTTP 400.
 
+See the [transport checks](transport.md) for request cancellation, compression and timeouts.
+
 ## Python
 
 The [Python probe](../benchmarks/client.py) runs on Unix with the official `opensearch-py` package. The tested versions are Python 3.14.7 and `opensearch-py` 3.2.0. Python and the client are optional test dependencies. RustSearch has no Python runtime dependency.

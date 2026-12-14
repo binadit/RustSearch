@@ -1959,7 +1959,7 @@
         "operationId": "postReindex",
         "summary": "Copy a local snapshot into a new index",
         "x-required-grant": "admin",
-        "description": "Admin only. Use a fresh destination. Synchronous local copy, up to 100000 documents and 256 MiB. IDs, sources and mapping mode are preserved. Revisions are new. No remote sources, scripts, filters, existing destinations or automatic traffic switch.",
+        "description": "Admin only. Use a fresh destination. Synchronous local copy, up to 100000 documents and 256 MiB. IDs, sources and mapping mode are preserved. Revisions are new. No remote sources, scripts, filters, existing destinations or automatic traffic switch. On HTTP 500 publication_uncertain, inspect the destination before retrying. It may be visible even though directory sync failed.",
         "responses": {
           "200": {
             "description": "Success",
@@ -2027,6 +2027,149 @@
             }
           }
         ]
+      }
+    },
+    "/_aliases": {
+      "post": {
+        "operationId": "changeAliases",
+        "summary": "Manage single-target read aliases",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use remove then add in one request to switch between local physical indexes. No filters, writes through aliases, routing or index deletion. Up to 128 KiB per request.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AliasChanges"
+              },
+              "example": {
+                "actions": [
+                  {
+                    "add": {
+                      "index": "tickets-copy",
+                      "alias": "current"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/_alias/{name}": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getAlias",
+        "summary": "Inspect a local alias",
+        "x-required-grant": "admin",
+        "description": "Admin only. HTTP 404 if the alias does not exist.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliasDescription"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "head": {
+        "operationId": "aliasExists",
+        "summary": "Inspect a local alias",
+        "x-required-grant": "admin",
+        "description": "Admin only. HTTP 404 if the alias does not exist.",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
       }
     }
   },
@@ -4089,6 +4232,119 @@
         "type": "string",
         "pattern": "^[0-9a-f]{64}$",
         "description": "Unique import attempt identifier, generated and committed locally before index creation. This value is not a credential."
+      },
+      "AliasChanges": {
+        "type": "object",
+        "properties": {
+          "actions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "add": {
+                      "type": "object",
+                      "properties": {
+                        "index": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                          "description": "Lowercase index name, excluding healthz.",
+                          "not": {
+                            "const": "healthz"
+                          }
+                        },
+                        "alias": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                          "description": "Lowercase index name, excluding healthz.",
+                          "not": {
+                            "const": "healthz"
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "index",
+                        "alias"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "add"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "remove": {
+                      "type": "object",
+                      "properties": {
+                        "index": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                          "description": "Lowercase index name, excluding healthz.",
+                          "not": {
+                            "const": "healthz"
+                          }
+                        },
+                        "alias": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                          "description": "Lowercase index name, excluding healthz.",
+                          "not": {
+                            "const": "healthz"
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "index",
+                        "alias"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "remove"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "actions"
+        ]
+      },
+      "AliasDescription": {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "additionalProperties": {
+          "type": "object",
+          "properties": {
+            "aliases": {
+              "type": "object",
+              "minProperties": 1,
+              "maxProperties": 1,
+              "additionalProperties": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false,
+                "required": []
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "aliases"
+          ]
+        }
       }
     }
   }

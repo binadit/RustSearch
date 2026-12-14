@@ -77,10 +77,14 @@ fn run(
         let line = lines.next().ok_or_else(|| invalid("missing search body"))?;
         searches.push(query::parse(&parse_json(line.as_bytes())?, false)?);
     }
+    // Resolve only after checking every header against the authorized URL.
+    // Pin the physical target for the entire multi-search during alias switches.
+    let indexes = catalog.indices.read().map_err(|_| ApiError::internal())?;
+    let resolved = catalog.aliases.resolve(name)?;
+    let name = resolved.as_deref().unwrap_or(name);
     collect(searches, start, cancelled, |(query, aggs)| {
         let now = Instant::now();
         let result = {
-            let indexes = catalog.indices.read().map_err(|_| ApiError::internal())?;
             let entry = indexes.get(name).ok_or_else(|| {
                 ApiError(
                     StatusCode::NOT_FOUND,

@@ -73,7 +73,7 @@ DELETE /{index}/_aliases/{name}	indices.delete_alias.1	1.0	unverified	-
 DELETE /{index}/_doc/{id}	delete.0	1.0	partial	benchmarks/write.mjs
 GET /	info.0	1.0	partial	benchmarks/parity.mjs
 GET /_alias	indices.get_alias.0	1.0	unverified	-
-GET /_alias/{name}	indices.get_alias.1	1.0	unverified	-
+GET /_alias/{name}	indices.get_alias.1	1.0	partial	benchmarks/aliases.mjs
 GET /_aliases	indices.get_alias.4	1.0	unverified	-
 GET /_analyze	indices.analyze.0	1.0	unverified	-
 GET /_cat	cat.help.0	1.0	unverified	-
@@ -433,7 +433,7 @@ GET /{index}/_upgrade	indices.get_upgrade.1	1.0	unverified	-
 GET /{index}/_validate/query	indices.validate_query.2	1.0	unverified	-
 GET /{index}/ingestion/_state	ingestion.get_state.0	3.1	unverified	-
 HEAD /	ping.0	1.0	partial	benchmarks/parity.mjs
-HEAD /_alias/{name}	indices.exists_alias.0	1.0	unverified	-
+HEAD /_alias/{name}	indices.exists_alias.0	1.0	partial	benchmarks/aliases.mjs
 HEAD /_component_template/{name}	cluster.exists_component_template.0	1.0	unverified	-
 HEAD /_index_template/{name}	indices.exists_index_template.0	1.0	unverified	-
 HEAD /_plugins/_ism/policies/{policy_id}	ism.exists_policy.0	-	unverified	-
@@ -460,7 +460,7 @@ PATCH /_plugins/_security/api/securityconfig	security.patch_configuration.0	2.10
 PATCH /_plugins/_security/api/tenants	security.patch_tenants.0	1.0	unverified	-
 PATCH /_plugins/_security/api/tenants/{tenant}	security.patch_tenant.0	1.0	unverified	-
 POST /_alias/{name}	indices.put_alias.1	1.0	unverified	-
-POST /_aliases	indices.update_aliases.0	1.0	unverified	-
+POST /_aliases	indices.update_aliases.0	1.0	partial	benchmarks/aliases.mjs
 POST /_aliases/{name}	indices.put_alias.3	1.0	unverified	-
 POST /_analyze	indices.analyze.1	1.0	unverified	-
 POST /_blockcache/prune	block_cache.prune.0	3.7	unverified	-

@@ -21,7 +21,7 @@ getServer ping health clusterHealth listIndices nodes localNode replicationStatu
 createIndex getIndex indexExists getMapping getAnalyze postAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource documentExists sourceExists postRefresh getRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch getMultiSearch postMultiSearch getCount postCount postReindex deleteDocument deleteIndex
+getSearch postSearch getMultiSearch postMultiSearch getCount postCount postReindex changeAliases getAlias aliasExists deleteDocument deleteIndex
 """.split()
 
 
@@ -70,7 +70,7 @@ def call(port, method, url, body, media, token):
 
 def check_operation(spec, port, tokens, path, method, operation):
     name = operation["operationId"]
-    url = path.format(index="tickets", id=name if "CreateDocument" in name else "1")
+    url = path.format(index="tickets", name="current", id=name if "CreateDocument" in name else "1")
 
     def check(schema, instance):
         Draft202012Validator({"components": spec["components"], **schema}).validate(instance)
@@ -113,6 +113,8 @@ def check_operation(spec, port, tokens, path, method, operation):
     if name in ("getAnalyze","postAnalyze"):
         if [t["token"] for t in response["tokens"]] != ["printer","offline"]:
             raise AssertionError("Unexpected token stream")
+    if name == "getAlias" and response != {"tickets-copy":{"aliases":{"current":{}}}}:
+        raise AssertionError("Unexpected alias target")
     if name == "postReindex":
         if not response["created"] or response["total"] != response["created"] or response["failures"]:
             raise AssertionError("Reindex did not copy every document")

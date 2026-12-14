@@ -154,6 +154,22 @@ fn cli_enforces_bearer_scopes() {
             403,
         );
     }
+    let add = r#"{"actions":[{"add":{"index":"catalog","alias":"other"}}]}"#;
+    send("POST", "/_aliases", &reader, "", add, 403);
+    send("POST", "/_aliases", &writer, "", add, 403);
+    send("POST", "/_aliases", &admin, "", add, 200);
+    send("GET", "/_alias/other", &reader, "", "", 403);
+    send("GET", "/other/_doc/1", &reader, "", "", 403);
+    send("GET", "/other/_doc/1", &writer, "", "", 200);
+    send("GET", "/catalog/_doc/1", &writer, "", "", 403);
+    send(
+        "POST",
+        "/_aliases",
+        &admin,
+        "",
+        r#"{"actions":[{"remove":{"index":"catalog","alias":"other"}}]}"#,
+        200,
+    );
     send("DELETE", "/catalog", &writer, "", "", 403);
     send("DELETE", "/catalog", &admin, "", "", 200);
 }

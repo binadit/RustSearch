@@ -22,6 +22,7 @@ compared = [
 writes = ['GET /{index}/_doc/{id}', 'DELETE /{index}/_doc/{id}']
 dynamic = ['PUT /{index}/_doc/{id}', 'POST /{index}/_mget', 'GET /{index}/_source/{id}']
 client = ['GET /{index}/_count', 'HEAD /{index}', 'PUT /{index}/_bulk', 'POST /{index}/_update/{id}']
+aliases = ['POST /_aliases','HEAD /_alias/{name}','GET /_alias/{name}']
 copies = ['POST /_reindex']
 analysis = ['GET /{index}/_analyze','POST /{index}/_analyze']
 multi = ['GET /{index}/_msearch', 'POST /{index}/_msearch']
@@ -37,6 +38,7 @@ register = routes.sort.map do |method, path, operation, version|
   evidence = 'benchmarks/write.mjs' if writes.include?(key)
   evidence = 'benchmarks/dynamic.mjs' if dynamic.include?(key)
   evidence = 'benchmarks/client.cjs' if client.include?(key)
+  evidence = 'benchmarks/aliases.mjs' if aliases.include?(key)
   evidence = 'benchmarks/reindex.mjs' if copies.include?(key)
   evidence = 'benchmarks/analyze.mjs' if analysis.include?(key)
   evidence = 'benchmarks/msearch.mjs' if multi.include?(key)
@@ -44,7 +46,7 @@ register = routes.sort.map do |method, path, operation, version|
   { route: key, operation: operation, added: version,
     status: evidence ? 'partial' : 'unverified', evidence: evidence }
 end
-missing = (compared + writes + dynamic + client + multi + parity + copies + analysis) - register.map { |row| row.fetch(:route) }
+missing = (compared + writes + dynamic + client + multi + parity + copies + analysis + aliases) - register.map { |row| row.fetch(:route) }
 abort "Reference routes changed: #{missing.join(', ')}" unless missing.empty?
 if ARGV[1] == '--tsv'
   puts "route\toperation\tadded\tstatus\tevidence"

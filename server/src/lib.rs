@@ -1,4 +1,5 @@
 //! Single-node, loopback-only subset of the OpenSearch HTTP API.
+mod aliases;
 mod analyze;
 mod dashboard;
 mod infer;
@@ -233,6 +234,7 @@ fn publish(staging: tempfile::TempDir) -> Result<PathBuf> {
     Ok(staging.keep())
 }
 struct Catalog {
+    aliases: aliases::Aliases,
     mirror: replication::Mirror,
     dir: PathBuf,
     _lock: File,
@@ -327,6 +329,7 @@ fn open_catalog(
     }
     let mirror = replication::Mirror::open(dir, publish, follow, !indices.is_empty())?;
     let catalog = Arc::new(Catalog {
+        aliases: aliases::Aliases::load(dir, &indices)?,
         mirror,
         dir: dir.to_owned(),
         _lock: lock,
@@ -337,6 +340,14 @@ fn open_catalog(
     });
     replication::start(&catalog)?;
     Ok(Router::new()
+        .route(
+            "/_aliases",
+            post(aliases::change).layer(DefaultBodyLimit::max(128 * 1024)),
+        )
+        .route(
+            "/_alias/{name}",
+            get(aliases::lookup).layer(DefaultBodyLimit::max(1024)),
+        )
         .route("/_rustsearch/replication", get(replication::status))
         .route(
             "/",
@@ -448,6 +459,7 @@ async fn handle(
             .transpose()?;
         if action.is_empty() && method == Method::DELETE {
             let mut indices = catalog.indices.write().map_err(|_| ApiError::internal())?;
+            catalog.aliases.check_delete(name)?;
             if !indices.contains_key(name) {
                 return Err(missing());
             }
@@ -479,6 +491,15 @@ async fn handle(
         let create_only = action == "_create" || auto_id;
         let explicit = action.is_empty() && method == Method::PUT;
         let mut indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
+        let resolved = if indices.contains_key(name) {
+            None
+        } else {
+            catalog.aliases.resolve(name)?
+        };
+        if resolved.is_some() && (modifying || action == "_refresh") {
+            return Err(invalid("aliases are read only"));
+        }
+        let name = resolved.as_ref().unwrap_or(name);
         // This read guard prevents index replacement between verification and
         // commit. A guarded import must never implicitly recreate a missing index.
         if let Some(expected) = import_id
@@ -505,6 +526,9 @@ async fn handle(
             let _creator = catalog.creating.lock().map_err(|_| ApiError::internal())?;
             indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
             if !indices.contains_key(name) {
+                if catalog.aliases.resolve(name)?.is_some() {
+                    return Err(invalid("aliases are read only"));
+                }
                 if indices.len() >= 32 {
                     return Err(invalid("this server supports up to 32 open indexes"));
                 }

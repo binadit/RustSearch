@@ -75,4 +75,6 @@ For code changes, reproduce a failure first. Run `./check.sh` on local hardware.
 
 For a resumable load, use the [import tool](docs/import.md) with an exclusive fresh index and a private checkpoint. Never invent or copy a `rustsearch_import_id` to bypass a mismatch. A 409 on an import header means the destination must be checked before any retry.
 
+A [read alias](docs/aliases.md) can change physical targets. Authorize the logical name separately. Never issue writes to an alias. Confirm the current target before deciding whether to retry a switch.
+
 Reindex on main is an explicit administrative write. Only use a fresh, authorized local destination. The source stays live, so subsequent changes are absent from the copy. Never switch traffic or delete a source based on a successful copy alone.

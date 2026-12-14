@@ -78,13 +78,21 @@ impl Mirror {
             writes: AtomicU64::new(1),
         })))
     }
-    pub fn write_guard(&self, write: bool) -> Result<Option<Dirty<'_>>> {
+    pub fn require_writer(&self) -> Result<()> {
         match &self.0 {
-            Some(f) if write && !f.primary => Err(ApiError(
+            Some(f) if !f.primary => Err(ApiError(
                 StatusCode::FORBIDDEN,
                 "cluster_block_exception",
                 "read-only replica".into(),
             )),
+            _ => Ok(()),
+        }
+    }
+    pub fn write_guard(&self, write: bool) -> Result<Option<Dirty<'_>>> {
+        if write {
+            self.require_writer()?;
+        }
+        match &self.0 {
             Some(f) if write => Ok(Some(Dirty(&f.writes))),
             _ => Ok(None),
         }

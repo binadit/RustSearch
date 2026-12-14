@@ -41,13 +41,16 @@ pub(super) async fn handle(
             _ => return Err(invalid("choose field or analyzer")),
         };
         let indexes = catalog.indices.read().map_err(|_| ApiError::internal())?;
-        let entry = indexes.get(&name).ok_or_else(|| {
-            ApiError(
-                StatusCode::NOT_FOUND,
-                "index_not_found_exception",
-                "unknown index".into(),
-            )
-        })?;
+        let resolved = catalog.aliases.resolve(&name)?;
+        let entry = indexes
+            .get(resolved.as_ref().unwrap_or(&name))
+            .ok_or_else(|| {
+                ApiError(
+                    StatusCode::NOT_FOUND,
+                    "index_not_found_exception",
+                    "unknown index".into(),
+                )
+            })?;
         Ok(Json(entry.read()?.index.analyze(analyzer, text)?))
     })
     .await

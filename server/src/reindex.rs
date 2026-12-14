@@ -101,7 +101,10 @@ fn run(
     })?;
     let path = catalog.dir.join(format!("index-{dest}"));
     let indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
-    if indices.contains_key(dest) || path.symlink_metadata().is_ok() {
+    if indices.contains_key(dest)
+        || catalog.aliases.resolve(dest)?.is_some()
+        || path.symlink_metadata().is_ok()
+    {
         return Err(existing());
     }
     if indices.len() >= 32 {
@@ -161,15 +164,29 @@ fn run(
         }
     };
     indices.insert(dest.into(), opened);
-    if sync_directory(&catalog.dir).is_err() {
-        eprintln!("index directory sync failed after reindex");
-    }
+    confirm_publication(sync_directory(&catalog.dir))?;
     Ok(Json(json!({
         "took":start.elapsed().as_millis(),"timed_out":false,"total":total,"created":total,
         "updated":0,"deleted":0,"batches":batches,"version_conflicts":0,"noops":0,
         "retries":{"bulk":0,"search":0},"throttled_millis":0,"requests_per_second":-1,
         "throttled_until_millis":0,"failures":[]
     })))
+}
+
+fn confirm_publication(synced: std::io::Result<()>) -> Result<()> {
+    synced.map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "publication_uncertain",
+            "destination visible but directory sync failed, verify before retrying".into(),
+        )
+    })
+}
+
+#[test]
+fn sync_error_cannot_acknowledge_durable_publication() {
+    assert!(confirm_publication(Err(std::io::Error::other("sync failed"))).is_err());
+    assert!(confirm_publication(Ok(())).is_ok());
 }
 
 // visit_documents pins one committed reader, even if writes continue. A new
