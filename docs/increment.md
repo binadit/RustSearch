@@ -1,5 +1,7 @@
 # Increment a stock counter
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 Use `POST /inventory/_update/0001` with a write grant on the physical index. The document must exist and its `stock` field must hold one signed integer mapped as `long`. This example subtracts two units.
 
 ```json

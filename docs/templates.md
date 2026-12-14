@@ -1,5 +1,7 @@
 # Apply mappings to new indexes
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 The `main` branch supports a subset of composable index templates. A template selects a mapping when RustSearch creates an index. This is useful for regular imports where identifiers must keep their leading zeroes, quantities must be integers and searches must use predictable field types. The published `0.2.0-beta.1` binary lacks these routes.
 
 ## Daily inventory example

@@ -1,5 +1,7 @@
 # Match one product variant
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 A shop sells black shoes in size 42 and white shoes in size 43. Searching for black size 43 should exclude this product. With an ordinary object mapping, the color and size filters can each match a different array element. On main, declare the path as `nested` before indexing and put both conditions inside **one nested query**.
 
 ## Try it on an empty local server

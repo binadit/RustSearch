@@ -1,5 +1,7 @@
 # Weight fields in multi_match
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 To give a title match more influence than the same word in the description, send this body to `POST /products/_search`.
 
 ```json

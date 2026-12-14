@@ -1,5 +1,7 @@
 # Stable match-all exports with a point in time
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 On main, a point in time (PIT) keeps one small physical index stable across cursor requests. Use it when rows may be inserted, updated or deleted during an export. The captured documents and sortable fields survive mapping rebuilds. The ordinary [search_after cursor](search-after.md) still uses the latest reader.
 
 ## Request sequence

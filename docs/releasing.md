@@ -1,5 +1,7 @@
 # Release procedure on local hardware
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 Build, test and sign locally. Hosted workflows stay disabled. Keep signing keys, notary credentials and binary output outside Git. Generate releases on Apple Silicon from a clean checkout after updating package versions, lockfile, examples, compatibility notes and OpenAPI. Keep the existing public tag and downloads intact when publishing a new version.
 
 1. Install the Rust toolchain, Apple build tools, Python 3, jq, Zig and cargo-zigbuild. Install the targets with `rustup target add aarch64-apple-darwin x86_64-unknown-linux-musl aarch64-unknown-linux-musl`.

@@ -1,5 +1,7 @@
 # Explicit fuzzy candidates on main
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 Use a fuzzy query to suggest a product after a spelling mistake. Verify identifiers separately with an exact `term` query on a keyword field. Existing exact searches never retry with approximate matching.
 
 Here the customer typed `prniter`. The adjacent swap brings `printer` within one edit while keeping the first two letters fixed.

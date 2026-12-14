@@ -1,5 +1,7 @@
 # Highlight whole text values
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 On main, send this JSON to `GET` or `POST /books/_search`. Map `title` as `text` before indexing.
 
 ```json

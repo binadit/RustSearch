@@ -1,5 +1,7 @@
 # Exact vector retrieval (main only)
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 RustSearch searches vectors supplied by the caller. Generate document and query
 coordinates with the same model, preprocessing and version. Keep different
 models in separate indexes. The published 0.2.0-beta.1 cannot open a vector

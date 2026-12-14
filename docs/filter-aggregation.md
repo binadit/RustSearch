@@ -1,5 +1,7 @@
 # Count and measure an exact subset
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 A top-level `filter` aggregation adds one bucket to a normal search. It counts matching documents within the outer query. It leaves the returned hits and sibling aggregations unchanged.
 
 For example, send this body to `POST /products/_search` with `available` mapped as boolean, `brand` as keyword and `price_cents` as long.

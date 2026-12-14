@@ -1,5 +1,7 @@
 # Match a bounded pattern on a keyword field
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 On main, use `regexp` for a known code format. For example, on a catalog
 with a keyword field named `sku`, send this JSON to `POST /catalog/_search`
 with a read grant.

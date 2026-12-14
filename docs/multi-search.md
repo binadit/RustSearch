@@ -1,5 +1,7 @@
 # Sorted pages across physical indexes
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 Use GET or POST with a JSON body to list documents from 2 to 16 ordinary
 local indexes. Supply distinct names separated by commas. With authentication
 enabled, this operation requires an administrator token, even if a reader

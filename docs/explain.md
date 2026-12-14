@@ -1,5 +1,7 @@
 # Explain one search result
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 On main, use `GET` or `POST /{index}/_explain/{id}` to check a single document against the same Query DSL used by search. Supply one JSON object with a required `query` field. POST is convenient for clients that cannot send GET bodies. Use read access to the index. A read replica can answer using the last snapshot it installed.
 
 For example, given an existing text field `subject` and document `a`, try this request.

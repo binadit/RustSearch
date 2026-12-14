@@ -1,5 +1,7 @@
 # Dependencies and process isolation
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 ## RS-02 - Embedding RustSearch components
 
 The [counter](../facets/Cargo.toml) counts a stable document ID once per field and value. A host can link the crate without running the HTTP service. Pin the version or revision in the host manifest and lockfile, then run both test suites when that pin changes. A shared indexing library does not make different applications' data directories interchangeable.

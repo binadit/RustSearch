@@ -1,5 +1,7 @@
 # RustSearch roadmap for OpenSearch compatibility
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 **0.2.0-beta.1** targets local full-text search over JSON. The [quick start](../README.md) covers the working API. This plan tracks what remains before an application can migrate, validate its results and roll back safely. A checked box means the entire acceptance test for that item passed. Several open items already have working subsets.
 
 ## What counts as a replacement?

@@ -1,5 +1,7 @@
 # Multi-get across local indices
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 Send JSON with either `POST /_mget` or `GET /_mget`. POST works with clients
 that cannot send a body on GET. The CLI requires an **admin** bearer token
 when an auth file is configured. A scoped reader should use

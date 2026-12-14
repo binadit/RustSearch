@@ -1,5 +1,7 @@
 # Named search filters (main only)
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 An administrator can reuse a saved exact filter on a search. The selected
 pipeline intersects the query with the filter before ranking, pagination and
 aggregation. A caller selecting no pipeline runs an ordinary search. Keep

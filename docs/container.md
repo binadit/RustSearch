@@ -1,5 +1,7 @@
 # Run RustSearch in a local Linux container
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 The [Dockerfile](../Dockerfile) packages one statically linked Linux executable, the Apache license, third-party notices and an empty data directory. It starts as UID and GID `65532` and uses `SIGINT` for graceful shutdown. The image starts from `scratch` and contains no shell, package manager or HTTP client.
 
 ## Build from the current checkout

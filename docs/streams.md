@@ -1,5 +1,7 @@
 # Append events to one local data stream
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 This main-only feature is for a disposable standalone catalog. It supports
 one generation. There is no automatic retention, stream rollover,
 failover, replication or downgrade in place. Keep the original events

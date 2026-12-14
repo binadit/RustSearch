@@ -1,5 +1,7 @@
 # Java client compatibility probe
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 The [Java probe](../benchmarks/java/Probe.java) uses the official `org.opensearch.client:opensearch-java:3.11.0` typed client, its Apache HttpClient 5 transport and Java records. The same client code runs against RustSearch and optional OpenSearch reference ports. There is no custom response mapper or proxy.
 
 Use the current `main` build. The published `0.2.0-beta.1` binary lacks response fields required by this client. The probe needs Bash, JDK 21 and Maven 3.9. The first run downloads Maven dependencies into `target/java/repo`. Build output and the temporary RustSearch directory stay under `target/java`. Java and Maven are test tools only.

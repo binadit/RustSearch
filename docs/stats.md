@@ -1,5 +1,7 @@
 # Local document statistics
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 Use `GET /tickets/_stats/docs` to check a single index. With CLI authentication
 this requires a read grant for the requested name. A read alias returns its
 physical target name and that target's counts. Alias and physical grants are

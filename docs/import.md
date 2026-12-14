@@ -1,5 +1,7 @@
 # Resume an NDJSON import on one local RustSearch writer
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 [tools/import.mjs](../tools/import.mjs) loads a fixed dataset into a **new disposable index**. Keep the existing index serving traffic. Use Node.js 22.13 or newer with built-in `node:sqlite`. Some Node versions print an experimental SQLite warning.
 
 Use a trusted machine, an immutable local input file and a private working directory. Allow space for both the new RustSearch index and a local SQLite database containing every document ID and the batch boundaries. Give this process exclusive use of the target and checkpoint for the entire job, including interruptions. Do not let other clients write, delete, rename or swap the index. The tool uses plain HTTP only on 127.0.0.1. On an authenticated CLI, inject the admin bearer token through `RUSTSEARCH_TOKEN`. Never pass a token as a command argument.

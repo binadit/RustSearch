@@ -1,5 +1,7 @@
 # Single-client catalog replay
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 This optional probe uses the official synchronous Python client. It runs a private
 RustSearch CLI on an ephemeral loopback port with temporary storage and an
 owner-only bearer file. The optional second argument selects a local unauthenticated

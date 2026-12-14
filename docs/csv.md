@@ -1,5 +1,7 @@
 # Convert a CSV catalog for a resumable import
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 [tools/csv.mjs](../tools/csv.mjs) converts one immutable CSV export to a new
 NDJSON file offline. Use Node.js 22.13 or newer. It needs no packages, network,
 credentials or running server. The separate [importer](import.md) accepts

@@ -1,5 +1,7 @@
 # Bulk writes across indexes
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 On main, use `POST /_bulk` or `PUT /_bulk` for several existing physical indexes. With authentication enabled these routes require admin authority. Prefer `POST /{index}/_bulk` with a scoped grant for one index. Never escalate after a denial. The published 0.2.0-beta.1 binary only supports scoped bulk.
 
 ## Example

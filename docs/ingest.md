@@ -1,5 +1,7 @@
 # Local ingest pipelines
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 On main, an administrator can preview and apply a sequence of transformations before a document is indexed. The transformed JSON becomes the stored source. Keep a separate original if it must remain unchanged. Ordinary writes without a pipeline stay unchanged.
 
 ## Try it locally

@@ -1,5 +1,7 @@
 # Count documents across indexes
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 An administrator can count matching documents in 2 to 16 local physical
 indexes. Supply their exact names separated by commas in the request path.
 A percent-encoded comma (`%2C`) also works. Examples for two monthly indexes:

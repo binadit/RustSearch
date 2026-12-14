@@ -1,5 +1,7 @@
 # Autocomplete on main
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 Use `match_bool_prefix` to retrieve candidate documents while a person types.
 For example, find black printers by completing the last word of the input.
 Send this body to `POST /products/_search` with `title` mapped as text.

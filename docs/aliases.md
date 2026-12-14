@@ -1,5 +1,7 @@
 # Switch an alias on one server
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 On main, an administrator can give clients a stable name while replacing the physical index. Each alias points to one existing local index. Aliases are read-only by default. Alias changes are local metadata and do not propagate to snapshot followers.
 
 ## Prepare a switch

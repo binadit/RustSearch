@@ -1,5 +1,7 @@
 # RS-06 document version comparison
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 The [version probe](../benchmarks/versions.mjs) compares the write status, returned version, result or error type, and subsequent GET for each step. It uses the same fixed expectations for both servers. The default checks creation, replacement and the first deletion. Use `--full` to include immediate ID reuse, a repeated deletion and external versions.
 
 Run against disposable unauthenticated loopback servers only. In this example RustSearch is on port 19264 and OpenSearch on 19263. Each invocation creates a new randomly named index on each server and removes it in a finally block.

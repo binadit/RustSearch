@@ -1,5 +1,7 @@
 # Match operators and minimum matches on main
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 ## Migration from earlier builds
 
 **HTTP behavior change.** For a text field, a multi-word `match` now defaults to

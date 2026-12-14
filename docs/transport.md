@@ -1,5 +1,7 @@
 # Python transport and interruption checks
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 The [transport probe](../benchmarks/transport.py) uses the official synchronous and asynchronous OpenSearch Python clients. It starts a disposable RustSearch CLI on loopback with temporary credentials, a fresh data directory and one randomly named index. The test only accepts a local executable. It never needs a running service or access to existing indexes.
 
 ## Run the probe

@@ -1,5 +1,7 @@
 # Data stream templates
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 Reserve a prefix for data streams by adding an empty `data_stream` object to
 a composable index template. For example, send this JSON to
 `PUT /_index_template/audit-events` on a disposable instance.

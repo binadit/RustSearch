@@ -1,5 +1,7 @@
 # Inspect tokens on main
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 Use GET or POST with a JSON body. On an authenticated CLI, the global
 `/_analyze` route requires admin access. It works before any index exists.
 Use `/{index}/_analyze` with a read grant for that index to check a mapped

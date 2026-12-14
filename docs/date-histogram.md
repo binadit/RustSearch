@@ -1,5 +1,7 @@
 # UTC date histograms
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 On main, use a top-level `date_histogram` to count documents per time period. Map the field explicitly as `date` before indexing. A string mapped as plain text cannot be aggregated as a date.
 
 For a monthly report, send this body to `POST /sales/_search`.

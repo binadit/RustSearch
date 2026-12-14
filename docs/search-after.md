@@ -1,5 +1,7 @@
 # Page by field value and ID on main
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 Use `POST /products/_search` with a read grant on an index where
 `price_cents` is mapped as `long`. Request a first page in ascending
 price order, with an explicit ascending document ID to break ties.

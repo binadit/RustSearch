@@ -1,5 +1,7 @@
 # Import an InnoDB snapshot from MySQL
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 [tools/mysql.sql](../tools/mysql.sql) exports one consistent snapshot to a
 local NDJSON file. [tools/import.mjs](../tools/import.mjs) can resume indexing
 that file. The SQL export itself restarts from the beginning after interruption.

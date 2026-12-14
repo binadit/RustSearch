@@ -1,5 +1,7 @@
 # Local replication and snapshot recovery
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 This preview supports one publishing process and read-only followers on a trusted local filesystem. Each process runs its own search index. This is asynchronous snapshot replication. It does not elect a leader, distribute shards, transfer data over HTTP or provide quorum durability.
 
 ## Run two nodes

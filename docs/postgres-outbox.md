@@ -1,5 +1,7 @@
 # Follow one PostgreSQL table on a local test system
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 This opt-in example creates its own `rs_feed.products` table in a **fresh,
 isolated PostgreSQL database**. It delivers committed inserts, updates and
 deletes to one new, dedicated RustSearch index. It does not install triggers

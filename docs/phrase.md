@@ -1,5 +1,7 @@
 # Two-token phrase proximity
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 On main, use a positive integer `slop` to allow a short gap or a reversal in a text field. For example, send this body to `POST /boats/_search`.
 
 ```json

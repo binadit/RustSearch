@@ -1,5 +1,7 @@
 # Summarize numeric histogram counts
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 To compare price bands, send this body to `POST /products/_search` on an
 index with a numeric `price_cents` field.
 

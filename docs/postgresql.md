@@ -1,5 +1,7 @@
 # Import a PostgreSQL snapshot on main
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 Use the [read-only export](../tools/postgresql.sql) for a table named
 `public.products` with a unique, non-null text key `sku`, a text `label`,
 a bigint `amount` and a boolean `available`. Adapt the table and explicit

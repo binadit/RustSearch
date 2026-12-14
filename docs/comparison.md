@@ -1,5 +1,7 @@
 # RS-04 · Compare local RustSearch and OpenSearch responses
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 Run [compare.mjs](../benchmarks/compare.mjs) with Node.js 22.13 or later. It has no package dependencies. Use disposable, unauthenticated, single-node servers on IPv4 loopback. The reference for the initial run was OpenSearch 3.9.0. Use a fresh RustSearch data directory.
 
 ```sh

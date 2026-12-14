@@ -1,5 +1,7 @@
 # Numeric histograms on main
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 For a store with a `long` field `price_cents` and a `keyword` field `brand`,
 send this body to `POST /products/_search` to count products in ten-euro bands.
 Use a read grant for that index.

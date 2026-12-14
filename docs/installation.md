@@ -1,5 +1,7 @@
 # Install RustSearch on macOS or Linux
 
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
 RustSearch is a local HTTP search engine. You need Git, Rust with Cargo and a native linker to build it. The resulting executable runs without a JVM, Docker or a separate database. Use a trusted local machine. The CLI supports [optional bearer tokens](../README.md#control-local-access). The listener uses plaintext HTTP on loopback.
 
 See [local Docker images](container.md) to package a locked Linux build from main. The image listens inside its own network namespace.
