@@ -11616,35 +11616,42 @@
         "description": "One local shard. No cross-node replication is implied."
       },
       "AnalyzeRequest": {
-        "type": "object",
-        "properties": {
-          "text": {
-            "type": "string"
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "field": {
+                "type": "string"
+              },
+              "analyzer": {
+                "enum": [
+                  "default",
+                  "standard",
+                  "keyword",
+                  "rs_fold_v1",
+                  "rs_nl_stem_v1",
+                  "rs_en_stem_v1"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "text"
+            ],
+            "not": {
+              "required": [
+                "field",
+                "analyzer"
+              ]
+            }
           },
-          "field": {
-            "type": "string"
-          },
-          "analyzer": {
-            "enum": [
-              "default",
-              "standard",
-              "keyword",
-              "rs_fold_v1",
-              "rs_nl_stem_v1",
-              "rs_en_stem_v1"
-            ]
+          {
+            "$ref": "#/components/schemas/DecompoundRequest"
           }
-        },
-        "additionalProperties": false,
-        "required": [
-          "text"
-        ],
-        "not": {
-          "required": [
-            "field",
-            "analyzer"
-          ]
-        }
+        ]
       },
       "Token": {
         "type": "object",
@@ -13389,25 +13396,32 @@
         ]
       },
       "GlobalAnalyzeRequest": {
-        "type": "object",
-        "properties": {
-          "text": {
-            "type": "string"
-          },
-          "analyzer": {
-            "enum": [
-              "default",
-              "standard",
-              "keyword",
-              "rs_fold_v1",
-              "rs_nl_stem_v1",
-              "rs_en_stem_v1"
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "analyzer": {
+                "enum": [
+                  "default",
+                  "standard",
+                  "keyword",
+                  "rs_fold_v1",
+                  "rs_nl_stem_v1",
+                  "rs_en_stem_v1"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "text"
             ]
+          },
+          {
+            "$ref": "#/components/schemas/DecompoundRequest"
           }
-        },
-        "additionalProperties": false,
-        "required": [
-          "text"
         ]
       },
       "DocStats": {
@@ -15183,6 +15197,90 @@
           "timed_out",
           "hits",
           "_scroll_id"
+        ]
+      },
+      "DecompoundRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "tokenizer": {
+            "const": "standard"
+          },
+          "filter": {
+            "oneOf": [
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "const": "dictionary_decompounder"
+                    },
+                    "word_list": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 256,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 15,
+                        "description": "Alphanumeric word of 2 to 15 UTF-16 units. At most 8192 UTF-8 bytes for the whole list."
+                      }
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "word_list"
+                  ]
+                }
+              },
+              {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "prefixItems": [
+                  {
+                    "const": "lowercase"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "type": {
+                        "const": "dictionary_decompounder"
+                      },
+                      "word_list": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 256,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 15,
+                          "description": "Alphanumeric word of 2 to 15 UTF-16 units. At most 8192 UTF-8 bytes for the whole list."
+                        }
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "word_list"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "text",
+          "tokenizer",
+          "filter"
         ]
       }
     }

@@ -47,22 +47,57 @@ async fn run(
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
         let input = parse_json(&bytes)?;
-        let body = query::object(&input, &["text", "field", "analyzer"])?;
+        let body = query::object(
+            &input,
+            &["text", "field", "analyzer", "tokenizer", "filter"],
+        )?;
         let text = input["text"]
             .as_str()
             .ok_or_else(|| invalid("expected one text string"))?;
-        let analyzer = match (body.get("field"), body.get("analyzer")) {
-            (Some(field), None) => Analyzer::Field(query::string(field)?),
-            (None, None) => Analyzer::Standard,
-            (None, Some(name)) => match query::string(name)? {
-                "default" | "standard" => Analyzer::Standard,
-                "keyword" => Analyzer::Keyword,
-                rustsearch_core::analyze::FOLD_NAME => Analyzer::FoldV1,
-                rustsearch_core::analyze::NL_NAME => Analyzer::DutchV1,
-                rustsearch_core::analyze::EN_NAME => Analyzer::EnglishV1,
-                _ => return Err(invalid("unsupported analyzer")),
-            },
-            _ => return Err(invalid("choose field or analyzer")),
+        let words;
+        let analyzer = if body.contains_key("tokenizer") || body.contains_key("filter") {
+            query::object(&input, &["text", "tokenizer", "filter"])?;
+            if input["tokenizer"] != "standard" {
+                return Err(invalid("expected standard tokenizer"));
+            }
+            let (filter, lowercase) = match input["filter"].as_array().map(Vec::as_slice) {
+                Some([dictionary]) => (dictionary, false),
+                Some([lower, dictionary]) if lower == "lowercase" => (dictionary, true),
+                _ => {
+                    return Err(invalid(
+                        "expected optional lowercase then one dictionary_decompounder",
+                    ));
+                }
+            };
+            query::object(filter, &["type", "word_list"])?;
+            if filter["type"] != "dictionary_decompounder" {
+                return Err(invalid("expected dictionary_decompounder"));
+            }
+            words = filter["word_list"]
+                .as_array()
+                .filter(|v| v.len() <= 256)
+                .ok_or_else(|| invalid("expected up to 256 dictionary words"))?
+                .iter()
+                .map(query::string)
+                .collect::<Result<Vec<_>>>()?;
+            Analyzer::Dictionary {
+                words: &words,
+                lowercase,
+            }
+        } else {
+            match (body.get("field"), body.get("analyzer")) {
+                (Some(field), None) => Analyzer::Field(query::string(field)?),
+                (None, None) => Analyzer::Standard,
+                (None, Some(name)) => match query::string(name)? {
+                    "default" | "standard" => Analyzer::Standard,
+                    "keyword" => Analyzer::Keyword,
+                    rustsearch_core::analyze::FOLD_NAME => Analyzer::FoldV1,
+                    rustsearch_core::analyze::NL_NAME => Analyzer::DutchV1,
+                    rustsearch_core::analyze::EN_NAME => Analyzer::EnglishV1,
+                    _ => return Err(invalid("unsupported analyzer")),
+                },
+                _ => return Err(invalid("choose field or analyzer")),
+            }
         };
         let Some(name) = name else {
             return Ok(Json(rustsearch_core::analyze::global(analyzer, text)?));

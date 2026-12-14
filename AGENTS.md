@@ -72,6 +72,7 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | Summarize numbers (main only) | Top-level stats, min, max, avg, sum or value_count in /{index}/_search | Only long and double fields. Count every non-null value including array duplicates. An empty average is null. |
 | Match a code or named entity | term or terms filter | Inspect mapping first. Use a keyword field or its virtual .keyword subfield. Preserve case and leading zeros. |
 | Filter numeric or time values | range filter with gt, gte, lt or lte | Use numeric values for numbers and mapped dates for dates. Store money in minor units. |
+| Inspect compound words (main only) | [Decompounding](docs/decompound.md) | Explicit dictionary for analysis only. |
 | Match Dutch or English word forms (main only) | [Stemming](docs/stemming.md) | Choose rs_nl_stem_v1 or rs_en_stem_v1 on a new text field. Keep product codes as keywords. Upgrade readers first. |
 | Find Café using cafe (main only) | [rs_fold_v1](docs/fold.md) | Opt in at mapping creation. Check reader and restore tool compatibility first. Keep exact identifiers as keywords. |
 | Inspect built-in analysis on main | [POST /_analyze](docs/analyze.md) | Admin only. Prefer the index route for the actual field and a scoped token. |

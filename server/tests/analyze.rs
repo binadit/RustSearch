@@ -208,3 +208,116 @@ async fn global_analysis_needs_no_index_and_preserves_input_limits() {
         call(&api, method, path, json!({"text":"x".repeat(65536)}), 413).await;
     }
 }
+
+fn compound(text: &str, words: Value) -> Value {
+    json!({"text":text,"tokenizer":"standard","filter":[{"type":"dictionary_decompounder","word_list":words}]})
+}
+
+#[tokio::test]
+async fn dictionary_is_opt_in_and_does_not_change_exact_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let text = "𐐀café BANKbank";
+    let request = compound(text, json!(["𐐀", "café", "bank", "bank"]));
+    let result = call(&api, "POST", "/_analyze", request.clone(), 200).await;
+    let expected=[("𐐀café",0,6,0),("𐐀",0,6,0),("café",0,6,0),("BANKbank",7,15,1),("bank",7,15,1)].into_iter().map(|(word,start,end,pos)|json!({"token":word,"start_offset":start,"end_offset":end,"position":pos,"type":"<ALPHANUM>"})).collect::<Vec<_>>();
+    assert_eq!(result, json!({"tokens":expected}));
+    call(&api, "GET", "/items/_analyze", request.clone(), 404).await;
+    call(
+        &api,
+        "PUT",
+        "/items/_doc/1",
+        json!({"code":"BANKbank"}),
+        201,
+    )
+    .await;
+    let scoped = call(&api, "GET", "/items/_analyze", request, 200).await;
+    assert_eq!(scoped, result);
+    let mut lower = compound("BANKbank", json!(["bank", "BANK", "bankbank"]));
+    lower["filter"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, json!("lowercase"));
+    let lower = call(&api, "GET", "/_analyze", lower, 200).await;
+    assert_eq!(
+        lower["tokens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["token"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["bankbank", "bank", "bankbank", "bank"]
+    );
+    let keyword = call(
+        &api,
+        "POST",
+        "/items/_analyze",
+        json!({"text":"BANKbank","field":"code.keyword"}),
+        200,
+    )
+    .await;
+    assert_eq!(keyword["tokens"].as_array().unwrap().len(), 1);
+    assert_eq!(keyword["tokens"][0]["token"], "BANKbank");
+    for (term, count) in [("BANKbank", 1), ("bank", 0)] {
+        let result = call(
+            &api,
+            "POST",
+            "/items/_count",
+            json!({"query":{"term":{"code.keyword":term}}}),
+            200,
+        )
+        .await;
+        assert_eq!(result["count"], count);
+    }
+}
+
+#[tokio::test]
+async fn reject_unsupported_filters_and_never_truncate_compound_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    for words in [
+        json!([]),
+        json!(["x"]),
+        json!(["a b"]),
+        json!([null]),
+        json!(["a".repeat(16)]),
+        json!(vec!["ab"; 257]),
+        json!(vec!["界".repeat(15); 256]),
+    ] {
+        call(&api, "POST", "/_analyze", compound("hello", words), 400).await;
+    }
+    let base = compound("hello", json!(["he"]));
+    for patch in [
+        json!({"analyzer":"keyword"}),
+        json!({"field":"code.keyword"}),
+        json!({"tokenizer":"keyword"}),
+        json!({"filter":[base["filter"][0],"lowercase"]}),
+        json!({"filter":[{"type":"dictionary_decompounder","word_list":["he"],"min_word_size":1}]}),
+        json!({"filter":[{"type":"dictionary_decompounder","word_list_path":"words.txt"}]}),
+        json!({"text":"a".repeat(256)}),
+    ] {
+        let mut bad = base.clone();
+        bad.as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        call(&api, "POST", "/_analyze", bad, 400).await;
+    }
+    let limit = "bankbank ".repeat(1365);
+    let out = call(
+        &api,
+        "POST",
+        "/_analyze",
+        compound(&(limit.clone() + "x"), json!(["bank"])),
+        200,
+    )
+    .await;
+    assert_eq!(out["tokens"].as_array().unwrap().len(), 4096);
+    call(
+        &api,
+        "POST",
+        "/_analyze",
+        compound(&(limit + "x y"), json!(["bank"])),
+        400,
+    )
+    .await;
+}

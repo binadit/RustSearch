@@ -323,6 +323,13 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     if name in ("getAnalyze","postAnalyze","getGlobalAnalyze","postGlobalAnalyze"):
         if [t["token"] for t in response["tokens"]] != ["printer","offline"]:
             raise AssertionError("Unexpected token stream")
+        decompound={"text":"Werkbank","tokenizer":"standard","filter":["lowercase",{"type":"dictionary_decompounder","word_list":["werk","bank"]}]}
+        check({"$ref":"#/components/schemas/DecompoundRequest"},decompound)
+        code,raw=call(port,method,url,json.dumps(decompound).encode(),"application/json",tokens[required],compress)
+        result=json.loads(raw)
+        check({"$ref":"#/components/schemas/AnalyzeResponse"},result)
+        if code!=200 or [t["token"] for t in result["tokens"]]!=["werkbank","werk","bank"]:
+            raise AssertionError("Unexpected compound tokens")
     if name in ("getComponentTemplate", "listComponentTemplates"):
         entries = response["component_templates"]
         if len(entries) != 1 or entries[0]["name"] != "current" or entries[0]["component_template"]["template"]["mappings"]["properties"]["sku"]["type"] != "keyword":

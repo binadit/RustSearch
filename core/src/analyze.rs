@@ -1,7 +1,7 @@
 //! Inspect terms produced by the same tokenizer registry used for indexing.
 use super::{Error, FieldType, Index, Result, mapping::MAX_KEYWORD_BYTES};
 use serde::Serialize;
-use std::sync::LazyLock;
+use std::{collections::HashSet, sync::LazyLock};
 use tantivy::schema::{IndexRecordOption, TextFieldIndexing, TextOptions};
 use tantivy::tokenizer::{
     AsciiFoldingFilter, Language, LowerCaser, RemoveLongFilter, SimpleTokenizer, Stemmer,
@@ -43,6 +43,11 @@ pub(super) fn register(manager: &TokenizerManager) {
 #[derive(Debug, Clone, Copy)]
 pub enum Analyzer<'a> {
     Field(&'a str),
+    /// Request-local compound analysis. Never register the caller's dictionary.
+    Dictionary {
+        words: &'a [&'a str],
+        lowercase: bool,
+    },
     Standard,
     FoldV1,
     DutchV1,
@@ -82,7 +87,15 @@ impl Analyzer<'_> {
         if text.len() > 16 * 1024 {
             return Err(Error::Invalid("analysis text exceeds 16 KiB".into()));
         }
+        let mut dictionary = None;
         let (mut tokenizer, keyword) = match self {
+            Analyzer::Dictionary { words, lowercase } => {
+                dictionary = Some((word_set(words)?, lowercase));
+                (
+                    TextAnalyzer::builder(SimpleTokenizer::default()).build(),
+                    false,
+                )
+            }
             Analyzer::Field(name) => {
                 let index =
                     index.ok_or_else(|| Error::Invalid("field requires an index".into()))?;
@@ -118,7 +131,7 @@ impl Analyzer<'_> {
                     Analyzer::FoldV1 => FOLD_NAME,
                     Analyzer::DutchV1 => NL_NAME,
                     Analyzer::EnglishV1 => EN_NAME,
-                    Analyzer::Field(_) => return Err(Error::Corrupt),
+                    Analyzer::Field(_) | Analyzer::Dictionary { .. } => return Err(Error::Corrupt),
                 };
                 (DEFAULTS.get(name).ok_or(Error::Corrupt)?, keyword)
             }
@@ -142,7 +155,7 @@ impl Analyzer<'_> {
                 .ok_or(Error::Corrupt)?;
             let start_offset = offset + gap.encode_utf16().count();
             let end_offset = start_offset + original.encode_utf16().count();
-            tokens.push(Token {
+            let token = Token {
                 token: term.text.clone(),
                 start_offset,
                 end_offset,
@@ -154,10 +167,84 @@ impl Analyzer<'_> {
                     "<ALPHANUM>"
                 },
                 position: term.position,
-            });
+            };
+            if let Some((words, lowercase)) = &dictionary {
+                expand(token, words, *lowercase, &mut tokens)?;
+            } else {
+                tokens.push(token);
+            }
             byte = term.offset_to;
             offset = end_offset;
         }
         Ok(Analysis { tokens })
     }
+}
+
+fn word_set<'a>(words: &[&'a str]) -> Result<HashSet<&'a str>> {
+    if !(1..=256).contains(&words.len())
+        || words.iter().any(|word| {
+            word.len() > 45
+                || !(2..=15).contains(&word.encode_utf16().count())
+                || !word.chars().all(char::is_alphanumeric)
+        })
+        || words.iter().map(|word| word.len()).sum::<usize>() > 8192
+    {
+        return Err(Error::Invalid(
+            "expected 1 to 256 alphanumeric words, each 2 to 15 UTF-16 units, at most 8 KiB total"
+                .into(),
+        ));
+    }
+    Ok(words.iter().copied().collect())
+}
+
+fn expand(
+    mut original: Token,
+    words: &HashSet<&str>,
+    lowercase: bool,
+    tokens: &mut Vec<Token>,
+) -> Result<()> {
+    if original.end_offset - original.start_offset > 255 {
+        return Err(Error::Invalid(
+            "compound token exceeds 255 UTF-16 units".into(),
+        ));
+    }
+    if lowercase {
+        // Simple lowercase mapping, one code point per input point.
+        original.token = original
+            .token
+            .chars()
+            .map(|ch| ch.to_lowercase().next().unwrap_or(ch))
+            .collect();
+    }
+    let text = &original.token;
+    if text.encode_utf16().count() < 5 {
+        tokens.push(original);
+        return Ok(());
+    }
+    tokens.push(Token {
+        token: text.clone(),
+        ..original
+    });
+    // Test at most 15 code points per start, regardless of dictionary size.
+    // Keep the entire parent's token span for each same-position match.
+    for (start, _) in text.char_indices() {
+        let mut units = 0;
+        for (byte, ch) in text[start..].char_indices() {
+            units += ch.len_utf16();
+            if units > 15 {
+                break;
+            }
+            let part = &text[start..start + byte + ch.len_utf8()];
+            if units >= 2 && words.contains(part) {
+                if tokens.len() >= 4096 {
+                    return Err(Error::Invalid("analysis exceeds 4096 tokens".into()));
+                }
+                tokens.push(Token {
+                    token: part.to_owned(),
+                    ..original
+                });
+            }
+        }
+    }
+    Ok(())
 }

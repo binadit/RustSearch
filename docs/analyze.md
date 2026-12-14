@@ -37,7 +37,9 @@ input as a single case-sensitive token of type `word`, even for empty input.
 - On the scoped route, replace `analyzer` with `field` for a mapped text
   or keyword field. A virtual `.keyword` field skips values over 8192 UTF-8
   bytes, matching its indexing behavior.
-- Unknown analyzers, custom tokenizers, plugins, filters, arrays, `explain`,
+- For request-local compound splitting, see [dictionary analysis](decompound.md).
+  Its explicit tokenizer and filter chain have separate token length rules.
+- Unknown analyzers, other custom tokenizers or filters, plugins, text arrays, `explain`,
   query parameters and global field analysis return HTTP 400. The request
   body limit is 64 KiB before and after gzip decoding (413). Text is limited
   to 16 KiB, explicit keywords to 8192 bytes and output to 4096 tokens (400).
