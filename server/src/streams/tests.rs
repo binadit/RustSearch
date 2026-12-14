@@ -37,6 +37,20 @@ async fn call(api: &Router, method: &str, uri: &str, body: &str, expected: u16) 
 }
 
 #[tokio::test]
+async fn global_count_rejects_reserved_stream_slots() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = super::super::load_catalog(dir.path(), None, None, None).unwrap();
+    c.streams
+        .entries
+        .write()
+        .unwrap()
+        .insert("events".into(), None);
+    let api = super::super::router(c);
+    let failed = call(&api, "GET", "/_count", "", 503).await;
+    assert!(failed.get("count").is_none());
+}
+
+#[tokio::test]
 async fn all_routes_pin_the_complete_stream() {
     let dir = tempfile::tempdir().unwrap();
     let c = super::super::load_catalog(dir.path(), None, None, None).unwrap();

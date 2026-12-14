@@ -39,7 +39,7 @@ fn limit(path: &str) -> usize {
     match path {
         "/_search" => 16 * 1024,
         _ if path.ends_with("/_search/point_in_time") => 1024,
-        "/_analyze" => 65536,
+        "/_analyze" | "/_count" => 65536,
         _ if path == "/_cat/indices" || path.starts_with("/_cat/indices/") => 1024,
         "/_reindex" => 16 * 1024,
         _ if path.starts_with("/_search/pipeline") => 16 * 1024,

@@ -104,6 +104,7 @@ async fn mandatory_gzip_supports_small_reads_and_rejects_writes_before_execution
     );
     for (route, body) in [
         ("/products/_search", "{}"),
+        ("/_count", "{}"),
         ("/products/_mget", r#"{"ids":["a"]}"#),
         ("/products/_msearch", "{}\n{}\n"),
         ("/_index_template/_simulate_index/products", ""),

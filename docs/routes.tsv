@@ -131,7 +131,7 @@ GET /_cluster/stats/{metric}/nodes/{node_id}	cluster.stats.2	2.18	unverified	-
 GET /_cluster/stats/{metric}/{index_metric}/nodes/{node_id}	cluster.stats.3	2.18	unverified	-
 GET /_component_template	cluster.get_component_template.0	1.0	partial	benchmarks/components.mjs
 GET /_component_template/{name}	cluster.get_component_template.1	1.0	partial	benchmarks/components.mjs
-GET /_count	count.0	1.0	unverified	-
+GET /_count	count.0	1.0	partial	benchmarks/global-count.mjs
 GET /_dangling	dangling_indices.list_dangling_indices.0	1.0	unverified	-
 GET /_data_stream	indices.get_data_stream.0	1.0	partial	benchmarks/streams.mjs
 GET /_data_stream/_stats	indices.data_streams_stats.0	1.0	partial	benchmarks/streams.mjs
@@ -473,7 +473,7 @@ POST /_cluster/reroute	cluster.reroute.0	1.0	unverified	-
 POST /_cluster/voting_config_exclusions	cluster.post_voting_config_exclusions.0	1.0	unverified	-
 POST /_cluster/voting_config_exclusions/{node_name}	cluster.post_voting_config_exclusions.1	1.0	unverified	-
 POST /_component_template/{name}	cluster.put_component_template.0	1.0	partial	benchmarks/components.mjs
-POST /_count	count.1	1.0	unverified	-
+POST /_count	count.1	1.0	partial	benchmarks/global-count.mjs
 POST /_dangling/{index_uuid}	dangling_indices.import_dangling_index.0	1.0	unverified	-
 POST /_data_stream/_modify	indices.modify_data_stream.0	3.8	unverified	-
 POST /_delete_by_query/{task_id}/_rethrottle	delete_by_query_rethrottle.0	1.0	unverified	-

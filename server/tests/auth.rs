@@ -75,6 +75,8 @@ fn cli_enforces_bearer_scopes() {
         ("GET", "/_cat/aliases/events?format=json"),
         ("GET", "/_cat/count?format=json"),
         ("GET", "/_cat/count/events?format=json"),
+        ("GET", "/_count"),
+        ("POST", "/_count"),
         ("GET", "/_refresh"),
         ("POST", "/_refresh"),
         ("GET", "/_data_stream"),
@@ -97,6 +99,8 @@ fn cli_enforces_bearer_scopes() {
         200,
     );
     send("PUT", "/_data_stream/events", &admin, "", "", 200);
+    send("GET", "/_count", &admin, "", "", 200);
+    send("POST", "/_count", &admin, "", "{}", 200);
     send("GET", "/_refresh", &admin, "", "", 200);
     send("POST", "/_refresh", &admin, "", "", 200);
     send("GET", "/_data_stream/_stats", &admin, "", "", 200);

@@ -20,6 +20,7 @@ For [MCP on main](docs/mcp.md), use the optional local stdio bridge with one ded
 | Refresh all local readers (main only) | POST /_refresh | Admin only. Never use global refresh to pull a replica snapshot. |
 | Inspect physical readers (main only) | [CAT indices](docs/cat-indices.md) | Admin only. A stream can have multiple rows. |
 | Inspect worker limits (main only) | [Admission](docs/admission.md) | CLI admin key required. Samples can change independently. |
+| Count all readers (main only) | [Global count](docs/global-count.md) | Admin only. Each physical reader counts once. |
 | Inspect alias bindings as admin (main only) | [CAT aliases](docs/cat-aliases.md) | Request format=json. Treat an empty array as no binding. |
 | Inspect live counts as admin on main | [CAT count](docs/cat-count.md) | Request format=json and h=count. Read the count as a decimal string. |
 | Inspect document counts on main | [GET /{index}/_stats/docs](docs/stats.md) | Compare docs.count to expected live records. Deleted rows can disappear during merges. |

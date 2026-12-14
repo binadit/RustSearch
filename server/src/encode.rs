@@ -95,10 +95,12 @@ fn read_only(method: &Method, path: &str) -> bool {
     if path.ends_with("/_search/point_in_time") {
         return false;
     }
-    if matches!(path, "/_mget" | "/_msearch" | "/_analyze" | "/_search")
-        || path
-            .strip_prefix("/_index_template/_simulate_index/")
-            .is_some_and(valid_name)
+    if matches!(
+        path,
+        "/_mget" | "/_msearch" | "/_analyze" | "/_search" | "/_count"
+    ) || path
+        .strip_prefix("/_index_template/_simulate_index/")
+        .is_some_and(valid_name)
     {
         return true;
     }

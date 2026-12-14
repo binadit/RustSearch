@@ -1,7 +1,46 @@
-//! Administrative fan-out over ordinary local indexes only.
+//! Administrative fan-out over explicit indexes or every live local reader.
 use super::{ApiError, Catalog, Result, invalid, parse_json, query, valid_name};
-use axum::http::StatusCode;
+use axum::{
+    Extension,
+    body::Bytes,
+    extract::{RawQuery, State},
+    http::{HeaderMap, Method, StatusCode},
+    response::Response,
+};
 use serde_json::{Value, json};
+use std::sync::Arc;
+
+pub(super) async fn global(
+    State(catalog): State<Arc<Catalog>>,
+    RawQuery(options): RawQuery,
+    scoped: Option<Extension<super::ScopedGrant>>,
+    method: Method,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Response> {
+    if scoped.is_some() || headers.contains_key("x-rustsearch-physical-read") {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "security_exception",
+            "global count requires admin".into(),
+        ));
+    }
+    if method == Method::HEAD || headers.contains_key("origin") || options.is_some() {
+        return Err(invalid("expected GET or POST without options"));
+    }
+    let slot = super::admission(&catalog.slots, &catalog.waiting, true).await?;
+    super::worker(slot, move |cancelled| {
+        // Keep the catalog stable through execution. Resolve live stream
+        // generations once, including any unavailable slot as a hard failure.
+        let indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
+        let streams = catalog.streams.all()?;
+        let targets = indices
+            .iter()
+            .chain(streams.iter().flat_map(|stream| stream.targets()));
+        super::read_set("_count", targets, &bytes, cancelled)
+    })
+    .await
+}
 
 pub(super) fn run(
     catalog: &Catalog,
@@ -71,6 +110,9 @@ pub(super) fn count<'a>(
     let mut shards = 0usize;
     let mut count = 0usize;
     for entry in entries {
+        if cancelled() {
+            return Err(ApiError::internal());
+        }
         shards += 1;
         let result = entry.read()?.index.search_checked(query, cancelled)?;
         count = count
@@ -78,4 +120,28 @@ pub(super) fn count<'a>(
             .ok_or_else(ApiError::internal)?;
     }
     Ok(json!({"count":count,"_shards":{"total":shards,"successful":shards,"failed":0}}))
+}
+
+#[test]
+fn cancel_between_readers_aborts_the_whole_count() {
+    use std::cell::Cell;
+    let dir = tempfile::tempdir().unwrap();
+    let index = rustsearch_core::Index::create(
+        dir.path(),
+        std::collections::BTreeMap::from([("n".into(), rustsearch_core::FieldType::Long)]),
+    )
+    .unwrap();
+    let entry = super::Entry::new(index, None);
+    let cancelled = Cell::new(false);
+    let entries = (0..3).map(|i| {
+        assert!(i < 2, "reached another reader after cancellation");
+        cancelled.set(i == 1);
+        &entry
+    });
+    let query = rustsearch_core::Search {
+        size: 0,
+        ..Default::default()
+    };
+    assert!(count(entries, &query, &|| cancelled.get()).is_err());
+    assert!(cancelled.get());
 }

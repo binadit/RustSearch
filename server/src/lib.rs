@@ -571,6 +571,12 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .route("/{index}/_update/{id}", post(handle))
         .route("/{index}/_bulk", post(handle).put(handle))
         .route("/{index}/_search", post(handle).get(handle))
+        .route(
+            "/_count",
+            get(multi_count::global)
+                .post(multi_count::global)
+                .layer(DefaultBodyLimit::max(65536)),
+        )
         .route("/{index}/_count", post(handle).get(handle))
         .merge(dashboard::routes())
         .merge(ingest::routes())
