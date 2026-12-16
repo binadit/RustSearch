@@ -301,17 +301,34 @@ async function run() {
   await verifyIDs(next);
   await route(0);
 
-  // A fresh write after rollback must also reach both projections.
+  // A genuine approval can become stale even while both checkpoint
+  // files still match it. Restart the writer with the same catalog.
+  const approved={accepted:true,old:load(old,events()),next:load(next,events())};
+  persist(approval,approved);
+  await stop();
   append(['f',{title:'green guide',kind:'book',rank:60}]);
-  await catchUp(old);
-  await catchUp(next);
+  await start();
+  for (const engine of [old,next]) {
+    assert.deepEqual(load(engine,events()),approved[engine.role]);
+    await assert.rejects(retire(),/approval is stale/);
+    if (engine===next) {
+      // A decision for the latest event cannot substitute for a missing projection.
+      const rows=events();
+      persist(approval,{accepted:true,old:load(old,rows),next:record(next,rows,rows.length)});
+      await assert.rejects(retire(),/projection is behind approval/);
+      persist(approval,approved);
+    }
+    await checkTarget(old);
+    await catchUp(engine);
+  }
+  await assert.rejects(retire(),/approval is stale/);
+  assert.deepEqual(JSON.parse(readFileSync(approval,'utf8')),approved);
   await verifyIDs(old);
   await verifyIDs(next);
   await route(0);
   assert.deepEqual([...state().keys()],['b','c','e','f']);
-  await assert.rejects(retire(),/approval required/);
-  const stale=record(old,events(),events().length-1);
-  persist(approval,{accepted:true,old:stale,next:load(next,events())});
+  console.log('Stale approval refused after restart before, during and after catch-up');
+  persist(approval,{accepted:true,old:approved.old,next:load(next,events())});
   await assert.rejects(retire(),/approval is stale/);
   persist(approval,{accepted:true,old:load(old,events()),next:load(next,events())});
   await retire();
@@ -326,7 +343,12 @@ async function retire() {
     if (error.code==='ENOENT') throw new Error('approval required');
     throw error;
   }
-  assert.deepEqual(decision,{accepted:true,old:load(old,events()),next:load(next,events())},'approval is stale');
+  const rows=events();
+  const head={accepted:true,old:record(old,rows,rows.length),next:record(next,rows,rows.length)};
+  assert.deepEqual(decision,head,'approval is stale');
+  for (const engine of [old,next]) {
+    assert.deepEqual(load(engine,rows),head[engine.role],'projection is behind approval');
+  }
   for (const engine of [old,next]) {
     await checkTarget(engine);
     await verifyIDs(engine);

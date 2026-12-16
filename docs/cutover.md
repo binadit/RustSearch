@@ -97,9 +97,18 @@ miss an update or a delete paired with an insert.
 
 The old projection remains available after full cutover, through rollback
 and the additional write. The rehearsal refuses retirement without approval
-and with approval for a previous checkpoint. After both projections pass
-verification, the fixture writes a simulated acceptance record bound to
-both final checkpoints. It rechecks both identities and contents before
+and with approval for a previous checkpoint. At position 9 the test saves
+a simulated approval for both verified projections. It stops RustSearch,
+appends event 10 and restarts the same catalog. Both checkpoint files
+still match the approval, but the source log has advanced. The test
+requires rejection against the current log head before checking live
+documents. It repeats the rejection after one and then both projections
+catch up. Between these steps it temporarily supplies an approval for
+position 10 while RustSearch is still at 9. The incomplete projection
+blocks retirement. The test restores the original approval for the last
+rejection and checks a mixed approval for positions 9 and 10. Only a fresh simulated decision bound to both
+completed checkpoints at the current log head passes. The fixture
+rechecks both identities and contents before
 removing the disposable OpenSearch index. This gate simulates an operator
 decision. It does not authorize retirement of an existing installation.
 On test failure, fixture teardown independently checks the random marker
@@ -111,8 +120,8 @@ This is a test harness with staged writes between fixed batches. Its
 router does not control any running application. Stopping RustSearch is
 a controlled process outage. The old engine stays running until final
 verification. Only projection workers are crash-tested. The parent
-router and acceptance simulation run in memory and the private fixture
-is removed after the run. There is one projector per target, no concurrent
+router remains in memory. Approval is stored in the private fixture,
+which is removed after the run. There is one projector per target, no concurrent
 source or admin mutations and no authentication of checkpoint contents
 against tampering. Marker checks are separate from writes. This test does
 not measure relevance, capacity, host power loss or rollback of a live
