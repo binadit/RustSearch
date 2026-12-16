@@ -346,3 +346,47 @@ Run `node benchmarks/count-report.mjs target/debug/rustsearch` for repeated
 counts, interrupted reports and a denied read on a second existing index.
 This is a local JSON summary. Scheduling, delivery, rendering and migration
 of OpenSearch Reporting definitions remain separate work.
+
+## Replay an hourly count deviation
+
+On main, use Node 24+ to compare a closed UTC hour with its preceding
+hours. The example uses synthetic counts in chronological order.
+
+```js
+import {countDeviation} from './tools/count-deviation.mjs';
+
+const scan = countDeviation(
+  {index:'events', service:'checkout', hour:'2024-03-01T00:00:00Z'},
+  {history:3, minimum:2, multiple:3}
+);
+const values = [4, 2, 3, 6];
+const result = await scan(() => ({
+  status:200, body:{
+    count:values.shift(), _shards:{total:1, successful:1, failed:0}
+  }
+}));
+console.log(result);
+```
+
+The previous three counts have median 3 and median absolute deviation
+(MAD) 1. The observed 6 differs from 3 by at least the minimum of 2 and
+at least 3 times the MAD, so the result is `high`. A count of 0 gives
+`low` and 5 gives `quiet`. Both thresholds are inclusive. With zero
+MAD the absolute minimum still applies. Use an odd history from 3 to 31
+and positive safe integers for both thresholds.
+
+For local replay, use one document per event with single-valued keyword
+fields `service` and `utc_hour`. Materialize the start of each hour in
+the exact UTC format above, without fractional seconds. Select a target
+hour in 2000 through 2099. Use the count report reader contract above.
+The function reads oldest first, up to 32 sequential counts. A failed
+read, including HTTP 403, gives only `{event:'unknown'}`. A successful
+count of zero cannot distinguish no traffic from missing ingestion.
+Verify full coverage and a stable index for the entire interval before
+interpreting the result. Inspect the same historical window under the
+intended reader's rights when comparing migration outcomes.
+
+Run `node benchmarks/count-deviation.mjs target/debug/rustsearch` for the
+offline series and isolated reader check. This stateless rule provides
+no native OpenSearch Anomaly Detection plugin compatibility. It imports
+no trained model, handles no seasonality and sends no alerts.
