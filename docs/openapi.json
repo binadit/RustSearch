@@ -1857,6 +1857,15 @@
           "example": "tickets"
         },
         {
+          "name": "X-RustSearch-Search-Timeout-Ms",
+          "in": "header",
+          "description": "Local extension. One deadline for worker admission and search after body decoding. Excludes scroll. Cancellation is cooperative.",
+          "schema": {
+            "type": "string",
+            "pattern": "^([1-9][0-9]{0,3}|[1-5][0-9]{4}|60000)$"
+          }
+        },
+        {
           "name": "typed_keys",
           "in": "query",
           "schema": {
@@ -1911,6 +1920,16 @@
           },
           "429": {
             "$ref": "#/components/responses/Error429"
+          },
+          "504": {
+            "description": "Local search deadline elapsed. No partial hits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/Error500"
@@ -2082,6 +2101,16 @@
           },
           "429": {
             "$ref": "#/components/responses/Error429"
+          },
+          "504": {
+            "description": "Local search deadline elapsed. No partial hits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/Error500"

@@ -118,3 +118,31 @@ arriving, decompression buffers, allocation overhead, copies, reindex,
 searches, response buffers and engine memory. Use OS measurements for
 resident memory. Access is restricted to administrators and monitors.
 A monitor can infer a single write's size on an otherwise idle server.
+
+## Limit a search task on main
+
+For GET or POST `/{index}/_search` without scroll, send one
+`X-RustSearch-Search-Timeout-Ms` header. This local extension accepts
+decimal integers from 1 through 60000 with no leading zeros. Omit it to
+keep the existing behavior. Invalid, duplicate and scroll combinations
+return 400. Do not rely on this header for other routes or older versions.
+
+```sh
+curl -i -H 'X-RustSearch-Search-Timeout-Ms: 500' \
+  -H 'Content-Type: application/json' -d '{"query":{"match_all":{}}}' \
+  http://127.0.0.1:9200/tickets/_search
+```
+
+The same deadline covers waiting for admission and awaiting the worker
+after decoding the request. The existing 250 ms queue limit and other
+admission checks can return 429 first. On expiry the handler returns
+504 with error type `search_timeout` and no partial hits. A waiting
+request releases its place. An active worker sees the same cooperative
+stop signal as a disconnected caller. Its permit remains occupied until
+the blocking job exits, including any code between cancellation checks.
+Upload, transport and response compression are outside this deadline.
+This does not impose a hard CPU limit or allow cancellation by task ID.
+
+Run `cargo test --locked -p rustsearch-server --lib deadline::` to check a
+full queue of busy workers, release of a waiting slot, validation, active
+cancellation and permit recovery.

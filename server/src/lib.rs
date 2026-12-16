@@ -4,6 +4,7 @@ mod analyze;
 mod cat;
 mod compression;
 mod dashboard;
+mod deadline;
 mod encode;
 mod explain;
 mod field_mapping;
@@ -730,9 +731,11 @@ async fn handle(
     if headers.contains_key("origin") {
         return Err(invalid("browser requests are disabled"));
     }
-    if uri.path().split('/').nth(2) == Some("_search")
-        && options.iter().any(|(key, _)| key == "scroll")
-    {
+    let route = uri.path().split('/').nth(2);
+    let search = route == Some("_search");
+    let scroll = search && options.iter().any(|(key, _)| key == "scroll");
+    let deadline = deadline::Deadline::parse(&headers, search && !scroll)?;
+    if scroll {
         if scoped.is_some() {
             return Err(ApiError(
                 StatusCode::FORBIDDEN,
@@ -749,7 +752,6 @@ async fn handle(
         }
         return pit::scroll::open(catalog, name.clone(), owner.map(|x| x.0), ttl, bytes).await;
     }
-    let route = uri.path().split('/').nth(2);
     let writing = matches!(route, Some("_doc" | "_bulk" | "_update" | "_create"))
         && !matches!(method, Method::GET | Method::HEAD);
     let slot = if writing {
@@ -757,12 +759,14 @@ async fn handle(
     } else {
         let queueable =
             bytes.len() <= 65536 && matches!(route, Some("_search" | "_count" | "_explain"));
-        admission(&catalog.slots, &catalog.waiting, queueable).await?
+        deadline
+            .run(admission(&catalog.slots, &catalog.waiting, queueable))
+            .await?
     };
     let charge = writing
         .then(|| catalog.waiting.charge(bytes.len()))
         .transpose()?;
-    worker(slot, move |cancelled| {
+    let task = worker(slot, move |cancelled| {
         let _charge = charge;
         let name = path.get("index").ok_or_else(|| invalid("missing index"))?;
         let action = match uri.path().split('/').nth(2) {
@@ -1202,8 +1206,8 @@ async fn handle(
             _ => return Err(invalid("unsupported operation")),
         };
         Ok(Json(result).into_response())
-    })
-    .await
+    });
+    deadline.run(task).await
 }
 
 fn read_set<'a>(
