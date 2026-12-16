@@ -10827,7 +10827,7 @@
                   "buckets_path": {
                     "type": "string",
                     "pattern": "^[a-zA-Z0-9_-]{1,128}>_count$",
-                    "description": "Direct sibling numeric histogram only."
+                    "description": "Direct sibling numeric or date histogram only."
                   }
                 },
                 "required": [

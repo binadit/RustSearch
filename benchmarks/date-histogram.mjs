@@ -114,13 +114,17 @@ async function probe(port) {
         from:1, size:typed ? 1 : 0, query:{term:{group}}, aggs:{
           bands:{date_histogram:{field:'at',...options}},
           total:{sum_bucket:{buckets_path:'bands>_count'}},
+          stats:{stats_bucket:{buckets_path:'bands>_count'}},
           mean:{avg_bucket:{buckets_path:'bands>_count'}}
         }
       });
       const name = typed ? 'date_histogram#bands' : 'bands';
       const prefix = typed ? 'simple_value#' : '';
       const sum = expected.reduce((n,[,count]) => n+count,0);
+      const counts=expected.map(([,count])=>count);
       assert.deepEqual(result.aggregations,{
+        [typed?'stats_bucket#stats':'stats']:{count:counts.length,sum,
+          avg:counts.length?sum/counts.length:null,min:counts.length?Math.min(...counts):null,max:counts.length?Math.max(...counts):null},
         [prefix+'total']:{value:sum},
         [prefix+'mean']:{value:expected.length ? sum/expected.length : null},
         [name]:{

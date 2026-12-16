@@ -47,7 +47,7 @@ floating-point boundary and formatting differences.
   and average, and `bucket_metric_value#` for minimum and maximum. Keep
   the original histogram name in the request path.
 
-## Sum and average over time
+## Count statistics over time
 
 For an index with a date field named `at`, this request summarizes the
 emitted calendar months.
@@ -57,6 +57,7 @@ emitted calendar months.
   "size": 0,
   "aggs": {
     "months": {"date_histogram": {"field": "at", "calendar_interval": "1M"}},
+    "summary": {"stats_bucket": {"buckets_path": "months>_count"}},
     "total": {"sum_bucket": {"buckets_path": "months>_count"}},
     "mean": {"avg_bucket": {"buckets_path": "months>_count"}}
   }
@@ -72,8 +73,12 @@ transitions. One document can count in several months.
 All [date histogram](date-histogram.md) field, interval, zone and span
 limits apply. With typed keys, the source is `date_histogram#months`
 and the outputs are `simple_value#total` and `simple_value#mean`.
-Only these two sibling operations accept a date histogram. Extrema,
-combined statistics and child pipelines require a numeric histogram.
+The combined result uses `stats_bucket#summary`. For counts 2, 0 and 1
+the summary contains count 3, min 0, max 2, sum 3 and average 1.
+A time bucket with no documents still contributes to the count unless
+excluded by the histogram. Without any buckets, count and sum are zero
+and the other three values are null. Separate min_bucket and max_bucket
+operations with key lists and child pipelines require a numeric histogram.
 
 ## Sibling limits
 
@@ -130,4 +135,4 @@ loopback servers to compare fixed expectations with and without typed keys.
 The probe removes its own randomly named index.
 
 Run `node benchmarks/date-histogram.mjs PORT [SECOND_PORT]` for fixed and
-calendar intervals with both sibling reductions on disposable loopback servers.
+calendar intervals with all three sibling reductions on disposable loopback servers.

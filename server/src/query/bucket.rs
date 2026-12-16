@@ -42,9 +42,9 @@ impl Pipeline {
             .get(source)
             .ok_or_else(|| invalid("missing bucket source"))?;
         let date_source = sibling.get("date_histogram").is_some();
-        if date_source && !matches!(kind, Kind::Sum | Kind::Average) {
+        if date_source && !matches!(kind, Kind::Sum | Kind::Average | Kind::Stats) {
             return Err(invalid(
-                "date histograms support only sum_bucket and avg_bucket",
+                "date histograms support sum_bucket, avg_bucket and stats_bucket",
             ));
         }
         if !date_source && sibling.get("histogram").is_none() {
