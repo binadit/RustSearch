@@ -133,6 +133,14 @@ also checks individual and combined filters in both orders against four
 temporary tickets, including a missing region. Use `node benchmarks/saved-search.mjs PORT SECOND_PORT`
 on disposable loopback engines to compare the matching IDs.
 
+Run `node benchmarks/saved-search.mjs --private target/debug/rustsearch`
+to check local rights separately. The test creates two indexes with the
+same document IDs. An index reader can load the dashboard shell and run
+the positive and negated filters on the authorized index. The second
+index and global index overview return HTTP 403. The admin can list both.
+This tests HTTP access only. Browser behavior and the source installation's
+tenant settings and role mappings still require independent review.
+
 ## Preview a SQL count as a JSON request
 
 On main, use Node 24+ with one SQL statement on stdin. Name the intended

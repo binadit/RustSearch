@@ -1,3 +1,4 @@
+import {withReader} from './private-reader.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 
@@ -49,7 +50,31 @@ run(rows().replace('"type":','"type":"search","type":'),1);
 run('PRIVATE'.repeat(160000),1);
 console.log('Saved search candidates, reference binding, unsupported settings and invalid input verified');
 
-for(const port of process.argv.slice(2)){
+const args=process.argv.slice(2);
+if(args[0]==='--private'){
+  assert.equal(args.length,2);
+  await withReader(args[1],'tickets',async({admin,reader,send})=>{
+    const mapping={mappings:{properties:{state:{type:'keyword'},region:{type:'keyword'}}}};
+    for(const index of ['tickets','separate']){
+      assert.equal((await send(admin,'PUT','/'+index,mapping)).status,200);
+      for(const region of ['north','south']){
+        assert.equal((await send(admin,'PUT','/'+index+'/_doc/'+region,{state:'open',region})).status,201);
+      }
+    }
+    for(const [filters,expected] of [[terms,'north'],[mixed,'south']]){
+      const body=run(filtered(filters),0);
+      const result=await send(reader,'POST','/tickets/_search',body);
+      assert.equal(result.status,200);
+      assert.deepEqual(result.body.hits.hits.map(x=>[x._index,x._id]),[['tickets',expected]]);
+      assert.equal((await send(reader,'POST','/separate/_search',body)).status,403);
+    }
+    const cat='/_cat/indices?format=json';
+    assert.equal((await send(reader,'GET','/_dashboard',undefined,true)).status,200);
+    assert.equal((await send(reader,'GET',cat)).status,403);
+    assert.deepEqual((await send(admin,'GET',cat)).body.map(x=>x.index).sort(),['separate','tickets']);
+    console.log('Private saved views passed both filters, second-index refusal and separate overview permissions.');
+  });
+}else for(const port of args){
   assert.match(port,/^[1-9][0-9]{0,4}$/);
   const index='saved-'+crypto.randomUUID();
   async function call(method,path,body,status){
