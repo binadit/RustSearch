@@ -85,3 +85,86 @@ Transfer time, failure detection, incremental and remote backups,
 multi-host recovery, quorum and downgrade behavior are outside the experiment.
 Keep snapshots private and trusted. See [replication and recovery](replication.md)
 for compatibility, exclusions and operational safeguards.
+
+## Rehearse recovery through a separate peer
+
+First test a private duplex pipe with a second local process. Both CLIs
+must support rs2. The recovering CLI must also support `--publish-bound`.
+Use the same revision of the test scripts on each side.
+
+```sh
+node benchmarks/restore-drill.mjs target/debug/rustsearch --pair
+```
+
+The source process stops its writer and sends the frozen snapshot, the
+pre-restore revision and three fixed synthetic changes. The peer validates
+the changes against its own fixture, reconstructs the snapshot in a private
+store and repeats the guarded recovery checks. It starts a bound publisher
+on a fresh feed and verifies two new followers before and after restart.
+After replay the peer avoids writes to keep the returned generation stable.
+
+The peer sends the reconciled snapshot back while the publisher remains
+online. The source machine starts a fresh follower, verifies the generation,
+read-only role, all 1,001 candidate IDs and known version, then restarts
+that follower and repeats the checks. The peer requires acknowledgement
+of its generation and rechecks the writer before exiting. Both directions
+use [offline transfer](transfer-rs2.md) and fresh backup stores. The two
+file hashes identify different recovery points. They need not be equal.
+
+### Trusted launcher
+
+To repeat on two machines supply an executable wrapper as the final
+argument. The wrapper receives no arguments. A launcher can also run
+locally, so the output label alone establishes no host separation.
+
+```sh
+node benchmarks/restore-drill.mjs target/debug/rustsearch --pair /private/bin/launch-peer
+```
+
+For example, with a preconfigured SSH alias, pinned host key and private
+unprivileged installation on a disposable test host, use this wrapper:
+
+```sh
+#!/bin/sh
+exec ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ForwardAgent=no \
+  -o ClearAllForwardings=yes recovery-peer \
+  'cd /opt/drill && exec node benchmarks/restore-drill.mjs ./rustsearch --peer'
+```
+
+Stage `benchmarks/restore-drill.mjs`, `benchmarks/restore-stream.mjs`,
+`tools/backup-rs2.mjs`, `tools/transfer-rs2.mjs` and `tools/export-json.mjs`
+with verified binaries. Keep stdin and stdout private and transparent.
+No banners, PTYs, protocol logging or shell output may share this channel.
+The [framing helper](../benchmarks/restore-stream.mjs) limits each JSON
+frame to 1 MiB and waits up to 90 seconds per receive. The parent gives
+the launcher 180 seconds. Enforce independent remote lifetime and resource
+limits. The trusted transport must authenticate both sides. A manifest
+sent alongside its data cannot do that. Keep all test catalogs disposable.
+
+Success requires exit 0, two return-reader checks and zero unreconciled
+changes. The parent measures `round_trip_ms` from before launching the peer
+through its exit, excluding initial fixture creation. Other intervals use
+each process's own monotonic clock. No wall-clock synchronization is needed.
+The return transfer is a single copy. This drill does not exercise continuous
+cross-host replication, quorum, failover election or power-loss durability.
+
+### Two-host test on 16 December 2026
+
+A macOS ARM64 debug CLI built at `1ac2a5f` generated the fixture. The
+Linux x86-64 release CLI built at `8237b7a` ran under a temporary dynamic
+user with a private network, 512 MiB tmpfs, 2 GiB memory limit and
+150% CPU quota. SSH carried the verified tools, binaries and the
+two snapshot transfers. The Linux publisher used `--publish-bound`.
+
+The checkpoint contained 1,000 documents. Before replay the replacement,
+deletion and insertion were all absent. After replay and restart there
+were zero discrepancies across 1,001 distinct IDs, including the absent
+deleted ID. Two Linux followers and one return follower on the Mac
+were checked before and after restart. Each refused writes.
+
+In this run the Linux restore step took 204.3 ms. The round trip took
+78.46 seconds including launcher startup and delivery of the Linux
+runtime. This sample measures the synthetic drill on temporary storage.
+Actual recovery time and potential loss depend on the workload, retained
+event log and backup interval. A missing event log would have left
+all three post-checkpoint changes unrecovered.

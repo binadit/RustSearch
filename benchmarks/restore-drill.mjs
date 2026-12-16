@@ -3,17 +3,22 @@ import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {createHash,randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {copyFileSync,existsSync,mkdtempSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdirSync,mkdtempSync,realpathSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
+import {pack,unpack,send,receive} from './restore-stream.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const binary=resolve(process.argv[2]??join(process.env.CARGO_TARGET_DIR??join(root,'target'),'debug/rustsearch'));
-assert.ok(process.argv.length<=3 && existsSync(binary),'Supply a trusted local RustSearch binary');
+const [mode,launcher]=process.argv.slice(3);
+assert.ok(existsSync(binary) && (process.argv.length<=3 ||
+  (mode==='--pair' && process.argv.length<=5) ||
+  (mode==='--peer' && process.argv.length===4 && !process.stdin.isTTY && !process.stdout.isTTY)),
+  'Supply a trusted local RustSearch binary and optional --pair [trusted launcher]');
 process.umask(0o077);
-const work=mkdtempSync(join(tmpdir(),'restore-drill-'));
+const work=mkdtempSync(join(realpathSync(tmpdir()),'restore-drill-'));
 const auth=join(work,'keys'),feed=join(work,'feed'),backup=join(work,'backup.rsnap');
 const primary=join(work,'primary'),recovered=join(work,'recovered');
 const token=randomBytes(32).toString('hex');
@@ -94,8 +99,7 @@ async function verify(rows,read) {
   }
 }
 
-async function run() {
-  writeFileSync(auth,token+' admin\n',{mode:0o600});
+async function seed() {
   let call=await start(primary);
   await call('PUT','/items',{mappings:{properties:{title:{type:'text'},units:{type:'long'},active:{type:'boolean'}}}});
   const pairs=[...checkpoint].map(([id,doc])=>JSON.stringify({index:{_id:id,...(id==='2'?{version:88,version_type:'external'}:{})}})+'\n'+JSON.stringify(doc)+'\n');
@@ -124,11 +128,18 @@ async function run() {
   await stop();
   assert.equal(digest(),original);
 
+  return {before,original,freeze_to_last_ack_ms:ms(lastAck-frozen)};
+}
+
+const ms=value=>Number(value.toFixed(1));
+const outbox=join(work,'restored-feed');
+async function recover({before,original,freeze_to_last_ack_ms}){
+  assert.equal(digest(),original);
   assert.ok(!existsSync(recovered));
   const started=performance.now();
   restore(backup,recovered,true);
   const restored=performance.now();
-  call=await start(recovered);
+  let call=await start(recovered);
   // Same total as the latest state. Check every ID and source before replay.
   await verify(checkpoint,call);
   const verified=performance.now();
@@ -160,15 +171,15 @@ async function run() {
   assert.ok(!existsSync(rejected));
   assert.equal(digest(),original);
   const readerTimings=[];
-  const outbox=join(work,'restored-feed');
-
   const replicas=[join(work,'reader-a'),join(work,'reader-b')];
   let restarts=0,refusals=0;
   for (let pass=0;pass<2;pass++) {
     if (pass) await stop();
     const publishing=performance.now();
-    call=await start(recovered,['--publish',outbox]);
-    await call('PUT','/items/_doc/0'+guard(fresh),change,409);
+    call=await start(recovered,[mode==='--peer'?'--publish-bound':'--publish',outbox]);
+    // Even a refused PUT can schedule a fresh generation. Keep the peer's
+    // published feed quiescent for the entire return transfer.
+    if(mode!=='--peer')await call('PUT','/items/_doc/0'+guard(fresh),change,409);
     const publisher=await call('GET','/_rustsearch/replication');
     assert.equal(publisher.role,'primary');
     assert.equal(publisher.error,false);
@@ -191,19 +202,93 @@ async function run() {
     await verify(latest,call);
     readerTimings.push(performance.now()-publishing);
   }
-  const ms=value=>Number(value.toFixed(1));
-  console.log(JSON.stringify({
+  return {
     snapshot_bytes:statSync(backup).size,restored_documents:checkpoint.size,
     later_writes_absent:{replacement:1,deletion:1,insertion:1},
-    freeze_to_last_ack_ms:ms(lastAck-frozen),
+    freeze_to_last_ack_ms,
     restore_ms:ms(restored-started),verified_ms:ms(verified-started),
     guarded_write_ms:ms(guarded-started),reconciled_ms:ms(reconciled-started),
     publish_and_verify_ms:ms(readerTimings[0]),restart_and_verify_ms:ms(readerTimings[1]),
     replicas_verified:replicas.length,replica_restarts:restarts,replica_write_refusals:refusals,
-    unreconciled_after_restart:0
-  }));
+    unreconciled_after_restart:0,call
+  };
 }
-try { await run(); }
+
+const operations=[['0',change],['1',null],['new',insert]];
+async function peer(){
+  const packet=await receive(process.stdin);
+  assert.deepEqual(packet.operations,operations);
+  assert.equal(unpack(work,backup,packet.snapshot),packet.original);
+  const {call,...metrics}=await recover(packet);
+  const status=await call('GET','/_rustsearch/replication');
+  await send(process.stdout,{metrics,generation:status.generation,
+    snapshot:pack(work,join(outbox,'current.rsnap'))});
+  const ack=await receive(process.stdin);
+  assert.equal(ack.verified,status.generation);
+  const current=await call('GET','/_rustsearch/replication');
+  assert.equal(current.error,false);
+  assert.equal(current.role,'primary');
+  assert.equal(current.generation,status.generation);
+  await verify(latest,call);
+}
+
+async function pair(seedData){
+  const started=performance.now();
+  const cmd=launcher?[resolve(launcher)]:[process.execPath,fileURLToPath(import.meta.url),binary,'--peer'];
+  const proc=spawn(cmd[0],cmd.slice(1),{stdio:['pipe','pipe','ignore'],timeout:180000});
+  const closed=new Promise(done=>{
+    proc.once('error',()=>done([1,null]));
+    proc.once('close',(code,signal)=>done([code,signal]));
+  });
+  // A failed transport can close its input while the first frame is in flight.
+  proc.stdin.on('error',()=>proc.kill());
+  try{
+    await send(proc.stdin,{...seedData,operations,snapshot:pack(work,backup)});
+    const {snapshot,metrics,generation}=await receive(proc.stdout);
+    assert.match(generation,/^rs2-[a-zA-Z0-9]{20}$/);
+    assert.equal(metrics.restored_documents,total);
+    assert.deepEqual(metrics.later_writes_absent,{replacement:1,deletion:1,insertion:1});
+    assert.equal(metrics.replica_restarts,2);
+    assert.equal(metrics.replica_write_refusals,4);
+    assert.equal(metrics.unreconciled_after_restart,0);
+    assert.equal(metrics.replicas_verified,2);
+    mkdirSync(outbox);
+    const returned=unpack(work,join(outbox,'current.rsnap'),snapshot);
+    const follower=join(work,'fresh-reader');
+    assert.ok(!existsSync(follower));
+    for(let i=0;i<2;i++){
+      const read=await start(follower,['--follow',outbox]);
+      const replica=await read('GET','/_rustsearch/replication');
+      assert.equal(replica.role,'replica');
+      assert.equal(replica.generation,generation);
+      assert.equal(replica.error,false);
+      await read('DELETE','/items/_doc/0',undefined,403);
+      await verify(latest,read);
+      if(!i)await stop();
+    }
+    await send(proc.stdin,{verified:generation});
+    proc.stdin.end();
+    assert.deepEqual(await closed,[0,null]);
+    console.log(JSON.stringify({mode:launcher?'launcher':'local-pipe',...metrics,
+      original_sha256:seedData.original,returned_sha256:returned,return_reader_checks:2,
+      round_trip_ms:ms(performance.now()-started)}));
+  }finally{
+    if(proc.exitCode===null && proc.signalCode===null)proc.kill();
+  }
+}
+
+try{
+  writeFileSync(auth,token+' admin\n',{mode:0o600});
+  if(mode==='--peer')await peer();
+  else if(mode==='--pair')await pair(await seed());
+  else {
+    const {call,...report}=await recover(await seed());
+    console.log(JSON.stringify(report));
+  }
+}catch{
+  process.stderr.write('Recovery drill failed.\n');
+  process.exitCode=1;
+}
 finally {
   await stop();
   rmSync(work,{recursive:true,force:true});
