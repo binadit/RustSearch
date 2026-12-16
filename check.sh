@@ -11,6 +11,7 @@ node --check benchmarks/export-security.mjs
 node --check benchmarks/million.mjs
 node --check benchmarks/mixed.mjs
 node --check benchmarks/downgrade.mjs
+node --check benchmarks/publisher-loss.mjs
 node benchmarks/export-https.mjs
 node benchmarks/compare-exports.mjs
 cargo fmt --all --check
@@ -27,6 +28,7 @@ node benchmarks/restore-drill.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/commit-crash.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/commit-crash.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch" --rebuild
 if [[ "${RUSTSEARCH_TEST_COMMIT_CRASH:-0}" == 1 ]]; then
+  node benchmarks/publisher-loss.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
   cargo test --locked -p rustsearch-core --test merge_crash -- --ignored --exact recover_interrupted_merge
   node benchmarks/commit-crash.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch" --kill
   node benchmarks/commit-crash.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch" --rebuild --kill
