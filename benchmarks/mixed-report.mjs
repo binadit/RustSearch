@@ -1,5 +1,6 @@
 // Recompute complete serial mixed workload runs from trusted local JSONL.
 import assert from 'node:assert/strict';
+import {createReadStream} from 'node:fs';
 import {createHash} from 'node:crypto';
 
 function verify(samples,reported,n){
@@ -53,15 +54,55 @@ function report(raw){
   return {raw_sha256:createHash('sha256').update(raw).digest('hex'),count,digest,runs};
 }
 
-try{
+function compare(baseline,candidate){
+  assert.ok(baseline.count===10000 && candidate.count===10000);
+  assert.equal(candidate.digest,baseline.digest);
+  assert.notEqual(candidate.raw_sha256,baseline.raw_sha256);
+  assert.notDeepEqual(candidate.runs,baseline.runs);
+  for(const input of [baseline,candidate]){
+    for(const engine of ['rustsearch','opensearch']){
+      const versions=new Set(input.runs.filter(r=>r.engine===engine).map(r=>r.version));
+      assert.equal(versions.size,1);
+      const [version]=versions;
+      assert.ok(typeof version==='string' && version.length>0);
+      if(engine==='opensearch')assert.equal(version,'3.9.0');
+    }
+  }
+  const slower=Object.fromEntries(Object.keys(candidate.runs[0].operations).map(op=>[op,[]]));
+  const above_target=[];
+  for(const [i,current] of candidate.runs.entries()){
+    if(current.engine!=='rustsearch')continue;
+    if(current.operations.search.p95_ms>80)above_target.push(current.round);
+    for(const [op,stats] of Object.entries(current.operations)){
+      if(stats.p95_ms>baseline.runs[i].operations[op].p95_ms)slower[op].push(current.round);
+    }
+  }
+  const repeated=Object.keys(slower).filter(op=>slower[op].length>=2);
+  return {baseline_sha256:baseline.raw_sha256,above_target,slower,repeated,
+    proceed:above_target.length===0 && repeated.length===0};
+}
+
+async function read(stream){
   const chunks=[];
   let bytes=0;
-  for await(const chunk of process.stdin){
+  for await(const chunk of stream){
     bytes+=chunk.length;
     assert.ok(bytes<=2*1024*1024);
     chunks.push(chunk);
   }
-  console.log(JSON.stringify(report(Buffer.concat(chunks))));
+  return report(Buffer.concat(chunks));
+}
+try{
+  const args=process.argv.slice(2);
+  const candidate=await read(process.stdin);
+  if(args.length){
+    assert.ok(args.length===3 && args[0]==='--compare');
+    const baseline=await read(createReadStream(args[1]));
+    assert.equal(baseline.raw_sha256,args[2]);
+    candidate.gate=compare(baseline,candidate);
+    if(!candidate.gate.proceed)process.exitCode=2;
+  }
+  console.log(JSON.stringify(candidate));
 }catch{
   console.error('Incomplete or inconsistent mixed workload report');
   process.exitCode=1;

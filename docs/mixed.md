@@ -155,3 +155,42 @@ Both engines stayed below the 80 ms search p95 target in all three
 rounds. RustSearch took longer to build and acknowledge updates in each
 round. Its post-acknowledgement visibility delay was shorter. Recheck
 write latency, import costs and the intended concurrency before rollout.
+
+## Gate a local rollout
+
+Before measuring the candidate, select a trusted successful baseline and
+record its raw SHA-256 independently. Record the source commit, binary
+digest, runner digest, machine, operating system, CPU and memory limits,
+JDK, engine versions and launch commands for **both** builds. Retain the
+raw logs and exit statuses. Only compare successful full runs on the same
+hardware and runner with equivalent load and configuration. Missing
+provenance or a failed process must stop the rollout before comparison.
+A release label alone cannot identify a build.
+
+```sh
+# BASELINE_SHA256 comes from the approved run record.
+node benchmarks/mixed-report.mjs --compare baseline.jsonl "$BASELINE_SHA256" \
+  < candidate.jsonl > decision.json || exit 1
+```
+
+The example treats every nonzero exit as a stop. The verifier checks the
+baseline digest, matching bulk hash, full 10,000-document profile, fixed
+order and operation counts, OpenSearch 3.9.0 reference and consistent
+version labels within each engine run. It refuses to compare a report with
+itself. It cannot verify machine conditions, build identity or whether two
+measurements were truly independent.
+
+- Exit 1 stops on incomplete or inconsistent evidence, including any
+  reported error in either engine. No decision JSON is emitted.
+- Exit 2 stops if any candidate RustSearch search p95 exceeds 80 ms, or
+  if any one operation has higher RustSearch p95 in at least two of the
+  three matched rounds. This includes both acknowledgement and visibility.
+- Exit 0 means these local checks passed. Keep the decision JSON, including
+  both digests, affected rounds and repeated regressions. Deploy separately.
+
+This conservative rule has no noise tolerance. Synthetic gate fixtures
+exercise the exact 80 ms boundary, one slower round versus two, a bad
+baseline digest, mismatched data and errors. A failed gate needs review
+and a fresh comparison under controlled conditions. The historical table
+above is one run across two engines. It supplies no before/after release
+decision on its own.
