@@ -132,3 +132,51 @@ Run `node benchmarks/saved-search.mjs` for offline checks. The full suite
 also checks individual and combined filters in both orders against four
 temporary tickets, including a missing region. Use `node benchmarks/saved-search.mjs PORT SECOND_PORT`
 on disposable loopback engines to compare the matching IDs.
+
+## Preview a SQL count as a JSON request
+
+On main, use Node 24+ with one SQL statement on stdin. Name the intended
+physical index and one to eight distinct, verified single-valued keyword
+fields. This local helper neither executes SQL nor contacts either engine.
+
+```sh
+node tools/sql-count.mjs tickets state region <<'SQL'
+SELECT COUNT(*) FROM tickets WHERE state = 'open' AND region = 'north';
+SQL
+```
+
+Exit 0 prints a candidate. Treat output as sensitive because it contains
+the filter values. Use only its `body` for `POST /tickets/_count` after
+checking the returned `index`, the target mapping and the reader's rights.
+Compare the response's `count` with the original SQL scalar.
+
+```json
+{"index":"tickets","body":{"query":{"bool":{"filter":[{"term":{"state":"open"}},{"term":{"region":"north"}}]}}}}
+```
+
+The converter requires uppercase SQL keywords and the literal `COUNT(*)`
+form. A final semicolon is optional. Identifiers start with a lowercase
+ASCII letter and contain up to 64 lowercase letters, digits or underscores.
+Each field may occur once. Only positive string equalities joined by
+`AND` are accepted. Single-quoted values permit up to 256 ASCII letters,
+digits, spaces, dots, underscores or hyphens and must contain a non-space.
+The converter preserves case and leading zeros. Missing or null fields
+cannot satisfy an equality in this model.
+
+Exit 1 indicates invalid arguments, invalid UTF-8 or input above 4 KiB.
+Exit 2 requires manual review, including a different source index, an
+unlisted field, no filter, comments, joins, grouping or trailing clauses.
+Neither failure prints a candidate. This is a translation aid for known
+queries. It cannot verify SQL validity, collation, field mappings,
+row visibility or tenant filters. Exclude arrays, normalized keywords
+and any source where a row does not correspond to one target document.
+
+Run `node benchmarks/sql-count.mjs` for eight offline SQLite comparisons
+against synthetic tickets, including absent regions and codes with leading
+zeros. The fixture evaluates the generated filters locally. It does not
+exercise an OpenSearch SQL plugin or certify any plugin version.
+
+For a second comparison against an isolated RustSearch process, run
+`node benchmarks/sql-count.mjs target/debug/rustsearch`. The test writes
+the same rows into a fresh keyword index, repeats all eight counts with a
+scoped reader and checks that another index returns 403.
