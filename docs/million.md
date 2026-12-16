@@ -459,3 +459,31 @@ The digest covers the input stream. Only sampled stored documents are
 compared. Per-engine memory samples cover both phases. The order is fixed,
 so system caches and competing work may affect differences. This test
 does not measure search saturation, crash recovery or disk throughput.
+
+### Refresh comparison, 16 December 2026
+
+The 10k smoke and 1M runs both exited 0 with runner dc2eb61 on the
+same isolated Linux setup and release binary as above. All four 1M
+streams matched the earlier 121,377,890-byte input digest. After each
+restart the count was 1,000,000. Source and EAN checks passed for IDs
+0, 4999, 5000, 500000 and 999999.
+
+| Run order | Engine | Policy | Startup s | Bulk s | Build s | Documents/s |
+| ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 1 | RustSearch | each | 0.246 | 93.649 | 98.626 | 10,139 |
+| 2 | RustSearch | final | 0.164 | 95.061 | 100.055 | 9,994 |
+| 3 | OpenSearch | each | 42.840 | 97.026 | 104.634 | 9,557 |
+| 4 | OpenSearch | final | 42.354 | 85.544 | 100.910 | 9,910 |
+
+The sampled service peaks were 1,654,194,176 and 2,724,986,880 bytes
+respectively. Server RSS peaks were 431,706,112 and 1,413,640,192 bytes.
+Data peaked at 60,053,775 and 217,151,914 bytes. These samples cover both
+policies per engine. Fresh processes used separate data directories, but
+the second policy could benefit from warmer filesystem caches. A single
+fixed-order trial cannot isolate a causal speedup.
+
+At these rates an import and rebuild on each engine at 50M would take
+about 5.65 hours with per-batch refresh or 5.58 hours with final refresh
+before setup and queries. This assumes a rebuild costs the same as the
+import and linear scaling. Neither estimate supports scheduling 50M
+under the four-hour cap. Keep the existing default and guards.
