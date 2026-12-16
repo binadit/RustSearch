@@ -77,8 +77,12 @@ The combined result uses `stats_bucket#summary`. For counts 2, 0 and 1
 the summary contains count 3, min 0, max 2, sum 3 and average 1.
 A time bucket with no documents still contributes to the count unless
 excluded by the histogram. Without any buckets, count and sum are zero
-and the other three values are null. Separate min_bucket and max_bucket
-operations with key lists and child pipelines require a numeric histogram.
+and the other three values are null. Use `min_bucket` and `max_bucket`
+with the same path to get the lowest and highest counts. Each returns
+all tied `key_as_string` labels in bucket order, including the offset
+at each boundary. With no buckets the value is null and the key list
+is empty. Both use the typed prefix `bucket_metric_value#`.
+Child pipelines still require a numeric histogram.
 
 ## Sibling limits
 
@@ -135,4 +139,4 @@ loopback servers to compare fixed expectations with and without typed keys.
 The probe removes its own randomly named index.
 
 Run `node benchmarks/date-histogram.mjs PORT [SECOND_PORT]` for fixed and
-calendar intervals with all three sibling reductions on disposable loopback servers.
+calendar intervals with all five sibling reductions on disposable loopback servers.

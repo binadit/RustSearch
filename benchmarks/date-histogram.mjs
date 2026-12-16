@@ -114,6 +114,8 @@ async function probe(port) {
         from:1, size:typed ? 1 : 0, query:{term:{group}}, aggs:{
           bands:{date_histogram:{field:'at',...options}},
           total:{sum_bucket:{buckets_path:'bands>_count'}},
+          low:{min_bucket:{buckets_path:'bands>_count'}},
+          high:{max_bucket:{buckets_path:'bands>_count'}},
           stats:{stats_bucket:{buckets_path:'bands>_count'}},
           mean:{avg_bucket:{buckets_path:'bands>_count'}}
         }
@@ -122,13 +124,20 @@ async function probe(port) {
       const prefix = typed ? 'simple_value#' : '';
       const sum = expected.reduce((n,[,count]) => n+count,0);
       const counts=expected.map(([,count])=>count);
+      const format=date=>/[+-]\d\d:\d\d$/.test(date) ? date : new Date(date).toISOString();
+      const extreme=fn=>{
+        const value=counts.length?fn(...counts):null;
+        return {value,keys:expected.filter(([,n])=>n===value).map(([date])=>format(date))};
+      };
       assert.deepEqual(result.aggregations,{
+        [typed?'bucket_metric_value#low':'low']:extreme(Math.min),
+        [typed?'bucket_metric_value#high':'high']:extreme(Math.max),
         [typed?'stats_bucket#stats':'stats']:{count:counts.length,sum,
           avg:counts.length?sum/counts.length:null,min:counts.length?Math.min(...counts):null,max:counts.length?Math.max(...counts):null},
         [prefix+'total']:{value:sum},
         [prefix+'mean']:{value:expected.length ? sum/expected.length : null},
         [name]:{
-          buckets:expected.map(([date,doc_count]) => ({key:Date.parse(date),key_as_string:/[+-]\d\d:\d\d$/.test(date) ? date : new Date(date).toISOString(),doc_count}))
+          buckets:expected.map(([date,doc_count]) => ({key:Date.parse(date),key_as_string:format(date),doc_count}))
         }
       },'trial ' + i);
     }

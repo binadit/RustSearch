@@ -213,6 +213,8 @@ async fn sibling_date_pipelines_reduce_emitted_counts_only() {
     let mut body = json!({"size":0,"query":{"term":{"tag":"x"}},"aggs":{
         "months":{"date_histogram":{"field":"at","calendar_interval":"1M"}},
         "total":{"sum_bucket":{"buckets_path":"months>_count"}},
+        "low":{"min_bucket":{"buckets_path":"months>_count"}},
+        "high":{"max_bucket":{"buckets_path":"months>_count"}},
         "stats":{"stats_bucket":{"buckets_path":"months>_count"}},
         "mean":{"avg_bucket":{"buckets_path":"months>_count"}}
     }});
@@ -230,6 +232,14 @@ async fn sibling_date_pipelines_reduce_emitted_counts_only() {
         json!({"count":2,"min":1.0,"max":2.0,"avg":1.5,"sum":3.0})
     );
 
+    assert_eq!(
+        values["bucket_metric_value#low"],
+        json!({"value":1.0,"keys":["2024-04-01T00:00:00.000Z"]})
+    );
+    assert_eq!(
+        values["bucket_metric_value#high"],
+        json!({"value":2.0,"keys":["2024-02-01T00:00:00.000Z"]})
+    );
     body["query"]["term"]["tag"] = json!("missing");
     let result = call(&api, "POST", "_search", body.clone(), 200).await;
     assert_eq!(result["aggregations"]["total"], json!({"value":0.0}));
@@ -238,8 +248,10 @@ async fn sibling_date_pipelines_reduce_emitted_counts_only() {
         result["aggregations"]["stats"],
         json!({"count":0,"min":null,"max":null,"avg":null,"sum":0.0})
     );
-    for kind in ["min_bucket", "max_bucket"] {
-        body["aggs"]["mean"] = json!({(kind):{"buckets_path":"months>_count"}});
-        call(&api, "POST", "_search", body.clone(), 400).await;
+    for name in ["low", "high"] {
+        assert_eq!(
+            result["aggregations"][name],
+            json!({"value":null,"keys":[]})
+        );
     }
 }

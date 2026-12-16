@@ -200,7 +200,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Composite](docs/composite.md) (main only) | One keyword source with after_key | Ascending pages of up to 1,000 groups. |
 | [Filtered metrics](docs/filter-aggregation.md) (main only) | One exact keyword term | Count matching documents and compute numeric metrics before pagination. |
 | [Date histograms](docs/date-histogram.md) (main only) | UTC, fixed offsets or local days in five named zones | Up to 1,024 positions. Named zones track daylight saving for calendar days in 1970 through 2099. |
-| [Bucket pipelines](docs/bucket-pipeline.md) (main only) | Numeric histogram summaries, running totals and differences, plus sums, averages and statistics over date histogram counts | Includes empty buckets when present and returns all tied extrema. |
+| [Bucket pipelines](docs/bucket-pipeline.md) (main only) | Numeric histogram summaries, running totals and differences, plus sums, averages, statistics and tied extrema over date histogram counts | Includes empty buckets when present and returns all tied extrema. |
 | [Numeric histograms](docs/histogram.md) (main only) | Top-level histogram over long or double fields | Up to 1,024 positions, counting a document once per bucket. |
 | [Exact vector search](docs/vectors.md) (main only) | knn on one mapped field or rustsearch_rrf | Squared L2 with one optional term filter. Rank fusion shares the filter with text search. No approximate graph or embedding generation. |
 | [Field weights](docs/field-boost.md) (main only) | multi_match with title^3 | Add weighted matches per token. All query tokens must match. |

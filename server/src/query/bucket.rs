@@ -42,11 +42,6 @@ impl Pipeline {
             .get(source)
             .ok_or_else(|| invalid("missing bucket source"))?;
         let date_source = sibling.get("date_histogram").is_some();
-        if date_source && !matches!(kind, Kind::Sum | Kind::Average | Kind::Stats) {
-            return Err(invalid(
-                "date histograms support sum_bucket, avg_bucket and stats_bucket",
-            ));
-        }
         if !date_source && sibling.get("histogram").is_none() {
             return Err(invalid("bucket path requires a sibling histogram"));
         }
@@ -106,8 +101,14 @@ impl Pipeline {
                 best = Some(count);
             }
             if best == Some(count) {
-                let key = bucket["key"].as_f64().ok_or_else(ApiError::internal)?;
-                keys.push(label(key));
+                keys.push(if self.date_source {
+                    bucket["key_as_string"]
+                        .as_str()
+                        .ok_or_else(ApiError::internal)?
+                        .to_owned()
+                } else {
+                    label(bucket["key"].as_f64().ok_or_else(ApiError::internal)?)
+                });
             }
         }
         let average = || (!buckets.is_empty()).then(|| sum as f64 / buckets.len() as f64);

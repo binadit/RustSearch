@@ -71,7 +71,7 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | Pick a representative hit (main only) | [Collapse](docs/collapse.md) | The total counts documents before grouping. |
 | Count variants (main only) | [Nested aggregation](docs/nested-aggregation.md) | Parent filters select families. The bucket counts children. |
 | Page keyword groups (main only) | [Composite](docs/composite.md) | Pass after_key as after until buckets is empty. Keep the index stable. |
-| Compare histogram bucket counts (main only) | [Bucket pipelines](docs/bucket-pipeline.md) | Use >_count for a sibling (sum_bucket, avg_bucket and stats_bucket for dates) or _count for cumulative_sum and derivative inside a numeric histogram. Summed counts can include one document more than once. |
+| Compare histogram bucket counts (main only) | [Bucket pipelines](docs/bucket-pipeline.md) | Use >_count for a sibling (sum_bucket, avg_bucket, stats_bucket, min_bucket and max_bucket for dates) or _count for cumulative_sum and derivative inside a numeric histogram. Summed counts can include one document more than once. |
 | Count documents in numeric bands (main only) | [histogram](docs/histogram.md) in /{index}/_search | Set a positive interval. A document can appear in more than one bucket. |
 | Summarize numbers (main only) | Top-level stats, min, max, avg, sum or value_count in /{index}/_search | Only long and double fields. Count every non-null value including array duplicates. An empty average is null. |
 | Match a code or named entity | term or terms filter | Inspect mapping first. Use a keyword field or its virtual .keyword subfield. Preserve case and leading zeros. |
