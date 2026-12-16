@@ -487,3 +487,31 @@ about 5.65 hours with per-batch refresh or 5.58 hours with final refresh
 before setup and queries. This assumes a rebuild costs the same as the
 import and linear scaling. Neither estimate supports scheduling 50M
 under the four-hour cap. Keep the existing default and guards.
+
+### Optional four-CPU import calibration
+
+Rebuild the bundle with the matching runner and profile. On an authorized
+isolated host, check available capacity and run the smoke test first.
+
+```sh
+sudo bash benchmarks/isolated-linux.sh smoke --refresh-ab --four-cpu < bundle.tar
+sudo bash benchmarks/isolated-linux.sh 1m --refresh-ab --four-cpu < bundle.tar
+```
+
+These are the only two accepted sizes for this option. Both engines share
+the same sequential service with a verified quota of four CPU equivalents.
+The JVM sees four processors and Rayon uses four threads. The default profile
+still limits the service to two CPU equivalents and uses two JVM processors
+and one Rayon thread. The profiles therefore vary runtime parallelism as
+well as the quota. Host contention and warm caches can affect the fixed
+order (RustSearch first, per-batch refresh before final refresh on each).
+The 900-second limit, private tmpfs, network isolation, memory guards and
+8 GiB per data directory and server RSS limits still apply. The test only
+compares imports and restart checks on tmpfs. It cannot establish disk-cold
+latency, storage durability or capacity at 50 million documents.
+
+On 2026-12-16 the Linux x86-64 smoke run completed all four imports of
+10,000 rows with the same input digest, count and four sampled IDs after
+each restart. The largest observed service memory sample was 2,480,427,008
+bytes. The retained local smoke log including the launcher's exit marker
+has SHA-256 `2555545945371401a48fff44f6c938526e113ab54c37659a28090891eb1067e5`.

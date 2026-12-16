@@ -7,7 +7,10 @@ case "${1:-}" in
   *) echo 'Select smoke, 100k, 1m, 10m, 25m or 50m' >&2; exit 1 ;;
 esac
 [[ $EUID == 0 ]] || exit 1
-if [[ $# != 1 ]]; then
+quota=200%
+if [[ $# == 3 && $2 == --refresh-ab && $3 == --four-cpu && ( $1 == smoke || $1 == 1m ) ]]; then
+  quota=400%
+elif [[ $# != 1 ]]; then
   [[ $# == 2 && $2 == --refresh-ab && ( $1 == smoke || $1 == 1m ) ]] || exit 1
 fi
 # The inner shell must expand these variables inside the isolated unit.
@@ -17,7 +20,7 @@ exec systemd-run --quiet --wait --collect --pipe \
   -p ProtectSystem=strict -p ProtectHome=yes -p NoNewPrivileges=yes \
   -p TemporaryFileSystem=/run/rsbench:rw,size=48G,mode=1777 \
   -p MemoryMax=20G -p MemoryHigh=16G -p MemorySwapMax=0 \
-  -p TasksMax=256 -p CPUQuota=200% -p Nice=10 -p RuntimeMaxSec="$duration" \
+  -p TasksMax=256 -p CPUQuota="$quota" -p Nice=10 -p RuntimeMaxSec="$duration" \
   -p TimeoutStopSec=15s -p KillMode=control-group \
   /bin/bash -euc '
     umask 077

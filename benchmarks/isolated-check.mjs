@@ -20,3 +20,16 @@ for(const option of ['--check','--smoke','--isolated-10m','--isolated-50m']){
   assert.match(result.stderr,/Usage: node benchmarks\/million/);
 }
 console.log('Isolated benchmark profiles and explicit selection verified');
+
+// Even the opt-in four-CPU calibration must still pass isolation preflight.
+for(const option of ['--isolated-smoke','--isolated-1m','--isolated-10m','--isolated-50m']){
+  const result=spawnSync(process.execPath,['benchmarks/million.mjs','--fifty-million',option,'--refresh-ab','--four-cpu'],{encoding:'utf8',env:{}});
+  assert.equal(result.status,1);
+  if(['--isolated-smoke','--isolated-1m'].includes(option))assert.doesNotMatch(result.stderr,/Usage: node benchmarks\/million/);
+  else assert.match(result.stderr,/Usage: node benchmarks\/million/);
+}
+for(const flags of [['--four-cpu'],['--four-cpu','--refresh-ab'],['--refresh-ab','--four-cpu','--four-cpu']]){
+  const result=spawnSync(process.execPath,['benchmarks/million.mjs','--fifty-million','--isolated-1m',...flags],{encoding:'utf8',env:{}});
+  assert.equal(result.status,1);
+  assert.match(result.stderr,/Usage: node benchmarks\/million/);
+}

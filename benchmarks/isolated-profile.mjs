@@ -14,7 +14,7 @@ const profiles=new Map([
 ]);
 export const profileFor=option=>profiles.get(option);
 
-export function verifyIsolation(){
+export function verifyIsolation(cpuLimit=2){
   assert.ok(process.platform==='linux' && process.getuid()>0,'isolated profiles require an unprivileged Linux service');
   const read=path=>readFileSync(path,'utf8').trim();
   const group=read('/proc/self/cgroup').match(/^0::(\/system\.slice\/[a-zA-Z0-9_.-]+\.service)$/)?.[1];
@@ -25,7 +25,8 @@ export function verifyIsolation(){
   assert.equal(setting('memory.swap.max'),'0');
   assert.equal(setting('pids.max'),'256');
   const [quota,period]=setting('cpu.max').split(' ').map(Number);
-  assert.ok(quota>0 && quota<=2*period);
+  assert.ok([2,4].includes(cpuLimit) && period>0 && Number.isSafeInteger(period));
+  assert.ok(quota>0 && (cpuLimit===4 ? quota===4*period : quota<=2*period));
   assert.deepEqual(readdirSync('/sys/class/net'),['lo']);
   assert.equal(tmpdir(),'/run/rsbench');
   const fs=statfsSync(tmpdir());

@@ -13,6 +13,10 @@ import {setTimeout as delay} from 'node:timers/promises';
 const dist=process.env.OPENSEARCH_DIST;
 const java=process.env.OPENSEARCH_JAVA_HOME;
 const args=process.argv.slice(2);
+const fourCpu=args.length===4 && args[0]==='--fifty-million' &&
+  ['--isolated-smoke','--isolated-1m'].includes(args[1]) &&
+  args[2]==='--refresh-ab' && args[3]==='--four-cpu';
+if(fourCpu)args.pop();
 const refreshAB=args.length===3 && args[0]==='--fifty-million' &&
   ['--isolated-smoke','--isolated-1m'].includes(args[1]) && args[2]==='--refresh-ab';
 if(refreshAB)args.pop();
@@ -32,8 +36,8 @@ assert.ok(mixed
   : concurrent
     ? args.length===2 && ['--smoke','100000','1000000'].includes(size)
     : args.length===0 || (args.length===1 && size==='--smoke'),
-  'Usage: node benchmarks/million.mjs [--smoke | --concurrency {--smoke|100000|1000000} | --ten-million [--check|--smoke] | --fifty-million {--check|--smoke|--run|--isolated-{smoke,100k,1m,10m,25m,50m}} | --fifty-million --isolated-{smoke,1m} --refresh-ab | --mixed {--smoke|10000}]');
-const isolated=profile?verifyIsolation():undefined;
+  'Usage: node benchmarks/million.mjs [--smoke | --concurrency {--smoke|100000|1000000} | --ten-million [--check|--smoke] | --fifty-million {--check|--smoke|--run|--isolated-{smoke,100k,1m,10m,25m,50m}} | --fifty-million --isolated-{smoke,1m} --refresh-ab [--four-cpu] | --mixed {--smoke|10000}]');
+const isolated=profile?verifyIsolation(fourCpu?4:2):undefined;
 const smoke=size==='--smoke' || size==='--isolated-smoke';
 const shortQueries=smoke || size==='--isolated-100k';
 const checkOnly=size==='--check';
@@ -120,7 +124,7 @@ function prepare(){
   for(const part of ['bin','lib','agent','modules'])cpSync(join(dist,part),join(osHome,part),{recursive:true});
   for(const part of ['config','config/jvm.options.d','logs','plugins','tmp'])mkdirSync(join(osHome,part));
   writeFileSync(join(osHome,'config/jvm.options'),[
-    '-Xms1g','-Xmx1g','-XX:+UseG1GC','-XX:ActiveProcessorCount=2',
+    '-Xms1g','-Xmx1g','-XX:+UseG1GC','-XX:ActiveProcessorCount='+(fourCpu?4:2),
     '-Djava.io.tmpdir=${OPENSEARCH_TMPDIR}','--add-modules=jdk.incubator.vector',
     '-javaagent:agent/opensearch-agent.jar','--add-opens=java.base/java.nio=ALL-UNNAMED',
     '-Dorg.apache.lucene.store.MMapDirectory.sharedArenaMaxPermits=1',''].join('\n'));
@@ -148,7 +152,7 @@ async function withServer(engine,data,operation){
   const fd=openSync(logfile,'w');
   const start=performance.now();
   const child=spawn('nice',['-n','10',...opts],{cwd:os?osHome:root,stdio:['ignore',fd,fd],
-    env:{PATH:'/usr/bin:/bin',HOME:root,TMPDIR:root,RAYON_NUM_THREADS:'1',OPENSEARCH_JAVA_HOME:resolve(java),
+    env:{PATH:'/usr/bin:/bin',HOME:root,TMPDIR:root,RAYON_NUM_THREADS:fourCpu?'4':'1',OPENSEARCH_JAVA_HOME:resolve(java),
       OPENSEARCH_TMPDIR:join(osHome,'tmp'),OPENSEARCH_PATH_CONF:join(osHome,'config')}});
   closeSync(fd);
   active=child;
@@ -489,7 +493,7 @@ async function runMixed(){
 if(checkOnly)checkGenerator();
 else try{
   if(large)checkGenerator();
-  if(isolated)emit({phase:'isolation',size,count,dataLimit,rssLimit});
+  if(isolated)emit({phase:'isolation',size,count,dataLimit,rssLimit,cpuLimit:fourCpu?4:2,rayonThreads:fourCpu?4:1});
   prepare();
   if(mixed)await runMixed();
   else for(const engine of ['rustsearch','opensearch']){
