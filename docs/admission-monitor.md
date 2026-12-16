@@ -97,3 +97,9 @@ A new valid report automatically clears the age alarm on the next check.
 The probe checks the footer only. It cannot authenticate the file, validate
 queue contents, detect clock errors reliably, or prove that search or
 replication is healthy. Use a protected directory and synchronized clocks.
+
+On main, the adapter exports `rustsearch_admission_indexing_body_bytes`
+and `rustsearch_admission_indexing_body_peak_bytes` as gauges for
+[admitted indexing requests](admission.md#indexing-request-memory).
+Older servers omit both gauges. A missing partner or peak below the
+current sample fails the scrape. A process restart resets the peak.

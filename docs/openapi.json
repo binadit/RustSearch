@@ -15439,6 +15439,16 @@
               "queue_full",
               "timeout"
             ]
+          },
+          "indexing_body_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Decoded document and bulk request body bytes held for admitted work, current sample."
+          },
+          "indexing_body_peak_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Decoded document and bulk request body bytes held for admitted work, peak since catalog open."
           }
         },
         "additionalProperties": false,
@@ -15448,7 +15458,9 @@
           "queue_limit",
           "waiting",
           "wait_timeout_ms",
-          "rejected"
+          "rejected",
+          "indexing_body_bytes",
+          "indexing_body_peak_bytes"
         ]
       },
       "CompositeAggregation": {

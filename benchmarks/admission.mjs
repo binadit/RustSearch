@@ -62,6 +62,8 @@ async function real(){
     const port=new URL(line.slice('RustSearch listening on '.length)).port;
     const out=await run(port,0);
     assert.match(out,/^rustsearch_admission_rejected_total\{reason="timeout"\} 0$/m);
+    assert.match(out,/^rustsearch_admission_indexing_body_bytes 0$/m);
+    assert.match(out,/^rustsearch_admission_indexing_body_peak_bytes 0$/m);
     assert.doesNotMatch(out,/increased|reset_detected/);
     await run(port,1,{file:join(dir,'scoped')});
   }finally{cli.kill();await closed}
@@ -97,6 +99,16 @@ async function fixtures(){
       const out=await run(port,code,{args});
       assert.ok(out.includes('rustsearch_admission_reset_detected '+reset+'\n'));
       assert.ok(out.includes('rustsearch_admission_rejections_increased '+Number(code===2)+'\n'));
+    }
+    const usage=extra=>JSON.stringify({...JSON.parse(sample(0,0,0)),...extra});
+    answers=[usage({indexing_body_bytes:42,indexing_body_peak_bytes:51})];
+    const gauges=await run(port,0);
+    assert.match(gauges,/^rustsearch_admission_indexing_body_bytes 42$/m);
+    assert.match(gauges,/^rustsearch_admission_indexing_body_peak_bytes 51$/m);
+    for(const invalid of [{indexing_body_bytes:4},{indexing_body_peak_bytes:5},
+      {indexing_body_bytes:6,indexing_body_peak_bytes:3}]){
+      answers=[usage(invalid)];
+      await run(port,1);
     }
     const big=n=>sample(1,2,0).replace('"timeout":0','"timeout":'+n);
     answers=[big('18446744073709551614'),big('18446744073709551615')];

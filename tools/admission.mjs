@@ -18,6 +18,10 @@ function validate(bytes){
   check(integer(v.worker_limit) && v.worker_limit>0n && integer(v.workers_in_use) && v.workers_in_use<=v.worker_limit);
   check(integer(v.queue_limit) && integer(v.waiting) && v.waiting<=v.queue_limit);
   check(integer(v.wait_timeout_ms) && v.wait_timeout_ms>0n && v.wait_timeout_ms<=4294967295n);
+  if(Object.hasOwn(v,'indexing_body_bytes') || Object.hasOwn(v,'indexing_body_peak_bytes')){
+    check(integer(v.indexing_body_bytes) && integer(v.indexing_body_peak_bytes) &&
+      v.indexing_body_bytes<=v.indexing_body_peak_bytes);
+  }
   check(reasons.every(reason=>integer(v.rejected[reason])));
   return v;
 }
@@ -33,6 +37,10 @@ function render(current,previous){
     lines.push('# TYPE '+metric+' gauge',metric+' '+value);
   }
   for(const name of ['worker_limit','workers_in_use','queue_limit','waiting'])gauge(name,current[name]);
+  if(Object.hasOwn(current,'indexing_body_bytes')){
+    gauge('indexing_body_bytes',current.indexing_body_bytes);
+    gauge('indexing_body_peak_bytes',current.indexing_body_peak_bytes);
+  }
   gauge('wait_timeout_seconds',Number(current.wait_timeout_ms)/1000);
   lines.push('# TYPE rustsearch_admission_rejected_total counter');
   for(const reason of reasons){

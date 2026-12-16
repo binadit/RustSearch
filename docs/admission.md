@@ -9,6 +9,8 @@ body. A successful response has `Cache-Control: no-store`.
 
 ```json
 {
+  "indexing_body_bytes": 2048,
+  "indexing_body_peak_bytes": 16384,
   "worker_limit": 16,
   "workers_in_use": 16,
   "queue_limit": 160,
@@ -85,3 +87,19 @@ Do not replay a whole acknowledged batch to retry individual item errors.
 The `last_slot_stays_available_to_search_during_indexing` test holds
 15 indexing permits and checks seven refusal paths, a search after
 each refusal and successful indexing after a permit is released.
+
+## Indexing request memory
+
+On main, `indexing_body_bytes` sums decoded HTTP body lengths for admitted
+document writes and both bulk routes. `indexing_body_peak_bytes` tracks
+the highest overlapping sum since this catalog opened. Each charge lasts
+from admission through the end of the blocking job, including parsing
+failures. Disconnecting does not remove a charge from a running job.
+A refused request has no charge. The sample and peak need not be taken
+at the same instant.
+
+These counts describe logical input bytes. They exclude bodies still
+arriving, decompression buffers, allocation overhead, copies, reindex,
+searches, response buffers and engine memory. Use OS measurements for
+resident memory. Access is restricted to administrators and monitors.
+A monitor can infer a single write's size on an otherwise idle server.

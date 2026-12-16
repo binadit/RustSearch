@@ -22,7 +22,24 @@ const TIMEOUT_MS: u64 = 250;
 #[derive(Clone)]
 pub struct AdminAdmission;
 
+#[derive(Default)]
+struct BodyUsage {
+    current: AtomicU64,
+    peak: AtomicU64,
+}
+
+// Move the charge into the blocking job. A dropped client future must not
+// release the charge while its write is still being processed.
+pub(super) struct Charge(Arc<BodyUsage>, u64);
+
+impl Drop for Charge {
+    fn drop(&mut self) {
+        self.0.current.fetch_sub(self.1, Relaxed);
+    }
+}
+
 pub(super) struct Waiting {
+    bodies: Arc<BodyUsage>,
     permits: Semaphore,
     nonqueueable: AtomicU64,
     queue_full: AtomicU64,
@@ -32,11 +49,20 @@ pub(super) struct Waiting {
 impl Waiting {
     pub(super) fn new(capacity: usize) -> Self {
         Self {
+            bodies: Arc::default(),
             permits: Semaphore::new(capacity),
             nonqueueable: AtomicU64::new(0),
             queue_full: AtomicU64::new(0),
             timeout: AtomicU64::new(0),
         }
+    }
+
+    pub(super) fn charge(&self, bytes: usize) -> Charge {
+        // Only admitted bodies, each at most 8 MiB and bounded by WORKERS.
+        let bytes = bytes as u64;
+        let active = self.bodies.current.fetch_add(bytes, Relaxed) + bytes;
+        self.bodies.peak.fetch_max(active, Relaxed);
+        Charge(self.bodies.clone(), bytes)
     }
 
     pub(super) fn available_permits(&self) -> usize {
@@ -110,7 +136,11 @@ pub(super) async fn report(
         return Err(invalid("admission statistics accept no parameters or body"));
     }
     let queue = &c.waiting;
+    let active = queue.bodies.current.load(Relaxed);
+    let peak = queue.bodies.peak.load(Relaxed).max(active);
     Ok(Json(json!({
+        "indexing_body_bytes":active,
+        "indexing_body_peak_bytes":peak,
         "worker_limit":WORKERS,
         "workers_in_use":WORKERS-c.slots.available_permits(),
         "queue_limit":QUEUE,
@@ -144,9 +174,13 @@ mod tests {
         let response = app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), 200);
         let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
+        let mut sample = serde_json::from_slice::<Value>(&bytes).unwrap();
+        assert_eq!(sample["indexing_body_bytes"].take(), 0);
+        assert!(sample["indexing_body_peak_bytes"].take().is_u64());
         assert_eq!(
-            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            sample,
             json!({
+                "indexing_body_bytes":null,"indexing_body_peak_bytes":null,
                 "worker_limit":16,"workers_in_use":busy,
                 "queue_limit":160,"waiting":waiting,"wait_timeout_ms":250,
                 "rejected":{"nonqueueable":rejected[0],"queue_full":rejected[1],"timeout":rejected[2]}
@@ -272,5 +306,92 @@ mod tests {
         );
         drop(held);
         assert_snapshot(&app, 0, 0, [7, 0, 0]).await;
+    }
+
+    #[tokio::test]
+    async fn charges_survive_disconnect_until_the_worker_finishes() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = load_catalog(dir.path(), None, None, None).unwrap();
+        let app = router(c.clone());
+        let slot = indexing(&c).unwrap_or_else(|_| panic!("missing capacity"));
+        let first = c.waiting.charge(111);
+        let other = c.waiting.charge(222);
+        let (ready, started) = tokio::sync::oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let job = tokio::spawn(crate::worker(slot, move |_| {
+            let _charge = first;
+            ready.send(()).unwrap();
+            gate.recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            Ok(axum::response::Response::new(Body::empty()))
+        }));
+        started.await.unwrap();
+        job.abort();
+        assert!(job.await.is_err());
+        assert_eq!(usage(&app).await, (333, 333));
+        drop(other);
+        assert_eq!(usage(&app).await, (111, 333));
+        release.send(()).unwrap();
+        let _all = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            c.slots.acquire_many(WORKERS as u32),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(usage(&app).await, (0, 333));
+    }
+
+    async fn usage(app: &Router) -> (u64, u64) {
+        let request = Request::builder()
+            .uri("/_rustsearch/admission")
+            .extension(AdminAdmission)
+            .body(Body::empty())
+            .unwrap();
+        let reply = app.clone().oneshot(request).await.unwrap();
+        let body = to_bytes(reply.into_body(), 1024).await.unwrap();
+        let data: Value = serde_json::from_slice(&body).unwrap();
+        (
+            data["indexing_body_bytes"].as_u64().unwrap(),
+            data["indexing_body_peak_bytes"].as_u64().unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn indexing_bytes_cover_both_bulk_routes_and_failed_parsing() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = crate::app(dir.path()).unwrap();
+        assert_eq!(usage(&app).await, (0, 0));
+        for (method, path, data, status) in [
+            ("PUT", "/probe/_doc/a", r#"{"title":"café"}"#, 201),
+            (
+                "POST",
+                "/probe/_bulk",
+                "{\"index\":{\"_id\":\"b\"}}\n{\"title\":\"blue\"}\n",
+                200,
+            ),
+            (
+                "POST",
+                "/_bulk",
+                "{\"index\":{\"_index\":\"probe\",\"_id\":\"c\"}}\n{\"title\":\"green\"}\n",
+                200,
+            ),
+            (
+                "POST",
+                "/probe/_bulk",
+                "invalid invalid invalid invalid invalid invalid invalid invalid invalid",
+                400,
+            ),
+        ] {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .body(Body::from(data))
+                .unwrap();
+            assert_eq!(app.clone().oneshot(request).await.unwrap().status(), status);
+            assert_eq!(usage(&app).await, (0, data.len() as u64));
+        }
+        drop(app);
+        assert_eq!(usage(&crate::app(dir.path()).unwrap()).await, (0, 0));
     }
 }
