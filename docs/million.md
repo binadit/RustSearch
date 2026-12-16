@@ -260,3 +260,25 @@ would require about 136 minutes for imports and rebuilds alone and up to
 2.73 GiB per stopped directory. Actual growth and peak usage are unknown.
 A completed run still needs comparable CPU limits and controlled caches
 for an equal-resource comparison.
+
+### Interrupted 50M attempt (December 16, 2026)
+
+At revision `4ad7343` on an ARM64 Mac, the full command above started
+with 225.42 GiB available. The last logged RustSearch import milestone
+was 28,200,000 documents. The next disk check that failed returned
+`less than 25 GiB headroom before 90% usage`. The process exited 1
+and cleaned up the temporary data. No import completed, no queries ran
+and the OpenSearch phase never started. This is not a performance result.
+
+To check the limits, use `df -k` on the temporary volume. Divide available
+KiB by 1,048,576 to get GiB. Keep more than 10% of total capacity plus
+35 GiB at startup and plus 25 GiB during the run (220.82 and 210.82 GiB
+here). Other APFS volumes share this space. After cleanup 209.03 GiB
+remained. For a retry on this host allow about 242 GiB free before launch:
+the running floor plus 16.4 GiB observed loss outside the temporary tree,
+4.2 GiB for data and distribution, and 10 GiB reserve. This estimate does
+not change the checks or guarantee completion. Keep the memory, directory
+size and time limits above. A retry starts at zero.
+
+The runner SHA-256 was
+`38ad766ae98cb540d9b13fa42a7b820894ce15999974938d2431d89efb2c3b57`.
