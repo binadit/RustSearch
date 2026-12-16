@@ -27,6 +27,8 @@ mod cursor;
 mod deletes;
 mod dictionary;
 mod fuzzy;
+mod geo;
+pub use geo::GeoDistance;
 pub mod pit;
 mod proximity;
 mod regexp;
@@ -111,6 +113,7 @@ pub struct Boolean {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Clause {
+    GeoDistance(GeoDistance),
     All,
     Nested {
         path: String,

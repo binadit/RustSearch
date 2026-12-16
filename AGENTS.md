@@ -48,6 +48,7 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | Read across indexes (main only) | POST [/_mget](docs/global-mget.md) or [/_msearch](docs/global-msearch.md) | Only with explicit admin authority. Prefer scoped routes. Check each item for errors. |
 | Read known IDs | POST /{index}/_mget with `{"ids":["a","b"]}` | Check each `found`, including duplicates. Maximum 256 IDs and 16 MiB response. |
 | Explain a score (main only) | POST /{index}/_explain/{id} with a query | Use [matched](docs/explain.md) to check inclusion. Descriptions can contain query terms. Keep them private. |
+| Filter by radius (main only) | [Geo distance](docs/geo-distance.md) | Verify latitude-first keyword strings, query limits and units. No geo_point mapping or distance sort. |
 | Match one variant (main only) | POST /{index}/_search with [one nested clause](docs/nested.md) | Verify the explicit nested mapping. Put all child predicates in one bool.filter with score_mode none. Hits count parents. |
 | Require a subset of terms (main only) | [minimum_should_match](docs/minimum-match.md) in bool or text match | Keep mandatory criteria in a filter. Use exact keyword terms for identifiers. |
 | Find similar vectors (main only) | [knn](docs/vectors.md) via index-scoped _search | Supply vectors from the same model and dimension. Use rustsearch_rrf for text plus vectors. Verify identifiers separately. |

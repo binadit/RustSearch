@@ -127,6 +127,14 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         Draft202012Validator({"components": spec["components"], **schema}).validate(instance)
 
     if name == "getSearch":
+        geo = {"geo_distance":{"distance":"1.5km","location":{"lat":52.0,"lon":4.9}}}
+        check({"$ref":"#/components/schemas/Query"}, geo)
+        check({"$ref":"#/components/schemas/Query"}, {"bool":{"filter":[geo]}})
+        radius = Draft202012Validator(spec["components"]["schemas"]["GeoDistanceQuery"])
+        for patch in [{"distance":"1mi"},{"location":{"lat":91,"lon":0}},
+                      {"location":[0,0]},{"extra":{"lat":0,"lon":0}}]:
+            if radius.is_valid({"geo_distance":{**geo["geo_distance"],**patch}}):
+                raise AssertionError("Invalid geo distance accepted by schema")
         day = Draft202012Validator(spec["components"]["schemas"]["DateHistogramAggregation"])
         for zone,interval,valid in [
             ("Europe/Amsterdam", {"calendar_interval":"day"}, True),

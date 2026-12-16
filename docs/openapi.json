@@ -10638,6 +10638,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/NestedQuery"
+                  },
+                  {
+                    "$ref": "#/components/schemas/GeoDistanceQuery"
                   }
                 ]
               },
@@ -10650,13 +10653,17 @@
                     },
                     {
                       "$ref": "#/components/schemas/NestedQuery"
+                    },
+                    {
+                      "$ref": "#/components/schemas/GeoDistanceQuery"
                     }
                   ]
                 },
                 "minItems": 1,
                 "maxItems": 32
               }
-            ]
+            ],
+            "description": "At most one geo_distance clause on a direct keyword field per Boolean query."
           },
           "should": {
             "$ref": "#/components/schemas/Clauses"
@@ -10690,6 +10697,9 @@
           },
           {
             "$ref": "#/components/schemas/NestedQuery"
+          },
+          {
+            "$ref": "#/components/schemas/GeoDistanceQuery"
           }
         ]
       },
@@ -15728,6 +15738,54 @@
                     "type": "integer",
                     "minimum": 1
                   }
+                }
+              }
+            }
+          }
+        }
+      },
+      "GeoDistanceQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "geo_distance"
+        ],
+        "description": "Radius in meters or kilometers, greater than zero and at most 20016000 meters. RustSearch uses keyword latitude,longitude strings. See docs/geo-distance.md for scan limits.",
+        "properties": {
+          "geo_distance": {
+            "type": "object",
+            "required": [
+              "distance"
+            ],
+            "minProperties": 2,
+            "maxProperties": 2,
+            "propertyNames": {
+              "pattern": "^[^.]+$"
+            },
+            "properties": {
+              "distance": {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^[0-9]+(\\.[0-9]+)?k?m$"
+              }
+            },
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "lat",
+                "lon"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "lat": {
+                  "type": "number",
+                  "minimum": -90,
+                  "maximum": 90
+                },
+                "lon": {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
                 }
               }
             }

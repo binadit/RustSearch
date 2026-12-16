@@ -312,7 +312,47 @@ fn leaf(clause: &Value) -> Result<Clause> {
     Ok(Clause::Condition(name.into(), value.clone()))
 }
 
+fn meters(raw: &str) -> Option<f64> {
+    if raw.len() > 32 {
+        return None;
+    }
+    let (number, scale) = if let Some(n) = raw.strip_suffix("km") {
+        (n, 1000.)
+    } else {
+        (raw.strip_suffix('m')?, 1.)
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    if !digits(number)
+        && !number
+            .split_once('.')
+            .is_some_and(|(a, b)| digits(a) && digits(b))
+    {
+        return None;
+    }
+    Some(number.parse::<f64>().ok()? * scale)
+}
+
 fn filter_clause(clause: &Value) -> Result<Clause> {
+    if let Some(geo) = clause.get("geo_distance") {
+        object(clause, &["geo_distance"])?;
+        let bad = || invalid("expected distance in m or km and one field with lat and lon");
+        let body = geo
+            .as_object()
+            .filter(|obj| obj.len() == 2)
+            .ok_or_else(bad)?;
+        let meters = geo["distance"].as_str().and_then(meters).ok_or_else(bad)?;
+        let (field, point) = body
+            .iter()
+            .find(|(k, _)| *k != "distance")
+            .ok_or_else(bad)?;
+        object(point, &["lat", "lon"])?;
+        return Ok(Clause::GeoDistance(rustsearch_core::GeoDistance {
+            field: field.clone(),
+            meters,
+            lat: point["lat"].as_f64().ok_or_else(bad)?,
+            lon: point["lon"].as_f64().ok_or_else(bad)?,
+        }));
+    }
     let Some(body) = clause.get("nested") else {
         return leaf(clause);
     };
@@ -369,7 +409,7 @@ fn filter_clause(clause: &Value) -> Result<Clause> {
 }
 
 fn boolean(q: &Value) -> Result<Boolean> {
-    if q.get("nested").is_some() {
+    if q.get("nested").is_some() || q.get("geo_distance").is_some() {
         return Ok(Boolean {
             filter: vec![filter_clause(q)?],
             ..Boolean::default()
