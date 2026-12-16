@@ -18,6 +18,8 @@ use time::{
 
 pub mod analyze;
 mod autocomplete;
+mod bm25;
+pub use bm25::Bm25;
 mod boost;
 mod cancel;
 mod collapse;
@@ -138,6 +140,14 @@ pub enum Clause {
         query: String,
         all: bool,
         minimum: Option<Value>,
+    },
+    /// Optional per-query BM25 parameters for a single text field.
+    MatchBm25 {
+        field: String,
+        query: String,
+        all: bool,
+        minimum: Option<Value>,
+        params: Bm25,
     },
     Condition(String, Value),
     WeightedTerm {

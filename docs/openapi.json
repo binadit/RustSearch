@@ -2130,7 +2130,11 @@
                       "match": {
                         "subject": {
                           "query": "printer offline missing",
-                          "minimum_should_match": "-1"
+                          "minimum_should_match": "-1",
+                          "rustsearch_bm25": {
+                            "k1": 1.6,
+                            "b": 0.5
+                          }
                         }
                       }
                     },
@@ -10277,6 +10281,27 @@
                       "pattern": "\\S",
                       "maxLength": 4096,
                       "description": "Up to 4096 UTF-8 bytes and 64 tokens."
+                    },
+                    "rustsearch_bm25": {
+                      "type": "object",
+                      "description": "RustSearch extension for one text field only. Omit for native scoring.",
+                      "properties": {
+                        "k1": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 10
+                        },
+                        "b": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "k1",
+                        "b"
+                      ],
+                      "additionalProperties": false
                     },
                     "minimum_should_match": {
                       "$ref": "#/components/schemas/MinimumMatches"

@@ -216,7 +216,12 @@ fn leaf(clause: &Value) -> Result<Clause> {
         "match_bool_prefix" | "match" => {
             let (query, all, minimum) = if value.is_object() {
                 let allowed: &[&str] = if kind == "match" {
-                    &["query", "operator", "minimum_should_match"]
+                    &[
+                        "query",
+                        "operator",
+                        "minimum_should_match",
+                        "rustsearch_bm25",
+                    ]
                 } else {
                     &["query", "operator"]
                 };
@@ -239,6 +244,22 @@ fn leaf(clause: &Value) -> Result<Clause> {
                 if let Some(rule) = minimum {
                     // Validate syntax before execution of a multi-search.
                     rustsearch_core::minimum_should_match(rule, 64)?;
+                }
+                if let Some(tuning) = value.get("rustsearch_bm25") {
+                    object(tuning, &["k1", "b"])?;
+                    let required = || invalid("rustsearch_bm25 requires numeric k1 and b");
+                    let params = rustsearch_core::Bm25 {
+                        k1: tuning["k1"].as_f64().ok_or_else(required)?,
+                        b: tuning["b"].as_f64().ok_or_else(required)?,
+                    };
+                    params.validate()?;
+                    return Ok(Clause::MatchBm25 {
+                        field: field.to_owned(),
+                        query: query.to_owned(),
+                        all,
+                        minimum: minimum.cloned(),
+                        params,
+                    });
                 }
                 return Ok(Clause::MatchOperator {
                     field: field.to_owned(),

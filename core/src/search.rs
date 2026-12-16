@@ -97,7 +97,7 @@ impl Index {
         minimum: Option<&Value>,
         all: bool,
     ) -> Result<Box<dyn Query>> {
-        self.text_with_weights(q, fields, minimum, all, None)
+        self.text_with_weights(q, fields, minimum, all, None, None)
     }
 
     fn text_with_weights(
@@ -107,6 +107,7 @@ impl Index {
         minimum: Option<&Value>,
         all: bool,
         weighted: Option<Vec<(&str, f32)>>,
+        bm25: Option<super::Bm25>,
     ) -> Result<Box<dyn Query>> {
         let q = q.trim();
         if q.len() > 4096 || fields.len() > 256 {
@@ -187,7 +188,12 @@ impl Index {
                         let term = Term::from_field_text(field, &streams[profile].token().text);
                         (
                             Occur::Should,
-                            crate::boost::term(term, IndexRecordOption::WithFreqs, weight),
+                            match bm25 {
+                                Some(params) => params.term(term),
+                                None => {
+                                    crate::boost::term(term, IndexRecordOption::WithFreqs, weight)
+                                }
+                            },
                         )
                     })
                     .collect();
@@ -254,10 +260,31 @@ impl Index {
                 self.autocomplete_query(field, query, *all, searcher, cancel)
             }
             Clause::Match(fields, q) => {
-                self.text_with_weights(q, fields, None, true, crate::boost::fields(fields)?)
+                self.text_with_weights(q, fields, None, true, crate::boost::fields(fields)?, None)
             }
             Clause::MatchMinimum(field, q, minimum) => {
                 self.text_query(q, std::slice::from_ref(field), Some(minimum), false)
+            }
+            Clause::MatchBm25 {
+                field,
+                query,
+                all,
+                minimum,
+                params,
+            } => {
+                params.validate()?;
+                if !self.field(field)?.1.is_text() || query.trim().is_empty() || query.len() > 4096
+                {
+                    return Err(Error::Invalid("rustsearch_bm25 requires a text field and a nonblank query through 4096 bytes".into()));
+                }
+                self.text_with_weights(
+                    query,
+                    std::slice::from_ref(field),
+                    minimum.as_ref(),
+                    *all,
+                    None,
+                    Some(*params),
+                )
             }
             Clause::MatchOperator {
                 field,
@@ -460,7 +487,8 @@ impl Index {
                 Clause::Match(fields, _) => fields.len(),
                 Clause::MatchMinimum(..)
                 | Clause::MatchBoolPrefix { .. }
-                | Clause::MatchOperator { .. } => 1,
+                | Clause::MatchOperator { .. }
+                | Clause::MatchBm25 { .. } => 1,
                 _ => continue,
             };
             if count == 0 || count > field_budget {

@@ -164,3 +164,99 @@ async fn operator_minimum_and_invalid_queries() {
     }
     check(&api, json!({"match":{"title":"..."}}), &[]).await;
 }
+
+#[tokio::test]
+async fn bm25_explicit_single_field() {
+    let (_temp, api) = data().await;
+    let query = json!({"match":{"title":{"query":"blue","rustsearch_bm25":{"k1":2,"b":0.0}}}});
+    check(&api, query, &["a", "b"]).await;
+}
+
+#[tokio::test]
+async fn bm25_matches_formula_and_explains_frequency_and_length() {
+    let (_temp, api) = data().await;
+    // 4 titles of lengths 4, 2, 1, 2. Only a and b contain the term.
+    for (k1, b) in [(0., 1.), (1.2, 0.75), (2., 0.), (10., 1.)] {
+        let query =
+            json!({"query":{"match":{"title":{"query":"blue","rustsearch_bm25":{"k1":k1,"b":b}}}}});
+        let reply = request(&api, "/boats/_search", query.to_string(), 200).await;
+        let hits = reply["hits"]["hits"].as_array().unwrap();
+        assert_eq!(hits.len(), 2);
+        for (id, tf, dl) in [("a", 3., 4.), ("b", 1., 2.)] {
+            let expected = 2f64.ln() * (1. + k1) * tf / (tf + k1 * (1. - b + b * dl / 2.25));
+            let hit = hits.iter().find(|h| h["_id"] == id).unwrap();
+            let score = hit["_score"].as_f64().unwrap();
+            assert!((score - expected).abs() < 1e-6, "{hit} vs {expected}");
+            let why = request(
+                &api,
+                &format!("/boats/_explain/{id}"),
+                query.to_string(),
+                200,
+            )
+            .await;
+            assert_eq!(why["matched"], true);
+            assert_eq!(why["explanation"]["value"], hit["_score"]);
+            assert!(why["explanation"].to_string().contains("RustSearch BM25"));
+        }
+        let no = request(&api, "/boats/_explain/c", query.to_string(), 200).await;
+        assert_eq!(no["matched"], false);
+    }
+    let tuning = json!({"k1":2,"b":1});
+    check(
+        &api,
+        json!({"match":{"title":{"query":"boat blue","rustsearch_bm25":tuning,"operator":"and"}}}),
+        &["b"],
+    )
+    .await;
+    check(&api,json!({"match":{"title":{"query":"boat blue","rustsearch_bm25":tuning,"minimum_should_match":"100%"}}}),&["b"]).await;
+    check(
+        &api,
+        json!({"match":{"title":{"query":"missing","rustsearch_bm25":tuning}}}),
+        &[],
+    )
+    .await;
+    check(
+        &api,
+        json!({"bool":{"filter":{"match":{"title":{"query":"blue","rustsearch_bm25":tuning}}}}}),
+        &["a", "b"],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn bm25_rejects_bad_options_and_non_text_fields() {
+    let (_temp, api) = data().await;
+    for tuning in [
+        Value::Null,
+        json!([]),
+        json!([1, 0]),
+        json!({}),
+        json!({"k1":1}),
+        json!({"b":1}),
+        json!({"b":-0.1,"k1":2}),
+        json!({"b":1.00000001,"k1":2}),
+        json!({"b":0,"k1":-1}),
+        json!({"b":1,"k1":10.0000001}),
+        json!({"k1":"1","b":0}),
+        json!({"k1":1,"b":true}),
+        json!({"k1":1,"b":0,"x":1}),
+    ] {
+        let body = json!({"query":{"match":{"title":{"query":"blue","rustsearch_bm25":tuning}}}});
+        request(&api, "/boats/_search", body.to_string(), 400).await;
+    }
+    let opts = json!({"query":"blue","rustsearch_bm25":{"k1":1,"b":0}});
+    for query in [
+        json!({"match":{"title.keyword":opts}}),
+        json!({"match":{"live":opts}}),
+        json!({"match_bool_prefix":{"title":opts}}),
+        json!({"multi_match":{"fields":["title"],"query":"blue","rustsearch_bm25":{"k1":1,"b":0}}}),
+    ] {
+        request(
+            &api,
+            "/boats/_search",
+            json!({"query":query}).to_string(),
+            400,
+        )
+        .await;
+    }
+}
