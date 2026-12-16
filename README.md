@@ -2,7 +2,7 @@
 
 Search JSON documents with a single native binary, a directory on disk and a familiar HTTP API. RustSearch uses [Tantivy](https://github.com/quickwit-oss/tantivy) for indexing and implements a growing subset of the OpenSearch REST API and Query DSL. No Java installation, JVM or external database required.
 
-[Install](docs/installation.md) · [Docker](docs/container.md) · [Resumable imports](docs/import.md) · [AI agents](AGENTS.md) · [OpenAPI](docs/openapi.json) · [API compatibility](#opensearch-compatibility) · [Product search](#search-products-by-ean-and-count-distinct-models) · [Benchmarks](#measure-it-yourself) · [Roadmap](docs/plan.md) · [Apache 2.0](LICENSE)
+[Install](docs/installation.md) · [Docker and offline OCI](docs/container.md) · [Resumable imports](docs/import.md) · [AI agents](AGENTS.md) · [OpenAPI](docs/openapi.json) · [API compatibility](#opensearch-compatibility) · [Product search](#search-products-by-ean-and-count-distinct-models) · [Benchmarks](#measure-it-yourself) · [Roadmap](docs/plan.md) · [Apache 2.0](LICENSE)
 
 **0.2.0-beta.1** runs on loopback. Start with disposable copies of your data on a trusted machine. The CLI supports optional [bearer tokens](#control-local-access). Authentication is off by default. Keep the HTTP listener private.
 

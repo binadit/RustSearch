@@ -54,3 +54,29 @@ sudo env RUSTSEARCH_CONTAINER_ENGINE=podman bash benchmarks/container.sh check "
 ```
 
 The check uses a random local image tag and fresh volume, verifies the configured user, starts with networking disabled and a read-only root filesystem, writes a document, stops cleanly, restarts and searches for the saved document. It removes its own container, volume and image tag on exit. This test passed on ARM64 with Docker 26.1.5 and on native x86-64 Linux with Podman 6.1.4. The Podman test uses a local engine, disables pulls and builds a Docker-format image. Docker on x86-64 and Podman on ARM64 remain unverified.
+
+## Offline OCI archive
+
+Prepare a trusted x86-64 context as above. The Python packer writes a new, uncompressed, single-platform archive without a daemon. Only the executable, license, dependency notices and empty state layout enter the layer. The test packs the same inputs twice, verifies identical bytes, checks all blob digests and rejects a wrong architecture and output replacement.
+
+```sh
+context=$(bash benchmarks/container.sh prepare amd64)
+python3 benchmarks/oci.py "$context"
+python3 packaging/oci.py amd64 "$context" rustsearch.oci.tar > image.json
+sha256sum rustsearch.oci.tar
+```
+
+Record the source revision alongside image.json. On macOS use `shasum -a 256`. Compare the SHA-256 of the entire tar with the trusted producer's `archive` value **before** loading. The `manifest` digest identifies the internal image. Neither digest authenticates the producer. Only transfer trusted builds. Identical packaging assumes identical input files.
+
+On an isolated native x86-64 Linux host with Podman, use the tag and manifest from the trusted build output. The check uses a fresh temporary VFS store, compares the loaded manifest and repeats the non-root write and restart test above. It removes its test store at exit.
+
+```sh
+tag=$(python3 -c 'import json; print(json.load(open("image.json"))["tag"])')
+manifest=$(python3 -c 'import json; print(json.load(open("image.json"))["manifest"])')
+sudo env RUSTSEARCH_CONTAINER_ENGINE=podman bash benchmarks/container.sh check-import rustsearch.oci.tar "$tag" "$manifest"
+# Optional persistent import into your own local store
+podman load -i rustsearch.oci.tar
+podman run --pull=never --rm --network=none "$tag" --version
+```
+
+The isolated import passed with Podman 6.1.4 on Linux x86-64. ARM64 archive import and Docker loading of this OCI layout remain unverified. This locally generated image is separate from the published native binary archives. No registry upload is required.
