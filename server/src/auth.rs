@@ -227,11 +227,27 @@ fn local_request(req: &Request, address: SocketAddr) -> bool {
 
 async fn authorize(
     State(state): State<Arc<(Access, SocketAddr)>>,
-    mut req: Request,
+    req: Request,
     next: Next,
 ) -> Response {
     let (access, address) = &*state;
-    if !local_request(&req, *address) {
+    let mut response = authorize_request(access, *address, req, next).await;
+    if access.0.is_some() {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+    }
+    response
+}
+
+async fn authorize_request(
+    access: &Access,
+    address: SocketAddr,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    if !local_request(&req, address) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let path = req.uri().path();
@@ -294,12 +310,6 @@ async fn authorize(
         response
             .headers_mut()
             .insert(physical::HEADER, header::HeaderValue::from_static("v1"));
-    }
-    if access.0.is_some() {
-        response.headers_mut().insert(
-            header::CACHE_CONTROL,
-            header::HeaderValue::from_static("no-store"),
-        );
     }
     response
 }

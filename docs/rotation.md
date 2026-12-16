@@ -45,3 +45,16 @@ and recovery after empty, duplicate, malformed and incorrectly permissioned
 files prevent startup. Each child has a 20-second deadline. This covers
 standalone restarts only. No external service, proxy or identity provider
 participates.
+
+## Local reader isolation check
+
+Run `node benchmarks/reader-isolation.mjs target/debug/rustsearch` with a local
+CLI binary. The probe starts a temporary loopback server with fresh credentials
+and two physical indexes sharing document IDs. It compares simultaneous reads
+before and after adding a document to just one index. It checks hits, counts,
+suggestion terms and frequencies, document reads, and missing-document errors.
+Routed successes and 404s must return `Cache-Control: no-store`. Missing credentials
+and a valid reader for the other index must produce empty 401 and 403 responses
+respectively, also with `no-store`. It checks response headers and bodies for
+the generated tokens. This local test covers neither intermediary cache behavior
+nor field-level permissions or external identity providers.
