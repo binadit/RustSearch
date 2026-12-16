@@ -9,3 +9,24 @@ Build, test and sign locally. Hosted workflows stay disabled. Keep signing keys,
 3. Set `RUSTSEARCH_SIGN_IDENTITY` to an authorized Developer ID Application identity and `RUSTSEARCH_NOTARY_PROFILE` to a local notarytool Keychain profile name. Run `bash packaging/build.sh`. This submits only the signed CLI to Apple for notarization. The build writes archives and checksums to `target/dist/<version>` and regenerates the installer, formula and cask. The script sets CARGO_TARGET_DIR to the checkout’s target directory so the signer and archiver use the same Cargo output. It refuses to overwrite an existing version directory. After a failed attempt, retain the previous output separately before retrying. Run `bash benchmarks/release-staging.sh` to check this behavior offline. The test runs the generated Linux installer against both local archives using shell fixtures and simulated platform and download commands. It checks license installation, replacement consent and rejection of altered archives. Real binaries and network downloads still require separate verification.
 4. Verify the hashes and signatures, extract each build in a clean environment and check version, health, document creation, search, dashboard, permissions and recovery. Use local Linux x86-64 and ARM64 test instances. Review the generated files, commit and push. Verify the remote revision before tagging it.
 5. Publish verified archives, the installer and checksums as a GitHub prerelease. Verify the public downloads, run the documented Homebrew and Linux installation commands and rerun `benchmarks/agent.sh` against the installed CLI. Leave unsupported architectures and unresolved compatibility gaps explicit.
+
+## Verify the published Linux beta
+
+On a disposable native Linux host, run the following as a regular user with
+Bash, curl, jq, tar, gzip, GNU coreutils and an executable /tmp. This
+opt-in network test downloads the public 0.2.0-beta.1 installer, verifies
+its SHA-256 against the tagged script before execution and relies on its
+pinned archive digest. Review both pins before changing releases.
+
+```sh
+bash benchmarks/linux-prerelease.sh --download
+```
+
+The test uses a temporary home and ephemeral loopback port. It checks the
+version and license files, starts the server twice on the same temporary
+data, and requires exact keyword search to distinguish 0001 from 1 before
+and after restart. It prints the installed file hashes for comparison with
+the release archive. The native x86-64 run matched the staged executable
+(SHA-256 `c7def111560aaafbc454356b85a1f9b82e5f7ebb7db40b53ac3108a0949dae3e`)
+and both notice files. Repeat independently for ARM64 and for future builds.
+This test does not exercise a live upgrade or the current main executable.
