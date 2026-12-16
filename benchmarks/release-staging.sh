@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work"/{packaging,server,Formula,Casks,mock}
 cp packaging/{build.sh,*.in} "$work/packaging/"
-cp LICENSE "$work/"
+cp LICENSE benchmarks/release-pins.mjs "$work/"
 cd "$work"
 echo 'version = "1.2.3"' >server/Cargo.toml
 cat >mock/python3 <<'SH'
@@ -50,6 +50,21 @@ verify() {
 verify macos-aarch64-notarized aarch64-apple-darwin
 verify linux-aarch64 aarch64-unknown-linux-musl
 verify linux-x86_64 x86_64-unknown-linux-musl
+node release-pins.mjs "$out"
+reject_pin() {
+  local file=$1 pattern=$2
+  mv "$file" saved
+  sed "$pattern" saved >"$file"
+  if node release-pins.mjs "$out" >log 2>&1; then
+    echo "Accepted changed $file" >&2
+    exit 1
+  fi
+  grep -Fq "Release pin mismatch: $file" log
+  mv saved "$file"
+}
+reject_pin Casks/rustsearch-cli.rb 's/version "1.2.3"/version "1.2.4"/'
+reject_pin Formula/rustsearch.rb 's/sha256 "/sha256 "0/'
+reject_pin install.sh 's/expected=/expected=0/'
 # Run the actual rendered installer with a local-only substitute for curl.
 cat >mock/uname <<'SH'
 #!/bin/sh

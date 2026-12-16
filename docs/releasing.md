@@ -30,3 +30,19 @@ the release archive. The native x86-64 run matched the staged executable
 (SHA-256 `c7def111560aaafbc454356b85a1f9b82e5f7ebb7db40b53ac3108a0949dae3e`)
 and both notice files. Repeat independently for ARM64 and for future builds.
 This test does not exercise a live upgrade or the current main executable.
+
+## Verify local release pins
+
+From the repository root, run `node benchmarks/release-pins.mjs target/dist/0.2.0-beta.1`
+with the retained release directory, or substitute the version of a new build.
+The check hashes the three binary archives and the staged installer, checks
+the manifest and compares the checkout's formula, cask and installer with
+the packaging templates rendered from those hashes and the directory version.
+The Intel Mac source build has a version tag only.
+
+The retained beta.1 manifest includes the earlier Mac build. The notarized
+archive uses its own adjacent `.sha256` file. The beta.1 installer is checked
+against its tagged SHA-256 because main expanded the tool preflight.
+Keep both historical files intact. Run the check before publishing from a
+trusted checkout. It tests local consistency only. Verify signatures,
+published downloads and actual Homebrew installation separately.
