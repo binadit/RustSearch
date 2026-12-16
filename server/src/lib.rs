@@ -1,6 +1,8 @@
 //! Single-node, loopback-only subset of the OpenSearch HTTP API.
 mod aliases;
 mod analyze;
+#[cfg(unix)]
+pub mod ballot;
 mod cat;
 mod compression;
 mod dashboard;

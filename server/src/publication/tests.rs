@@ -548,3 +548,23 @@ fn identified_reader_reconfirms_marker_before_serving() {
     assert!(crate::replicated_app(&data, None, Some(feed.clone())).is_err());
     assert!(follow().is_ok());
 }
+
+#[cfg(unix)]
+#[test]
+fn ballot_sync_failure_blocks_confirmation_and_reopen() {
+    use crate::ballot::{Voter, majority};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let mut node = Voter::initialize(&path, [3; 16], 1).unwrap();
+    assert!(node.vote(1, 1).unwrap());
+    let fault = Fault::at(&path);
+    assert!(node.vote(2, 3).is_err());
+    assert!(node.vote(2, 3).is_err());
+    assert!(majority([3; 16], 2, 3, &[&node]).is_err());
+    drop(node);
+    assert!(Voter::open(&path, [3; 16], 1).is_err());
+    drop(fault);
+    let mut node = Voter::open(&path, [3; 16], 1).unwrap();
+    assert!(!node.vote(2, 1).unwrap());
+    assert!(node.vote(2, 3).unwrap());
+}

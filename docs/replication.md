@@ -321,3 +321,45 @@ page with unchanged totals can go undetected. The four-process test
 checks 170 matching records against a local sorted oracle, including
 ties, retained old copies, an altered rank and rollback. This is a
 client-side first-page comparison without a distributed read snapshot.
+
+## Exercise durable local votes in Rust
+
+The Unix-only `rustsearch_server::ballot` module is an experimental
+three-voter model. No server role, HTTP request, snapshot or CLI command
+uses it. Run the synthetic tests from the workspace root.
+
+```sh
+cargo test --locked -p rustsearch-server --lib ballot
+```
+
+Use a dedicated empty local directory per voter with a stable path and
+an already durable parent entry. Fix the nonzero 16-byte group ID and
+assign member IDs 1, 2 and 3 exactly once. Bootstrap each directory once
+with `Voter::initialize`. On restart use only `Voter::open` with the
+original identity. Stop on lost state. Never initialize a replacement
+for a lost vote, restore a stale copy or clone a member directory.
+The caller must enforce this identity assignment. The module locks
+each directory locally and assumes trusted, exclusive storage with
+working file locks, rename and directory synchronization.
+
+- `observe(term)` persists a higher term with no vote. Observing an
+  equal or older term preserves the current choice.
+- `vote(term, candidate)` grants one candidate per positive term.
+  Repeating that choice succeeds. Stale or conflicting requests return
+  false. Invalid members and storage errors return errors.
+- Each change writes a checksummed 34-byte record, syncs its file,
+  publishes it and syncs the directory before confirmation. A storage
+  failure blocks further use of that handle. Reopen to check the visible
+  state and retry directory sync. CRC32 only detects accidental changes.
+- `majority` requires two distinct matching voters in the supplied set
+  and refuses a conclusion on duplicate, foreign or unconfirmed voters.
+  A visible newer term prevents an older majority result. Reachability
+  is supplied by the test. A hidden higher term cannot be inferred.
+
+Tests include abrupt child process termination after confirmation,
+reopening without a vote in a new term, interrupted directory sync,
+corruption, minority isolation and a change of candidate. These tests
+exercise local files with the OS still running. A majority here is a
+point-in-time observation with no authority to write. Network transport,
+authenticated membership, replicated log freshness, leader fencing,
+committed writes across partitions and power loss remain untested.
