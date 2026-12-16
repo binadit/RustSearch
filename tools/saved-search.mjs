@@ -45,8 +45,13 @@ function convert(records,index){
   if(empty(src.filter)) return {size:10,query:{match_all:{}}};
   requireShape(Array.isArray(src.filter) && src.filter.length<=8);
   const fields=new Set();
-  const filters=src.filter.map(filter=>{
-    keys(filter,'query');
+  const filters=[],excluded=[];
+  for(const filter of src.filter){
+    keys(filter,'query','meta');
+    if(filter.meta!==undefined){
+      keys(filter.meta,'disabled','negate');
+      requireShape(filter.meta.disabled===false && typeof filter.meta.negate==='boolean');
+    }
     keys(filter.query,'term');
     const term=filter.query.term;
     requireShape(term && typeof term==='object' && !Array.isArray(term) && Object.keys(term).length===1);
@@ -54,8 +59,11 @@ function convert(records,index){
     requireShape(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(field) && !fields.has(field) &&
       typeof term[field]==='string' && term[field].length>0 && term[field].length<=256);
     fields.add(field);
-    return {term};
-  });
+    const destination=filter.meta?.negate ? excluded : filters;
+    destination.push({term});
+  }
+  requireShape(filters.length>0);
+  if(excluded.length) return {size:10,query:{bool:{filter:filters,must_not:excluded}}};
   return {size:10,query:filters.length===1 ? filters[0] : {bool:{filter:filters}}};
 }
 

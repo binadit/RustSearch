@@ -111,18 +111,24 @@ are outside the file. Do not use the candidate if any of them affect results.
 
 The fixture permits one resolved index-pattern reference, an empty query
 (kuery or lucene), full source, no explicit sort and either no filters
-(match_all) or up to eight bare string terms on distinct simple fields.
-One term keeps its original query shape. Multiple terms become a single
-`bool.filter` array. Every term must match. For example, adding
+(match_all) or up to eight string terms on distinct simple fields.
+One positive term keeps its original query shape. Multiple positive terms
+become a single `bool.filter` array. Every positive term must match. For example, adding
 `{"query":{"term":{"region":"north"}}}` to the example filter list selects
-only open tickets in the north. The pattern must match the supplied name
-literally. Unsupported shapes such as time fields, negation metadata,
+only open tickets in the north.
+
+A filter can also carry exactly `"meta":{"disabled":false,"negate":true}`
+to exclude a term with `bool.must_not`. Setting `negate` to false keeps
+the term positive. Excluding north while requiring open also returns open
+tickets without a region. At least one positive term must remain for a
+nonempty list. The pattern must match the supplied name literally.
+Time fields, disabled or incomplete metadata, all-negative lists,
 extra objects, repeated fields or a ninth filter require manual review
 (exit 2). Invalid arguments, malformed JSON in a recognized shape or input
 above 1 MiB exit 1. Failures produce no request body. This synthetic check
 does not certify exports from any Dashboards release or install saved views.
 
 Run `node benchmarks/saved-search.mjs` for offline checks. The full suite
-also checks individual and combined filters in both orders against three
-temporary tickets. Use `node benchmarks/saved-search.mjs PORT SECOND_PORT`
+also checks individual and combined filters in both orders against four
+temporary tickets, including a missing region. Use `node benchmarks/saved-search.mjs PORT SECOND_PORT`
 on disposable loopback engines to compare the matching IDs.

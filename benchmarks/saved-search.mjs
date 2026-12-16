@@ -20,6 +20,14 @@ assert.deepEqual(run(withSource(JSON.stringify({...source,filter:[]})),0),{size:
 const terms=[...source.filter,{query:{term:{region:'north'}}}];
 const filtered=filter=>withSource(JSON.stringify({...source,filter}));
 assert.deepEqual(run(filtered(terms),0),{size:10,query:{bool:{filter:terms.map(t=>t.query)}}});
+const exclude={...terms[1],meta:{disabled:false,negate:true}};
+const mixed=[terms[0],exclude];
+assert.deepEqual(run(filtered(mixed),0),{size:10,query:{bool:{filter:[terms[0].query],must_not:[terms[1].query]}}});
+run(filtered([exclude]));
+for(const meta of [null,{}, {disabled:true,negate:true},{disabled:false,negate:'false'},
+  {disabled:false,negate:true,alias:'PRIVATE'},{disabled:false}]){
+  run(filtered([terms[0],{...exclude,meta}]));
+}
 const eight=Array.from({length:8},(_,i)=>({query:{term:{['field'+i]:'yes'}}}));
 assert.equal(run(filtered(eight),0).query.bool.filter.length,8);
 run(filtered([...eight,...source.filter]));
@@ -57,8 +65,11 @@ for(const port of process.argv.slice(2)){
     await call('PUT','/_create/a?refresh=true',{state:'open',region:'north'},201);
     await call('PUT','/_create/b?refresh=true',{state:'closed',region:'north'},201);
     await call('PUT','/_create/c?refresh=true',{state:'open',region:'south'},201);
+    await call('PUT','/_create/d?refresh=true',{state:'open'},201);
     const bound={...pattern,attributes:{title:index}};
-    for(const [filter,ids] of [[source.filter,['a','c']],[terms,['a']],[terms.toReversed(),['a']]]){
+    for(const [filter,ids] of [[source.filter,['a','c','d']],[terms,['a']],[terms.toReversed(),['a']],
+      [mixed,['c','d']],[mixed.toReversed(),['c','d']],
+      [[terms[0],{...exclude,meta:{disabled:false,negate:false}}],['a']]]){
       const saved={...search,attributes:{...search.attributes,kibanaSavedObjectMeta:{
         searchSourceJSON:JSON.stringify({...source,filter})}}};
       const candidate=run(rows(saved,bound),0,index);
