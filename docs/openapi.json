@@ -10602,6 +10602,46 @@
                 }
               ]
             }
+          },
+          "function_score": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "query": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "term": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "maxProperties": 1,
+                    "additionalProperties": {
+                      "type": [
+                        "number",
+                        "string",
+                        "boolean"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "term"
+                ]
+              },
+              "weight": {
+                "type": "number",
+                "minimum": 0.001,
+                "maximum": 100
+              },
+              "boost_mode": {
+                "const": "replace"
+              }
+            },
+            "required": [
+              "query",
+              "weight",
+              "boost_mode"
+            ]
           }
         },
         "additionalProperties": false,

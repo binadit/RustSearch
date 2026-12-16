@@ -59,6 +59,16 @@ async function probe(port) {
       assert.equal(explained.matched,true);
       assert.ok(Math.abs(explained.explanation.value/initial['1']-3)<1e-5);
     }
+    const score=(term,weight)=>({function_score:{query:{term},weight,boost_mode:'replace'}});
+    const rank={bool:{should:[score({live:true},2),score({alias:'boat'},5),score({code:'boat'},3)]}};
+    const scores=async q=>(await search(q)).map(hit=>[hit._id,hit._score]);
+    assert.deepEqual(await scores(rank),[['0',7],['1',3],['2',2]]);
+    assert.deepEqual(await scores({...rank,bool:{...rank.bool,filter:{term:{live:true}}}}),[['0',7],['2',2]]);
+    assert.deepEqual(await scores(score({code:'boat'},0.5)),[['1',0.5]]);
+    assert.deepEqual(await scores(score({code:'absent'},10)),[]);
+    const details=await call('POST','/_explain/0',{query:rank});
+    assert.equal(details.explanation.value,7);
+    console.log(port,'4 function score comparisons and explanation passed');
     console.log(port, 2*cases.length,'field-weight comparisons plus filter and explanation checks passed');
   } finally {
     await call('DELETE','');

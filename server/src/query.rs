@@ -171,6 +171,26 @@ fn leaf(clause: &Value) -> Result<Clause> {
         object(body, &[])?;
         return Ok(Clause::All);
     }
+    if kind == "function_score" {
+        object(body, &["query", "boost_mode", "weight"])?;
+        if body["boost_mode"] != "replace" {
+            return Err(invalid("function_score requires boost_mode replace"));
+        }
+        let weight = body["weight"]
+            .as_f64()
+            .filter(|n| (0.001..=100.0).contains(n))
+            .ok_or_else(|| invalid("expected weight from 0.001 to 100"))?;
+        object(&body["query"], &["term"])?;
+        let (field, value) = single(&body["query"]["term"])?;
+        if !(value.is_number() || value.is_string() || value.is_boolean()) {
+            return Err(invalid("expected a scalar term"));
+        }
+        return Ok(Clause::WeightedTerm {
+            field: field.to_owned(),
+            value: value.clone(),
+            weight,
+        });
+    }
     if kind == "multi_match" {
         object(body, &["fields", "query"])?;
         let fields = body["fields"]

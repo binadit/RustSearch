@@ -284,6 +284,23 @@ impl Index {
                 }
                 self.text_query(query, std::slice::from_ref(field), minimum.as_ref(), *all)
             }
+            Clause::WeightedTerm {
+                field,
+                value,
+                weight,
+            } => {
+                if !(0.001..=100.0).contains(weight)
+                    || !(value.is_number() || value.is_boolean() || value.is_string())
+                {
+                    return Err(Error::Invalid(
+                        "expected a scalar term and weight from 0.001 to 100".into(),
+                    ));
+                }
+                Ok(Box::new(ConstScoreQuery::new(
+                    self.condition(field, value)?,
+                    *weight as f32,
+                )))
+            }
             Clause::Condition(name, value) => self.condition(name, value),
             Clause::Phrase(name, text) | Clause::Proximity(name, text, _) => {
                 let (field, kind) = self.field(name)?;

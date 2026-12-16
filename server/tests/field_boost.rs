@@ -166,3 +166,30 @@ async fn reject_ambiguous_unbounded_and_non_numeric_weights() {
         .await;
     }
 }
+
+#[tokio::test]
+async fn replace_weight_ranks_only_exact_term_matches() {
+    let (_dir, api) = fixture().await;
+    let fixed = json!({"function_score":{"query":{"term":{"live":true}},"weight":2,"boost_mode":"replace"}});
+    let other =
+        json!({"function_score":{"query":{"term":{"price":1}},"weight":5,"boost_mode":"replace"}});
+    let result = hits(&api, json!({"bool":{"should":[fixed,other]}})).await;
+    assert_eq!(result[0]["_id"], "a");
+    assert_eq!(result[0]["_score"], 7.0);
+    assert_eq!(result[1]["_id"], "c");
+    assert_eq!(result[1]["_score"], 2.0);
+    for (field, bad) in [
+        ("weight", json!(0)),
+        ("weight", json!(100.01)),
+        ("weight", json!("1")),
+        ("boost_mode", json!("sum")),
+        ("min_score", json!(2)),
+        ("query", json!({"term":{"live":[true]}})),
+        ("query", fixed.clone()),
+        ("query", json!({"term":{"live":true,"price":1}})),
+    ] {
+        let mut q = fixed.clone();
+        q["function_score"][field] = bad;
+        request(&api, "/boats/_search", json!({"query":q}).to_string(), 400).await;
+    }
+}

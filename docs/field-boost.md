@@ -29,3 +29,30 @@ The title's contribution to the score is multiplied by three. The description ke
 No mapping change or reindex is needed. Leave existing field lists unchanged to retain their scores and eligibility. Upgrade the server before adding weights, since earlier builds treat a suffix like `^3` as part of the name. The embedded Rust equivalent is `Clause::Match(vec!["title^3".into(), "description".into()], "boat".into())`. Single-field `match` and direct `Search.fields` still use literal names.
 
 Run `node benchmarks/field-boost.mjs 19264 19263` against two disposable local servers. Each probe creates and deletes a unique test index. Fourteen comparisons use symmetric text and keyword fields with one matching field per document. They check rank, score ratios against each engine's own unweighted baseline and unchanged counts. Separate checks cover Boolean filters and explanations. The probe does not assume identical absolute scores across engines.
+
+## Give exact matches fixed points
+
+On main, use a single scalar term with `function_score`, a positive
+`weight` from 0.001 to 100 and explicit `boost_mode: "replace"`.
+For example, give in-stock products two points and preferred brands
+five points. An offer matching both conditions scores seven.
+
+```json
+{
+  "query": {"bool": {"should": [
+    {"function_score": {"query": {"term": {"stock": true}}, "weight": 2, "boost_mode": "replace"}},
+    {"function_score": {"query": {"term": {"brand": "Nova"}}, "weight": 5, "boost_mode": "replace"}}
+  ], "minimum_should_match": 1}}
+}
+```
+
+The weight replaces the term score, independent of document frequency.
+Matching scoring clauses add their points. Keep mandatory restrictions in
+`bool.filter`. A filter never adds points. Use a keyword field for an
+exact brand and a boolean field for stock. Weights use single precision.
+The public Rust enum adds `Clause::WeightedTerm`. Update exhaustive
+matches when rebuilding a client.
+
+The field boost probe also checks scores, counts, filters, absent terms
+and an explanation. Other boost modes, function arrays, decay functions,
+scripts and custom BM25 parameters remain unsupported.

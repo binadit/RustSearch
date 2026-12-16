@@ -140,6 +140,11 @@ pub enum Clause {
         minimum: Option<Value>,
     },
     Condition(String, Value),
+    WeightedTerm {
+        field: String,
+        value: Value,
+        weight: f64,
+    },
     Phrase(String, String),
     Proximity(String, String, u8),
     Fuzzy(String, Fuzzy),
