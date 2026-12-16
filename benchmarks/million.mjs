@@ -14,13 +14,16 @@ const java=process.env.OPENSEARCH_JAVA_HOME;
 const args=process.argv.slice(2);
 const concurrent=args[0]==='--concurrency';
 const ten=args[0]==='--ten-million';
-const size=concurrent || ten?args[1]:args[0];
-assert.ok(ten
+const mixed=args[0]==='--mixed';
+const size=concurrent || ten || mixed?args[1]:args[0];
+assert.ok(mixed
+  ? args.length===2 && ['--smoke','10000'].includes(size)
+  : ten
   ? args.length===1 || (args.length===2 && ['--check','--smoke'].includes(size))
   : concurrent
     ? args.length===2 && ['--smoke','100000','1000000'].includes(size)
     : args.length===0 || (args.length===1 && size==='--smoke'),
-  'Usage: node benchmarks/million.mjs [--smoke | --concurrency {--smoke|100000|1000000} | --ten-million [--check|--smoke]]');
+  'Usage: node benchmarks/million.mjs [--smoke | --concurrency {--smoke|100000|1000000} | --ten-million [--check|--smoke] | --mixed {--smoke|10000}]');
 const smoke=size==='--smoke';
 const checkOnly=size==='--check';
 const maximum=10_000_000;
@@ -48,10 +51,10 @@ function guard(){
   const {blocks,bavail,bsize}=statfsSync(root);
   assert.ok((bavail-blocks*0.10)*bsize>25*gib,'less than 25 GiB headroom before 90% usage');
 }
-// Ten-million mode only. Sample outside individual requests, abort on a failed reading.
+// Ten-million and mixed modes. Sample outside individual requests, abort on a failed reading.
 let minHostPct=100,peakServer=0,peakClient=0;
 function memoryGuard(){
-  if(!ten)return;
+  if(!ten && !mixed)return;
   const opts={timeout:3000,maxBuffer:16384,encoding:'utf8',env:{LC_ALL:'C'}};
   let pct;
   if(process.platform==='darwin'){
@@ -396,11 +399,39 @@ function checkGenerator(){
     sampled_codes:checked.size,query_ids:ids.size,first_id:first,documents:count});
 }
 
+function serverSeconds(){
+  const raw=execFileSync('/bin/ps',['-o','time=','-p',String(active.pid)],{
+    timeout:3000,maxBuffer:16384,encoding:'utf8',env:{LC_ALL:'C'}}).trim();
+  assert.match(raw,/^(?:\d+:)?\d+:\d+(?:\.\d+)?$/);
+  return raw.split(':').reduce((seconds,part)=>60*seconds+Number(part),0);
+}
+async function runMixed(){
+  const {mixedPass}=await import('./mixed.mjs');
+  for(let round=1;round<=3;round++){
+    for(const engine of round===2?['opensearch','rustsearch']:['rustsearch','opensearch']){
+      minHostPct=100;peakServer=peakClient=0;
+      const data=join(root,engine+'-'+round);
+      mkdirSync(data);
+      await withServer(engine,data,async(send,startup_ms,version)=>{
+        emit({phase:'startup',engine,round,version,startup_ms});
+        const digest=await mixedPass({engine,round,smoke,send,catalog,ean,emit,cpu:serverSeconds,
+          guard:()=>{guard();memoryGuard()}});
+        expectedHash??=digest;
+        assert.equal(digest,expectedHash);
+        memoryGuard();
+      });
+      emit({phase:'resources',engine,round,minHostPct,peakServer,peakClient,stopped_data_bytes:bytes(data)});
+      rmSync(data,{recursive:true});
+    }
+  }
+}
+
 if(checkOnly)checkGenerator();
 else try{
   if(ten)checkGenerator();
   prepare();
-  for(const engine of ['rustsearch','opensearch']){
+  if(mixed)await runMixed();
+  else for(const engine of ['rustsearch','opensearch']){
     minHostPct=100;peakServer=peakClient=0;
     for(const phase of concurrent?['import']:['import','rebuild']){
       const data=join(root,engine+'-'+phase);
