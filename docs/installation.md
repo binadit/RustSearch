@@ -83,7 +83,7 @@ Record the build with `git rev-parse HEAD`. Before an update, stop the server, k
 
 ## Development checks
 
-With the default Rust toolchain selected, install rustfmt and Clippy using `rustup component add rustfmt clippy` and cargo-audit using `cargo install --locked cargo-audit`. Install Python 3 for the release notice fixtures, Bash, OpenSSL, curl, jq, ps, either `sha256sum` or `shasum`, and Node.js 22.13+ with node:sqlite. Run `./check.sh` from the checkout. The tests use temporary loopback ports. Java is only relevant if you separately start an OpenSearch reference server for comparisons.
+With the default Rust toolchain selected, install rustfmt and Clippy using `rustup component add rustfmt clippy` and cargo-audit using `cargo install --locked cargo-audit`. Install Python 3 for the release notice fixtures, Ruby with its standard library for the offline route checks, Bash, OpenSSL, curl, jq, ps, either `sha256sum` or `shasum`, and Node.js 22.13+ with node:sqlite. Run `./check.sh` from the checkout. The tests use temporary loopback ports. Java is only relevant if you separately start an OpenSearch reference server for comparisons.
 
 ## Release provenance and maintenance
 

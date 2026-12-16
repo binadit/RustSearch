@@ -1,19 +1,76 @@
 # Usage: ruby docs/coverage.rb /path/to/checked-out-opensearch-api-specification
-require 'yaml'
+# Offline consistency check: ruby docs/coverage.rb --check
+require 'digest'
 require 'json'
-root = ARGV.fetch(0)
-files = Dir.glob(File.join(root, 'spec/namespaces/*.yaml')).sort
-abort 'No API specifications found' if files.empty?
-routes = []
-files.each do |file|
-  YAML.safe_load_file(file, aliases: true).fetch('paths').each do |path, methods|
-    methods.each do |method, operation|
-      next unless %w[get head post put patch delete options].include?(method)
-      routes << [method.upcase, path, operation.fetch('operationId'), operation['x-version-added']]
+
+HEADER = %w[route operation added status evidence].join("\t")
+# Upstream 1687111, sorted method/path, operation ID and added version only.
+BASELINE = '8ebbc66000ae21c8aebeb98c32d4f9480f9ee0e076324def5dca6c08c3ef8837'
+
+def local_routes(tsv)
+  lines = tsv.lines.map(&:chomp)
+  abort 'Invalid routes.tsv header' unless lines.shift == HEADER
+  metadata = lines.map { |line| line.split("\t", -1).first(3) }
+  digest = Digest::SHA256.new
+  metadata.each { |row| digest << row.join("\t") << "\n" }
+  abort 'Unexpected reference digest in routes.tsv' unless digest.hexdigest == BASELINE
+  metadata.map { |key, operation, version| [*key.split(' ', 2), operation, version] }
+end
+
+def check_contract(register)
+  partial = register.select { |row| row.fetch(:status) == 'partial' }
+  partial.map { |row| row.fetch(:evidence) }.uniq.each do |probe|
+    path = File.join(__dir__, '..', probe)
+    abort "Missing probe: #{probe}" unless File.file?(path) && File.size?(path)
+  end
+
+  # Specific supported shapes in the local contract, not wildcard parity.
+  expected = partial.map do |row|
+    row.fetch(:route).sub('/_nodes/{node_id_or_metric}', '/_nodes/_local')
+       .sub('/_stats/{metric}', '/_stats/docs')
+       .sub('/pipeline/{id}', '/pipeline/{name}')
+  end
+  expected.concat([
+    'GET /healthz', 'GET /_rustsearch/admission', 'HEAD /_rustsearch/admission',
+    'GET /_rustsearch/replication', 'POST /_rustsearch/streams/{name}/retention'
+  ])
+  paths = JSON.parse(File.read(File.join(__dir__, 'openapi.json'))).fetch('paths')
+  actual = paths.flat_map do |path, item|
+    (item.keys & %w[get head post put patch delete options trace]).map { |m| "#{m.upcase} #{path}" }
+  end
+  abort 'Ambiguous local route translation' unless expected.uniq.size == expected.size
+  missing = expected - actual
+  extra = actual - expected
+  abort "Missing OpenAPI operations: #{missing.join(', ')}" unless missing.empty?
+  abort "Untracked OpenAPI operations: #{extra.join(', ')}" unless extra.empty?
+  plan = File.read(File.join(__dir__, 'plan.md'))
+  counts = "On main, #{partial.size} pairs have partial comparison evidence and #{register.size - partial.size} are unverified."
+  unless plan.include?("covers #{register.size} method/path pairs") && plan.include?(counts)
+    abort 'Review route counts in docs/plan.md'
+  end
+  puts "Verified #{register.size} reference routes, #{partial.size} partial, #{actual.size} OpenAPI operations"
+end
+
+if ARGV == ['--check']
+  tsv = File.read(File.join(__dir__, 'routes.tsv'))
+  routes = local_routes(tsv)
+else
+  require 'yaml'
+  root = ARGV.fetch(0)
+  files = Dir.glob(File.join(root, 'spec/namespaces/*.yaml')).sort
+  abort 'No API specifications found' if files.empty?
+  routes = []
+  files.each do |file|
+    YAML.safe_load_file(file, aliases: true).fetch('paths').each do |path, methods|
+      methods.each do |method, operation|
+        next unless %w[get head post put patch delete options].include?(method)
+        routes << [method.upcase, path, operation.fetch('operationId'), operation['x-version-added']]
+      end
     end
   end
+  abort 'Empty specification' if routes.empty?
 end
-abort 'Empty specification' if routes.empty?
+
 # The comparison checks these request shapes only, never complete route parity.
 compared = [
   'PUT /{index}', 'DELETE /{index}', 'POST /{index}/_bulk',
@@ -96,9 +153,15 @@ register = routes.sort.map do |method, path, operation, version|
 end
 missing = (compared + writes + dynamic + client + multi + global_multi + global_get + global_bulk + ingest + search_pipelines + parity + copies + analysis + aliases + explanations + templates + components + refresh + cat_indices + global_count + global_mapping + field_mapping + segments + flush + cat_aliases + cat_count + stats + scroll + pit + rollover + direct + streams) - register.map { |row| row.fetch(:route) }
 abort "Reference routes changed: #{missing.join(', ')}" unless missing.empty?
-if ARGV[1] == '--tsv'
-  puts "route\toperation\tadded\tstatus\tevidence"
-  register.each { |row| puts row.values.map { |value| value || '-' }.join("\t") }
+if tsv || ARGV[1] == '--tsv'
+  output = HEADER + "\n"
+  register.each { |row| output << row.values.map { |value| value || '-' }.join("\t") << "\n" }
+  if tsv
+    abort 'Stale routes.tsv evidence. Regenerate from the pinned upstream specification.' unless output == tsv
+    check_contract(register)
+  else
+    print output
+  end
 else
   puts JSON.pretty_generate(register)
 end

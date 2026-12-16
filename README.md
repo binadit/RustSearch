@@ -407,11 +407,17 @@ target/openapienv/bin/python benchmarks/openapi.py --gzip target/debug/rustsearc
 
 The test validates the OpenAPI 3.1 file, starts the supplied binary on a temporary loopback port and checks every documented operation. It generates private test tokens, verifies missing and incorrect grants, sends request examples and checks actual responses against their schemas. It deletes its temporary data on exit. No existing server or credentials are needed.
 
-Run `./check.sh` for the wider suite including dependency auditing, [process isolation](docs/isolatie.md) and local comparisons. Generate the route inventory with Ruby 3 and a checkout of the [pinned OpenSearch specification](https://github.com/opensearch-project/opensearch-api-specification/tree/1687111aaf6d3983811be203b021bfb3fbd814b6).
+Run `./check.sh` for the wider suite including dependency auditing, [process isolation](docs/isolatie.md) and local comparisons. The suite runs the offline route check and drift tests with Ruby.
+
+Run `ruby docs/coverage.rb --check` to check just the inventory. It verifies the pinned method, path, operation ID and added version, regenerates the evidence labels, checks for nonempty probe files and reconciles the roadmap counts with the OpenAPI operations. The local contract narrows `_stats/{metric}` to `_stats/docs` and `_nodes/{node_id_or_metric}` to `_nodes/_local`. Pipeline paths use `{name}` in place of `{id}`. Health, admission, replication and manual stream retention are tracked separately as local operations. The check cannot verify probe behavior or upstream changes.
+
+Generate the route inventory with Ruby 3.1+ and a checkout of the [pinned OpenSearch specification](https://github.com/opensearch-project/opensearch-api-specification/tree/1687111aaf6d3983811be203b021bfb3fbd814b6).
 
 ```sh
 ruby docs/coverage.rb /path/to/opensearch-api-specification > target/coverage.json
 ```
+
+When updating the upstream pin, [verify the namespace files](docs/extensions.md) first. Review the regenerated TSV and update `BASELINE` in `docs/coverage.rb` with the SHA-256 of the first three tab-separated columns in file order, excluding the header and retaining one LF per row.
 
 The specification includes plugins and routes outside the benchmark version. The [development plan](docs/plan.md) distinguishes tested scenarios from full compatibility. OpenSearch is an independent project. RustSearch is licensed under [Apache 2.0](LICENSE).
 
