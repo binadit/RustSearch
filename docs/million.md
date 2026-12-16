@@ -554,3 +554,19 @@ differently. Neither the four-hour profile nor the 8 GiB data guard
 has demonstrated sufficient margin. No 50M run was started. A larger
 trial would first need an isolated intermediate capacity measurement
 and a separately agreed run window.
+
+### What still blocks a comparable 50M run
+
+| Resource or comparison | Evidence from the four-CPU run | Next decision |
+| --- | --- | --- |
+| Elapsed time | The linear estimates exceed the four-hour profile by roughly 48 to 123 minutes before queries. | Measure a larger intermediate import and rebuild before reserving a longer window. The time limit is a profile choice. |
+| Temporary data | OpenSearch's 9.49 GiB linear estimate exceeds the per-directory stop by 1.49 GiB. | Measure live merge peaks as well as final size. A larger volume alone leaves the directory stop unchanged. |
+| Combined memory | The 1M service sample peaked at 2.60 GiB. The watchdog stops at 15 GiB, below the 16 GiB high threshold and 20 GiB hard cap. | Monitor the whole cgroup, including tmpfs pages, runtime, client and server. Sampled peaks can miss short spikes. Keep swap disabled. |
+| Individual processes | Server RSS must stay below 8 GiB and the client below 1 GiB. | Verify each independently. RSS can include shared pages. Adding process peaks to a cgroup reading would double count memory. |
+| Filesystem | The private 48 GiB tmpfs must retain more than 29.8 GiB free (25 GiB plus 10 percent) and more than 15 percent of its inodes. | Account for unpacked tools and simultaneous directories. tmpfs capacity is distinct from the memory limit. |
+| Comparable hardware | Both processes received the same service quota sequentially on a shared VM. | Record contention and CPU throttling, reverse the trial order and repeat under equivalent, reserved resources. |
+| Cold and warm reads | A process restart leaves the host page cache intact. The timed imports used memory-backed files. | Require a private, bounded disk-backed filesystem and a reproducible cold-start method. Record warm repetitions separately. Never clear a shared host's caches. |
+
+A disk-backed trial needs its own verified mount and resource checks.
+The current runner deliberately requires tmpfs. Do not bypass that check
+or infer physical storage performance from these measurements.
