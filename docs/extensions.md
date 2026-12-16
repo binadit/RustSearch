@@ -82,3 +82,41 @@ the overview needs admin access. The UI provides no saved-object importer,
 SQL/PPL console, report scheduler, alert manager or plugin runtime.
 This inventory inspects source and specification metadata offline. It runs
 no browser, plugin or live cluster test.
+
+## Preview a saved search as a JSON request
+
+On main, use Node 24+ with a private two-line NDJSON export. The helper
+works offline. Supply the intended physical index name explicitly.
+
+```sh
+umask 077
+node tools/saved-search.mjs tickets < private.ndjson
+```
+
+With this synthetic input the candidate selects open tickets.
+
+```ndjson
+{"type":"search","id":"s","references":[{"type":"index-pattern","id":"p","name":"kibanaSavedObjectMeta.searchSourceJSON.index"}],"attributes":{"title":"Open tickets","columns":["_source"],"sort":[],"kibanaSavedObjectMeta":{"searchSourceJSON":"{\"indexRefName\":\"kibanaSavedObjectMeta.searchSourceJSON.index\",\"query\":{\"language\":\"kuery\",\"query\":\"\"},\"filter\":[{\"query\":{\"term\":{\"state\":\"open\"}}}]}"}}}
+{"type":"index-pattern","id":"p","references":[],"attributes":{"title":"tickets"}}
+```
+
+Exit 0 prints a candidate body with size 10. Treat it as sensitive. Verify
+the target is the same physical index, the field is an exact keyword, and
+the account may read full source. Compare matching IDs and counts under
+equivalent access on both sides before using the JSON in the local dashboard.
+Use scoped REST access if the dashboard would require broader rights.
+The candidate omits display metadata and makes no ranking or sort guarantee.
+External time controls, pinned filters, tenant permissions and session state
+are outside the file. Do not use the candidate if any of them affect results.
+
+The fixture permits one resolved index-pattern reference, an empty query
+(kuery or lucene), full source, no explicit sort and either no filters
+(match_all) or one bare string term on a simple field. The pattern must
+match the supplied name literally. Unsupported shapes such as time fields,
+negation metadata, extra objects or multiple filters require manual review
+(exit 2). Invalid arguments, malformed JSON in a recognized shape or input
+above 1 MiB exit 1. Failures produce no request body. This synthetic check
+does not certify exports from any Dashboards release or install saved views.
+
+Run `node benchmarks/saved-search.mjs` for offline checks. The full suite
+also executes a converted filter against a temporary two-ticket index.
