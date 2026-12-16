@@ -12,13 +12,16 @@ function run(input,status=2,argv=args){
   assert.equal(child.status,status);
   if(status){
     assert.equal(child.stdout,'');
-    assert.equal(child.stderr,status===1?'Invalid SQL input or arguments\n':'Manual SQL review required\n');
+    const lang=argv[0]==='--ppl'?'PPL':'SQL';
+    assert.equal(child.stderr,status===1?'Invalid '+lang+' input or arguments\n':'Manual '+lang+' review required\n');
   }else{
     assert.equal(child.stderr,'');
     return JSON.parse(child.stdout);
   }
 }
 const prefix='SELECT COUNT(*) FROM tickets WHERE ';
+const ppl=where=>'source=tickets | where '+where+' | stats count()\n';
+const pplArgs=['--ppl',...args];
 const rows=[
   {state:'open',region:'north',code:'001'},
   {state:'open',region:'south',code:'1'},
@@ -52,25 +55,45 @@ try{
       return row[field]===value;
     })).length;
     assert.equal(count,expected);
-    cases.push({candidate,expected});
+    const pipeline=run(ppl(where),0,pplArgs);
+    assert.deepEqual(pipeline,candidate);
+    cases.push({candidate,expected},{candidate:pipeline,expected});
   }
 }finally{database.close()}
 assert.deepEqual(run(prefix+"state='open'",0),
   {index:'tickets',body:{query:{bool:{filter:[{term:{state:'open'}}]}}}});
 const fields=Array.from({length:9},(_,i)=>'f'+i);
-const eight=prefix+fields.slice(0,8).map(f=>f+"='ok'").join(' AND ');
+const eightWhere=fields.slice(0,8).map(f=>f+"='ok'").join(' AND ');
+const eight=prefix+eightWhere;
 assert.equal(run(eight,0,['tickets',...fields.slice(0,8)]).body.query.bool.filter.length,8);
 run(eight+" AND f8='ok'",2,['tickets',...fields.slice(0,8)]);
+const eightArgs=['--ppl','tickets',...fields.slice(0,8)];
+assert.equal(run(ppl(eightWhere),0,eightArgs).body.query.bool.filter.length,8);
+run(ppl(eightWhere+" AND f8='ok'"),2,eightArgs);
 for(const where of ["state = NULL","region IS NULL","state=''","state=' '","state=1","state='open' OR region='south'",
   "state='open' AND state='closed'","state='open'; SELECT 1","state='open' -- ignored","state='open' GROUP BY state",
   "state='open' LIMIT 1","state!='open'","state='o''pen'","state='a\\b'","state='open' AND secret='PRIVATE'",
-  "state='open' AND","state='open'\0","state='"+"z".repeat(257)+"'"]) run(prefix+where);
+  "state='open' AND","state='open'\0","state='"+"z".repeat(257)+"'"]){
+  run(prefix+where);
+  run(ppl(where),2,pplArgs);
+}
+const pipeline=ppl("state='open' and region='north'");
+assert.deepEqual(run(pipeline,0,pplArgs),run(prefix+"state='open' AND region='north'",0));
+run(pipeline);
+run(prefix+"state='open'",2,pplArgs);
+for(const text of [pipeline.replace('tickets','private'),pipeline.replace('tickets','tickets*'),
+  pipeline.replace('where','filter'), pipeline.replace('count()','count(code)'),
+  pipeline.replace('count()','count(*)'),pipeline+' | head 1',pipeline+' by state',pipeline+';',
+  "source=tickets | stats count()",ppl("state='open' | fields state")])run(text,2,pplArgs);
+run('PRIVATE'.repeat(650),1,pplArgs);
+run(Buffer.from([0xff]),1,pplArgs);
+run(pipeline,1,['--ppl','tickets']);
 for(const sql of ["SELECT COUNT(*) FROM tickets",prefix.replace('tickets','other')+"state='open'",
   prefix.replace('*','region')+"state='open'",prefix.replace('tickets','tickets JOIN users')+"state='open'"])run(sql);
 run('PRIVATE'.repeat(650),1);
 run(Buffer.from([0xff]),1);
 for(const argv of [[],['tickets'],['*','state'],['tickets','state','state'],['tickets',...fields]])run(prefix+"state='PRIVATE'",1,argv);
-console.log('SQL count candidates passed 8 SQLite comparisons and scope, syntax and input limits.');
+console.log('SQL and PPL count candidates matched 8 SQLite counts each. Scope, syntax and input checks passed.');
 
 if(process.argv[2]){
   const {spawn}=await import('node:child_process');
@@ -110,7 +133,7 @@ if(process.argv[2]){
         assert.equal(result.count,expected);
       }
       await send(reader,'POST','/other/_count',cases[0].candidate.body,403);
-      console.log('Private RustSearch reader matched all 8 SQL counts and refused another index.');
+      console.log('Private RustSearch reader matched 8 SQL and 8 PPL counts and refused another index.');
     }finally{cli.kill();await closed}
   }finally{rmSync(dir,{recursive:true,force:true})}
 }

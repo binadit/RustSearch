@@ -171,12 +171,36 @@ queries. It cannot verify SQL validity, collation, field mappings,
 row visibility or tenant filters. Exclude arrays, normalized keywords
 and any source where a row does not correspond to one target document.
 
+## Preview a PPL count
+
+Use `--ppl` before the index name to translate one pipeline. Without
+the flag the converter accepts only the SQL form above.
+
+```sh
+node tools/sql-count.mjs --ppl tickets state region <<'PPL'
+source=tickets | where state = 'open' and region = 'north' | stats count()
+PPL
+```
+
+This produces the same candidate as the SQL example. Only the lowercase
+commands `source`, `where` and `stats count()` in that order are accepted.
+Join positive equalities with `and` or `AND`. All SQL mode limits on input,
+identifiers, literals and allowed keyword fields apply. Additional stages,
+grouping, aliases, a count argument, a trailing semicolon or a different
+index require manual review (exit 2). Invalid arguments, invalid UTF-8
+or oversized input exit 1. Failures never emit a partial query.
+
+Before use, compare the original PPL result and target count under
+equivalent access. Check any filters normally supplied by a dashboard.
+The converter sees only the provided text.
+
 Run `node benchmarks/sql-count.mjs` for eight offline SQLite comparisons
 against synthetic tickets, including absent regions and codes with leading
-zeros. The fixture evaluates the generated filters locally. It does not
-exercise an OpenSearch SQL plugin or certify any plugin version.
+zeros. The fixture checks that each PPL candidate equals the corresponding
+SQL candidate and evaluates its filters locally. It does not execute PPL
+or certify an OpenSearch plugin version.
 
 For a second comparison against an isolated RustSearch process, run
 `node benchmarks/sql-count.mjs target/debug/rustsearch`. The test writes
-the same rows into a fresh keyword index, repeats all eight counts with a
+the same rows into a fresh keyword index, repeats all eight counts for both modes with a
 scoped reader and checks that another index returns 403.
