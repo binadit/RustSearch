@@ -52,6 +52,41 @@ const trials = [
   ['missing',calendar('year',{time_zone:'-00:15'}),[]]
 ];
 
+// Explicit expected midnights. No host timezone database is consulted.
+for (const [group, time_zone, start, end, first, last, hours] of [
+  ['ams-spring','Europe/Amsterdam','2024-03-31T00:00:00.000+01:00','2024-04-01T00:00:00.000+02:00',
+    '2024-03-31T00:59:59Z','2024-03-31T01:00:00Z',23],
+  ['ams-fall','Europe/Amsterdam','2024-10-27T00:00:00.000+02:00','2024-10-28T00:00:00.000+01:00',
+    '2024-10-27T00:30:00Z','2024-10-27T01:30:00Z',25],
+  ['Berlin-spring','Europe/Berlin','2024-03-31T00:00:00.000+01:00','2024-04-01T00:00:00.000+02:00',
+    '2024-03-31T00:59:59Z','2024-03-31T01:00:00Z',23],
+  ['Berlin-fall','Europe/Berlin','2024-10-27T00:00:00.000+02:00','2024-10-28T00:00:00.000+01:00',
+    '2024-10-27T00:30:00Z','2024-10-27T01:30:00Z',25],
+  ['Brussels-spring','Europe/Brussels','2024-03-31T00:00:00.000+01:00','2024-04-01T00:00:00.000+02:00',
+    '2024-03-31T00:59:59Z','2024-03-31T01:00:00Z',23],
+  ['Brussels-fall','Europe/Brussels','2024-10-27T00:00:00.000+02:00','2024-10-28T00:00:00.000+01:00',
+    '2024-10-27T00:30:00Z','2024-10-27T01:30:00Z',25],
+  ['lon-spring','Europe/London','2024-03-31T00:00:00.000Z','2024-04-01T00:00:00.000+01:00',
+    '2024-03-31T00:59:59Z','2024-03-31T01:00:00Z',23],
+  ['lon-fall','Europe/London','2024-10-27T00:00:00.000+01:00','2024-10-28T00:00:00.000Z',
+    '2024-10-27T00:30:00Z','2024-10-27T01:30:00Z',25],
+  ['ny-spring','America/New_York','2024-03-10T00:00:00.000-05:00','2024-03-11T00:00:00.000-04:00',
+    '2024-03-10T06:59:59Z','2024-03-10T07:00:00Z',23],
+  ['ny-fall','America/New_York','2024-11-03T00:00:00.000-04:00','2024-11-04T00:00:00.000-05:00',
+    '2024-11-03T05:30:00Z','2024-11-03T06:30:00Z',25],
+]) {
+  assert.equal(Date.parse(end)-Date.parse(start),hours*3600000);
+  docs.push({group,at:[first,last,null]},{group,at:start},
+    {group,at:new Date(Date.parse(end)-1).toISOString()},{group,at:end});
+  trials.push([group,calendar('day',{time_zone}),[[start,3],[end,1]]],
+    [group,calendar('1d',{time_zone,min_doc_count:2}),[[start,3]]]);
+}
+docs.push({group:'gap',at:['2024-03-30','2024-04-01']});
+trials.push(['gap',calendar('day',{time_zone:'Europe/Amsterdam'}),[
+  ['2024-03-30T00:00:00.000+01:00',1],['2024-03-31T00:00:00.000+01:00',0],
+  ['2024-04-01T00:00:00.000+02:00',1]
+]]);
+
 async function probe(port) {
   assert.ok(/^[1-9]\d{0,4}$/.test(port) && Number(port) <= 65535);
   const base = 'http://127.0.0.1:' + port + '/histogram-' + randomUUID();

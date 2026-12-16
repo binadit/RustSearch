@@ -126,6 +126,19 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     def check(schema, instance):
         Draft202012Validator({"components": spec["components"], **schema}).validate(instance)
 
+    if name == "getSearch":
+        day = Draft202012Validator(spec["components"]["schemas"]["DateHistogramAggregation"])
+        for zone,interval,valid in [
+            ("Europe/Amsterdam", {"calendar_interval":"day"}, True),
+            ("America/New_York", {"calendar_interval":"1d"}, True),
+            ("Europe/London", {"fixed_interval":"1d"}, False),
+            ("Europe/Berlin", {"calendar_interval":"hour"}, False),
+            ("Pacific/Apia", {"calendar_interval":"day"}, False),
+            ("+01:00", {"fixed_interval":"24h"}, True),
+        ]:
+            if day.is_valid({"date_histogram":{"field":"date","time_zone":zone,**interval}}) != valid:
+                raise AssertionError("Unexpected date histogram zone contract")
+
     if name == "putGlobalBulk":
         for verb in ("GET","POST"):
             status, data = call(port,verb,"/tickets,tickets-copy/_count",b'{"query":{"term":{"open":true}}}',"application/json",tokens["admin"],compress)

@@ -135,3 +135,74 @@ async fn offsets_are_strict_and_do_not_bypass_the_span_limit() {
     }
     call(&api,"POST","_search",json!({"aggs":{"a":{"date_histogram":{"field":"at","calendar_interval":"day","min_doc_count":2,"time_zone":"-00:15"}}}}),400).await;
 }
+
+#[tokio::test]
+async fn named_days_follow_local_midnight_and_reject_other_intervals() {
+    let (_dir, api) = fixture().await;
+    for (tag, zone, dates, labels, hours) in [
+        (
+            "spring",
+            "Europe/Amsterdam",
+            [
+                "2024-03-31T00:30:00Z",
+                "2024-03-31T01:30:00Z",
+                "2024-03-31T22:00:00Z",
+            ],
+            [
+                "2024-03-31T00:00:00.000+01:00",
+                "2024-04-01T00:00:00.000+02:00",
+            ],
+            23,
+        ),
+        (
+            "fall",
+            "America/New_York",
+            [
+                "2024-11-03T05:30:00Z",
+                "2024-11-03T06:30:00Z",
+                "2024-11-04T05:00:00Z",
+            ],
+            [
+                "2024-11-03T00:00:00.000-04:00",
+                "2024-11-04T00:00:00.000-05:00",
+            ],
+            25,
+        ),
+    ] {
+        call(
+            &api,
+            "PUT",
+            &format!("_doc/{tag}"),
+            json!({"tag":tag,"at":dates}),
+            201,
+        )
+        .await;
+        let result=call(&api,"POST","_search",json!({"size":0,"query":{"term":{"tag":tag}},"aggs":{"a":{"date_histogram":{"field":"at","calendar_interval":"1d","time_zone":zone}}}}),200).await;
+        let buckets = result["aggregations"]["a"]["buckets"].as_array().unwrap();
+        assert_eq!(buckets.len(), 2);
+        for (bucket, label) in buckets.iter().zip(labels) {
+            assert_eq!(bucket["key_as_string"], label);
+            assert_eq!(bucket["doc_count"], 1);
+        }
+        assert_eq!(
+            buckets[1]["key"].as_i64().unwrap() - buckets[0]["key"].as_i64().unwrap(),
+            hours * 3_600_000
+        );
+    }
+    for options in [
+        json!({"field":"at","calendar_interval":"day","time_zone":"Europe/Unknown"}),
+        json!({"field":"at","calendar_interval":"day","time_zone":"europe/amsterdam"}),
+        json!({"field":"at","fixed_interval":"1d","time_zone":"Europe/London"}),
+        json!({"field":"at","calendar_interval":"hour","time_zone":"America/New_York"}),
+    ] {
+        call(
+            &api,
+            "POST",
+            "_search",
+            json!({"aggs":{"a":{"date_histogram":options}}}),
+            400,
+        )
+        .await;
+    }
+    call(&api,"POST","_search",json!({"query":{"term":{"tag":"y"}},"aggs":{"a":{"date_histogram":{"field":"at","calendar_interval":"day","time_zone":"America/New_York"}}}}),400).await;
+}

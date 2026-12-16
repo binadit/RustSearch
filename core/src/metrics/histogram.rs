@@ -1,4 +1,4 @@
-//! Numeric and fixed-offset date document histograms over the same fast fields and snapshot as stats.
+//! Numeric and date document histograms over the same fast fields and snapshot as stats.
 use super::{
     BTreeMap, Cancellation, DateInterval, DocAddress, Error, FieldType, Result, Searcher, Value,
     json,
@@ -7,10 +7,11 @@ use super::{
 const LIMIT: i64 = 1024;
 const MAX_LONG: u64 = (1 << 53) - 1;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Interval {
     Number(f64),
     Date(DateInterval, time::UtcOffset),
+    NamedDay(jiff::tz::TimeZone),
 }
 
 pub(super) struct Histogram {
@@ -58,11 +59,19 @@ impl Histogram {
         let offset = time::UtcOffset::from_whole_seconds(i32::from(offset_minutes) * 60)
             .map_err(|_| Error::Invalid("invalid date histogram offset".into()))?;
         interval.validate()?;
+        Self::date_histogram(Interval::Date(interval, offset), min_doc_count)
+    }
+
+    pub(super) fn named_days(zone: super::DayZone, min_doc_count: u64) -> Result<Self> {
+        Self::date_histogram(Interval::NamedDay(zone.load()?), min_doc_count)
+    }
+
+    fn date_histogram(interval: Interval, min_doc_count: u64) -> Result<Self> {
         if min_doc_count > i64::MAX as u64 {
             return Err(Error::Invalid("invalid minimum document count".into()));
         }
         Ok(Self {
-            interval: Interval::Date(interval, offset),
+            interval,
             min_doc_count,
             span: None,
             counts: BTreeMap::new(),
@@ -104,10 +113,10 @@ impl Histogram {
         remaining: &mut usize,
         cancel: Cancellation<'_>,
     ) -> Result<Value> {
-        let interval = self.interval;
-        match (interval, kind) {
+        let interval = self.interval.clone();
+        match (&interval, kind) {
             (Interval::Number(_), FieldType::Long | FieldType::Double)
-            | (Interval::Date(..), FieldType::Date) => {}
+            | (Interval::Date(..) | Interval::NamedDay(_), FieldType::Date) => {}
             (Interval::Number(_), _) => {
                 return Err(Error::Invalid(
                     "histograms require a long or double field".into(),
@@ -152,24 +161,29 @@ impl Histogram {
                     }
                     Ok(())
                 };
-                if let (Some(column), Interval::Date(unit, offset)) = (&dates, interval) {
+                if let (Some(column), Interval::Date(unit, offset)) = (&dates, &interval) {
                     for value in column.values_for_doc(doc.doc_id) {
-                        record(unit.ordinal(value, offset))?;
+                        record(unit.ordinal(value, *offset))?;
                     }
                 }
-                if let (Some(column), Interval::Number(width)) = (&longs, interval) {
+                if let (Some(column), Interval::NamedDay(zone)) = (&dates, &interval) {
+                    for value in column.values_for_doc(doc.doc_id) {
+                        record(super::calendar::local_day(zone, value)?)?;
+                    }
+                }
+                if let (Some(column), Interval::Number(width)) = (&longs, &interval) {
                     for value in column.values_for_doc(doc.doc_id) {
                         if value.unsigned_abs() > MAX_LONG {
                             return Err(Error::Invalid(
                                 "histogram long exceeds exact double range".into(),
                             ));
                         }
-                        record(Self::numeric_bin(value as f64, width)?)?;
+                        record(Self::numeric_bin(value as f64, *width)?)?;
                     }
                 }
-                if let (Some(column), Interval::Number(width)) = (&doubles, interval) {
+                if let (Some(column), Interval::Number(width)) = (&doubles, &interval) {
                     for value in column.values_for_doc(doc.doc_id) {
-                        record(Self::numeric_bin(value, width)?)?;
+                        record(Self::numeric_bin(value, *width)?)?;
                     }
                 }
             }
@@ -187,6 +201,9 @@ impl Histogram {
                             json!({"key":bin as f64*width,"doc_count":count})
                         }
                         Interval::Date(unit, offset) => unit.bucket(bin, count, offset)?,
+                        Interval::NamedDay(ref zone) => {
+                            super::calendar::day_bucket(zone, bin, count)?
+                        }
                     });
                 }
             }

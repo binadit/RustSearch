@@ -643,6 +643,26 @@ fn date_histogram(options: &Value) -> Result<MetricKind> {
             "min_doc_count",
         ],
     )?;
+    if let Some(zone) = opts.get("time_zone")
+        && zone.as_str().is_some_and(|s| s.contains('/'))
+    {
+        if opts.contains_key("fixed_interval")
+            || !matches!(
+                opts.get("calendar_interval").and_then(Value::as_str),
+                Some("day" | "1d")
+            )
+        {
+            return Err(invalid(
+                "named time zones require calendar_interval day or 1d",
+            ));
+        }
+        let zone = serde::Deserialize::deserialize(zone)
+            .map_err(|_| invalid("unsupported named time zone"))?;
+        return Ok(MetricKind::DateHistogramNamedDay {
+            zone,
+            min_doc_count: minimum_count(opts)?,
+        });
+    }
     let offset_minutes = opts
         .get("time_zone")
         .map(offset_minutes)
@@ -967,9 +987,9 @@ fn type_metrics(metrics: &mut BTreeMap<String, Metric>) {
                 MetricKind::ValueCount => "value_count#",
                 MetricKind::Stats => "stats#",
                 MetricKind::Histogram { .. } => "histogram#",
-                MetricKind::DateHistogram { .. } | MetricKind::DateHistogramOffset { .. } => {
-                    "date_histogram#"
-                }
+                MetricKind::DateHistogram { .. }
+                | MetricKind::DateHistogramOffset { .. }
+                | MetricKind::DateHistogramNamedDay { .. } => "date_histogram#",
             };
             name.insert_str(0, prefix);
             (name, metric)

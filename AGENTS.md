@@ -66,7 +66,7 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | Show matched text (main only) | [highlight](docs/highlight.md) with one string match | Preserve HTML escaping. Use _source for evidence or quotations. |
 | Search natural language | POST /{index}/_search with a match or match_phrase query | Use a text field. A score measures relevance, not factual certainty. |
 | Run several queries (main only) | POST /{index}/_msearch | Use a read grant. Send 1 to 32 newline-terminated NDJSON header/body pairs with `{}` headers. Inspect every status in response order. Searches may see different generations. |
-| Count documents by time (main only) | [date_histogram](docs/date-histogram.md) | Check the field is date. Use UTC or a fixed offset and one calendar or fixed interval. Never assume a fixed offset tracks daylight saving time. |
+| Count documents by time (main only) | [date_histogram](docs/date-histogram.md) | Check the field is date. Use UTC or a fixed offset and one calendar or fixed interval. For daylight saving transitions use a supported named zone with calendar_interval day in 1970 through 2099. |
 | Export sorted pages (main only) | [Scroll](docs/scroll.md) | Admin only. Replace the ID after each page and close it explicitly. |
 | Pick a representative hit (main only) | [Collapse](docs/collapse.md) | The total counts documents before grouping. |
 | Count variants (main only) | [Nested aggregation](docs/nested-aggregation.md) | Parent filters select families. The bucket counts children. |

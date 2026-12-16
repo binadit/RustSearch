@@ -6,6 +6,7 @@ publish = false
 license = "Apache-2.0"
 
 [dependencies]
+jiff = { version = "1.1.1", default-features = false, features = ["tzdb-bundle-always"] }
 getrandom = "0.4"
 rustsearch-facets = { path = "../facets" }
 serde = { version = "1", features = ["derive"] }

@@ -43,7 +43,7 @@ cargo metadata --offline --locked --format-version 1 --no-deps | jq -e '
   [.packages[] | {key:.name, value:([.dependencies[] | select(.kind==null) | .name] | sort)}] |
   from_entries == {
     "rustsearch-facets":[],
-    "rustsearch-core":["getrandom","rustsearch-facets","serde","serde_json","tantivy","thiserror","time"],
+    "rustsearch-core":["getrandom","jiff","rustsearch-facets","serde","serde_json","tantivy","thiserror","time"],
     "rustsearch-server":["axum","crc32fast","flate2","getrandom","rustsearch-core","serde","serde_json","subtle","tempfile","tokio"]
   }' >/dev/null
 # Keep the independent host and the broken replica outside the server build tree.

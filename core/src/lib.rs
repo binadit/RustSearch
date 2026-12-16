@@ -37,7 +37,7 @@ mod minimum;
 pub use minimum::minimum_should_match;
 mod nested;
 mod nested_aggregation;
-pub use metrics::{DateInterval, FilterAggregation, Metric, MetricKind};
+pub use metrics::{DateInterval, DayZone, FilterAggregation, Metric, MetricKind};
 pub use nested_aggregation::{NestedAggregation, NestedTerms};
 mod search;
 mod segments;

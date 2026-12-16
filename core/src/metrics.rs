@@ -3,7 +3,7 @@ mod calendar;
 mod filter;
 mod histogram;
 use super::{BTreeMap, Error, FieldType, Index, Result, Value, cancel::Cancellation};
-pub use calendar::DateInterval;
+pub use calendar::{DateInterval, DayZone};
 pub use filter::FilterAggregation;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -20,6 +20,11 @@ pub enum MetricKind {
     Stats,
     DateHistogram {
         interval: DateInterval,
+        #[serde(default)]
+        min_doc_count: u64,
+    },
+    DateHistogramNamedDay {
+        zone: DayZone,
         #[serde(default)]
         min_doc_count: u64,
     },
@@ -188,7 +193,10 @@ impl Stats {
             Ok(Value::from(floating_sum / count as f64))
         };
         Ok(match kind {
-            Histogram { .. } | DateHistogram { .. } | DateHistogramOffset { .. } => {
+            Histogram { .. }
+            | DateHistogram { .. }
+            | DateHistogramOffset { .. }
+            | DateHistogramNamedDay { .. } => {
                 return Err(Error::Invalid("expected a scalar metric".into()));
             }
             ValueCount => json!({"value":count}),
@@ -230,6 +238,10 @@ impl Index {
                     interval,
                     min_doc_count,
                 } => Some(histogram::Histogram::dates(interval, min_doc_count, 0)?),
+                MetricKind::DateHistogramNamedDay {
+                    zone,
+                    min_doc_count,
+                } => Some(histogram::Histogram::named_days(zone, min_doc_count)?),
                 MetricKind::DateHistogramOffset {
                     interval,
                     min_doc_count,

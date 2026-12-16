@@ -43,6 +43,7 @@ impl Index {
                     metric.kind,
                     MetricKind::DateHistogram { .. }
                         | MetricKind::DateHistogramOffset { .. }
+                        | MetricKind::DateHistogramNamedDay { .. }
                         | MetricKind::Histogram { .. }
                 )
             {

@@ -199,7 +199,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Nested aggregation](docs/nested-aggregation.md) (main only) | Count child objects and group by keyword | Repeated values count once per child. |
 | [Composite](docs/composite.md) (main only) | One keyword source with after_key | Ascending pages of up to 1,000 groups. |
 | [Filtered metrics](docs/filter-aggregation.md) (main only) | One exact keyword term | Count matching documents and compute numeric metrics before pagination. |
-| [Date histograms](docs/date-histogram.md) (main only) | Calendar or fixed intervals in UTC or a fixed offset | Up to 1,024 positions with millisecond keys. No daylight saving transitions. |
+| [Date histograms](docs/date-histogram.md) (main only) | UTC, fixed offsets or local days in five named zones | Up to 1,024 positions. Named zones track daylight saving for calendar days in 1970 through 2099. |
 | [Bucket pipelines](docs/bucket-pipeline.md) (main only) | Summaries, cumulative sums and differences over numeric histogram counts | Includes empty buckets when present and returns all tied extrema. |
 | [Numeric histograms](docs/histogram.md) (main only) | Top-level histogram over long or double fields | Up to 1,024 positions, counting a document once per bucket. |
 | [Exact vector search](docs/vectors.md) (main only) | knn on one mapped field | Squared L2 with one optional term filter. No approximate graph or embedding generation. |
