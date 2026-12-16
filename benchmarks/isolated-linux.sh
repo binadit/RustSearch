@@ -6,7 +6,10 @@ case "${1:-}" in
   10m|25m|50m) duration=14400 ;;
   *) echo 'Select smoke, 100k, 1m, 10m, 25m or 50m' >&2; exit 1 ;;
 esac
-[[ $# == 1 && $EUID == 0 ]] || exit 1
+[[ $EUID == 0 ]] || exit 1
+if [[ $# != 1 ]]; then
+  [[ $# == 2 && $2 == --refresh-ab && ( $1 == smoke || $1 == 1m ) ]] || exit 1
+fi
 # The inner shell must expand these variables inside the isolated unit.
 # shellcheck disable=SC2016
 exec systemd-run --quiet --wait --collect --pipe \
@@ -34,5 +37,5 @@ exec systemd-run --quiet --wait --collect --pipe \
     node/bin/node --version
     java/bin/java -version
     sha256sum target/release/rustsearch benchmarks/*.mjs
-    exec node/bin/node benchmarks/million.mjs --fifty-million "--isolated-$1"
-  ' isolated "$1"
+    exec node/bin/node benchmarks/million.mjs --fifty-million "--isolated-$1" "${@:2}"
+  ' isolated "$@"

@@ -13,6 +13,9 @@ import {setTimeout as delay} from 'node:timers/promises';
 const dist=process.env.OPENSEARCH_DIST;
 const java=process.env.OPENSEARCH_JAVA_HOME;
 const args=process.argv.slice(2);
+const refreshAB=args.length===3 && args[0]==='--fifty-million' &&
+  ['--isolated-smoke','--isolated-1m'].includes(args[1]) && args[2]==='--refresh-ab';
+if(refreshAB)args.pop();
 const concurrent=args[0]==='--concurrency';
 const fifty=args[0]==='--fifty-million';
 const large=fifty || args[0]==='--ten-million';
@@ -29,7 +32,7 @@ assert.ok(mixed
   : concurrent
     ? args.length===2 && ['--smoke','100000','1000000'].includes(size)
     : args.length===0 || (args.length===1 && size==='--smoke'),
-  'Usage: node benchmarks/million.mjs [--smoke | --concurrency {--smoke|100000|1000000} | --ten-million [--check|--smoke] | --fifty-million {--check|--smoke|--run|--isolated-{smoke,100k,1m,10m,25m,50m}} | --mixed {--smoke|10000}]');
+  'Usage: node benchmarks/million.mjs [--smoke | --concurrency {--smoke|100000|1000000} | --ten-million [--check|--smoke] | --fifty-million {--check|--smoke|--run|--isolated-{smoke,100k,1m,10m,25m,50m}} | --fifty-million --isolated-{smoke,1m} --refresh-ab | --mixed {--smoke|10000}]');
 const isolated=profile?verifyIsolation():undefined;
 const smoke=size==='--smoke' || size==='--isolated-smoke';
 const shortQueries=smoke || size==='--isolated-100k';
@@ -231,7 +234,7 @@ async function populate(engine,data,phase){
       hash.update(payload);
       source_bytes+=Buffer.byteLength(payload);
       const before=performance.now();
-      const result=await send('POST',catalog+'/_bulk?refresh=true',payload);
+      const result=await send('POST',catalog+'/_bulk?refresh='+(phase!=='final'),payload);
       elapsed+=performance.now()-before;
       assert.equal(result.errors,false);
       assert.equal(result.items.length,batch);
@@ -242,6 +245,11 @@ async function populate(engine,data,phase){
     const digest=hash.digest('hex');
     expectedHash??=digest;
     assert.equal(digest,expectedHash);
+    if(phase==='final'){
+      const refreshed=await send('POST',catalog+'/_refresh');
+      assert.equal(refreshed._shards.failed,0);
+      assert.ok(refreshed._shards.successful>0);
+    }
     assert.equal((await send('POST',catalog+'/_count',{query:{match_all:{}}})).count,count);
     assert.equal((await send('POST',catalog+'/_flush'))._shards.failed,0);
     const build_ms=performance.now()-start;
@@ -374,6 +382,25 @@ async function sweep(engine,send){
   }
 }
 
+async function verifyImport(engine,data,phase){
+  await withServer(engine,data,async(send,startup_ms)=>{
+    assert.equal((await send('POST',catalog+'/_count',{query:{match_all:{}}})).count,count);
+    const ids=[first,first+batch-1,first+batch,first+Math.floor(count/2),first+count-1];
+    const sample=[...new Set(ids)];
+    const {docs}=await send('POST',catalog+'/_mget',{ids:sample.map(String)});
+    assert.equal(docs.length,sample.length);
+    for(const [i,id] of sample.entries()){
+      assert.equal(docs[i]._id,String(id));
+      assert.equal(docs[i].found,true);
+      assert.deepEqual(docs[i]._source,product(id));
+      const hits=(await send('POST',catalog+'/_search',{query:{term:{ean:ean(id)}}})).hits;
+      assert.equal(hits.total.value,1);
+      assert.equal(hits.hits[0]._id,String(id));
+    }
+    emit({engine,phase,verification:'restart',startup_ms,count,sample});
+  });
+}
+
 async function measure(engine,data){
   await withServer(engine,data,async(send,startup_ms)=>{
     emit({engine,phase:'restart',startup_ms});
@@ -468,11 +495,12 @@ else try{
   else for(const engine of ['rustsearch','opensearch']){
     minHostPct=100;peakServer=peakClient=0;
     peakGroup=peakData=0;
-    for(const phase of concurrent?['import']:['import','rebuild']){
+    for(const phase of refreshAB?['each','final']:concurrent?['import']:['import','rebuild']){
       const data=join(root,engine+'-'+phase);
       mkdirSync(data);
       await populate(engine,data,phase);
-      if(phase==='import')await measure(engine,data);
+      if(refreshAB)await verifyImport(engine,data,phase);
+      else if(phase==='import')await measure(engine,data);
       rmSync(data,{recursive:true});
     }
     if(large)emit({engine,phase:'memory_samples',minHostPct,peakServer,peakClient,peakData,...(isolated?{peakGroup}:{})});

@@ -430,3 +430,32 @@ OpenSearch import. At unchanged rates these three phases alone would
 take about 4.50 hours (323.776 s times 50). This is a budget check,
 not a forecast. Test the cost of refreshing after each bulk separately
 before considering another large run. Keep the existing resource limits.
+
+### Compare bulk refresh policies in isolation
+
+To separate indexing time from the query sweep, use the same verified
+bundle layout with the updated runner. Run the small profile first.
+
+```bash
+sudo bash benchmarks/isolated-linux.sh smoke --refresh-ab < bundle.tar > refresh-smoke.log 2>&1
+sudo bash benchmarks/isolated-linux.sh 1m --refresh-ab < bundle.tar > refresh-1m.log 2>&1
+```
+
+Only these two sizes accept the extra flag. Both keep the 900-second
+deadline and all isolation checks. Without the flag the original sweep
+still runs. Each engine starts with two independent empty data paths:
+
+- `each` sends `refresh=true` on every 5,000-document bulk.
+- `final` sends `refresh=false` and issues one explicit index refresh
+  after the last batch. Automatic background refresh remains possible.
+  RustSearch still commits each batch.
+
+Both paths check every bulk status and ID, identical input SHA-256,
+the visible document count and a final flush. Compare `build_ms` including
+the refresh policy, count and flush. Startup and verification after restart
+are separate. Each restart must pass a full count, exact source checks
+and EAN searches on sampled IDs spanning batch boundaries and endpoints.
+The digest covers the input stream. Only sampled stored documents are
+compared. Per-engine memory samples cover both phases. The order is fixed,
+so system caches and competing work may affect differences. This test
+does not measure search saturation, crash recovery or disk throughput.

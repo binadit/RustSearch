@@ -14,4 +14,9 @@ for (const [label,count] of Object.entries({smoke:10000,'100k':100000,'1m':10000
   assert.equal(result.status,1);
   assert.match(result.stderr,/Usage: node benchmarks\/million/);
 }
+for(const option of ['--check','--smoke','--isolated-10m','--isolated-50m']){
+  const result=spawnSync(process.execPath,['benchmarks/million.mjs','--fifty-million',option,'--refresh-ab'],{encoding:'utf8',env:{}});
+  assert.equal(result.status,1);
+  assert.match(result.stderr,/Usage: node benchmarks\/million/);
+}
 console.log('Isolated benchmark profiles and explicit selection verified');
