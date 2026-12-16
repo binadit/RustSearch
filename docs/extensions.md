@@ -1,0 +1,84 @@
+# Review extension dependencies for OpenSearch 3.9.0
+
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
+Use this offline inventory to flag work before migration. Every extension
+route in the [summary](extensions.tsv) needs review. We have no route parity
+evidence for these extensions. A working document export from a secured
+source does not reproduce the source security plugin.
+
+## Check the baseline
+
+Use Ruby 3.1+ and a local checkout of the OpenSearch API specification at
+[1687111](https://github.com/opensearch-project/opensearch-api-specification/tree/1687111aaf6d3983811be203b021bfb3fbd814b6).
+From the RustSearch repository root, run
+
+```sh
+spec=target/upstream
+ruby docs/extensions.rb "$spec" --check
+ruby benchmarks/extensions.rb "$spec"
+printf '%s\n' 'POST /_plugins/_sql' 'GET /_plugins/_ism/explain' |
+  ruby docs/extensions.rb "$spec" --select
+```
+
+The check pins the exact namespace files and compares all 783 method/path,
+operation ID and added-version records with [routes.tsv](routes.tsv).
+It rejects changed evidence on selected routes. The regression test also
+changes two temporary copies to verify drift detection. Use `--tsv` to print
+the generated summary. Review changes in the specification, evidence and
+version rules together before updating the pin.
+
+For selection supply 1 to 256 ASCII lines (64 KiB total), each an uppercase
+method, one space and an exact path template from the route inventory. Omit
+query strings and never submit logs, actual IDs, tokens or customer data.
+The two example rows return `candidate` and `unknown`. Output uses input line
+numbers. An unmatched row can be outside the chosen namespaces or absent
+from the snapshot. All selections exit 2 for manual review. Invalid input
+bounds and inventory drift exit 1. Only a successful check or generation
+exits 0.
+
+## Scope of the counts
+
+Select a whole specification namespace when at least one path starts with
+`/_plugins/` or `/_opendistro/`. This includes the other `/_ltr` paths.
+Namespace names identify API groups. One deployment package may implement
+several groups. Extensions exposed through query bodies, settings, other
+prefixes or separate applications need a separate inventory. Examples are
+custom analyzers, workload management, query insights and Dashboards.
+
+For the 21 selected namespaces, all 388 method/path pairs are unverified.
+The disjoint counts use operation-level metadata, with numeric components
+and zero patch padding. Parameter or response changes need separate checks.
+
+- 357 candidates have an added version at or before 3.9.0.
+- One more is deprecated, the notification test GET. Review the POST form.
+- Two future Security operations have an added version of 3.10. None have a
+  removal version at or before the target.
+- 28 lack an added version (17 ISM, 11 ML). Missing introduction dates or
+  malformed version strings stay unknown.
+
+## Decide what to migrate
+
+Record actual installed names and versions, enabled features, settings,
+owners and effective grants per installation. Require representative input,
+expected output, an authorized test and a denied test for each dependency.
+Keep the original workflow available until the replacement passes review.
+
+| Dependency | Review and conversion work |
+| --- | --- |
+| Dashboards, saved views and reports | Inventory saved objects, filters, time zones, tenants and schedules. Recreate required views, rendering and delivery separately. |
+| SQL, PPL and data sources | Translate each query to supported JSON or keep its current engine. Compare ordering, nulls, joins and row access. |
+| Logs, traces and observability | Verify ingestion, timestamps, retention, trace correlation and access to linked records. |
+| Alerts, notifications and anomaly detection | Replay triggers and quiet periods offline. Verify deduplication, model state and delivery permissions before enabling destinations. |
+| Security and security analytics | Review role mappings, field and document visibility, detectors and findings. The [source reader test](export-security.md) covers a narrow export scenario. |
+| ML, vector search, neural search, learning to rank and workflows | Record model versions, connectors, dimensions and ranking fixtures. Check relevance and model access independently. |
+| Index maintenance, replication, snapshots, rollups and transforms | Review schedules, policy transitions, retention, failure handling and recovery. Rehearse restore before cutover. |
+| Custom and remaining extensions | Record dependencies including scripts, codecs and settings. Retain the source or design and validate a replacement per feature. |
+
+The local [dashboard code](../server/src/dashboard.js) reads health, local node
+version, index counts and mappings. It sends a JSON search to one selected
+index, previews results and can copy the full response. With CLI authentication
+the overview needs admin access. The UI provides no saved-object importer,
+SQL/PPL console, report scheduler, alert manager or plugin runtime.
+This inventory inspects source and specification metadata offline. It runs
+no browser, plugin or live cluster test.
