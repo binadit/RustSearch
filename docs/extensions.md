@@ -444,3 +444,65 @@ and confirm HTTP 403 on a second index. Omit the binary for the
 offline checks alone. No model or OpenSearch ML Commons plugin runs.
 This provides no native route, inference, model grant or ranking parity
 evidence.
+
+## Inventory custom plugins one node at a time
+
+Use Node 24+ with an authorized, redacted projection of one node from
+`GET /_nodes` (`nodes.info.0`, added in 1.0). Keep the node's `version`
+and its complete `plugins` list. Select the six plugin fields below,
+plus `optional_extended_plugins` when reported. Exclude modules, settings,
+host details, descriptions, class names and secrets. Never load a plugin
+to build this inventory. The following projection is synthetic.
+
+```js
+import {pluginInventory} from './tools/plugin-inventory.mjs';
+
+const inventory = pluginInventory(Buffer.from(JSON.stringify({
+  version:'3.9.0',
+  plugins:[{
+    name:'local-analysis', version:'3.9.0.1', opensearch_version:'3.9.0',
+    java_version:'21', has_native_controller:false,
+    extended_plugins:['dictionary'], optional_extended_plugins:[]
+  }]
+})));
+```
+
+Here `missingExtensions` contains `dictionary`. Compare declared extensions
+against names in this node's list only. A missing name requires checking
+the projection, modules and package metadata. It does not prove a broken
+installation. `targetMatches` checks literal equality of the declared
+OpenSearch version and the node version. It cannot certify compatibility.
+Every result requires review, even for an empty list.
+
+| Node version | Interpretation of optional extensions |
+| --- | --- |
+| 1.x through 2.18.x | The pinned schema dates the field to 2.19. Earlier input carrying it requires a separate review and is rejected. |
+| 2.19.0 through 3.9.0 | A supplied list is compared with local names. An omitted list remains unknown, with `missingOptional` set to null. |
+| Outside the range | Reject the projection and inspect the relevant version's specification. |
+
+Use canonical three-part numeric node versions and plugin targets
+(major 1 to 3, minor and patch up to three digits). The 3.9.0 ceiling
+applies to the node. Plugin names, extension names, plugin versions and
+Java versions use 1 to 128 ASCII letters, digits, dots, underscores or
+hyphens, starting with a letter or digit. The helper accepts at most
+1 MiB of UTF-8 JSON, 128 unique plugins and 32 distinct names per
+extension list. Invalid input throws without returning a partial report.
+
+Repeat for each node and each rollout version. Compare plugin releases,
+Java requirements and native controllers. Review enabled features,
+configuration defaults, analyzers, scripts, dependent indexes and
+effective permissions separately per release. The specification leaves
+`NodeInfoSettingsPlugins` open-ended. Keep actual settings local and
+check them against the exact package documentation. Rebuild and compare
+representative results before replacing any dependency. Retain the old
+path for unsupported behavior.
+
+```sh
+ruby docs/extensions.rb target/upstream --check
+node benchmarks/plugin-inventory.mjs target/upstream
+```
+
+The test pins `spec/namespaces/nodes.yaml`, `spec/schemas/nodes.info.yaml`
+and `spec/schemas/_common.yaml` by SHA-256. It checks a projection of
+`NodeInfo.plugins` and `PluginStats` offline. It supplies no live node
+inventory, plugin runtime, settings migration or authorization evidence.
