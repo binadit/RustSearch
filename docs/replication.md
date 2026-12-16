@@ -299,3 +299,25 @@ expects 256 logical records regardless of the retained physical copies
 before and after expansion. A missing fourth dataset or a divergent shard
 assignment fails the check. Rows outside the assigned ranges are invisible,
 and equal counts alone cannot prove identical IDs or freshness.
+
+### Merge a sorted page across frozen shards
+
+`await searchCopies(plan, 'items', {kind:'active',size:10}, search)`
+uses the same callback and raw byte limits as `readCopies`, with scoped
+`POST /items/_search` on each assigned copy. Keep the same frozen single
+numeric shard field. Also supply a single keyword `kind` and a single
+safe integer long `rank` on every document. The kind filter starts with
+a lowercase ASCII letter followed by up to 63 lowercase ASCII letters,
+digits, underscores or hyphens. Size is 1 to 100. At most 256 requests
+run sequentially.
+
+Every assigned copy must return an exact total and the same ordered
+page of IDs and sources for its shard. The helper adds totals once per
+shard and merges the first page by ascending rank and then UTF-8 ID
+bytes. It returns `{total,hits:[{id,source}]}`. No scores are compared.
+An incomplete, timed out, denied, misordered or divergent page rejects
+with `Shard search incomplete`. Differences beyond a shard's requested
+page with unchanged totals can go undetected. The four-process test
+checks 170 matching records against a local sorted oracle, including
+ties, retained old copies, an altered rank and rollback. This is a
+client-side first-page comparison without a distributed read snapshot.

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {shardPlan,readCopies,countCopies} from '../tools/shard-plan.mjs';
+import {shardPlan,readCopies,countCopies,searchCopies} from '../tools/shard-plan.mjs';
 import {withReader} from './private-reader.mjs';
 
 const names=['east','north','south'];
@@ -20,7 +20,7 @@ for(const args of [[[],4,1],[['a','a'],4,1],[['a'],4,2],[['a'],0,1],[['a'],4097,
 assert.throws(()=>original.changes(shardPlan(names,32,2)));
 for(const id of ['',null,'x'.repeat(513),'\ud800'])assert.throws(()=>original.route(id));
 const ids=Array.from({length:256},(_,i)=>'item-'+i);
-const rows=ids.map(id=>({id,shard:original.route(id).shard}));
+const rows=ids.map((id,i)=>({id,kind:i%3?'active':'other',rank:i%7,shard:original.route(id).shard}));
 for(const {id,shard} of rows){
   const route=original.route(id);
   assert.deepEqual(route,reordered.route(id));
@@ -43,7 +43,7 @@ if(process.argv[2]){
       clients.set(name,client);
       const {send,admin}=client;
       assert.equal((await send(admin,'PUT','/items',{mappings:{properties:{
-        id:{type:'keyword'},shard:{type:'long'}
+        id:{type:'keyword'},shard:{type:'long'},rank:{type:'long'},kind:{type:'keyword'}
       }}})).status,200);
       await start(rest);
     });
@@ -65,9 +65,18 @@ if(process.argv[2]){
     return send(reader,'POST','/'+index+'/_count',body);
   }
   const countError={message:'Shard count incomplete'};
+  async function search(node,index,body){
+    const {reader,send}=clients.get(node);
+    return send(reader,'POST','/'+index+'/_search',body,true);
+  }
+  const query={kind:'active',size:10};
+  const selected=rows.filter(x=>x.kind===query.kind).sort((a,b)=>a.rank-b.rank || Buffer.compare(Buffer.from(a.id),Buffer.from(b.id)));
+  const expected={total:selected.length,hits:selected.slice(0,10).map(source=>({id:source.id,source}))};
+  const incomplete={message:'Shard search incomplete'};
   async function verify(plan){
     const docs=await readCopies(plan,'items',ids,read);
     assert.deepEqual(docs,rows);
+    assert.deepEqual(await searchCopies(plan,'items',query,search),expected);
     assert.equal(await countCopies(plan,'items',count),256);
   }
   async function rehearse(){
@@ -77,13 +86,17 @@ if(process.argv[2]){
     const refused={message:'Shard read incomplete'};
     await assert.rejects(readCopies(expanded,'items',ids,read),refused);
     await assert.rejects(countCopies(expanded,'items',count),countError);
+    await assert.rejects(searchCopies(expanded,'items',query,search),incomplete);
     await place('west',needed);
     await verify(expanded);
     await verify(original);
     await assert.rejects(countCopies(original,'other',count),countError);
     await assert.rejects(readCopies(original,'other',ids,read),refused);
     const {send,admin}=clients.get('west');
-    const changed=needed[0];
+    await assert.rejects(searchCopies(expanded,'other',query,search),incomplete);
+    const changed=needed.find(row=>row.kind==='active');
+    assert.equal((await send(admin,'PUT','/items/_doc/'+changed.id,{...changed,rank:-1})).status,200);
+    await assert.rejects(searchCopies(expanded,'items',query,search),incomplete);
     assert.equal((await send(admin,'PUT','/items/_doc/'+changed.id,{...changed,shard:63-changed.shard})).status,200);
     await assert.rejects(readCopies(expanded,'items',ids,read),refused);
     await assert.rejects(countCopies(expanded,'items',count),countError);
@@ -131,3 +144,25 @@ calls=0;
 await assert.rejects(countCopies(shardPlan(names,128,3),'items',async()=>{calls++}),countFailure);
 assert.equal(calls,0);
 console.log('64 logical counts across 128 placements, partial replies, overflow and request cap verified.');
+
+const single=shardPlan(names,1,2);
+const hits=['a','z'].map(id=>({_index:'items',_id:id,sort:[1,id],_source:{kind:'active',shard:0,rank:1}}));
+const complete={timed_out:false,took:1,_shards:{total:1,successful:1,failed:0},
+  hits:{total:{value:2,relation:'eq'},hits}};
+const searchReply=value=>({status:200,body:Buffer.from(JSON.stringify(value))});
+const options={kind:'active',size:2};
+const fail={message:'Shard search incomplete'};
+for(const modify of [
+  r=>r.timed_out=true,r=>r._shards.failed=1,r=>r.hits.total.relation='gte',
+  r=>r.hits.hits.reverse(),r=>r.hits.hits.pop(),r=>r.hits.hits[1]=r.hits.hits[0],
+  r=>r.hits.hits[0]._index='other',r=>r.hits.hits[0]._source.kind='other',
+  r=>r.hits.hits[0]._source.shard=1,r=>r.hits.hits[0].sort[0]=5,
+  r=>r.hits.hits[0]._source.changed=true,r=>r.hits.total.value=3
+]){
+  const broken=structuredClone(complete);
+  modify(broken);
+  let reads=0;
+  await assert.rejects(searchCopies(single,'items',options,async()=>searchReply(reads++?broken:complete)),fail);
+}
+assert.deepEqual((await searchCopies(single,'items',options,async()=>searchReply(complete))).hits.map(x=>x.id),['a','z']);
+console.log('Sorted search verified ties and 12 second-copy failures without partial output.');

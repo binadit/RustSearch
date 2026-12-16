@@ -1,6 +1,6 @@
 // Fixed virtual shards and highest-random-weight placement. No network or election.
 import {createHash} from 'node:crypto';
-import {measurement} from './count-reader.mjs';
+import {measurement,shape} from './count-reader.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {parseResponse} from './export-json.mjs';
 
@@ -51,6 +51,16 @@ function safeNumber(key,value,context){
   return value;
 }
 
+function responses(){
+  let remaining=16*1024*1024;
+  return ({status,body})=>{
+    requireValid(status===200 && body instanceof Uint8Array && body.byteLength<=4*1024*1024);
+    remaining-=body.byteLength;
+    requireValid(remaining>=0);
+    return parseResponse(body,32,200000,safeNumber);
+  };
+}
+
 // All assigned copies must agree. Only the caller knows the authorized transports.
 export async function readCopies(plan,index,ids,read){
   try{
@@ -65,13 +75,9 @@ export async function readCopies(plan,index,ids,read){
         batches.get(node).push(id);
       }
     }
-    let remaining=16*1024*1024;
+    const decode=responses();
     for(const [node,batch] of batches){
-      const {status,body}=await read(node,index,{ids:[...batch]});
-      requireValid(status===200 && body instanceof Uint8Array && body.byteLength<=4*1024*1024);
-      remaining-=body.byteLength;
-      requireValid(remaining>=0);
-      const response=parseResponse(body,32,200000,safeNumber);
+      const response=decode(await read(node,index,{ids:[...batch]}));
       requireValid(Object.keys(response).length===1 && Array.isArray(response.docs) && response.docs.length===batch.length);
       for(const [i,row] of response.docs.entries()){
         const id=batch[i], source=row._source;
@@ -90,9 +96,7 @@ export async function readCopies(plan,index,ids,read){
 // A frozen, single-valued numeric shard field is required on every document.
 export async function countCopies(plan,index,read){
   try{
-    const assignments=plans.get(plan);
-    requireValid(assignments && assignments.length*assignments[0].length<=256);
-    requireValid(typeof index==='string' && /^[a-z][a-z0-9_-]{0,63}$/.test(index) && index!=='healthz');
+    const assignments=boundedPlan(plan,index);
     let total=0;
     for(const [shard,nodes] of assignments.entries()){
       let expected;
@@ -108,5 +112,68 @@ export async function countCopies(plan,index,read){
     return total;
   }catch{
     throw new Error('Shard count incomplete');
+  }
+}
+
+function boundedPlan(plan,index){
+  const assignments=plans.get(plan);
+  requireValid(assignments && assignments.length*assignments[0].length<=256);
+  requireValid(typeof index==='string' && /^[a-z][a-z0-9_-]{0,63}$/.test(index) && index!=='healthz');
+  return assignments;
+}
+
+function compare(a,b){
+  return a.source.rank-b.source.rank || Buffer.compare(Buffer.from(a.id),Buffer.from(b.id));
+}
+
+function page(plan,index,shard,kind,size,response){
+  shape(response,'_shards','hits','timed_out','took');
+  requireValid(response.timed_out===false);
+  const {hits,total}=response.hits;
+  requireValid(total.relation==='eq' && Array.isArray(hits));
+  const count=measurement({status:200,body:{count:total.value,_shards:response._shards}});
+  requireValid(count!==null && hits.length===Math.min(count,size));
+  const seen=new Set(), rows=[];
+  for(const hit of hits){
+    const {_id:id,_source:source}=hit;
+    requireValid(hit._index===index && !seen.has(id) && plan.route(id).shard===shard);
+    requireValid(source.shard===shard && source.kind===kind && Number.isSafeInteger(source.rank));
+    requireValid(isDeepStrictEqual(hit.sort,[source.rank,id]));
+    const row={id,source};
+    requireValid(!rows.length || compare(rows.at(-1),row)<0);
+    seen.add(id);
+    rows.push(row);
+  }
+  return {count,rows};
+}
+
+// Each shard contributes at most k candidates. Never merge cross-node scores.
+export async function searchCopies(plan,index,options,search){
+  try{
+    const assignments=boundedPlan(plan,index);
+    shape(options,'kind','size');
+    const {kind,size}=options;
+    requireValid(typeof kind==='string' && /^[a-z][a-z0-9_-]{0,63}$/.test(kind));
+    requireValid(Number.isInteger(size) && size>=1 && size<=100);
+    const decode=responses(), hits=[];
+    let total=0;
+    for(const [shard,nodes] of assignments.entries()){
+      let expected;
+      for(const node of nodes){
+        const filter=[{range:{shard:{gte:shard,lte:shard}}},{term:{kind}}];
+        const body={query:{bool:{filter}},size,sort:[{rank:'asc'},{_id:'asc'}]};
+        const result=page(plan,index,shard,kind,size,decode(await search(node,index,body)));
+        requireValid(!expected || isDeepStrictEqual(expected,result));
+        expected=result;
+      }
+      total+=expected.count;
+      requireValid(Number.isSafeInteger(total));
+      hits.push(...expected.rows);
+      hits.sort(compare);
+      if(hits.length>size)hits.length=size;
+    }
+    return {total,hits};
+  }catch{
+    throw new Error('Shard search incomplete');
   }
 }
