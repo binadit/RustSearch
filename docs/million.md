@@ -168,6 +168,8 @@ See the [measured concurrency results](sweep-results.md) for both data sizes.
 
 ## Optional ten-million run
 
+See the [ten-million measurements](ten-million.md) for timings and resource limits on one shared host.
+
 Prepare a disposable host as above. The offline check can also run without
 either server, the JDK or environment variables. Run the first two checks
 before scheduling the much longer final command.
