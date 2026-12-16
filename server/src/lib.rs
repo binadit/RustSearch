@@ -431,6 +431,9 @@ fn load_catalog(
         file: lock,
         owner: std::process::id(),
     };
+    // A follower rebuilds transient readers. Its otherwise empty catalog
+    // must not publish an empty snapshot after a misconfigured restart.
+    let mark_follower = replication::check_role(dir, follow.is_some())?;
     let standalone = identity.is_none() && publish.is_none() && follow.is_none();
     // Reject incompatible modes before creating a failover identity or opening a feed.
     let mut stream_paths = Vec::new();
@@ -520,6 +523,9 @@ fn load_catalog(
         _lock: lock,
     });
     replication::start(&catalog)?;
+    if mark_follower {
+        replication::mark_follower(dir)?;
+    }
     Ok(catalog)
 }
 

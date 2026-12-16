@@ -33,6 +33,12 @@ curl -fsS http://127.0.0.1:19265/books/_source/1
 
 A write can succeed before it reaches the feed. Poll for the document you wrote before relying on a follower. Equal generation IDs alone do not prove that the primary is alive or that recent changes were exported.
 
+## Restart a follower on main
+
+Always restart a reader with `--follow` and the intended feed. After the first successful snapshot load, the server records the role in `.follower.json` before listening. Reusing that directory for standalone writes, `--publish` or `--failover` now fails before opening a feed. An invalid marker also blocks startup. If the first snapshot cannot load, the server leaves a new directory unmarked.
+
+Older readers left no role marker. Upgrade and start each one with `--follow` first. Keep the marker intact and never downgrade a reader in place. It protects the local directory only. It does not bind a feed to a publisher or stop another directory from publishing to a stopped writer's feed. Restrict feed write access to the intended publisher. To recover a writer, restore a verified snapshot into a new directory and reconcile later writes.
+
 ## Snapshot compatibility on main
 
 Upgrade followers before the publisher. New readers accept legacy `rs1-` and current `rs2-` generations. Older readers cannot read rs2. An older running follower can keep serving stale data when the writer changes format. Verify `error: false`, check the new generation prefix and read back a recent document and its version.

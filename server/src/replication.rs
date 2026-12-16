@@ -16,6 +16,36 @@ use std::{
 };
 type Outcome<T> = std::result::Result<T, Failure>;
 const NAME: &str = "current.rsnap";
+const ROLE_FILE: &str = ".follower.json";
+const FOLLOWER: &[u8] = br#"{"role":"follower","version":1}"#;
+
+/// Called under the catalog lock, before any failover or feed initialization.
+/// Only a first successful sync needs to persist the role.
+pub(super) fn check_role(data: &Path, following: bool) -> Outcome<bool> {
+    let path = data.join(ROLE_FILE);
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(following),
+        Err(e) => return Err(e.into()),
+    };
+    if !following {
+        return Err("follower data directory requires --follow".into());
+    }
+    if !meta.is_file() || meta.len() != FOLLOWER.len() as u64 || fs::read(path)? != FOLLOWER {
+        return Err("invalid follower role marker".into());
+    }
+    Ok(false)
+}
+
+pub(super) fn mark_follower(data: &Path) -> Outcome<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(data)?;
+    tmp.write_all(FOLLOWER)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist_noclobber(data.join(ROLE_FILE))?;
+    super::publication::sync(data)?;
+    Ok(())
+}
+
 struct Feed {
     dir: PathBuf,
     primary: bool,
