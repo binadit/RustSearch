@@ -333,6 +333,26 @@ fn meters(raw: &str) -> Option<f64> {
 }
 
 fn filter_clause(clause: &Value) -> Result<Clause> {
+    for (name, param, kind) in [
+        ("has_child", "type", "child"),
+        ("has_parent", "parent_type", "parent"),
+    ] {
+        if let Some(body) = clause.get(name) {
+            object(clause, &[name])?;
+            object(body, &[param, "query"])?;
+            if body[param] != kind {
+                return Err(invalid("unsupported relation type"));
+            }
+            let query = &body["query"];
+            object(query, &["term"])?;
+            let (field, value) = single(&query["term"])?;
+            return Ok(Clause::Related {
+                child_query: kind == "child",
+                field: field.into(),
+                value: string(value)?.into(),
+            });
+        }
+    }
     if let Some(geo) = clause.get("geo_distance") {
         object(clause, &["geo_distance"])?;
         let bad = || invalid("expected distance in m or km and one field with lat and lon");
@@ -409,7 +429,10 @@ fn filter_clause(clause: &Value) -> Result<Clause> {
 }
 
 fn boolean(q: &Value) -> Result<Boolean> {
-    if q.get("nested").is_some() || q.get("geo_distance").is_some() {
+    if ["nested", "geo_distance", "has_child", "has_parent"]
+        .iter()
+        .any(|key| q.get(*key).is_some())
+    {
         return Ok(Boolean {
             filter: vec![filter_clause(q)?],
             ..Boolean::default()

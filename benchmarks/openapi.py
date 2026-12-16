@@ -128,6 +128,10 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
 
     if name == "getSearch":
         geo = {"geo_distance":{"distance":"1.5km","location":{"lat":52.0,"lon":4.9}}}
+        for relation_name, param, kind in [("has_parent","parent_type","parent"),("has_child","type","child")]:
+            relation = {relation_name:{param:kind,"query":{"term":{"state":"live"}}}}
+            check({"$ref":"#/components/schemas/Query"}, relation)
+            check({"$ref":"#/components/schemas/Query"}, {"bool":{"filter":[relation]}})
         check({"$ref":"#/components/schemas/Query"}, geo)
         check({"$ref":"#/components/schemas/Query"}, {"bool":{"filter":[geo]}})
         radius = Draft202012Validator(spec["components"]["schemas"]["GeoDistanceQuery"])

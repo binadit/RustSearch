@@ -240,6 +240,11 @@ impl Index {
         cancel: Cancellation<'_>,
     ) -> Result<Box<dyn Query>> {
         match clause {
+            Clause::Related {
+                child_query,
+                field,
+                value,
+            } => self.related(*child_query, field, value, searcher, cancel),
             Clause::GeoDistance(spec) => self.geo_distance(spec, searcher, cancel),
             Clause::Nested { path, filter } => self.nested_query(path, filter),
             Clause::Regexp(name, pattern) => self.regexp_query(name, pattern, searcher, cancel),
@@ -367,6 +372,16 @@ impl Index {
             .chain(&b.filter)
             .chain(&b.should)
             .chain(&b.must_not);
+        if all
+            .clone()
+            .filter(|c| matches!(c, Clause::Related { .. }))
+            .count()
+            > 1
+        {
+            return Err(Error::Invalid(
+                "at most one relationship clause per query".into(),
+            ));
+        }
         if all
             .clone()
             .filter(|c| matches!(c, Clause::GeoDistance(_)))

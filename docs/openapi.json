@@ -10641,6 +10641,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/GeoDistanceQuery"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RelationQuery"
                   }
                 ]
               },
@@ -10656,6 +10659,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/GeoDistanceQuery"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RelationQuery"
                     }
                   ]
                 },
@@ -10700,6 +10706,9 @@
           },
           {
             "$ref": "#/components/schemas/GeoDistanceQuery"
+          },
+          {
+            "$ref": "#/components/schemas/RelationQuery"
           }
         ]
       },
@@ -15925,6 +15934,93 @@
             }
           }
         }
+      },
+      "RelationQuery": {
+        "description": "One single-level relation filter per query. Requires direct keyword fields relation and parent_id and one exact keyword term of at most 512 UTF-8 bytes.",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "has_parent": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "parent_type": {
+                    "const": "parent"
+                  },
+                  "query": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "term": {
+                        "type": "object",
+                        "minProperties": 1,
+                        "maxProperties": 1,
+                        "additionalProperties": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        }
+                      }
+                    },
+                    "required": [
+                      "term"
+                    ]
+                  }
+                },
+                "required": [
+                  "parent_type",
+                  "query"
+                ]
+              }
+            },
+            "required": [
+              "has_parent"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "has_child": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "type": {
+                    "const": "child"
+                  },
+                  "query": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "term": {
+                        "type": "object",
+                        "minProperties": 1,
+                        "maxProperties": 1,
+                        "additionalProperties": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        }
+                      }
+                    },
+                    "required": [
+                      "term"
+                    ]
+                  }
+                },
+                "required": [
+                  "type",
+                  "query"
+                ]
+              }
+            },
+            "required": [
+              "has_child"
+            ]
+          }
+        ]
       }
     }
   }

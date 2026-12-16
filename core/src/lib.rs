@@ -28,6 +28,7 @@ mod deletes;
 mod dictionary;
 mod fuzzy;
 mod geo;
+mod relations;
 pub use geo::GeoDistance;
 pub mod pit;
 mod proximity;
@@ -114,6 +115,11 @@ pub struct Boolean {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Clause {
     GeoDistance(GeoDistance),
+    Related {
+        child_query: bool,
+        field: String,
+        value: String,
+    },
     All,
     Nested {
         path: String,
