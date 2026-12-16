@@ -54,10 +54,14 @@ the JSON event prefix, including any pending event. Each worker reads the
 checkpoint from disk and checks the live mapping marker before projecting.
 The marker survives the RustSearch restart even when its loopback port changes.
 
-The test kills a worker with SIGKILL after the engine response but before
-checkpoint advancement on both an update and a deletion for each engine.
-It checks the previous offset, pending intent and visible document state.
-A fresh worker then resumes. For an already applied update it requires an
+For one update and one deletion on each engine, the test kills two
+successive workers with SIGKILL. First it stops a worker after persisting
+the intent but before sending the write. It checks the pending offset and
+the prior live source and version. Then it stops the retrying worker after
+the engine response but before checkpoint advancement. The same intent
+must still be pending, with the update or deletion now visible. A fresh
+worker resumes again. This exercises eight process interruptions in total.
+For an already applied update it requires an
 exact match on ID, source object and external version. For a missing deleted
 ID it reissues DELETE with `external_gte` and the event version. Both engines
 must return `not_found`, the correct ID and that exact external version.

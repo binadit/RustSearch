@@ -135,9 +135,10 @@ async function project(engine,crash) {
     assert.equal(row.seq,i+1);
     const retry=i===saved.offset && saved.pending;
     if (!retry) persist(checkpoint(engine),record(engine,rows,i,true));
+    if (row.seq===crash?.before) process.kill(process.pid,'SIGKILL');
     const exists=rows.slice(0,i).findLast(e=>e.id===row.id)?.doc;
     await apply(engine,row,exists,retry);
-    if (row.seq===crash) process.kill(process.pid,'SIGKILL');
+    if (row.seq===crash?.after) process.kill(process.pid,'SIGKILL');
     persist(checkpoint(engine),record(engine,rows,i+1));
   }
   const reply=await call(engine,'POST','/_refresh');
@@ -154,10 +155,18 @@ async function launch(engine,crash,mismatch) {
 }
 async function catchUp(engine,crashes=[]) {
   for (const seq of crashes) {
-    await launch(engine,seq);
+    const rows=events();
+    const previous=rows.slice(0,seq-1).findLast(e=>e.id===rows[seq-1].id);
+    assert.ok(previous?.doc);
+    await launch(engine,{before:seq});
+    const intent=load(engine,rows);
+    assert.deepEqual(intent,record(engine,rows,seq-1,true));
+    const prior=await call(engine,'GET','/_doc/'+previous.id);
+    assert.equal(prior._version,previous.seq);
+    assert.deepEqual(prior._source,previous.doc);
+    await launch(engine,{after:seq});
     const saved=load(engine,events());
-    assert.equal(saved.offset,seq-1);
-    assert.equal(saved.pending,true);
+    assert.deepEqual(saved,intent);
     const {id,doc}=events()[seq-1];
     const visible=await call(engine,'GET','/_doc/'+id,undefined,doc===null?404:200);
     assert.equal(visible.found,doc!==null);
@@ -306,7 +315,7 @@ async function run() {
   await assert.rejects(retire(),/approval is stale/);
   persist(approval,{accepted:true,old:load(old,events()),next:load(next,events())});
   await retire();
-  console.log('4 projector crashes recovered, refused source and target mismatch, retirement approval verified');
+  console.log('8 projector crashes recovered (4 before writes and 4 after responses), refused source and target mismatch, retirement approval verified');
   console.log('Verified 10 events, 400 routed reads, both stale-route refusals and rollback');
 }
 const approval=join(dir,'accepted.json');
