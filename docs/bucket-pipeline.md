@@ -78,14 +78,6 @@ For example, send this body to `POST /products/_search`.
 }
 ```
 
-Use `stats_bucket` for one summary of the emitted bands. Its `count`
-is the number of bands, including empty intervals. For counts 2, 0 and 2
-it returns `{"count":3,"sum":4,"min":0,"max":2,"avg":1.3333333333333333}`.
-If no bands are emitted, count and sum are zero. Minimum, maximum and
-average are null. The typed prefix is `stats_bucket#`. This calculation
-visits the buckets once and uses constant additional space. Count and sum
-are exact within the request limits. The average uses binary64 division.
-
 For counts 2, 0 and 2, the running totals are 2, 2 and 4. The first bucket
 omits `change` because it has no predecessor. The next two changes are -2
 and 2. These are raw differences in count. The interval width does not
