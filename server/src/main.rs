@@ -11,6 +11,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut auth_file = None;
     let mut publish = None;
     let mut bound = false;
+    let mut identified = false;
+    let mut expected = None;
     let mut follow = None;
     let mut failover = false;
     let mut restore = None;
@@ -33,7 +35,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "--verify-index" if verify.is_none() => verify = Some(value()?),
             "--audit-access" if !audit_access => audit_access = true,
             "--auth-file" if auth_file.is_none() => auth_file = Some(PathBuf::from(value()?)),
-            "--publish" | "--publish-bound" if publish.is_none() => {
+            "--expect-publisher" if expected.is_none() => expected = Some(value()?),
+            "--publish" | "--publish-bound" | "--publish-identified" if publish.is_none() => {
+                identified = arg == "--publish-identified";
                 bound = arg == "--publish-bound";
                 publish = Some(PathBuf::from(value()?));
             }
@@ -45,7 +49,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH [--audit-access]] [--failover | --publish DIRECTORY | --publish-bound DIRECTORY | --follow DIRECTORY | --restore FILE]\n       rustsearch --data DIRECTORY --verify-index NAME"
+                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH [--audit-access]] [--failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE]\n       rustsearch --data DIRECTORY --verify-index NAME"
                 );
                 return Ok(());
             }
@@ -55,8 +59,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if audit_access && auth_file.is_none() {
         return Err("--audit-access requires --auth-file".into());
     }
+    if expected.is_some() && follow.is_none() {
+        return Err("--expect-publisher requires --follow".into());
+    }
     if publish.is_some() && follow.is_some() {
-        let flag = if bound {
+        let flag = if identified {
+            "--publish-identified"
+        } else if bound {
             "--publish-bound"
         } else {
             "--publish"
@@ -118,6 +127,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let listener = TcpListener::bind(bind).await?;
     let app = match pending {
         Some(app) => app,
+        None if identified => rustsearch_server::identified_publisher_app(
+            &path,
+            publish.ok_or("missing identified feed")?,
+        )?,
+        None if expected.is_some() => rustsearch_server::identified_follower_app(
+            &path,
+            follow.ok_or("missing follow feed")?,
+            expected.ok_or("missing publisher")?,
+        )?,
         None if bound => {
             rustsearch_server::bound_publisher_app(&path, publish.ok_or("missing bound feed")?)?
         }

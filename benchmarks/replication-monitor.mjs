@@ -122,6 +122,10 @@ async function fixtures(){
       queues[0].push(invalid);
       await run(p,r,1);
     }
+    const rs3=a.replace('rs2-','rs3-');
+    queues[0].push(rs3,rs3);
+    queues[1].push(old.replace('rs2-','rs3-'));
+    await run(p,r,0);
     queues[0].push(a,b,b,b,a,b,a,b);
     queues[1].push(old,current,old,old);
     await run(p,r,0);

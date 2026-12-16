@@ -386,7 +386,10 @@ pub fn replicated_app(
     open_catalog(
         dir,
         publish.map(replication::Publisher::Legacy),
-        follow,
+        follow.map(|dir| replication::Follower {
+            dir,
+            expected: None,
+        }),
         None,
     )
 }
@@ -394,6 +397,43 @@ pub fn replicated_app(
 /// Start or resume publication into a feed bound to this local catalog.
 pub fn bound_publisher_app(dir: &FsPath, feed: PathBuf) -> std::result::Result<Router, Failure> {
     open_catalog(dir, Some(replication::Publisher::Bound(feed)), None, None)
+}
+
+/// Publish snapshots carrying the local bound publisher identity.
+pub fn identified_publisher_app(
+    dir: &FsPath,
+    feed: PathBuf,
+) -> std::result::Result<Router, Failure> {
+    open_catalog(
+        dir,
+        Some(replication::Publisher::Identified(feed)),
+        None,
+        None,
+    )
+}
+
+/// Read only identified snapshots from a preselected trusted publisher.
+pub fn identified_follower_app(
+    dir: &FsPath,
+    feed: PathBuf,
+    expected: String,
+) -> std::result::Result<Router, Failure> {
+    if expected.len() != 32
+        || !expected
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    {
+        return Err("expected 32 lowercase hex characters for publisher".into());
+    }
+    open_catalog(
+        dir,
+        None,
+        Some(replication::Follower {
+            dir: feed,
+            expected: Some(expected),
+        }),
+        None,
+    )
 }
 
 /// Wait for exclusive ownership of an authenticated local service.
@@ -410,7 +450,7 @@ pub fn failover_app(
 fn open_catalog(
     dir: &FsPath,
     publish: Option<replication::Publisher>,
-    follow: Option<PathBuf>,
+    follow: Option<replication::Follower>,
     identity: Option<Vec<u8>>,
 ) -> std::result::Result<Router, Failure> {
     Ok(router(load_catalog(dir, publish, follow, identity)?))
@@ -419,7 +459,7 @@ fn open_catalog(
 fn load_catalog(
     dir: &FsPath,
     publish: Option<replication::Publisher>,
-    follow: Option<PathBuf>,
+    follow: Option<replication::Follower>,
     identity: Option<Vec<u8>>,
 ) -> std::result::Result<Arc<Catalog>, Failure> {
     fs::create_dir_all(dir)?;
@@ -445,7 +485,7 @@ fn load_catalog(
     };
     // A follower rebuilds transient readers. Its otherwise empty catalog
     // must not publish an empty snapshot after a misconfigured restart.
-    let mark_follower = replication::check_role(dir, follow.is_some())?;
+    let mark_follower = replication::check_role(dir, follow.as_ref())?;
     let standalone = identity.is_none() && publish.is_none() && follow.is_none();
     // Reject incompatible modes before creating a failover identity or opening a feed.
     let mut stream_paths = Vec::new();
@@ -535,8 +575,8 @@ fn load_catalog(
         _lock: lock,
     });
     replication::start(&catalog)?;
-    if mark_follower {
-        replication::mark_follower(dir)?;
+    if let Some(marker) = mark_follower {
+        replication::mark_follower(dir, &marker)?;
     }
     Ok(catalog)
 }

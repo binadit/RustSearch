@@ -145,3 +145,51 @@ The test checks that a second publisher cannot take over a live feed and that ev
 Run `node benchmarks/publisher-loss.mjs target/debug/rustsearch` on a disposable Unix development host. The optional `RUSTSEARCH_TEST_COMMIT_CRASH=1 ./check.sh` run also includes this test. It starts three local processes. One reader follows the publishing directory directly. The second keeps its initial snapshot while the writer acknowledges an update and a deletion. It kills the writer during a subsequent 128-document bulk create, after a new term dictionary appears. The test requires the pre-commit revision to remain unchanged. Missing that timing window fails the test.
 
 The delayed reader must retain its old view and refuse writes. The connected reader must see both changes before and after the writer exits and still reject writes. The probe then kills this reader. The restarted writer must preserve the acknowledged versions and reject stale retries. The probe checks every interrupted ID before replaying the absent batch, then replays with one reader offline and the other stale. After reader restart and delivery it compares sources and versions across all three processes and checks that both readers report the delivered generation. In a real outage, a lost response leaves the commit outcome unknown. Reconcile IDs and versions against the authoritative source before any retry. This test covers two local process crashes with storage intact. A successful write while neither reader is current demonstrates the absence of a synchronous majority requirement. It does not demonstrate power loss, automatic promotion or a distributed quorum.
+
+## Pin the publisher when following transferred snapshots
+
+This optional mode on main guards against accidental delivery from a
+different trusted catalog. Use a fresh feed and fresh reader directory.
+The publisher can reuse its own data directory. Start it with the following
+command, then use a second terminal for the reader after publication.
+
+```sh
+umask 077
+rustsearch --data primary --publish-identified dedicated-rs3 --bind 127.0.0.1:19264
+```
+
+Obtain the 32 lowercase hex characters from the **trusted primary data
+directory** via an independent channel. Record that value once. Never
+derive the expected value from the delivered snapshot or its inbox.
+
+```sh
+expected=$(cat primary/.publisher-id)
+rustsearch --data reader-rs3 --follow dedicated-rs3 --expect-publisher "$expected" --bind 127.0.0.1:19265
+```
+
+A separate private inbox may receive the complete `current.rsnap` via
+atomic replacement. The `rs3-` header includes the generation and publisher
+ID under the snapshot CRC. Each poll checks the publisher in the opened
+file before taking the unchanged-generation shortcut. New generations
+require a valid checksum before installation. If delivery fails, the
+reader keeps its last installed state, reports a replication error and
+retries. An unchanged generation does not revalidate the payload.
+
+The publisher lock records the format. A populated bound feed cannot
+switch formats in place. After successful first synchronization, the
+reader persists a version 2 role marker containing the expected publisher.
+Restarts require the same ID and a matching snapshot before readiness.
+The embedded functions are `identified_publisher_app` and
+`identified_follower_app`. The generation monitor understands rs3.
+
+Ordinary publication and `--publish-bound` still produce rs2. Plain
+`--follow`, `--restore` and the rs2 incremental backup tool do not accept
+rs3. Keep the existing backup workflow separate. To roll back, stop
+the new processes, use a separate rs2 feed and reader directory, and
+verify the data before redirecting reads. Never strip role markers.
+
+Cloned catalogs can share an ID. The CRC and public identifier provide
+no cryptographic authentication, replay prevention, distributed lease
+or quorum. Keep directories private and transport trusted. Run
+`node benchmarks/identified-feed.mjs target/debug/rustsearch` for the
+two-publisher interruption, wrong delivery, restart and catch-up test.

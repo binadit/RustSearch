@@ -33,7 +33,12 @@ fn create(dir: &Path, id: &str) -> Outcome<()> {
     Ok(())
 }
 
-pub(super) fn lock(data: &Path, feed: &Path, bound: bool) -> Outcome<File> {
+pub(super) fn lock(
+    data: &Path,
+    feed: &Path,
+    bound: bool,
+    identified: bool,
+) -> Outcome<(File, Option<String>)> {
     let path = feed.join(LOCK);
     match path.symlink_metadata() {
         Ok(meta) if !meta.is_file() => return Err("invalid publisher lock".into()),
@@ -49,7 +54,7 @@ pub(super) fn lock(data: &Path, feed: &Path, bound: bool) -> Outcome<File> {
         if size != 0 || owner.is_some() {
             return Err("bound feed requires --publish-bound".into());
         }
-        return Ok(file);
+        return Ok((file, None));
     }
     let local = identity(data)?;
     let id = if let Some(owner) = owner {
@@ -79,16 +84,25 @@ pub(super) fn lock(data: &Path, feed: &Path, bound: bool) -> Outcome<File> {
     };
     // Persist a second copy in the existing lock so losing just the marker
     // cannot silently make this a legacy feed. Never replace the lock inode.
+    let binding = if identified {
+        format!("rs3:{id}")
+    } else {
+        id.clone()
+    };
     if size == 0 {
+        // A completed feed must already have a durable format binding.
+        if feed.join(super::NAME).try_exists()? {
+            return Err("missing publisher lock binding".into());
+        }
         #[cfg(unix)]
         if std::os::unix::fs::MetadataExt::nlink(&file.metadata()?) != 1 {
             return Err("publisher lock must not be shared".into());
         }
-        file.write_all(id.as_bytes())?;
-    } else if size != 32 || fs::read(&path)? != id.as_bytes() {
+        file.write_all(binding.as_bytes())?;
+    } else if size != binding.len() as u64 || fs::read(&path)? != binding.as_bytes() {
         return Err("invalid feed binding".into());
     }
     file.sync_all()?;
     publication::sync(feed)?;
-    Ok(file)
+    Ok((file, identified.then_some(id)))
 }

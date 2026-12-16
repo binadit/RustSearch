@@ -8,7 +8,7 @@ function reader(port,token,role){
   return ()=>readMonitor(port,token,'/_rustsearch/replication',bytes=>{
     const v=parseResponse(bytes,1,16);
     check(v.role===role && typeof v.error==='boolean' && typeof v.generation==='string'
-      && /^rs[12]-[A-Za-z0-9]{20}$/.test(v.generation));
+      && /^rs[123]-[A-Za-z0-9]{20}$/.test(v.generation));
     return v;
   });
 }

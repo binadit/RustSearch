@@ -494,7 +494,7 @@ fn follower_restart_reconfirms_visible_marker_before_serving() {
     let follow = || crate::replicated_app(&data, None, Some(feed.clone()));
 
     let fault = Fault::at(&data);
-    assert!(crate::replication::mark_follower(&data).is_err());
+    assert!(crate::replication::mark_follower(&data, crate::replication::FOLLOWER).is_err());
     assert!(data.join(".follower.json").is_file());
     assert!(app(&data).is_err());
     assert!(follow().is_err());
@@ -521,4 +521,30 @@ fn bound_publisher_reconfirms_visible_feed_binding_before_export() {
     let _fault = Fault::at(&feed.canonicalize().unwrap());
     assert!(start().is_err());
     assert_eq!(fs::read(feed.join("current.rsnap")).unwrap(), prior);
+}
+
+#[test]
+fn identified_reader_reconfirms_marker_before_serving() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("reader");
+    fs::create_dir(&data).unwrap();
+    let feed = dir.path().join("feed");
+    let _primary =
+        crate::identified_publisher_app(&dir.path().join("primary"), feed.clone()).unwrap();
+    let id = fs::read_to_string(feed.join(".publisher-id")).unwrap();
+    let reader = crate::replication::Follower {
+        dir: feed.clone(),
+        expected: Some(id.clone()),
+    };
+    let marker = crate::replication::check_role(&data, Some(&reader))
+        .unwrap()
+        .unwrap();
+    let follow = || crate::identified_follower_app(&data, feed.clone(), id.clone());
+    let fault = Fault::at(&data);
+    assert!(crate::replication::mark_follower(&data, &marker).is_err());
+    assert!(data.join(".follower.json").is_file());
+    assert!(follow().is_err());
+    drop(fault);
+    assert!(crate::replicated_app(&data, None, Some(feed.clone())).is_err());
+    assert!(follow().is_ok());
 }
