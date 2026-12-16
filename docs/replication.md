@@ -407,3 +407,14 @@ Run `cargo test --locked -p rustsearch-server --lib matching_logs` to check
 restart, loss of a member, newer votes, stale histories and mismatching
 earlier records. This local observation expires immediately. It cannot
 establish commitment, authorize writes, fence remote leaders, or repair logs.
+
+Run the opt-in three-process rehearsal with
+`cargo test --locked -p rustsearch-server --test local_partition -- --ignored --exact lose_one_writer`.
+The parent sends identical synthetic batches to local workers. After all
+three acknowledge the first batch, one acknowledges the second. The parent
+kills the lagging worker before delivering that batch to the remaining
+worker. It then reopens each private voter and journal, checks the two
+matching copies, rejects a vote for the stale third member and explicitly
+replays the missing record. Catch-up cannot restore the old term's majority.
+The parent controls delivery and replay. No network partition, disk loss
+or live replication protocol is simulated by the workers.
