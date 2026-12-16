@@ -60,3 +60,40 @@ values cannot be reliably distinguished using two samples.
 After building the release CLI, run `node benchmarks/admission.mjs`.
 It starts a disposable process and a loopback fixture server to test
 authentication, bounded reads, counter changes and reset handling.
+
+## Detect stale collector files
+
+A collector can keep exposing an old queue report after the sampler stops.
+The final gauge `rustsearch_admission_observed_seconds` records Unix time in
+whole seconds on the adapter host when the last response was validated.
+It is present on exits 0 and 2. A failed measurement emits nothing.
+
+Publish complete stdout from a successful measurement, including exit 2,
+by renaming a temporary file in the same private directory over the old
+report. Keep the prior file on failure and report the failure separately.
+Do not append reports. Run an independent check more often than the
+maximum allowed age. For example, with a 30-second collection interval
+and a 90-second allowance, use the following command.
+
+```sh
+node tools/admission-age.mjs 90 < /private/path/queue.prom
+```
+
+| Exit | Output | Operator action |
+| ---: | --- | --- |
+| 0 | fresh | Evaluate rejection and queue metrics separately. |
+| 1 | invalid | Check the input, local clock, arguments and file integrity. |
+| 2 | stale | Check the sampler schedule, access and recent failures. |
+| 3 | missing | Check for empty output or a report from an older adapter. |
+
+The checker reads at most 4 KiB of input under a three-second deadline.
+Supply one raw adapter report and a positive age limit in whole seconds
+(up to nine digits). An exact boundary is fresh. Future timestamps and
+duplicate or damaged timestamp footers are invalid. An absent timestamp
+means missing. A missing file causes shell redirection to fail before the
+checker runs and needs a separate file existence check.
+
+A new valid report automatically clears the age alarm on the next check.
+The probe checks the footer only. It cannot authenticate the file, validate
+queue contents, detect clock errors reliably, or prove that search or
+replication is healthy. Use a protected directory and synchronized clocks.

@@ -14,6 +14,7 @@ const token=randomBytes(32).toString('hex'),scoped=randomBytes(32).toString('hex
 const secret=join(dir,'token'), grants=join(dir,'grants');
 function store(file,data){writeFileSync(file,data,{mode:0o600})}
 async function run(port,expected,{file=secret,args=[],env={}}={}){
+  const start=Math.floor(Date.now()/1000);
   const child=spawn(process.execPath,['tools/admission.mjs',String(port),file,...args],{
     stdio:['ignore','pipe','pipe'],env:{...env},timeout:8000
   });
@@ -28,6 +29,8 @@ async function run(port,expected,{file=secret,args=[],env={}}={}){
     assert.equal(out,'');
     assert.equal(err,'Admission monitoring failed.\n');
   }else{
+    const timestamp=Number(/\nrustsearch_admission_observed_seconds (\d+)\n$/.exec(out)?.[1]);
+    assert.ok(timestamp>=start && timestamp<=Math.floor(Date.now()/1000),'missing or stale observation time');
     assert.match(out,/^rustsearch_admission_worker_limit 16$/m);
     assert.match(out,/^rustsearch_admission_wait_timeout_seconds 0.25$/m);
     assert.match(out,/^# TYPE rustsearch_admission_rejected_total counter$/m);
@@ -35,6 +38,19 @@ async function run(port,expected,{file=secret,args=[],env={}}={}){
     assert.equal(err,expected===2?'Warning: new admission rejections detected.\n':'');
   }
   return out;
+}
+async function age(data,expected){
+  const child=spawn(process.execPath,['tools/admission-age.mjs','90'],{
+    stdio:['pipe','pipe','pipe'],env:{},timeout:5000
+  });
+  const result=once(child,'close');
+  let out='',err='';
+  child.stdout.on('data',chunk=>{out+=chunk});
+  child.stderr.on('data',chunk=>{err+=chunk});
+  child.stdin.end(data);
+  assert.equal((await result)[0],expected);
+  assert.equal(out,['fresh','invalid','stale','missing'][expected]+'\n');
+  assert.equal(err,'');
 }
 async function real(){
   const cli=spawn(process.argv[2]??'target/release/rustsearch',['--data',join(dir,'data'),'--auth-file',grants,'--bind','127.0.0.1:0'],
@@ -86,6 +102,23 @@ async function fixtures(){
     answers=[big('18446744073709551614'),big('18446744073709551615')];
     const out=await run(port,2,{args});
     assert.ok(out.includes(' 18446744073709551615\n'));
+    await age(out,0); // Rejections do not invalidate a measurement.
+    const now=Math.floor(Date.now()/1000);
+    const at=n=>out.replace(/observed_seconds \d+\n$/,'observed_seconds '+n+'\n');
+    const retained=at(now-120);
+    for(let i=0;i<2;i++){
+      answers=[sample(0,0,0),'redirect'];
+      await age(await run(port,1,{args}),3);
+      await age(retained,2);
+    }
+    answers=[sample(0,0,0)];
+    await age(await run(port,0),0);
+    await age(at(now+3600),1);
+    await age(out+out,1);
+    await age(out.trim(),1);
+    await age(at(token),1);
+    await age(' '.repeat(4097),1);
+    await age('rustsearch_admission_waiting 0\n',3);
     answers=[sample(0,0,0),'redirect'];
     await run(port,1,{args});
     for(const data of ['redirect',token,' '.repeat(4100)+sample(1,2,3),sample(-1,0,0),

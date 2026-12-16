@@ -46,6 +46,7 @@ function render(current,previous){
     gauge('reset_detected',Number(reset));
     gauge('rejections_increased',Number(increased));
   }
+  gauge('observed_seconds',Math.floor(Date.now()/1000));
   process.stdout.write(lines.join('\n')+'\n');
   if(increased){
     process.stderr.write('Warning: new admission rejections detected.\n');
