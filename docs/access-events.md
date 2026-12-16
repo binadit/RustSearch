@@ -46,3 +46,5 @@ Run `node benchmarks/access-audit.mjs target/debug/rustsearch` for two
 private launches, scoped access, denied requests, invalid flags and
 redaction. Run `cargo test --locked -p rustsearch-server --bin rustsearch audit::`
 to check behavior with a full or closed event channel.
+
+For a separate transport test, [compare HTTP and local TLS permissions](loopback-tls.md) with temporary credentials.
