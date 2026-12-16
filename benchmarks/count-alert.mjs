@@ -1,11 +1,5 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
-import {randomBytes} from 'node:crypto';
-import {once} from 'node:events';
-import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {createInterface} from 'node:readline';
+import {withReader} from './private-reader.mjs';
 import {countAlert} from '../tools/count-alert.mjs';
 
 const settings={threshold:3,recoverAt:1};
@@ -59,41 +53,20 @@ await observe(success(0),'quiet',false);
 await observe(success(3),'trigger',true);
 console.log('Count dry run passed trigger, suppression, errors, incomplete results, recovery and rearming.');
 
-if(process.argv[2]){
-  const dir=mkdtempSync(join(tmpdir(),'count-alert-'));
-  const admin=randomBytes(32).toString('hex'), reader=randomBytes(32).toString('hex');
-  try{
-    const grants=join(dir,'grants');
-    writeFileSync(grants,admin+' admin\n'+reader+' read:tickets\n',{mode:0o600});
-    const cli=spawn(process.argv[2],['--data',join(dir,'data'),'--auth-file',grants,'--bind','127.0.0.1:0'],
-      {stdio:['ignore','pipe','ignore'],timeout:30000});
-    const closed=once(cli,'close');
-    try{
-      const lines=createInterface({input:cli.stdout});
-      const [line]=await once(lines,'line',{signal:AbortSignal.timeout(10000)});
-      lines.close();
-      const base=/^RustSearch listening on (http:\/\/127\.0\.0\.1:\d+)$/.exec(line)?.[1];
-      assert.ok(base);
-      async function send(key,method,path,body){
-        const res=await fetch(base+path,{method,body:JSON.stringify(body),redirect:'error',
-          signal:AbortSignal.timeout(5000),headers:{authorization:'Bearer '+key,'content-type':'application/json'}});
-        return {status:res.status,body:res.ok?await res.json():null};
-      }
-      const read=({index,body})=>send(reader,'POST','/'+index+'/_count',body);
-      const put=async(path,body,status)=>assert.equal((await send(admin,'PUT',path,body)).status,status);
-      const sample=countAlert(spec,params,settings);
-      await put('/tickets',{mappings:{properties:{state:{type:'keyword'}}}},200);
-      for(const id of ['a','b','c'])await put('/tickets/_doc/'+id,{state:'open'},201);
-      assert.deepEqual(await sample(read),{event:'trigger',active:true});
-      const denied=await read({...expected,index:'other'});
-      assert.equal(denied.status,403);
-      assert.deepEqual(await sample(()=>denied),{event:'unknown',active:true});
-      assert.deepEqual(await sample(read),{event:'suppressed',active:true});
-      await put('/tickets/_doc/a',{state:'closed'},200);
-      assert.deepEqual(await sample(read),{event:'suppressed',active:true});
-      await put('/tickets/_doc/b',{state:'closed'},200);
-      assert.deepEqual(await sample(read),{event:'recovered',active:false});
-      console.log('Private reader passed 3/2/1 counts and denied another index without clearing the alert.');
-    }finally{cli.kill();await closed}
-  }finally{rmSync(dir,{recursive:true,force:true})}
-}
+if(process.argv[2])await withReader(process.argv[2],'tickets',async({admin,reader,send})=>{
+  const read=({index,body})=>send(reader,'POST','/'+index+'/_count',body);
+  const put=async(path,body,status)=>assert.equal((await send(admin,'PUT',path,body)).status,status);
+  const sample=countAlert(spec,params,settings);
+  await put('/tickets',{mappings:{properties:{state:{type:'keyword'}}}},200);
+  for(const id of ['a','b','c'])await put('/tickets/_doc/'+id,{state:'open'},201);
+  assert.deepEqual(await sample(read),{event:'trigger',active:true});
+  const denied=await read({...expected,index:'other'});
+  assert.equal(denied.status,403);
+  assert.deepEqual(await sample(()=>denied),{event:'unknown',active:true});
+  assert.deepEqual(await sample(read),{event:'suppressed',active:true});
+  await put('/tickets/_doc/a',{state:'closed'},200);
+  assert.deepEqual(await sample(read),{event:'suppressed',active:true});
+  await put('/tickets/_doc/b',{state:'closed'},200);
+  assert.deepEqual(await sample(read),{event:'recovered',active:false});
+  console.log('Private reader passed 3/2/1 counts and denied another index without clearing the alert.');
+});

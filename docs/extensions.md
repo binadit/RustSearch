@@ -251,3 +251,52 @@ does not establish compatibility with OpenSearch Alerting policies.
 Run `node benchmarks/count-alert.mjs target/debug/rustsearch` for the
 synthetic sequence and an isolated reader that gets HTTP 403 on a
 second index without reporting a recovery.
+
+## Rehearse linked logs and spans offline
+
+Use Node 24+ on main to preview a **single authorized projection** from one
+visibility scope. A log and its span must both be eligible for the same
+destination readers. Correlation is by the pair of trace ID and span ID.
+For example, this log precedes its span in the input.
+
+```js
+import {traceEvents} from './tools/trace-events.mjs';
+
+const trace_id = '00000000000000000000000000000001';
+const span_id = '000000000000000a';
+const timestamp = '2024-02-29T15:00:00.001Z';
+const common = {trace_id, span_id, timestamp};
+const {mapping, ndjson, lookup} = traceEvents(Buffer.from(JSON.stringify([
+  {...common, event_id:'002', kind:'log', message:'received items'},
+  {...common, event_id:'001', kind:'span', message:'checkout'}
+])));
+const {index, body} = lookup('events', trace_id, span_id);
+```
+
+The function accepts a UTF-8 byte array up to 1 MiB containing a JSON
+array of 1 to 100 records with exactly these six fields. Supply unique
+event IDs of 1 to 64 ASCII characters starting with a letter or digit.
+Remaining characters may also include dot, underscore, colon and hyphen.
+Trace and span IDs require 32 and 16 lowercase hex digits respectively
+and must be nonzero. Supply one span per pair and zero or more logs in
+any order. Each message must contain non-whitespace and fit 4096 UTF-8
+bytes. Timestamps must be valid UTC instants in 2000 through 2099 with
+exactly three fractional digits and a trailing Z. Invalid input throws
+before returning a batch.
+
+Review the mapping object and sensitive NDJSON string locally. The
+[import](import.md) format uses the event ID as document ID, maps
+`timestamp` to the date field `@timestamp`, indexes messages as text and
+keeps the other four fields as keywords. The lookup returns a candidate
+for `POST /events/_search` with two exact filters and size 100. Verify
+target rights, completeness, IDs and timestamps independently. Hit order
+is unspecified. A larger target can have more matches than a page holds.
+
+Run `node benchmarks/trace-events.mjs` to compare synthetic IDs and
+linked records locally, including a reused span ID in another trace.
+This evaluates filters in memory. Add the CLI binary path as the first
+argument to bulk index the same three records in a disposable local process.
+A reader scoped to that index checks both searches, stored sources and
+a forbidden request for another index. This checks only local grants.
+Projection from an OpenSearch Observability installation, timestamp
+precision, parent relationships and plugin behavior need separate review.
