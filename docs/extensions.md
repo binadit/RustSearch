@@ -101,7 +101,7 @@ With this synthetic input the candidate selects open tickets.
 ```
 
 Exit 0 prints a candidate body with size 10. Treat it as sensitive. Verify
-the target is the same physical index, the field is an exact keyword, and
+the target is the same physical index, each field is an exact keyword, and
 the account may read full source. Compare matching IDs and counts under
 equivalent access on both sides before using the JSON in the local dashboard.
 Use scoped REST access if the dashboard would require broader rights.
@@ -111,12 +111,18 @@ are outside the file. Do not use the candidate if any of them affect results.
 
 The fixture permits one resolved index-pattern reference, an empty query
 (kuery or lucene), full source, no explicit sort and either no filters
-(match_all) or one bare string term on a simple field. The pattern must
-match the supplied name literally. Unsupported shapes such as time fields,
-negation metadata, extra objects or multiple filters require manual review
+(match_all) or up to eight bare string terms on distinct simple fields.
+One term keeps its original query shape. Multiple terms become a single
+`bool.filter` array. Every term must match. For example, adding
+`{"query":{"term":{"region":"north"}}}` to the example filter list selects
+only open tickets in the north. The pattern must match the supplied name
+literally. Unsupported shapes such as time fields, negation metadata,
+extra objects, repeated fields or a ninth filter require manual review
 (exit 2). Invalid arguments, malformed JSON in a recognized shape or input
 above 1 MiB exit 1. Failures produce no request body. This synthetic check
 does not certify exports from any Dashboards release or install saved views.
 
 Run `node benchmarks/saved-search.mjs` for offline checks. The full suite
-also executes a converted filter against a temporary two-ticket index.
+also checks individual and combined filters in both orders against three
+temporary tickets. Use `node benchmarks/saved-search.mjs PORT SECOND_PORT`
+on disposable loopback engines to compare the matching IDs.

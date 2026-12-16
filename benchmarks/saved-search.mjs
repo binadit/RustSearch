@@ -17,6 +17,15 @@ const rows=(s=search,p=pattern)=>[s,p].map(v=>JSON.stringify(v)).join('\r\n')+'\
 assert.deepEqual(run(rows(),0),{size:10,query:{term:{state:'open'}}});
 const withSource=x=>rows({...search,attributes:{...search.attributes,kibanaSavedObjectMeta:{searchSourceJSON:x}}});
 assert.deepEqual(run(withSource(JSON.stringify({...source,filter:[]})),0),{size:10,query:{match_all:{}}});
+const terms=[...source.filter,{query:{term:{region:'north'}}}];
+const filtered=filter=>withSource(JSON.stringify({...source,filter}));
+assert.deepEqual(run(filtered(terms),0),{size:10,query:{bool:{filter:terms.map(t=>t.query)}}});
+const eight=Array.from({length:8},(_,i)=>({query:{term:{['field'+i]:'yes'}}}));
+assert.equal(run(filtered(eight),0).query.bool.filter.length,8);
+run(filtered([...eight,...source.filter]));
+run(filtered([...terms,{query:{term:{region:'south'}}}]));
+run(filtered([...terms,{query:{term:{kind:'PRIVATE'}},meta:{negate:true}}]));
+run(filtered([...terms,{query:{range:{price:{gt:0}}}}]));
 for(const patch of [{indexRefName:'other'},{query:{language:'kuery',query:'PRIVATE'}},{sort:[]},
   {filter:[...source.filter,...source.filter]},{filter:[{...source.filter[0],meta:{negate:true}}]},
   {filter:[{query:{term:{state:1}}}]},{filter:[{query:{term:{state:'x',tag:'y'}}}]}]){
@@ -32,8 +41,7 @@ run(rows().replace('"type":','"type":"search","type":'),1);
 run('PRIVATE'.repeat(160000),1);
 console.log('Saved search candidates, reference binding, unsupported settings and invalid input verified');
 
-if(process.argv.length===3){
-  const port=process.argv[2];
+for(const port of process.argv.slice(2)){
   assert.match(port,/^[1-9][0-9]{0,4}$/);
   const index='saved-'+crypto.randomUUID();
   async function call(method,path,body,status){
@@ -44,12 +52,22 @@ if(process.argv.length===3){
     assert.equal(r.status,status);
     return r.json();
   }
-  await call('PUT','',{mappings:{properties:{state:{type:'keyword'}}}},200);
-  await call('PUT','/_create/a',{state:'open'},201);
-  await call('PUT','/_create/b',{state:'closed'},201);
-  const candidate=run(rows(search,{...pattern,attributes:{title:index}}),0,index);
-  const result=await call('POST','/_search',candidate,200);
-  assert.equal(result.hits.total.value,1);
-  assert.equal(result.hits.hits[0]._id,'a');
-  console.log('Saved search term selected only the expected ticket');
+  await call('PUT','',{mappings:{properties:{state:{type:'keyword'},region:{type:'keyword'}}}},200);
+  try{
+    await call('PUT','/_create/a?refresh=true',{state:'open',region:'north'},201);
+    await call('PUT','/_create/b?refresh=true',{state:'closed',region:'north'},201);
+    await call('PUT','/_create/c?refresh=true',{state:'open',region:'south'},201);
+    const bound={...pattern,attributes:{title:index}};
+    for(const [filter,ids] of [[source.filter,['a','c']],[terms,['a']],[terms.toReversed(),['a']]]){
+      const saved={...search,attributes:{...search.attributes,kibanaSavedObjectMeta:{
+        searchSourceJSON:JSON.stringify({...source,filter})}}};
+      const candidate=run(rows(saved,bound),0,index);
+      const result=await call('POST','/_search',candidate,200);
+      assert.equal(result.hits.total.value,ids.length);
+      assert.deepEqual(result.hits.hits.map(hit=>hit._id).sort(),ids);
+    }
+    console.log(port,'Saved search terms selected the expected ticket IDs in both orders');
+  } finally {
+    await call('DELETE','',undefined,200);
+  }
 }

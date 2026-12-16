@@ -43,16 +43,20 @@ function convert(records,index){
   keys(src.query,'language','query');
   requireShape(['kuery','lucene'].includes(src.query.language) && src.query.query==='');
   if(empty(src.filter)) return {size:10,query:{match_all:{}}};
-  requireShape(Array.isArray(src.filter) && src.filter.length===1);
-  const filter=src.filter[0];
-  keys(filter,'query');
-  keys(filter.query,'term');
-  const term=filter.query.term;
-  requireShape(term && typeof term==='object' && !Array.isArray(term) && Object.keys(term).length===1);
-  const [field]=Object.keys(term);
-  requireShape(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(field) &&
-    typeof term[field]==='string' && term[field].length>0 && term[field].length<=256);
-  return {size:10,query:{term}};
+  requireShape(Array.isArray(src.filter) && src.filter.length<=8);
+  const fields=new Set();
+  const filters=src.filter.map(filter=>{
+    keys(filter,'query');
+    keys(filter.query,'term');
+    const term=filter.query.term;
+    requireShape(term && typeof term==='object' && !Array.isArray(term) && Object.keys(term).length===1);
+    const [field]=Object.keys(term);
+    requireShape(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(field) && !fields.has(field) &&
+      typeof term[field]==='string' && term[field].length>0 && term[field].length<=256);
+    fields.add(field);
+    return {term};
+  });
+  return {size:10,query:filters.length===1 ? filters[0] : {bool:{filter:filters}}};
 }
 
 try {
