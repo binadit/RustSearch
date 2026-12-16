@@ -57,6 +57,35 @@ and zero patch padding. Parameter or response changes need separate checks.
 - 28 lack an added version (17 ISM, 11 ML). Missing introduction dates or
   malformed version strings stay unknown.
 
+## Evidence by family for the 3.9.0 baseline
+
+This review compares one pinned OpenSearch API specification with the
+RustSearch main checkout. The individual introduction dates below are
+schema metadata. Other versions need their own review. The synthetic
+examples use no installed OpenSearch extensions. The 388 extension
+operations remain unverified. Local checks do not transfer source grants.
+
+| Family | Reference and conversion | Tested output | Settings checked | Local rights checked |
+| --- | --- | --- | --- | --- |
+| Dashboards | Local shell only | Asset and overview HTTP responses | Static local configuration only | Reader gets shell, admin gets global overview |
+| Saved views | Synthetic two-object export to JSON | Positive and negated filters select expected IDs | Reject unsupported time, sort and disabled filters | Reader denied second index |
+| SQL | Restricted COUNT to JSON | Eight SQLite and local count comparisons | Index and keyword allowlist | Second index denied |
+| PPL | Restricted count pipeline to JSON | Eight SQLite and local count comparisons | Commands, index and field allowlist | Second index denied |
+| Reports | Local JSON row summary | Stable order, no partial report on failure | Named rows, single index | Existing second index denied |
+| Logs and traces | Projected spans and logs to bulk records | Exact source and trace plus span lookup | UTC format and fixed mapping | Second index denied |
+| Alerts | Local threshold replay | Trigger, suppression, recovery and unknown | Recovery threshold and filters | Denial cannot clear alarm |
+| Anomaly detection | Local median and deviation rule | High, low, quiet and unknown | Window, minimum and multiplier | Denial yields unknown |
+| Security Analytics | Three pinned response schemas | Metadata counts only | No detector or policy test | No plugin grant test |
+| ML | One pinned prediction shape to vector | Synthetic ranking and refusals | Output name, model profile and dimensions | Index denial only, no model grant test |
+| Custom plugins | Pinned node and plugin schemas | Version drift and missing names only | Version fields, no runtime settings | No plugin grant test |
+
+For every row, installed source settings and effective source permissions
+remain unknown. The local access event check in [access events](access-events.md)
+covers HTTP outcomes only. It cannot establish detector or finding visibility.
+Before retiring a dependency, run a permitted and denied case on the actual
+source and target with a matched configuration. Keep unsupported functionality
+on its existing service.
+
 ## Decide what to migrate
 
 Record actual installed names and versions, enabled features, settings,
