@@ -93,3 +93,9 @@ See the [local recovery drill](restore-drill.md) for a timed restore and reconci
 For local incremental storage of frozen rs2 files, see [chunked backups](backup-rs2.md). Keep the manifest digest separately.
 
 See the [downgrade drill](downgrade.md) for replay into a separate legacy installation from a frozen rs1 snapshot.
+
+## Rehearse delayed delivery on main
+
+Run `bash benchmarks/feed-interruption.sh target/debug/rustsearch` on a development machine with Bash, curl and jq. The probe uses disposable loopback processes with separate outbound and inbound directories. It stops copying snapshots while the publisher updates one record and deletes another. A frozen but valid inbox reports `error: false` despite serving stale data. Removing the inbound snapshot sets the error flag while the last good view remains readable.
+
+The test checks that a second publisher cannot take over a live feed and that even an admin cannot write to the replica before, during or after the interruption. Delivering the newer snapshot atomically must clear the error, expose version 17 and remove the deleted record. This models a local delivery interruption. It does not exercise a network partition, leader election or cross-host durability.

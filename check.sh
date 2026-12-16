@@ -132,6 +132,7 @@ bash benchmarks/agent.sh "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 bash benchmarks/failover.sh "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 bash benchmarks/replication.sh "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 bash benchmarks/follower-role.sh "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
+bash benchmarks/feed-interruption.sh "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 if grep -n "$(printf '\342\200\224')" ./*.md docs/*.md docs/*.json; then
   echo 'Use ASCII hyphens in documentation.' >&2
   exit 1

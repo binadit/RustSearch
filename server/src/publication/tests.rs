@@ -482,3 +482,22 @@ fn catalog_lock_follows_last_owner_even_with_a_duplicated_descriptor() {
     drop(next);
     drop(app(dir.path()).unwrap());
 }
+
+#[test]
+fn follower_restart_reconfirms_visible_marker_before_serving() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("reader");
+    fs::create_dir(&data).unwrap();
+    let feed = dir.path().join("feed");
+    let _primary =
+        crate::replicated_app(&dir.path().join("primary"), Some(feed.clone()), None).unwrap();
+    let follow = || crate::replicated_app(&data, None, Some(feed.clone()));
+
+    let fault = Fault::at(&data);
+    assert!(crate::replication::mark_follower(&data).is_err());
+    assert!(data.join(".follower.json").is_file());
+    assert!(app(&data).is_err());
+    assert!(follow().is_err());
+    drop(fault);
+    assert!(follow().is_ok());
+}
