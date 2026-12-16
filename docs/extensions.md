@@ -300,3 +300,49 @@ A reader scoped to that index checks both searches, stored sources and
 a forbidden request for another index. This checks only local grants.
 Projection from an OpenSearch Observability installation, timestamp
 precision, parent relationships and plugin behavior need separate review.
+
+## Prepare a local count report
+
+On main, use Node 24+ with one idle physical index and a scoped reader.
+The example uses a synthetic reader in memory.
+
+```js
+import {countReport} from './tools/count-report.mjs';
+
+const report = countReport(
+  {index:'tickets', fields:{state:'keyword'}},
+  {open:{state:'open'}, closed:{state:'closed'}}
+);
+const result = await report(({body}) => ({
+  status:200, body:{
+    count:body.query.bool.filter[0].term.state === 'open' ? 2 : 1,
+    _shards:{total:1, successful:1, failed:0}
+  }
+}));
+console.log(JSON.stringify(result));
+```
+
+The example returns the following rows in ascending ASCII name order.
+
+```json
+{"index":"tickets","rows":[{"name":"closed","count":1},{"name":"open","count":2}]}
+```
+
+Name 1 to 32 rows using a lowercase ASCII letter followed by up to 63
+lowercase letters, digits or underscores. Every row must supply a value
+for each of the same 1 to 8 keyword fields. Each row counts documents
+matching all its exact terms. Rows may overlap. Do not sum them blindly.
+
+The report validates all rows before reading. It uses the count alert's
+reader contract above, one request at a time. If any read fails, times
+out in the callback, returns a denial or supplies an incomplete result,
+the promise rejects with `Count report unavailable` and no rows.
+Keep the callback private and write output only after success. Verify
+recipient rights separately. Keep the index unchanged during collection
+because these requests do not share a snapshot. Repeat the entire report
+only after resolving the failure.
+
+Run `node benchmarks/count-report.mjs target/debug/rustsearch` for repeated
+counts, interrupted reports and a denied read on a second existing index.
+This is a local JSON summary. Scheduling, delivery, rendering and migration
+of OpenSearch Reporting definitions remain separate work.
