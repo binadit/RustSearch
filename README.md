@@ -271,6 +271,10 @@ curl -fsS "$base/tickets/_search" -H 'Content-Type: application/json' -d '{
 }'
 ```
 
+**Source filtering on main.** In an ordinary single-index `_search` body or individual `_msearch` item, use `"_source":false` to omit the source, `"_source":["code","title"]` for selected keys or `"_source":{"excludes":["notes"]}` to drop a key. The default and `true` return the full document. Each of `includes` and `excludes` accepts one name or 1 to 64 names. Use disjoint sets of exact top-level keys, 1 to 128 ASCII letters, digits, underscores, hyphens or @ signs. A selected object or array includes its entire contents. A missing selection yields an empty object. Wildcards and dotted paths are unsupported. Use ordinary lexical searches for this feature, outside PIT, scroll, multi-index, vector and suggestion requests.
+
+Filtering trims serialized hits after query execution. Highlights, sort keys, collapse fields and aggregations can still expose excluded values. Enforce access separately. The stored document remains intact.
+
 **Exact terms on main.** For a single-index search or count, `{"term":{"code":{"value":"0001"}}}` and `{"term":{"code":"0001"}}` use the same exact condition. Keep identifiers as strings on keyword fields. The long form accepts only `value`. Continue using the short form in nested filters and specialized multi-index queries.
 
 **HTTP query migration on main.** A text `match` now accepts any word by default. To preserve the earlier all-word behavior use `{"match":{"title":{"query":"boat blue","operator":"and"}}}`. Also review exclusions in `must_not`. The published beta.1 still requires all words and lacks the operator option. See [migration examples](docs/minimum-match.md). A phrase also requires their order and positions. Prefix and wildcard queries compare case-sensitive indexed terms. Use `.keyword` for an entire original string. Wildcards must start with a literal and can use up to three `*` or `?` operators without backslash escapes.

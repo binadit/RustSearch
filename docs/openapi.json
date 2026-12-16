@@ -10876,9 +10876,53 @@
         },
         "description": "At most 16 top-level aggregations across up to 100000 hits before pagination, sharing a 64000000-byte accounting budget. Numeric metrics require main."
       },
+      "SourceFields": {
+        "oneOf": [
+          {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_@-]{1,128}$"
+          },
+          {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_@-]{1,128}$"
+            }
+          }
+        ]
+      },
+      "SourceFilter": {
+        "description": "Ordinary searches and multi-search items on main only. Project top-level source keys after highlighting. This does not limit access to any field.",
+        "oneOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "$ref": "#/components/schemas/SourceFields"
+          },
+          {
+            "type": "object",
+            "minProperties": 1,
+            "properties": {
+              "includes": {
+                "$ref": "#/components/schemas/SourceFields"
+              },
+              "excludes": {
+                "$ref": "#/components/schemas/SourceFields"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
       "SearchRequest": {
         "type": "object",
         "properties": {
+          "_source": {
+            "$ref": "#/components/schemas/SourceFilter"
+          },
           "query": {
             "$ref": "#/components/schemas/Query"
           },
@@ -11209,8 +11253,7 @@
         "required": [
           "_index",
           "_id",
-          "_score",
-          "_source"
+          "_score"
         ]
       },
       "Bucket": {

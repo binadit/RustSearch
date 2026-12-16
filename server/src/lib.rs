@@ -31,6 +31,7 @@ mod reindex;
 mod replication;
 mod search_pipeline;
 mod segments;
+mod source_filter;
 mod stats;
 mod streams;
 mod suggest;
@@ -1163,6 +1164,7 @@ async fn handle(
                     )?)
                     .into_response());
                 }
+                let source = source_filter::Filter::take(&mut body)?;
                 let highlight = highlight::take(index, &mut body)?;
                 let (mut query, mut terms) = query::parse(&body, false)?;
                 if let Some(pipeline) = pipeline {
@@ -1176,8 +1178,9 @@ async fn handle(
                     query::output(&query, name, result, terms, start.elapsed().as_millis())?;
                 if let Some(highlight) = highlight {
                     highlight.apply(index, &mut out, cancelled)?;
-                    out["took"] = json!(start.elapsed().as_millis());
                 }
+                source.apply(&mut out)?;
+                out["took"] = json!(start.elapsed().as_millis());
                 out
             }
             _ => return Err(invalid("unsupported operation")),
