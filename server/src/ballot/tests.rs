@@ -129,3 +129,47 @@ fn observing_a_newer_term_revokes_old_vote_before_next_election() {
     assert!(!node.vote(2, 2).unwrap());
     assert!(node.vote(2, 3).unwrap());
 }
+
+#[test]
+fn log_freshness_precedes_vote_and_new_term_survives_rejection() {
+    let root = tempdir().unwrap();
+    let mut node = Voter::initialize(root.path(), GROUP, 1).unwrap();
+    node.observe(4).unwrap();
+    let local = LogPosition::new(4, 12).unwrap();
+    assert!(
+        !node
+            .request_vote(5, 2, local, LogPosition::new(3, 100).unwrap())
+            .unwrap()
+    );
+    drop(node);
+    let mut node = Voter::open(root.path(), GROUP, 1).unwrap();
+    assert!(!node.vote(4, 2).unwrap());
+    assert!(
+        !node
+            .request_vote(5, 2, local, LogPosition::new(4, 11).unwrap())
+            .unwrap()
+    );
+    assert!(node.request_vote(5, 3, local, local).unwrap());
+    assert!(
+        !node
+            .request_vote(5, 2, local, LogPosition::new(4, 13).unwrap())
+            .unwrap()
+    );
+    assert!(
+        node.request_vote(6, 2, local, LogPosition::new(5, 10).unwrap())
+            .unwrap()
+    );
+}
+
+#[test]
+fn invalid_log_positions_do_not_change_election_state() {
+    let root = tempdir().unwrap();
+    let mut node = Voter::initialize(root.path(), GROUP, 1).unwrap();
+    let empty = LogPosition::new(0, 0).unwrap();
+    let first = LogPosition::new(1, 1).unwrap();
+    assert!(LogPosition::new(0, 1).is_err());
+    assert!(LogPosition::new(1, 0).is_err());
+    assert!(node.request_vote(1, 1, empty, first).is_err());
+    assert!(node.request_vote(2, 2, first, empty).is_err());
+    assert!(node.request_vote(1, 1, empty, empty).unwrap());
+}

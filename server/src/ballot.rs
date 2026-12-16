@@ -1,4 +1,4 @@
-//! Local three-voter model. No network, log freshness, leases or write authority.
+//! Local three-voter model. No network, replicated log, leases or write authority.
 //! Each voter owns a trusted private directory on a local Unix filesystem.
 use std::{
     fs::File,
@@ -17,6 +17,23 @@ fn member(id: u8) -> io::Result<()> {
         return Err(invalid());
     }
     Ok(())
+}
+
+/// Last durable log entry in a synthetic election. Empty is (0, 0).
+/// The derived ordering intentionally compares the term before the index.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LogPosition {
+    term: u64,
+    index: u64,
+}
+
+impl LogPosition {
+    pub fn new(term: u64, index: u64) -> io::Result<Self> {
+        if (term == 0) != (index == 0) {
+            return Err(invalid());
+        }
+        Ok(Self { term, index })
+    }
 }
 
 /// The directory must already exist and stay at the same path for the handle's lifetime.
@@ -126,6 +143,30 @@ impl Voter {
         Ok(())
     }
 
+    /// The caller must supply trusted tail positions while its local log is stable.
+    /// A valid newer election term is durable even when the candidate falls behind.
+    pub fn request_vote(
+        &mut self,
+        term: u64,
+        candidate: u8,
+        local: LogPosition,
+        proposed: LogPosition,
+    ) -> io::Result<bool> {
+        member(candidate)?;
+        if !self.confirmed || term == 0 || local.term > self.term || proposed.term >= term {
+            return Err(invalid());
+        }
+        if term < self.term {
+            return Ok(false);
+        }
+        if proposed < local {
+            self.observe(term)?;
+            return Ok(false);
+        }
+        self.vote(term, candidate)
+    }
+
+    /// This primitive checks only the choice. Use request_vote for log eligibility.
     /// Candidates are fixed members 1 through 3. Any storage error requires reopening.
     pub fn vote(&mut self, term: u64, candidate: u8) -> io::Result<bool> {
         member(candidate)?;

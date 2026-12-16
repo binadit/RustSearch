@@ -363,3 +363,26 @@ exercise local files with the OS still running. A majority here is a
 point-in-time observation with no authority to write. Network transport,
 authenticated membership, replicated log freshness, leader fencing,
 committed writes across partitions and power loss remain untested.
+
+### Compare synthetic log positions before voting
+
+Use `request_vote(term, candidate, local, proposed)` in the model when
+the caller can supply trustworthy last-entry positions. Both are built
+with `LogPosition::new(last_term, last_index)`. The empty log is (0, 0).
+Otherwise both numbers are positive. Pin the local log while evaluating
+the request. Its last term cannot exceed the voter's current term. This
+model expects a candidate to start a new election before appending
+entries for that term, so its last entry must precede the election term.
+
+The last entry term is compared first. A longer log ending in an older
+term loses. Within one last-entry term, an equal or greater index is
+required. A valid newer election term is persisted even on rejection
+for lag. A later eligible candidate can receive the still-unused vote.
+Invalid positions are rejected before changing state. An existing vote
+for a different candidate still blocks a second vote in the same term.
+
+The lower-level `vote` primitive skips the position check. Only the
+election term and vote survive reopening. The caller must reload the
+actual log separately. The tests supply positions directly and exercise
+a restart after rejection. They do not authenticate a position, replicate
+entries, prove log consistency or authorize a write.
