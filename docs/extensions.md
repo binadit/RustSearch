@@ -514,3 +514,36 @@ The test pins `spec/namespaces/nodes.yaml`, `spec/schemas/nodes.info.yaml`
 and `spec/schemas/_common.yaml` by SHA-256. It checks a projection of
 `NodeInfo.plugins` and `PluginStats` offline. It supplies no live node
 inventory, plugin runtime, settings migration or authorization evidence.
+
+## Review Security Analytics response metadata
+
+Use the pinned local specification from the baseline above. Run these
+checks offline with Ruby 3.1+.
+
+```sh
+ruby docs/extensions.rb target/upstream --check
+ruby benchmarks/security-analytics.rb target/upstream
+```
+
+The second check pins the SHA-256 of `spec/namespaces/security_analytics.yaml`
+and both `spec/schemas/security_analytics.{alerts,findings}.yaml` files.
+It compares the three GET operations with the unverified entries in
+`routes.tsv` and checks their JSON response envelopes for HTTP 200.
+No records, credentials, settings or running services are needed.
+
+| Component | Added in the pinned specification | Required response fields | Unsupported migration work |
+| --- | --- | --- | --- |
+| Alerts | 2.4 | `alerts` array and `total_alerts` integer | Alert retrieval, lifecycle state and delivery |
+| Findings | 2.4 | `findings` array and `total_findings` integer | Finding retrieval, filters and record visibility |
+| Finding correlations | 2.7 | `findings` array only | Correlation retrieval, scoring and ordering |
+
+The synthetic version cutoffs count operations by introduction metadata.
+At 2.3 the count is zero. At 2.4 and 2.6 it is two. At 2.7 and 3.9 it
+is three. Only two envelopes require a total. A missing total on the
+third gives no evidence of zero results or a complete page.
+
+These counts describe one specification snapshot. They do not establish
+historical response shapes, installed components or live behavior.
+Keep the source workflow available. Review settings, ownership and
+effective read rights separately for each installed version. This
+inventory provides no Security Analytics plugin or detector support.
