@@ -333,7 +333,7 @@ For Unix CLI deployments, supply `--auth-file PATH`. Use a private, regular file
 <second-token> read:tickets write:tickets read:shoes
 ```
 
-Send `Authorization: Bearer <token>`. Restart the process after changes. A write grant allows document changes including implicit index creation. Grant read access separately for searches and retrieval. Global APIs including health checks and explicit index creation or deletion require admin access. Keep keys outside data directories and source control. The dashboard assets are public. Its data requests use the same access checks as API clients.
+Send `Authorization: Bearer <token>`. Restart the process after changes. See [token rotation](docs/rotation.md) for staging and revocation. A write grant allows document changes including implicit index creation. Grant read access separately for searches and retrieval. Global APIs including health checks and explicit index creation or deletion require admin access. Keep keys outside data directories and source control. The dashboard assets are public. Its data requests use the same access checks as API clients.
 
 ## Replication and offline restore
 

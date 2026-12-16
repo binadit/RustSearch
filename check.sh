@@ -18,6 +18,7 @@ cargo test --locked --workspace
 cargo audit --quiet
 cargo build --locked -p rustsearch-server
 bash benchmarks/isolation.sh
+node benchmarks/rotation.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/transfer-rs2.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/admission.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/backup-rs2.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
