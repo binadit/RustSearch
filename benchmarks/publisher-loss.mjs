@@ -13,9 +13,9 @@ const peers=new Set();
 const work=mkdtempSync(join(tmpdir(),'rs-loss-'));
 const out=join(work,'outbox','current.rsnap'), inbox=join(work,'inbox');
 const dir=join(work,'main','index-books');
-async function start(writer){
-  const child=spawn(resolve(binary),['--bind','127.0.0.1:0','--data',join(work,writer?'main':'reader'),
-    ...(writer?['--publish',join(work,'outbox')]:['--follow',inbox])],{stdio:['ignore','pipe','inherit']});
+async function start(writer,live=false){
+  const child=spawn(resolve(binary),['--bind','127.0.0.1:0','--data',join(work,writer?'main':live?'connected':'reader'),
+    ...(writer?['--publish',join(work,'outbox')]:['--follow',live?join(work,'outbox'):inbox])],{stdio:['ignore','pipe','inherit']});
   const stopped=new Promise(r=>{
     child.once('error',()=>r({code:-1}));
     child.once('close',(code,signal)=>r({code,signal}));
@@ -97,6 +97,7 @@ try {
   await until(()=>readFileSync(out,'utf8').includes('[null,"b",'));
   const initial=deliver();
   const r=await start(false);
+  const live=await start(false,true);
   async function stale(){
     const state=await r.send('GET','/_rustsearch/replication');
     assert.deepEqual(state,{role:'replica',generation:initial,error:false});
@@ -112,7 +113,15 @@ try {
   assert.equal(removed.result,'deleted');
   assert.equal(removed._version,16);
   assert.equal((await put(p,'a',17,{stock:9,label:'current'},200))._version,17);
+  // One reader advances while delivery to the other remains suspended.
+  await until(async()=> (await live.send('GET',path+'a'))._version===17);
+  await reconcile(live.send,false);
+  await stale();
   await crash(p);
+  await reconcile(live.send,false);
+  await put(live,'a',99,old,403);
+  assert.ok(live.child.kill('SIGKILL'));
+  assert.equal((await live.stopped).signal,'SIGKILL');
   await stale();
   const recovered=await start(true);
   await reconcile(recovered.send,false);
@@ -124,12 +133,19 @@ try {
   await reconcile(recovered.send,true);
   await stale();
   await until(()=>readFileSync(out,'utf8').includes('[null,"pending-127",'));
+  // The replay committed with one reader offline and the other stale.
+  const resumed=await start(false,true);
+  await reconcile(resumed.send,true);
+  await put(resumed,'a',99,old,403);
+  await stale();
   const latest=deliver();
   assert.notEqual(latest,initial);
   await until(async()=> (await r.send('GET','/_rustsearch/replication')).generation===latest);
+  await until(async()=> (await resumed.send('GET','/_rustsearch/replication')).generation===latest);
   await reconcile(r.send,true);
+  await reconcile(resumed.send,true);
   await put(r,'a',99,old,403);
-  console.log('Publisher SIGKILL: stale read-only follower, recovered update v17 and delete v16, 0/128 before retry, 128/128 after retry on both processes');
+  console.log('Publisher SIGKILL: stale read-only follower, recovered update v17 and delete v16, 0/128 before retry, 128/128 after retry on writer, restarted reader and delayed reader');
 } finally {
   for(const peer of [...peers]){
     peer.child.kill('SIGINT');
