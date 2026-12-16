@@ -211,5 +211,31 @@ pub fn majority(
     Ok(!newer && votes >= 2)
 }
 
+/// Observe agreement across a trusted, fixed local assignment of voters to journals.
+/// All supplied pairs must agree, including the candidate. Never authorizes writes.
+pub fn matching_majority(
+    group: [u8; 16],
+    term: u64,
+    candidate: u8,
+    pairs: &[(&Voter, &crate::journal::Journal)],
+) -> io::Result<bool> {
+    if pairs.len() > 3 {
+        return Err(invalid());
+    }
+    let voters: Vec<_> = pairs.iter().map(|(v, _)| *v).collect();
+    let mut agrees = majority(group, term, candidate, &voters)?;
+    for (i, &(voter, journal)) in pairs.iter().enumerate() {
+        if pairs[..i]
+            .iter()
+            .any(|(_, seen)| std::ptr::eq(*seen, journal))
+        {
+            return Err(invalid());
+        }
+        agrees &= journal.matches(pairs[0].1, group, term)?;
+        agrees &= voter.term == term && voter.candidate == candidate;
+    }
+    Ok(agrees && voters.iter().any(|v| v.id == candidate))
+}
+
 #[cfg(test)]
 mod tests;

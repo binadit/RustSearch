@@ -173,3 +173,69 @@ fn invalid_log_positions_do_not_change_election_state() {
     assert!(node.request_vote(2, 2, first, empty).is_err());
     assert!(node.request_vote(1, 1, empty, empty).unwrap());
 }
+
+#[test]
+fn matching_logs_require_distinct_current_voters_and_reopened_bytes() {
+    use crate::journal::Journal;
+    let dirs = [tempdir().unwrap(), tempdir().unwrap(), tempdir().unwrap()];
+    let journals = [tempdir().unwrap(), tempdir().unwrap(), tempdir().unwrap()];
+    let [mut a, mut b, mut c] =
+        std::array::from_fn(|i| Voter::initialize(dirs[i].path(), GROUP, (i + 1) as u8).unwrap());
+    let [mut x, mut y, mut z] =
+        std::array::from_fn(|i| Journal::initialize(journals[i].path(), GROUP).unwrap());
+    let zero = x.tip().unwrap();
+    let empty = zero.position().unwrap();
+    for voter in [&mut a, &mut b, &mut c] {
+        assert!(voter.request_vote(4, 1, empty, empty).unwrap());
+    }
+    let tip = x.append(zero, 4, b"batch").unwrap();
+    assert!(!matching_majority(GROUP, 4, 1, &[(&a, &x)]).unwrap());
+    assert!(!matching_majority(GROUP, 4, 1, &[(&a, &x), (&b, &y)]).unwrap());
+    assert!(matching_majority(GROUP, 4, 1, &[(&a, &x), (&b, &x)]).is_err());
+    y.append(zero, 4, b"batch").unwrap();
+    z.append(zero, 4, b"other").unwrap();
+    assert!(matching_majority(GROUP, 4, 1, &[(&a, &x), (&b, &y)]).unwrap());
+    assert!(matching_majority(GROUP, 4, 1, &[(&a, &x), (&a, &y)]).is_err());
+    assert!(!matching_majority(GROUP, 4, 1, &[(&a, &x), (&c, &z)]).unwrap());
+    assert!(!matching_majority(GROUP, 4, 1, &[(&a, &x), (&b, &y), (&c, &z)]).unwrap());
+    drop((b, y));
+    let mut b = Voter::open(dirs[1].path(), GROUP, 2).unwrap();
+    let y = Journal::open(journals[1].path(), GROUP, tip).unwrap();
+    assert!(matching_majority(GROUP, 4, 1, &[(&a, &x), (&b, &y)]).unwrap());
+    b.observe(5).unwrap();
+    assert!(!matching_majority(GROUP, 4, 1, &[(&a, &x), (&b, &y)]).unwrap());
+    let pos = tip.position().unwrap();
+    for voter in [&mut a, &mut b] {
+        assert!(voter.request_vote(5, 2, pos, pos).unwrap());
+    }
+    assert!(!matching_majority(GROUP, 5, 2, &[(&a, &x), (&b, &y)]).unwrap());
+}
+
+#[test]
+fn matching_logs_need_candidate_group_and_complete_history() {
+    use crate::journal::Journal;
+    let dirs = [tempdir().unwrap(), tempdir().unwrap(), tempdir().unwrap()];
+    let journals = [tempdir().unwrap(), tempdir().unwrap(), tempdir().unwrap()];
+    let [mut a, mut b, mut c] =
+        std::array::from_fn(|i| Voter::initialize(dirs[i].path(), GROUP, (i + 1) as u8).unwrap());
+    for voter in [&mut a, &mut b, &mut c] {
+        assert!(voter.vote(2, 1).unwrap());
+    }
+    let mut x = Journal::initialize(journals[0].path(), GROUP).unwrap();
+    let mut y = Journal::initialize(journals[1].path(), GROUP).unwrap();
+    let z = Journal::initialize(journals[2].path(), [8; 16]).unwrap();
+    let zero = x.tip().unwrap();
+    assert!(!matching_majority(GROUP, 2, 1, &[]).unwrap());
+    assert!(matching_majority(GROUP, 2, 1, &[(&a, &x), (&b, &z)]).is_err());
+    let first = x.append(zero, 1, b"one").unwrap();
+    y.append(zero, 1, b"two").unwrap();
+    x.append(first, 2, b"end").unwrap();
+    y.append(y.tip().unwrap(), 2, b"end").unwrap();
+    assert!(!matching_majority(GROUP, 2, 1, &[(&a, &x), (&b, &y)]).unwrap());
+    let other = tempdir().unwrap();
+    let mut w = Journal::initialize(other.path(), GROUP).unwrap();
+    w.append(zero, 1, b"one").unwrap();
+    w.append(first, 2, b"end").unwrap();
+    assert!(!matching_majority(GROUP, 2, 1, &[(&c, &x), (&b, &w)]).unwrap());
+    assert!(matching_majority(GROUP, 2, 1, &[(&a, &x), (&b, &w)]).unwrap());
+}

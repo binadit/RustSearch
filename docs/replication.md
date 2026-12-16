@@ -386,3 +386,24 @@ election term and vote survive reopening. The caller must reload the
 actual log separately. The tests supply positions directly and exercise
 a restart after rejection. They do not authenticate a position, replicate
 entries, prove log consistency or authorize a write.
+
+### Compare durable local histories after voting
+
+The Unix library helper `ballot::matching_majority(group, term, candidate, pairs)`
+takes a slice of borrowed voter and [journal](commit-durability.md#standalone-journal)
+pairs. Supply a trusted, fixed assignment of each voter to its own directory
+and journal. The helper cannot authenticate that assignment. Hold all handles
+throughout the check. Wait for successful local publication or reconcile
+uncertain entries before comparing.
+
+At least two of the three distinct voters must be present, including the
+candidate. All supplied voters must have voted for it in this term. Every
+supplied journal must end in that term and agree on the entire checkpoint
+chain and payload bytes. An extra divergent member therefore prevents a
+positive observation even if two others agree. Repeated handles, duplicate
+voter IDs, foreign groups and uncertain storage are errors.
+
+Run `cargo test --locked -p rustsearch-server --lib matching_logs` to check
+restart, loss of a member, newer votes, stale histories and mismatching
+earlier records. This local observation expires immediately. It cannot
+establish commitment, authorize writes, fence remote leaders, or repair logs.

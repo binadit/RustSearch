@@ -123,6 +123,13 @@ impl Journal {
         Ok(journal)
     }
 
+    pub(crate) fn matches(&self, other: &Self, group: [u8; 16], term: u64) -> io::Result<bool> {
+        if self.tip()?.group != group || other.tip()?.group != group {
+            return Err(invalid());
+        }
+        Ok(self.tip()?.term == term && self.chain == other.chain && self.entries == other.entries)
+    }
+
     pub fn tip(&self) -> io::Result<Checkpoint> {
         self.tip.ok_or_else(invalid)
     }
