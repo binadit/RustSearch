@@ -16,7 +16,7 @@ const username='synthetic',password=randomBytes(32).toString('hex');
 const auth='Basic '+Buffer.from(username+':'+password).toString('base64');
 const index='private-index',secret='PRIVATE_METADATA_VALUE';
 const mappings={_meta:{secret},properties:{[secret]:{type:'text',analyzer:secret},n:{type:'long'}}};
-const settings={index:{analysis:{analyzer:{[secret]:{filter:[secret]}}},number_of_shards:1,api_key:secret}};
+const settings={index:{analysis:{analyzer:{[secret]:{filter:[secret]}}},number_of_shards:1,api_key:secret,plugins:{[secret]:secret},default_pipeline:secret}};
 const seen=[];
 let mode,server;
 function fixture(req,res) {
@@ -71,6 +71,9 @@ async function run(scenario,code,name=index) {
   });
   assert.equal(report.indices[0].fields,scenario==='mappings'?null:2);
   assert.equal(report.indices[0].settings===null,scenario==='settings');
+  for(const key of ['plugin_settings','ingest_pipeline']){
+    assert.equal(report.indices[0].review[key],scenario==='settings'?undefined:1);
+  }
   assert.equal(report.plugins,null);
   assert.equal(report.scripts,null);
 }

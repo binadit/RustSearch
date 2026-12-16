@@ -105,3 +105,24 @@ check document counts, content hashes, deletions, rights and concurrent
 changes. This inventory contains no evidence about those properties.
 
 For a scoped source, use the [HTTPS assessment](assess-https.md) to check one index without writing raw metadata to disk.
+
+## Review settings before reproducing a workload
+
+On main, the existing `settings.other` total also has review flags for
+selected source keys. Inspect the original values privately. A flag
+indicates a key was present, even when its value is false or disabled.
+
+| Entry in `review` | Keys after removing one optional index prefix | Check on the target |
+| --- | --- | --- |
+| `plugin_settings` | `plugins` or `opendistro` | Identify the extension, version, settings owner and required grants. |
+| `ingest_pipeline` | `default_pipeline`, `final_pipeline` | Compare transformed writes and failure handling. |
+| `search_pipeline` | `search.default_pipeline` or a nested `search` object with `default_pipeline` | Compare filtered counts with an authorized reader. |
+| `vector_settings` | `knn` | Check vector dimensions, similarity and recall. |
+| `access_blocks` | `blocks` | Recheck read and write restrictions independently of credentials. |
+
+Plugin, vector and block prefixes also match dotted descendants. One
+nested block counts once, while flat keys count individually. These are
+review hints, not effective configuration or permission decisions. The
+inventory does not fetch cluster settings, expand defaults or apply
+settings. Missing or forbidden settings remain unknown. The offline and
+scoped HTTPS fixtures use synthetic values and verify redaction.

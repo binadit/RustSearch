@@ -72,7 +72,7 @@ function count(group,code,n=1) {
   if (n) group[code]=(group[code]??0)+n;
 }
 
-function settings(value) {
+function settings(value,review) {
   if (value===undefined) return null;
   const result={analysis:0,topology:0,generated:0,other:0};
   // Count one analysis block per named settings key, without inspecting
@@ -86,7 +86,19 @@ function settings(value) {
         result.analysis++;
       } else if (['number_of_shards','number_of_replicas','number_of_routing_shards'].includes(name)) result.topology++;
       else if (['uuid','provided_name','creation_date','version','version.created'].includes(name)) result.generated++;
-      else result.other++;
+      else {
+        // Preserve the v1 total. Only emit fixed review labels, never free-form
+        // plugin names, block values, pipeline identifiers or credentials.
+        result.other++;
+        if (/^(plugins|opendistro)(\.|$)/.test(name)) count(review,'plugin_settings');
+        else if (/^knn(\.|$)/.test(name)) count(review,'vector_settings');
+        else if (/^blocks(\.|$)/.test(name)) count(review,'access_blocks');
+        else if (name==='default_pipeline' || name==='final_pipeline') count(review,'ingest_pipeline');
+        else if (name==='search.default_pipeline' ||
+          (name==='search' && v && typeof v==='object' && Object.hasOwn(v,'default_pipeline'))) {
+          count(review,'search_pipeline');
+        }
+      }
     }
   }
   inspect(value,false);
@@ -98,7 +110,7 @@ const profiles=['rs_fold_v1','rs_nl_stem_v1','rs_en_stem_v1'];
 function inventory(item,position) {
   object(item);
   const unsupported={}, review={}, types={}, analyzers={};
-  const row={position,fields:null,types,analyzers,settings:settings(item.settings),unsupported,review};
+  const row={position,fields:null,types,analyzers,settings:settings(item.settings,review),unsupported,review};
   count(review,'other_metadata',extra(item,['mappings','aliases','settings']));
   if (item.aliases!==undefined) count(review,'aliases',Object.keys(object(item.aliases)).length);
   if (item.mappings===undefined) return row;

@@ -73,6 +73,22 @@ try {
   assert.equal(incompatible.extra_sections,1);
   assert.deepEqual(incompatible.scripts,{count:2,painless:1,other:1});
   assert.deepEqual(incompatible.plugins,{count:1});
+  const settingsReview=report({indices:{
+    nested:{settings:{index:{plugins:{[secret]:secret},default_pipeline:secret,final_pipeline:secret,
+      knn:'false',search:{default_pipeline:secret},blocks:{read_only:'false'},other:secret}}},
+    flat:{settings:{['index.plugins.'+secret]:secret,'index.knn.algo_param.ef_search':secret,
+      'index.search.default_pipeline':secret,'index.blocks.write':secret,'index.default_pipeline':secret,
+      'index.final_pipeline':secret,plugins_extra:secret}},
+    unknown:{settings:{index:{search:{other:secret},default_pipeline_extra:secret,knn2:secret}}},
+    absent:{}
+  }});
+  for(const entry of settingsReview.indices.slice(0,2)){
+    assert.equal(entry.settings.other,7);
+    assert.deepEqual(entry.review,{plugin_settings:1,ingest_pipeline:2,search_pipeline:1,
+      vector_settings:1,access_blocks:1});
+  }
+  assert.deepEqual(settingsReview.indices[2].review,{});
+  assert.equal(settingsReview.indices[3].settings,null);
   const large=report({indices:{x:{mappings:{properties:Object.fromEntries(Array.from({length:257},(_,i)=>['f'+i,{type:'long'}]))}}}});
   assert.equal(large.indices[0].unsupported.field_limit,1);
   const limits=report({indices:{x:{mappings:{properties:{
