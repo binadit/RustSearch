@@ -30,9 +30,11 @@ pub fn verify_segments(dir: &Path) -> Result<Verification> {
     if !managed.contains(Path::new("meta.json")) {
         return Err(Error::Corrupt);
     }
-    let segments = index
-        .searchable_segment_metas()
-        .map_err(|_| Error::Corrupt)?;
+    let metadata = index.load_metas().map_err(|_| Error::Corrupt)?;
+    if let Some(payload) = metadata.payload {
+        crate::deletes::decode(&payload)?;
+    }
+    let segments = metadata.segments;
     let mut ids = HashSet::new();
     let mut report = Verification {
         segments: segments.len(),
@@ -66,4 +68,35 @@ pub fn verify_segments(dir: &Path) -> Result<Verification> {
         }
     }
     Ok(report)
+}
+
+#[test]
+fn commit_payload_checked_without_rewriting_stationary_metadata() {
+    use crate::{FieldType, Index};
+    use serde_json::{Value, json};
+    use std::fs;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let index = Index::create(dir, [("qty".to_owned(), FieldType::Long)].into()).unwrap();
+    index.close().unwrap();
+    let path = dir.join("meta.json");
+    let mut meta: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(meta["payload"].is_null());
+    verify_segments(dir).unwrap();
+    let legacy = Index::open(dir).unwrap();
+    legacy.put("a", json!({"qty":10})).unwrap();
+    legacy.close().unwrap();
+    meta = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(verify_segments(dir).unwrap().segments, 1);
+    for invalid in [
+        json!({"seq_no":1,"primary_term":0}),
+        json!({"seq_no":1,"primary_term":1,"deleted":{"b":{"version":0,"expires_ms":0}}}),
+    ] {
+        meta["payload"] = Value::String(invalid.to_string());
+        let bytes = serde_json::to_vec(&meta).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        assert!(matches!(verify_segments(dir), Err(Error::Corrupt)));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert!(matches!(Index::open(dir), Err(Error::Corrupt)));
+    }
 }

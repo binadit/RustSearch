@@ -39,9 +39,18 @@ delete mask. Every component must be a regular file, listed as managed,
 with a readable footer and matching Tantivy CRC. A missing registration
 fails the check even if the corresponding file exists.
 
-Only current segment components are covered. This does not verify the
-semantic correctness of the metadata, document contents, snapshot files,
-unused files, prior generations or other indexes. A CRC cannot prove
+On main the offline check and writer reopen also validate the current
+commit payload when present. The next sequence number must fit a
+nonnegative signed 64-bit integer and the primary term must be between
+1 and 2^52 inclusive. The check validates deletion history size, IDs and
+nonzero expiry timestamps before discarding expired entries on writer
+open. It accepts all historical unsigned 64-bit deletion versions.
+It does not compare expiry with the current clock during validation.
+
+Older indexes can lack a payload or deletion history. A missing payload
+cannot be distinguished from an older format by this check. It does not
+compare the clock to every stored revision, verify document contents or
+cover snapshot files, unused files, prior generations or other indexes. A CRC cannot prove
 authenticity or detect every change. Use only a trusted local filesystem
 with working advisory locks. The operating system may update read access
 times. Concurrent modifications outside the catalog lock are unsafe with
@@ -54,6 +63,8 @@ its document contents and revisions before considering a recovery.
 ## Reproduce the checks
 
 Run `cargo test --locked -p rustsearch-server --test verify_index`.
+Also run `cargo test --locked -p rustsearch-core --lib commit_payload`
+for clock bounds, older payloads and unchanged metadata on refusal.
 The tests operate on disposable synthetic catalogs. They change bytes in
 each component type, truncate files, omit metadata or registrations,
 exercise invalid generations and check lock contention. Before and after

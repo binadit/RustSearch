@@ -41,6 +41,14 @@ impl Marker {
 }
 
 pub(super) fn load(data: &str, now: u64) -> Result<(Revision, History)> {
+    let (clock, mut deleted) = decode(data)?;
+    deleted.retain(|_, marker| marker.active(now));
+    Ok((clock, deleted))
+}
+
+// Validate the committed bytes before applying expiration. The offline
+// verifier and writer must agree even if the wall clock moved backwards.
+pub(super) fn decode(data: &str) -> Result<(Revision, History)> {
     #[derive(Deserialize)]
     struct Payload {
         #[serde(flatten)]
@@ -51,11 +59,18 @@ pub(super) fn load(data: &str, now: u64) -> Result<(Revision, History)> {
     if data.len() > MAX_BYTES {
         return Err(Error::Corrupt);
     }
-    let Payload { clock, mut deleted } = serde_json::from_str(data).map_err(|_| Error::Corrupt)?;
-    if deleted.len() > MAX_ENTRIES || deleted.keys().any(|id| validate_id(id).is_err()) {
+    let Payload { clock, deleted } = serde_json::from_str(data).map_err(|_| Error::Corrupt)?;
+    // Revision::fresh has always used 52 random bits plus one. The first
+    // versioned writer allowed the full u64 marker range, including zero.
+    if !(1..=(1_u64 << 52)).contains(&clock.primary_term)
+        || clock.seq_no > i64::MAX as u64
+        || deleted.len() > MAX_ENTRIES
+        || deleted
+            .iter()
+            .any(|(id, marker)| validate_id(id).is_err() || marker.expires_ms == 0)
+    {
         return Err(Error::Corrupt);
     }
-    deleted.retain(|_, marker| marker.active(now));
     Ok((clock, deleted))
 }
 
@@ -136,4 +151,35 @@ fn old_clock_and_expiration_are_stable_across_rewrites() {
             .1
             .is_empty()
     );
+}
+
+#[test]
+fn commit_payload_bounds_preserve_legacy_versions() {
+    use serde_json::json;
+    let valid = json!({
+        "seq_no":i64::MAX,"primary_term":1_u64<<52,
+        "deleted":{
+            "a":{"version":0,"expires_ms":u64::MAX},
+            "b":{"version":u64::MAX,"expires_ms":u64::MAX}
+        }
+    });
+    let (clock, history) = load(&valid.to_string(), 1).unwrap();
+    assert_eq!(clock.seq_no, i64::MAX as u64);
+    assert_eq!(history["a"].version, 0);
+    assert_eq!(history["b"].version, u64::MAX);
+    for (field, value) in [
+        ("primary_term", 0),
+        ("primary_term", (1_u64 << 52) + 1),
+        ("seq_no", i64::MAX as u64 + 1),
+    ] {
+        let mut bad = valid.clone();
+        bad[field] = json!(value);
+        assert!(
+            matches!(load(&bad.to_string(), 1), Err(Error::Corrupt)),
+            "{field}"
+        );
+    }
+    let mut bad = valid;
+    bad["deleted"]["a"]["expires_ms"] = json!(0);
+    assert!(matches!(load(&bad.to_string(), 1), Err(Error::Corrupt)));
 }
