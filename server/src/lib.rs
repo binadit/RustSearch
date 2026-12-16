@@ -16,6 +16,8 @@ mod highlight;
 mod increment;
 mod infer;
 mod ingest;
+#[cfg(unix)]
+pub mod journal;
 mod mget;
 mod msearch;
 mod multi_count;

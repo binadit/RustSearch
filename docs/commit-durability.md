@@ -67,3 +67,16 @@ and after another reopen following a new write. Only the injected test
 knows which side of publication failed. Recovery reads the published
 Tantivy commit. There is no separate replayable transaction log and no
 hardware power-loss simulation in this test.
+
+## Standalone journal
+
+The experimental Unix library module `rustsearch_server::journal` stores opaque batches in a separate private, durable directory. No CLI, catalog, HTTP write, voter or snapshot uses it automatically. Existing indexes and legacy commit payloads remain unchanged. Older builds cannot read this format. Keep the journal and its external checkpoint outside any catalog when rolling back software.
+
+1. Initialize an empty directory with a stable nonzero 16-byte group. Use a single cooperating writer on a trusted local filesystem supporting directory locking and sync. Keep the directory and its parents stable. Store the returned tip separately in durable trusted storage before relying on it.
+2. Append against the exact tip with a positive, nondecreasing term. Up to 256 batches of 1 to 65536 bytes fit. The library keeps all payloads in memory. Each numbered RSJ1 file includes the group, position, previous CRC and CRC32 over header and payload. The writer syncs the file, publishes without replacement and syncs the directory. Retain the new checkpoint externally before acknowledging a batch to another system.
+3. After a publication error, drop the handle. Reopen with the last externally acknowledged checkpoint. Open checks the entire chain and that prefix and repeats directory sync. Only for initial bootstrap with no acknowledged writes, use `Checkpoint::genesis(group)` to check a possibly published genesis. Incomplete regular .pending- files are ignored. A missing prefix, unknown format or damaged record requires investigation.
+4. Reconcile any extra visible suffix with the authoritative input before retry or replay. Visibility alone cannot establish commitment. Rebuild only into a fresh target from a verified prefix. The test replays versioned synthetic updates and deletes into independent new indexes and checks both after reopening. It never rewinds the original target.
+
+CRC detects accidental damage. A stale external minimum cannot detect loss of a later suffix. There is no authentication, automatic rollback, truncation, consensus or power-loss certification. Run `cargo test --locked -p rustsearch-server --lib journal`.
+
+Use `records_through(saved_checkpoint)` for a verified prefix. `records()` exposes the entire visible log for reconciliation, including unacknowledged batches. Replay checks logical values and external versions. Internal revision IDs are assigned anew and deletion retention starts again. If interrupted before genesis with only a pending file, preserve that directory and bootstrap in a new empty directory only after establishing that no writes were acknowledged.

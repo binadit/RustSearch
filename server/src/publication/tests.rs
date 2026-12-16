@@ -568,3 +568,41 @@ fn ballot_sync_failure_blocks_confirmation_and_reopen() {
     assert!(!node.vote(2, 1).unwrap());
     assert!(node.vote(2, 3).unwrap());
 }
+
+#[cfg(unix)]
+#[test]
+fn journal_uncertain_suffix_blocks_retries_until_reconciled() {
+    use crate::journal::Journal;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().canonicalize().unwrap();
+    let group = [9; 16];
+    let mut log = Journal::initialize(&dir, group).unwrap();
+    let first = log.append(log.tip().unwrap(), 1, b"a").unwrap();
+    let fault = Fault::at(&dir);
+    assert!(log.append(first, 2, b"b").is_err());
+    assert!(log.tip().is_err());
+    assert!(log.records().is_err());
+    assert!(log.append(first, 2, b"b").is_err());
+    drop(log);
+    assert!(Journal::open(&dir, group, first).is_err());
+    drop(fault);
+    let mut log = Journal::open(&dir, group, first).unwrap();
+    assert_eq!(log.records().unwrap().collect::<Vec<_>>(), [b"a", b"b"]);
+    assert!(log.append(first, 2, b"b").is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn journal_uncertain_bootstrap_requires_directory_confirmation() {
+    use crate::journal::{Checkpoint, Journal};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().canonicalize().unwrap();
+    let group = [9; 16];
+    let fault = Fault::at(&dir);
+    assert!(Journal::initialize(&dir, group).is_err());
+    let zero = Checkpoint::genesis(group);
+    assert!(Journal::open(&dir, group, zero).is_err());
+    drop(fault);
+    let reopened = Journal::open(&dir, group, zero).unwrap();
+    assert_eq!(reopened.tip().unwrap(), zero);
+}
