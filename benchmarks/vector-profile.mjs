@@ -27,10 +27,10 @@ assert.throws(()=>v1.query(v2.embed([1,0]),2));
 assert.throws(()=>v1.query(v1.embed([1,0]),0));
 const a='old-'+id,b='new-'+id,c='copy-'+id;
 async function load(index,p,points){
-  await call('PUT',index,{mappings:{properties:{...p.properties,title:{type:'text'}}}});
+  await call('PUT',index,{mappings:{properties:{...p.properties,title:{type:'text'},code:{type:'keyword'},section:{type:'keyword'}}}});
   owned.push(index);
   for(const [key,title] of [['a','paper jam'],['b','ink replacement']]){
-    await call('PUT',index+'/_doc/'+key,{title,...p.embed(points[key])},201);
+    await call('PUT',index+'/_doc/'+key,{title,code:'REF-'+key,section:key==='a'?'repair':'supplies',...p.embed(points[key])},201);
   }
 }
 async function search(index,p,status=200){
@@ -48,6 +48,23 @@ try{
   await load(a,v1,{a:[1,0],b:[0,1]});
   await switchTo(null,a); active=a;
   assert.deepEqual(await search(alias,v1),['a','b']);
+  const point=v1.embed([1,0]);
+  const ids=async body=>(await call('POST',alias+'/_search',body)).hits.hits.map(h=>h._id);
+  const scope={section:'supplies'};
+  assert.deepEqual(await ids(v1.hybrid(point,2,{title:'How can I clear a blocked sheet?'})),['a','b']);
+  assert.deepEqual(await ids(v1.hybrid(point,2,{code:'REF-b'})),['b','a']);
+  assert.deepEqual(await ids({query:{term:{code:'REF-b'}}}),['b']);
+  assert.deepEqual(await ids(v1.hybrid(point,2,{title:'paper jam'},scope)),['b']);
+  assert.deepEqual(await ids(v1.query(point,2,scope)),['b']);
+  assert.deepEqual(await ids(v1.hybrid(point,2,{code:'REF-a'},{section:'empty'})),[]);
+  assert.throws(()=>v1.hybrid(v2.embed([1,0]),2,{title:'paper jam'}));
+  for(const bad of [{},{title:' '},{title:'x',code:'y'},{title:1},null]){
+    assert.throws(()=>v1.hybrid(point,2,bad));
+  }
+  for(const bad of [{},null,{section:['repair']},{section:'x',code:'y'},{units:1.5}]){
+    assert.throws(()=>v1.hybrid(point,2,{title:'test'},bad));
+    assert.throws(()=>v1.query(point,2,bad));
+  }
   await search(alias,v2,400);
   const copy=await call('POST','_reindex',{source:{index:a},dest:{index:c}});
   owned.push(c);

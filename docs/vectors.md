@@ -155,3 +155,27 @@ Run `node benchmarks/vector-profile.mjs PORT` against a disposable local
 RustSearch instance. It uses two equal-dimensional synthetic spaces with
 reversed nearest neighbors. It checks copy, stale field rejection, alias
 switch and rollback without loading any external model.
+
+### Combine a versioned query with a text match
+
+The same helper can build a filtered k-NN or hybrid request on main:
+
+```js
+const encoded = profile.embed([1, 0]);
+const filter = {section: 'repair'};
+const neighbors = profile.query(encoded, 2, filter);
+const combined = profile.hybrid(encoded, 2, {title: 'blocked sheet'}, filter);
+```
+
+Pass a single nonblank text value for the lexical branch. The optional
+filter accepts one keyword string, safe integer or boolean. Field names
+start with an ASCII letter and contain up to 64 ASCII letters, digits
+or underscores. Both branches share the filter and the profile validates
+the vector before returning a request. Apply authorization independently.
+
+The profile probe supplies a synthetic vector for a question about a
+blocked sheet and checks the nearest paper jam record. An exact keyword
+reference can promote a different record in the fused ranking. The
+probe verifies that reference with a separate term query, checks the
+other candidates stay visible and verifies exclusion from both branches.
+It tests the supplied coordinates, without evaluating an encoder.
