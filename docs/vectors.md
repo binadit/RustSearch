@@ -113,3 +113,45 @@ plugin and rejected native mappings and queries. A separate exhaustive
 OpenSearch Painless script over six scalar columns matched the same 40 lists.
 These fixtures check numerical retrieval only. Native OpenSearch comparison,
 semantic quality and performance on realistic embedding workloads remain open.
+
+## Keep model revisions separate
+
+The optional Node.js helper on main derives a field name from the model,
+immutable revision, preprocessing identifier and dimension. Store that
+configuration alongside your encoder. Use a new revision or preprocessing
+identifier whenever the weights, tokenizer, normalization or pooling change.
+
+```js
+import {vectorProfile} from './tools/vector-profile.mjs';
+
+const profile = vectorProfile({
+  model: 'manuals', revision: '2026-12-01', preprocessing: 'plain-v1', dimension: 2
+});
+const mapping = {mappings: {properties: {...profile.properties, title: {type: 'text'}}}};
+const document = {title: 'Paper jam', ...profile.embed([1, 0])};
+const request = profile.query(profile.embed([0.9, 0.1]), 2);
+```
+
+Use the mapping when creating a fresh strict index. Give each index only
+one profile and write to the physical index. The helper uses a SHA-256
+digest of a fixed JSON tuple for a stable, case-sensitive field name.
+Use short ASCII identifiers starting with a letter or digit and containing
+only letters, digits, dot, underscore, colon, slash or hyphen (128 characters
+maximum). Keep the generated field with cached coordinates. The helper
+rejects a differently tagged query. A strict index rejects writes to an
+unknown vector field and rejects searches referencing an absent field.
+A dynamic index or a document missing the field does not provide the
+same protection. This convention cannot authenticate the origin of a raw
+array or detect coordinates labeled with the wrong model.
+
+A local `_reindex` copies existing vectors. To switch models, re-encode
+the authoritative documents into a separate explicitly mapped index.
+Verify coverage, exact references and nearest neighbors before moving
+a read alias. Coordinate the query encoder switch. A stale query can
+receive HTTP 400 during the handoff. Retain the old index and encoder,
+and reconcile subsequent writes before rollback.
+
+Run `node benchmarks/vector-profile.mjs PORT` against a disposable local
+RustSearch instance. It uses two equal-dimensional synthetic spaces with
+reversed nearest neighbors. It checks copy, stale field rejection, alias
+switch and rollback without loading any external model.
