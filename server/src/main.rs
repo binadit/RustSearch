@@ -1,3 +1,4 @@
+mod audit;
 mod auth;
 use std::{env, net::SocketAddr, path::PathBuf};
 use tokio::net::TcpListener;
@@ -6,6 +7,7 @@ use tokio::net::TcpListener;
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut args = env::args().skip(1);
     let mut data = None;
+    let mut audit_access = false;
     let mut auth_file = None;
     let mut publish = None;
     let mut bound = false;
@@ -29,6 +31,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 bind_set = true;
             }
             "--verify-index" if verify.is_none() => verify = Some(value()?),
+            "--audit-access" if !audit_access => audit_access = true,
             "--auth-file" if auth_file.is_none() => auth_file = Some(PathBuf::from(value()?)),
             "--publish" | "--publish-bound" if publish.is_none() => {
                 bound = arg == "--publish-bound";
@@ -42,12 +45,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH] [--failover | --publish DIRECTORY | --publish-bound DIRECTORY | --follow DIRECTORY | --restore FILE]\n       rustsearch --data DIRECTORY --verify-index NAME"
+                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH [--audit-access]] [--failover | --publish DIRECTORY | --publish-bound DIRECTORY | --follow DIRECTORY | --restore FILE]\n       rustsearch --data DIRECTORY --verify-index NAME"
                 );
                 return Ok(());
             }
             _ => return Err("unknown or repeated option, use --help".into()),
         }
+    }
+    if audit_access && auth_file.is_none() {
+        return Err("--audit-access requires --auth-file".into());
     }
     if publish.is_some() && follow.is_some() {
         let flag = if bound {
@@ -118,11 +124,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         None => rustsearch_server::replicated_app(&path, publish, follow)?,
     };
     let app = access.protect(app, listener.local_addr()?);
+    let (app, drain) = if audit_access {
+        let (app, drain) = audit::attach(app)?;
+        (app, Some(drain))
+    } else {
+        (app, None)
+    };
     println!("RustSearch listening on http://{}", listener.local_addr()?);
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await?;
+    if let Some(drain) = drain {
+        drain.finish();
+    }
     Ok(())
 }

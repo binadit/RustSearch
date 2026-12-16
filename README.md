@@ -333,6 +333,8 @@ Run the matching local server and bridge from the same checkout.
 
 ## Control local access
 
+On main, enable [redacted local response events](docs/access-events.md) with `--audit-access` alongside `--auth-file`.
+
 On main, a dedicated `monitor` grant or administrator key can inspect [worker occupancy, queue limits and refusals](docs/admission.md) with GET /_rustsearch/admission.
 
 For Unix CLI deployments, supply `--auth-file PATH`. Use a private, regular file with mode `0600`, up to 64 KiB and 128 nonempty lines. Generate each unique token with `openssl rand -hex 32`. The following placeholders represent 64 lowercase hexadecimal characters each.
