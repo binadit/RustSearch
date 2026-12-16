@@ -88,3 +88,70 @@ and four lookups confirm the remaining records and updated values.
 - The runner retains the disk headroom check, 4 GiB stopped data limit,
   15% host memory floor, 1 GiB client and 4 GiB server RSS checks. They
   are sampled safeguards. The operating system's file cache is not cleared.
+
+## Recompute the serial comparison
+
+From the repository root, use a complete, trusted JSONL file from one
+invocation. The first command checks the six runs and emits a JSON
+summary with the raw SHA-256. The second runs the same check plus nine
+negative fixtures. Both accept the smoke and full profiles.
+
+```sh
+node benchmarks/mixed-report.mjs < mixed.jsonl
+node benchmarks/mixed-report-test.mjs mixed.jsonl
+```
+
+The check requires 24 rows, identical bulk digests, the expected engine
+order, sample counts, positive resource measurements, consistent read
+and import rates, and zero failed samples. It recomputes nearest-rank
+percentiles per operation and across reads. It rejects incomplete runs.
+A rejected report is a reason to inspect the raw log. Keep failed runs
+when evaluating rollout risk. This verifier cannot independently measure
+resources or establish the authenticity of supplied evidence.
+
+## Recorded 10,000-document comparison, 16 December 2026
+
+This historical run used the benchmark scripts at `90ad305`. The two
+engines reported RustSearch 0.2.0-beta.1+main and OpenSearch 3.9.0.
+The binary digest below identifies the RustSearch build. The log does
+not establish an exact binary source revision, dedicated CPU allocation
+or cold storage. This is a local serial comparison with synthetic data.
+It does not establish current release performance.
+
+- RustSearch binary SHA-256 `a10ae3279394ef60e02587ddbd321e8f050137f43ecc185985afe3730b55ea38`
+- Raw JSONL SHA-256 `5ef27cc127e9b1c3af4abb9761bf2a9087485dc5c37fc2d996363fff345e167d`
+- Bulk SHA-256 in all six imports `563e9b3c8cb64853333f4c073b59b1a7fd76068c4c518aefe4f25a5c39f8bc49`
+
+Each row had 240 searches, 60 search-then-get operations and 100 lookups.
+The combined read error rate was 0/400 in every row. Each row also
+passed four updates and four deletes, with 9,996 live documents at the
+end. The table follows execution order. Search percentiles below are
+milliseconds for the 240 searches only. Throughput covers all 400 reads.
+
+| Engine | Round | p50 | p95 | p99 | Reads/s | Build s | CPU s | Server peak MiB | Client peak MiB | Stopped MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| RustSearch | 1 | 1.90 | 3.05 | 9.15 | 437.13 | 20.95 | 2.09 | 66.73 | 164.67 | 2.86 |
+| OpenSearch | 1 | 3.70 | 5.93 | 12.79 | 240.19 | 9.82 | 19.09 | 1337.83 | 185.09 | 2.56 |
+| OpenSearch | 2 | 3.38 | 4.14 | 5.36 | 274.45 | 8.37 | 18.28 | 1336.27 | 181.44 | 2.53 |
+| RustSearch | 2 | 1.75 | 2.03 | 2.27 | 516.16 | 30.40 | 2.44 | 67.48 | 185.28 | 2.86 |
+| RustSearch | 3 | 1.76 | 3.43 | 4.12 | 452.72 | 34.74 | 3.18 | 65.08 | 188.80 | 2.86 |
+| OpenSearch | 3 | 3.32 | 4.23 | 5.18 | 277.34 | 25.43 | 20.77 | 1335.97 | 195.73 | 2.54 |
+
+Each entry below is the maximum of four observations in milliseconds
+(the nearest-rank p95 for this tiny sample). Visibility starts at
+acknowledgement. Different requests may produce the maxima. Do not add
+these columns to infer end-to-end latency.
+
+| Engine | Round | Update ack | Delete ack | Update visible | Delete visible |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RustSearch | 1 | 208.87 | 65.47 | 2.30 | 2.36 |
+| OpenSearch | 1 | 34.28 | 57.28 | 1505.54 | 1000.00 |
+| OpenSearch | 2 | 35.04 | 31.68 | 1104.88 | 1021.21 |
+| RustSearch | 2 | 205.54 | 63.59 | 2.03 | 1.90 |
+| RustSearch | 3 | 440.11 | 162.29 | 2.17 | 2.65 |
+| OpenSearch | 3 | 61.77 | 55.26 | 1687.26 | 1320.19 |
+
+Both engines stayed below the 80 ms search p95 target in all three
+rounds. RustSearch took longer to build and acknowledge updates in each
+round. Its post-acknowledgement visibility delay was shorter. Recheck
+write latency, import costs and the intended concurrency before rollout.
