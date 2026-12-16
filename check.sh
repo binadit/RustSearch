@@ -10,6 +10,7 @@ node benchmarks/assess-https.mjs
 node --check benchmarks/export-security.mjs
 node --check benchmarks/million.mjs
 node benchmarks/million.mjs --fifty-million --check
+node benchmarks/isolated-check.mjs
 node --check benchmarks/mixed.mjs
 node --check benchmarks/downgrade.mjs
 node --check benchmarks/publisher-loss.mjs

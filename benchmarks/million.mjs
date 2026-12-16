@@ -1,4 +1,5 @@
 // Local, sequential and disposable. No URL argument and no external catalogue.
+import {profileFor,verifyIsolation} from './isolated-profile.mjs';
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
@@ -17,7 +18,8 @@ const fifty=args[0]==='--fifty-million';
 const large=fifty || args[0]==='--ten-million';
 const mixed=args[0]==='--mixed';
 const size=concurrent || large || mixed?args[1]:args[0];
-const validFifty=options=>options.length===1 && ['--check','--smoke','--run'].includes(options[0]);
+const profile=fifty?profileFor(size):undefined;
+const validFifty=options=>options.length===1 && (['--check','--smoke','--run'].includes(options[0]) || !!profileFor(options[0]));
 assert.ok(mixed
   ? args.length===2 && ['--smoke','10000'].includes(size)
   : fifty
@@ -27,12 +29,14 @@ assert.ok(mixed
   : concurrent
     ? args.length===2 && ['--smoke','100000','1000000'].includes(size)
     : args.length===0 || (args.length===1 && size==='--smoke'),
-  'Usage: node benchmarks/million.mjs [--smoke | --concurrency {--smoke|100000|1000000} | --ten-million [--check|--smoke] | --fifty-million {--check|--smoke|--run} | --mixed {--smoke|10000}]');
-const smoke=size==='--smoke';
+  'Usage: node benchmarks/million.mjs [--smoke | --concurrency {--smoke|100000|1000000} | --ten-million [--check|--smoke] | --fifty-million {--check|--smoke|--run|--isolated-{smoke,100k,1m,10m,25m,50m}} | --mixed {--smoke|10000}]');
+const isolated=profile?verifyIsolation():undefined;
+const smoke=size==='--smoke' || size==='--isolated-smoke';
+const shortQueries=smoke || size==='--isolated-100k';
 const checkOnly=size==='--check';
 const maximum=fifty?50_000_000:10_000_000;
 const maxBatchBytes=fifty?628000:618000;
-const count=smoke?10000:large?maximum:concurrent?Number(size):1_000_000;
+const count=profile?.[0] ?? (smoke?10000:large?maximum:concurrent?Number(size):1_000_000);
 const first=large && smoke?maximum-count:0;
 const binary=resolve('target/release/rustsearch');
 if(!checkOnly){
@@ -43,6 +47,8 @@ if(!checkOnly){
 class Rejected extends Error {}
 const batch=5000;
 const gib=1024**3;
+const dataLimit=(isolated?8:4)*gib, rssLimit=(isolated?8:4)*gib;
+let peakGroup=0,peakData=0;
 const root=checkOnly?'':mkdtempSync(join(tmpdir(),'million-'));
 const cluster='million-'+randomUUID();
 const catalog='/products-'+randomUUID();
@@ -53,13 +59,18 @@ for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{aborted=true;act
 
 function guard(){
   assert.ok(!aborted,'benchmark interrupted');
-  const {blocks,bavail,bsize}=statfsSync(root);
+  const {blocks,bavail,bsize,files,ffree}=statfsSync(root);
+  if(isolated){
+    assert.ok(files>0 && ffree>files*0.15,'low tmpfs inode reserve');
+    peakGroup=Math.max(peakGroup,isolated());
+  }
   assert.ok((bavail-blocks*0.10)*bsize>25*gib,'less than 25 GiB headroom before 90% usage');
 }
 // Large and mixed modes. Sample outside individual requests, abort on a failed reading.
 let minHostPct=100,peakServer=0,peakClient=0;
 function memoryGuard(){
   if(!large && !mixed)return;
+  if(isolated)peakGroup=Math.max(peakGroup,isolated());
   const opts={timeout:3000,maxBuffer:16384,encoding:'utf8',env:{LC_ALL:'C'}};
   let pct;
   if(process.platform==='darwin'){
@@ -75,7 +86,7 @@ function memoryGuard(){
   assert.ok(peakClient<gib,'monitoring client reached 1 GiB RSS');
   if(active){
     const rss=Number(execFileSync('/bin/ps',['-o','rss=','-p',String(active.pid)],opts))*1024;
-    assert.ok(rss>0 && rss<4*gib,'invalid server RSS or 4 GiB limit reached');
+    assert.ok(rss>0 && rss<rssLimit,'invalid server RSS or '+rssLimit/gib+' GiB limit reached');
     peakServer=Math.max(peakServer,rss);
   }
 }
@@ -86,7 +97,8 @@ function bytes(dir){
     assert.ok(!entry.isSymbolicLink());
     total+=entry.isDirectory()?bytes(path):lstatSync(path).size;
   }
-  assert.ok(total<4*gib,'limit of 4 GiB per data directory reached');
+  peakData=Math.max(peakData,total);
+  assert.ok(total<dataLimit,'limit of '+dataLimit/gib+' GiB per data directory reached');
   return total;
 }
 function prepare(){
@@ -226,7 +238,7 @@ async function populate(engine,data,phase){
       assert.ok(result.items.every(({index},j)=>index.status===201 && index._id===String(first+i+j)));
       if((i+batch)%100000===0)console.error(engine,phase,i+batch);
     }
-    if(large)assert.equal(source_bytes,smoke?2*maxBatchBytes:fifty?6_257_777_890:1_233_777_890);
+    if(large)assert.equal(source_bytes,profile?.[1] ?? (smoke?2*maxBatchBytes:fifty?6_257_777_890:1_233_777_890));
     const digest=hash.digest('hex');
     expectedHash??=digest;
     assert.equal(digest,expectedHash);
@@ -276,7 +288,7 @@ function fixture(i){
 }
 
 async function serial(engine,send){
-    const queries=Array.from({length:smoke?25:500},(_,i)=>fixture(i));
+    const queries=Array.from({length:shortQueries?25:500},(_,i)=>fixture(i));
     for(const phase of ['first_pass','warm_1','warm_2','warm_3']){
       guard();
       memoryGuard();
@@ -352,10 +364,10 @@ async function pass(engine,send,queries,concurrency,round){
 }
 
 async function sweep(engine,send){
-  const queries=Array.from({length:smoke?150:1500},(_,i)=>fixture(i));
+  const queries=Array.from({length:shortQueries?150:1500},(_,i)=>fixture(i));
   const levels=[1,10,25,50,100,150];
-  await pass(engine,send,Array.from({length:smoke?25:150},(_,i)=>fixture(i+queries.length)),1,0);
-  for(let round=1;round<=(smoke?1:3);round++){
+  await pass(engine,send,Array.from({length:shortQueries?25:150},(_,i)=>fixture(i+queries.length)),1,0);
+  for(let round=1;round<=(shortQueries?1:3);round++){
     for(const level of round===2?levels.toReversed():levels){
       await pass(engine,send,queries,level,round);
     }
@@ -450,10 +462,12 @@ async function runMixed(){
 if(checkOnly)checkGenerator();
 else try{
   if(large)checkGenerator();
+  if(isolated)emit({phase:'isolation',size,count,dataLimit,rssLimit});
   prepare();
   if(mixed)await runMixed();
   else for(const engine of ['rustsearch','opensearch']){
     minHostPct=100;peakServer=peakClient=0;
+    peakGroup=peakData=0;
     for(const phase of concurrent?['import']:['import','rebuild']){
       const data=join(root,engine+'-'+phase);
       mkdirSync(data);
@@ -461,7 +475,7 @@ else try{
       if(phase==='import')await measure(engine,data);
       rmSync(data,{recursive:true});
     }
-    if(large)emit({engine,phase:'memory_samples',minHostPct,peakServer,peakClient});
+    if(large)emit({engine,phase:'memory_samples',minHostPct,peakServer,peakClient,peakData,...(isolated?{peakGroup}:{})});
   }
 }finally{
   rmSync(root,{recursive:true,force:true});

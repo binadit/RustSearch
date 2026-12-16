@@ -282,3 +282,103 @@ size and time limits above. A retry starts at zero.
 
 The runner SHA-256 was
 `38ad766ae98cb540d9b13fa42a7b820894ce15999974938d2431d89efb2c3b57`.
+
+## Optional Linux calibration on tmpfs
+
+The existing commands retain the 4 GiB server RSS and data checks.
+Use the separate [systemd launcher](../benchmarks/isolated-linux.sh) only
+on an approved Linux x86-64 build host with systemd, cgroup v2, procps,
+tar, xz, gzip and sha256sum. The launcher requires a trusted administrator.
+Only the launcher runs as root. The transient service has a dynamic UID,
+a private network with loopback only, private devices, a read-only system
+tree, hidden home directories and a new tmpfs. This is local process
+isolation. Use trusted inputs and a host approved for this workload.
+
+Prepare an empty staging directory on the build machine. Supply a checked
+Node 22.16+ Linux x64 tar.xz and a checked Temurin 21 Linux x64 JRE tar.gz
+as NODE_ARCHIVE and JRE_ARCHIVE. Both must have one enclosing directory.
+Use a trusted OpenSearch 3.9.0 distribution at OPENSEARCH_DIST. Record
+all input digests independently. The bundled manifest detects accidental
+changes in transit and cannot authenticate the bundle.
+
+```bash
+set -euo pipefail
+stage=$(mktemp -d)
+cargo zigbuild --offline --locked --release -p rustsearch-server --target x86_64-unknown-linux-musl
+mkdir -p "$stage/benchmarks" "$stage/target/release"
+cp benchmarks/{million,isolated-profile}.mjs "$stage/benchmarks/"
+cp target/x86_64-unknown-linux-musl/release/rustsearch "$stage/target/release/"
+cp "$NODE_ARCHIVE" "$stage/node.tar.xz"
+cp "$JRE_ARCHIVE" "$stage/jre.tar.gz"
+export COPYFILE_DISABLE=1
+tar -czf "$stage/os.tar.gz" -C "$OPENSEARCH_DIST" bin lib agent modules
+(cd "$stage"
+  shasum -a 256 *.tar.* target/release/rustsearch benchmarks/*.mjs > SHA256SUMS
+  tar -cf "$stage/bundle.tar" SHA256SUMS *.tar.* target/release/rustsearch benchmarks/*.mjs)
+```
+
+Transfer the bundle and reviewed launcher to the trusted host. Verify both
+against your recorded hashes before running. Start with the small high-ID
+calibration, passing the bundle on stdin and retaining stdout and stderr.
+
+```bash
+sudo bash benchmarks/isolated-linux.sh smoke < bundle.tar > smoke.log 2>&1
+```
+
+Select one size at a time. Review logs and available capacity before any
+increase. There is no automatic escalation. The accepted arguments are
+`smoke` (10,000 high IDs), `100k`, `1m`, `10m`, `25m` and `50m`. The latter five
+start at ID zero. Each uses the 50M generator, one import and one rebuild
+per engine, serial queries and a concurrency sweep. Smoke and 100k use shorter
+query runs. A 15-minute unit deadline covers smoke, 100k and 1m. Larger profiles
+have four hours. Time includes bundle input and unpacking.
+
+The aggregate CPU quota is two CPUs shared by all processes, with 256
+tasks maximum. The 48 GiB tmpfs is a filesystem ceiling, not reserved
+RAM. Storage, unpacked tools and both client and current server memory
+all charge the same cgroup. The high threshold is 16 GiB, maximum 20 GiB
+and swap allowance zero. The client checks for at least 32 GiB host
+memory available before the run. During import it checks the group below
+15 GiB and more than 15% free tmpfs inodes before each batch. The regular
+filesystem and host memory guards remain. Only the isolated profiles
+sample server RSS and data at 8 GiB each. Client RSS remains below 1 GiB.
+Independent sampled ceilings cannot be added to determine usable space.
+The combined limit can stop the run first. Never weaken the standard
+checks to finish a measurement.
+
+Record the `isolation` and `memory_samples` rows, all input hashes, errors
+and exit status. Peaks are samples and can miss transient merges. A
+failure leaves a partial log. The temporary filesystem disappears on
+unit teardown. Results measure tmpfs with shared CPU limits. They do
+not establish physical disk performance, cold-cache behavior, durability
+or capacity for a larger profile.
+
+### Isolated calibration, 16 December 2026
+
+Linux x86-64 KVM, systemd 257, 12 logical CPUs on the host, about
+62 GiB RAM. Both engines ran sequentially under the same two-CPU service
+quota on tmpfs with Node 22.16.0 and Temurin JRE 21.0.13.1. OpenSearch
+3.9.0 used the reduced module layout above. The release executable was
+built locally from 4138436 with Rust 1.98.1 for x86_64-unknown-linux-musl,
+SHA-256 `471a33c9f79a9b7228e8d43bfabd068ad56f25cf31051442ababa76c10eac927`.
+The high-ID smoke preceded addition of the 100k selector.
+
+Each size passed 1,025 requests per engine, including warmup, with no
+errors or 429s. All four bulk streams per size had the same digest.
+At 100k each contained 11,937,890 bytes with SHA-256
+`52b555290621bdef2bbcaa08792e8dc22db9093551eea2e6489bbc5b89b99fdd`.
+
+| Documents | Engine | Import s | Rebuild s | Sampled server RSS bytes | Sampled data bytes | Sampled service bytes |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | RustSearch | 1.065 | 1.054 | 37,306,368 | 569,899 | 1,181,929,472 |
+| 10,000 | OpenSearch | 10.055 | 8.099 | 1,374,343,168 | 490,383 | 2,480,762,880 |
+| 100,000 | RustSearch | 8.007 | 7.275 | 119,042,048 | 5,716,341 | 1,308,504,064 |
+| 100,000 | OpenSearch | 23.914 | 21.938 | 1,382,821,888 | 9,471,049 | 2,528,661,504 |
+
+These are single calibration runs. Build times exclude startup. The
+100k builds total 61.134 seconds. A simple 500-fold extrapolation gives
+about 8.5 hours for the builds alone, beyond the four-hour unit deadline.
+Startup costs, JVM warmup, merges and dataset size make linear scaling
+unreliable. Do not schedule 50M on that assumption. Neither 1M nor larger
+isolated profiles were measured here. Reassess the time budget on a
+dedicated host before increasing the size.
