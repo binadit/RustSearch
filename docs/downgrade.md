@@ -53,3 +53,27 @@ An rs1 snapshot omits version history. Re-establish versioning and writer
 fences separately before serving clients. Do not reuse old revision tokens.
 Check aliases, access controls, templates and other configuration independently.
 See [snapshot compatibility](replication.md) and [rs2 recovery](restore-drill.md).
+
+## Native Linux upgrade and rollback, 16 December 2026
+
+On Linux x86_64 the same drill passed with the published v0.2.0-beta.1
+executable as the rs1 writer and a release build from 4138436 as the rs2
+writer. The test ran under Node 22.16.0 in a disposable, unprivileged
+systemd service with a private network and tmpfs. To repeat, verify the
+Linux x86_64 archive against the pinned installer, extract the beta binary
+as `legacy`, then run the command above with the rs2 binary first. These
+are SHA-256 digests of the tested files:
+
+| File | SHA-256 |
+| --- | --- |
+| Beta archive | `c61a5ef3b2bbfc9ecf4ff8b11efb51e3c8addd0e7b91d27af2e491c696a78b92` |
+| Beta executable | `c7def111560aaafbc454356b85a1f9b82e5f7ebb7db40b53ac3108a0949dae3e` |
+| rs2 executable | `471a33c9f79a9b7228e8d43bfabd068ad56f25cf31051442ababa76c10eac927` |
+| Drill | `fb6227ea7e1f8b45e3790f4994e163421d3e044eefb78c67d3ca6222fb3cb7f8` |
+
+The beta refused the rs2 snapshot. Recovery from the original rs1
+checkpoint rejected three invalid batches and replayed all five
+acknowledged events. After restarting the beta, all four live documents
+and the expected absence matched. This checks data recovery for the
+specified pair of binaries. Package replacement and rollback of a
+running production service require separate validation.
