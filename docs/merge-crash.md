@@ -49,3 +49,31 @@ core writes. It does not test the automatic scheduler, concurrent ingestion,
 every possible interruption point, cleanup of orphan files or power loss.
 For HTTP writes and dynamic schema changes, see the separate
 [publication probes](commit-crash.md).
+
+## Interrupt an automatic merge during a write
+
+On Unix, run the opt-in [automatic probe](../core/src/durability/automatic.rs).
+
+```sh
+cargo test --locked -p rustsearch-core --lib -- --ignored --exact durability::automatic::concurrent_commit_during_automatic_merge
+```
+
+Check for one passing test. A private child uses the ordinary RustSearch
+writer with Tantivy 0.26.2's default merge policy. Eight separate commits
+trigger a merge. A test directory adapter pauses a merge worker reading an
+output fieldnorm file absent from the committed segment list. The child
+then commits a ninth document and reports its revision before the parent
+can release or terminate it. The parent verifies nine committed segments
+and the unpublished output ID before proceeding.
+
+- Control releases the worker and checks the merged output alongside the
+  ninth segment.
+- A separate run kills the process while the worker is paused. The manifest
+  must remain byte-identical to the one after the ninth commit.
+- Both runs reopen the index, verify every live source, primary term,
+  sequence number and version, commit one more write and reopen again.
+
+This probe depends on the default eight-segment threshold, worker name
+and fieldnorm ordering. Recheck them on Tantivy upgrades. A missed pause
+fails the test. This covers one automatic merge overlapping an insertion
+and process loss. It does not simulate power loss or a distributed writer.

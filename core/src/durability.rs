@@ -15,6 +15,8 @@ use tantivy::directory::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fault {
+    #[cfg(unix)]
+    Automatic,
     None,
     Publish,
     Sync,
@@ -29,7 +31,12 @@ struct Trace {
 }
 impl Directory for Trace {
     fn get_file_handle(&self, path: &Path) -> Result<Arc<dyn FileHandle>, OpenReadError> {
-        self.inner.get_file_handle(path)
+        let file = self.inner.get_file_handle(path)?;
+        #[cfg(unix)]
+        if self.fault == Fault::Automatic {
+            automatic::pause_output(path);
+        }
+        Ok(file)
     }
     fn delete(&self, path: &Path) -> Result<(), DeleteError> {
         self.inner.delete(path)
@@ -244,3 +251,6 @@ fn explicit_flush_syncs_without_publishing_a_new_commit() {
         assert_eq!(recovered.deleted_version("gone").unwrap(), Some(1));
     }
 }
+
+#[cfg(unix)]
+mod automatic;
