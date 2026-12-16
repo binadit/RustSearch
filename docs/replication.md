@@ -280,3 +280,22 @@ The four-process probe also checks an unstaged fourth node, a denied
 index and a divergent fourth copy. The old layout remains readable.
 Equal copies can all be stale. This compares a frozen selection only.
 It provides no shared snapshot, latest-write guarantee or automatic repair.
+
+### Reconcile counts across assigned copies
+
+Use `await countCopies(plan, 'items', count)` from the shard planner
+with a trusted `count(node, index, body)` callback returning parsed
+`{status, body}` from a scoped `POST /items/_count`. Enforce transport
+limits and deadlines in the callback. Keep the dataset frozen. Every
+document must have exactly one numeric `shard` field set from its ID
+by the same routing plan. Use a long mapping. Check the source IDs and
+assignments independently before using this result.
+
+The helper makes a separate exact range query per assigned copy, up to
+256 requests in sequence. It adds each shard's count once after agreement.
+It rejects incomplete single-shard responses, disagreement, unsafe integer
+totals and oversized plans with `Shard count incomplete`. The rehearsal
+expects 256 logical records regardless of the retained physical copies
+before and after expansion. A missing fourth dataset or a divergent shard
+assignment fails the check. Rows outside the assigned ranges are invisible,
+and equal counts alone cannot prove identical IDs or freshness.

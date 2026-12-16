@@ -8,7 +8,7 @@ export function shape(value,...keys){
   }
 }
 
-function measurement(reply){
+export function measurement(reply){
   shape(reply,'status','body');
   if(reply.status!==200)return null;
   shape(reply.body,'count','_shards');

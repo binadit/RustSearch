@@ -1,5 +1,6 @@
 // Fixed virtual shards and highest-random-weight placement. No network or election.
 import {createHash} from 'node:crypto';
+import {measurement} from './count-reader.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {parseResponse} from './export-json.mjs';
 
@@ -83,5 +84,29 @@ export async function readCopies(plan,index,ids,read){
     return order.map(id=>sources.get(id));
   }catch{
     throw new Error('Shard read incomplete');
+  }
+}
+
+// A frozen, single-valued numeric shard field is required on every document.
+export async function countCopies(plan,index,read){
+  try{
+    const assignments=plans.get(plan);
+    requireValid(assignments && assignments.length*assignments[0].length<=256);
+    requireValid(typeof index==='string' && /^[a-z][a-z0-9_-]{0,63}$/.test(index) && index!=='healthz');
+    let total=0;
+    for(const [shard,nodes] of assignments.entries()){
+      let expected;
+      for(const node of nodes){
+        const body={query:{range:{shard:{gte:shard,lte:shard}}}};
+        const n=measurement(await read(node,index,body));
+        requireValid(n!==null && (expected===undefined || n===expected));
+        expected=n;
+      }
+      total+=expected;
+      requireValid(Number.isSafeInteger(total));
+    }
+    return total;
+  }catch{
+    throw new Error('Shard count incomplete');
   }
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {shardPlan,readCopies} from '../tools/shard-plan.mjs';
+import {shardPlan,readCopies,countCopies} from '../tools/shard-plan.mjs';
 import {withReader} from './private-reader.mjs';
 
 const names=['east','north','south'];
@@ -60,9 +60,15 @@ if(process.argv[2]){
     const {reader,send}=clients.get(node);
     return send(reader,'POST','/'+index+'/_mget',body,true);
   }
+  async function count(node,index,body){
+    const {reader,send}=clients.get(node);
+    return send(reader,'POST','/'+index+'/_count',body);
+  }
+  const countError={message:'Shard count incomplete'};
   async function verify(plan){
     const docs=await readCopies(plan,'items',ids,read);
     assert.deepEqual(docs,rows);
+    assert.equal(await countCopies(plan,'items',count),256);
   }
   async function rehearse(){
     for(const name of names)await place(name,rows.filter(row=>original.route(row.id).nodes.includes(name)));
@@ -70,14 +76,17 @@ if(process.argv[2]){
     const needed=rows.filter(row=>expanded.route(row.id).nodes.includes('west'));
     const refused={message:'Shard read incomplete'};
     await assert.rejects(readCopies(expanded,'items',ids,read),refused);
+    await assert.rejects(countCopies(expanded,'items',count),countError);
     await place('west',needed);
     await verify(expanded);
     await verify(original);
+    await assert.rejects(countCopies(original,'other',count),countError);
     await assert.rejects(readCopies(original,'other',ids,read),refused);
     const {send,admin}=clients.get('west');
     const changed=needed[0];
     assert.equal((await send(admin,'PUT','/items/_doc/'+changed.id,{...changed,shard:63-changed.shard})).status,200);
     await assert.rejects(readCopies(expanded,'items',ids,read),refused);
+    await assert.rejects(countCopies(expanded,'items',count),countError);
     await verify(original);
     console.log('Four processes: 512 initial copies,',needed.length,'new copies, expansion and rollback verified.');
   }
@@ -103,3 +112,22 @@ for(const invalid of [[],['x','x'],[...ids,'one-too-many'],['']]){
 }
 assert.deepEqual(await readCopies(original,'items',['x'],async()=>({status:200,body:raw(sample)})),[{n:1}]);
 console.log('All-copy reads refused 11 incomplete or ambiguous replies and 4 invalid batches.');
+
+const countResult=count=>({status:200,body:{count,_shards:{total:1,successful:1,failed:0}}});
+const countFailure={message:'Shard count incomplete'};
+let calls=0;
+assert.equal(await countCopies(original,'items',async (node,index,body)=>{
+  const shard=Math.floor(calls++/2);
+  assert.deepEqual(body,{query:{range:{shard:{gte:shard,lte:shard}}}});
+  return countResult(shard);
+}),2016);
+assert.equal(calls,128);
+for(const reply of [countResult(-1),countResult(1.5),countResult(2**53),{status:403,body:null},
+  {status:200,body:{count:1,_shards:{total:1,successful:0,failed:1}}}]){
+  await assert.rejects(countCopies(original,'items',async()=>reply),countFailure);
+}
+await assert.rejects(countCopies(original,'items',async()=>countResult(Number.MAX_SAFE_INTEGER)),countFailure);
+calls=0;
+await assert.rejects(countCopies(shardPlan(names,128,3),'items',async()=>{calls++}),countFailure);
+assert.equal(calls,0);
+console.log('64 logical counts across 128 placements, partial replies, overflow and request cap verified.');
