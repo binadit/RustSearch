@@ -888,7 +888,19 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Projection>)> {
         return Err(invalid("search_after requires an explicit _id tie-breaker"));
     }
     if let Some(collapse) = body.get("collapse") {
-        object(collapse, &["field"])?;
+        object(collapse, &["field", "inner_hits"])?;
+        if let Some(inner) = collapse.get("inner_hits") {
+            object(inner, &["name", "size", "sort", "_source"])?;
+            if inner["_source"] != false
+                || body.get("sort") != inner.get("sort")
+                || inner.get("sort").is_none()
+            {
+                return Err(invalid(
+                    "inner_hits requires _source false and the outer sort",
+                ));
+            }
+            search.inner_hits = Some((string(&inner["name"])?.to_owned(), number(&inner["size"])?));
+        }
         if body.contains_key("aggs") || body.contains_key("aggregations") {
             return Err(invalid("collapse does not support aggregations"));
         }
@@ -1058,6 +1070,12 @@ pub fn output(
             row["_source"] = h.source;
             if let (Some(field), Some(key)) = (&request.collapse, h.collapse_key) {
                 row["fields"] = json!({ (field): [key] });
+            }
+            if let (Some((name,_)),Some(group))=(&request.inner_hits,h.members) {
+                let inner:Vec<_>=group.keys.into_iter().map(|(n,id)|json!({
+                    "_index":index,"_id":id,"_score":null,"sort":[n,id]
+                })).collect();
+                row["inner_hits"]=json!({(name):{"hits":{"total":{"value":group.total,"relation":"eq"},"max_score":null,"hits":inner}}});
             }
             if let Some(keys) = h.sort {
                 row["sort"] = if request.sort.is_some() && request.cursor.is_none() {

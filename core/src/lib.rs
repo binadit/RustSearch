@@ -166,6 +166,9 @@ pub struct Search {
     /// Page keyword groups using a long sort and ascending ID tie-breaker.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collapse: Option<String>,
+    /// Named group members in the outer sort order. No inner source reads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inner_hits: Option<(String, usize)>,
     pub sort: Option<Sort>,
     /// Enable explicit long + ascending ID paging, starting at an optional exclusive key.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -190,6 +193,7 @@ impl Default for Search {
             cardinality: None,
             sort: None,
             collapse: None,
+            inner_hits: None,
             cursor: None,
             from: 0,
             size: 10,
@@ -220,6 +224,14 @@ pub struct Hit {
     pub sort: Option<(i64, String)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collapse_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub members: Option<GroupMembers>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GroupMembers {
+    pub total: usize,
+    pub keys: Vec<(i64, String)>,
 }
 
 /// Tantivy's score tree for one live document, independent of pagination.
@@ -1023,6 +1035,7 @@ impl Index {
             source,
             score,
             collapse_key: None,
+            members: None,
             sort: None,
         })
     }

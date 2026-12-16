@@ -11071,6 +11071,48 @@
                 "minLength": 1,
                 "maxLength": 128,
                 "description": "Mapped field path, up to 128 UTF-8 bytes and 16 dot-separated segments."
+              },
+              "inner_hits": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
+                  },
+                  "_source": {
+                    "const": false
+                  },
+                  "sort": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "prefixItems": [
+                      {
+                        "$ref": "#/components/schemas/SortKey"
+                      },
+                      {
+                        "const": {
+                          "_id": "asc"
+                        }
+                      }
+                    ],
+                    "description": "A mapped long with an ascending ID tie-breaker."
+                  }
+                },
+                "required": [
+                  "name",
+                  "size",
+                  "_source",
+                  "sort"
+                ],
+                "description": "One named group of IDs in the identical outer sort order. Outer size times inner size cannot exceed 1000. Name is at most 64 UTF-8 bytes."
               }
             },
             "additionalProperties": false,
@@ -11285,6 +11327,98 @@
               "items": {
                 "type": "string"
               }
+            }
+          },
+          "inner_hits": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "hits": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "total": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "value": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "relation": {
+                          "const": "eq"
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "relation"
+                      ]
+                    },
+                    "max_score": {
+                      "type": "null"
+                    },
+                    "hits": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 10,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "_index": {
+                            "$ref": "#/components/schemas/PhysicalResultName"
+                          },
+                          "_id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512,
+                            "description": "Opaque identifier, at most 512 UTF-8 bytes."
+                          },
+                          "_score": {
+                            "type": "null"
+                          },
+                          "sort": {
+                            "type": "array",
+                            "description": "One long key for ordinary offset pages or a long and explicit ID for cursor pages.",
+                            "minItems": 2,
+                            "maxItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "integer",
+                                "minimum": -9223372036854775808,
+                                "maximum": 9223372036854775807
+                              },
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "_index",
+                          "_id",
+                          "_score",
+                          "sort"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "total",
+                    "max_score",
+                    "hits"
+                  ]
+                }
+              },
+              "required": [
+                "hits"
+              ]
             }
           }
         },

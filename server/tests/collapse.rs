@@ -72,6 +72,45 @@ async fn collapse_pages_groups_after_query() {
         let result = call(&api, "POST", "_search", q, 200).await;
         assert_eq!(result["hits"]["hits"][0]["_id"], expected);
     }
+    let mut expanded = body.clone();
+    expanded["collapse"]["inner_hits"] =
+        json!({"name":"offers","size":2,"sort":body["sort"],"_source":false});
+    let result = call(&api, "POST", "_search", expanded.clone(), 200).await;
+    let groups = &result["hits"]["hits"];
+    let offers = &groups[0]["inner_hits"]["offers"]["hits"];
+    assert_eq!(offers["total"]["value"], 3);
+    assert_eq!(offers["hits"].as_array().unwrap().len(), 2);
+    assert_eq!(offers["hits"][0]["_id"], "a");
+    assert_eq!(offers["hits"][1]["sort"], json!([1, "b"]));
+    assert!(offers["hits"][0].get("_source").is_none());
+    assert_eq!(
+        groups[1]["inner_hits"]["offers"]["hits"]["total"]["value"],
+        2
+    );
+    for (name, value) in [
+        ("size", json!(11)),
+        ("size", json!(0)),
+        ("sort", json!([])),
+        ("_source", json!(true)),
+        ("name", json!("")),
+        ("from", json!(1)),
+    ] {
+        let mut bad = expanded.clone();
+        bad["collapse"]["inner_hits"][name] = value;
+        call(&api, "POST", "_search", bad, 400).await;
+    }
+    let mut excessive = expanded.clone();
+    excessive["size"] = json!(501);
+    call(&api, "POST", "_search", excessive, 400).await;
+    expanded["sort"][0]["rank"] = json!("desc");
+    call(&api, "POST", "_search", expanded.clone(), 400).await;
+    expanded["collapse"]["inner_hits"]["sort"] = expanded["sort"].clone();
+    expanded["_source"] = json!(false);
+    let response = call(&api, "POST", "_search", expanded, 200).await;
+    let top = &response["hits"]["hits"][0];
+    assert!(top.get("_source").is_none());
+    assert_eq!(top["inner_hits"]["offers"]["hits"]["hits"][0]["_id"], "f");
+    assert_eq!(top["inner_hits"]["offers"]["hits"]["hits"][1]["_id"], "a");
     for change in [
         json!({"collapse":{"field":"rank"}}),
         json!({"collapse":{"field":"brand","inner_hits":{}}}),

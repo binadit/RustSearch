@@ -552,6 +552,9 @@ impl Index {
         long_keys: bool,
     ) -> Result<SearchResult> {
         cancel.check()?;
+        if request.inner_hits.is_some() && request.collapse.is_none() {
+            return Err(Error::Invalid("inner hits require collapse".into()));
+        }
         if request.from.saturating_add(request.size) > 10_000
             || request.facets.len() + request.metrics.len() + request.filter_aggregations.len() > 16
         {

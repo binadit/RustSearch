@@ -174,6 +174,7 @@ impl Snapshot {
                 source: serde_json::from_slice(source).map_err(|_| Error::Corrupt)?,
                 sort: Some((order(key), id.into())),
                 collapse_key: None,
+                members: None,
                 score: 0.,
             });
         }

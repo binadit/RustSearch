@@ -1,7 +1,7 @@
 //! Single-reader field collapse. Validate every matching document even on
 //! empty pages. Fetch stored sources only for the final page of group winners.
 use super::{
-    Error, FieldType, Hit, Index, Result, Search,
+    Error, FieldType, GroupMembers, Hit, Index, Result, Search,
     cancel::Cancellation,
     cursor::{ordered, retain},
 };
@@ -57,6 +57,14 @@ impl Index {
             return Err(Error::Invalid(
                 "collapse requires an exact query without aggregations".into(),
             ));
+        }
+        let limit = request.inner_hits.as_ref().map_or(0, |(_, n)| *n);
+        if let Some((name, _)) = &request.inner_hits
+            && (!(1..=10).contains(&limit)
+                || !(1..=64).contains(&name.len())
+                || request.size.saturating_mul(limit) > 1000)
+        {
+            return Err(Error::Invalid("inner hits require a name of 1-64 bytes, size 1-10 and at most 1000 returned members".into()));
         }
         let mut winners = HashMap::new();
         let mut total = 0usize;
@@ -123,12 +131,27 @@ impl Index {
                 let candidate = (rank, id, DocAddress::new(segment as u32, doc));
                 match winners.entry(group) {
                     Entry::Vacant(slot) => {
-                        slot.insert(candidate);
+                        slot.insert((candidate, 1usize, Vec::new()));
                     }
-                    Entry::Occupied(mut slot) if candidate < *slot.get() => {
-                        slot.insert(candidate);
+                    Entry::Occupied(mut slot) => {
+                        let (winner, count, others) = slot.get_mut();
+                        *count += 1;
+                        let mut loser = candidate;
+                        if loser < *winner {
+                            std::mem::swap(winner, &mut loser);
+                        }
+                        // A group retains at most nine additional sort keys, never sources.
+                        if limit > 1 {
+                            let key = (loser.0, loser.1);
+                            let pos = others.partition_point(|item| item < &key);
+                            if pos < limit - 1 {
+                                if others.len() == limit - 1 {
+                                    others.pop();
+                                }
+                                others.insert(pos, key);
+                            }
+                        }
                     }
-                    _ => {}
                 }
             }
         }
@@ -139,10 +162,18 @@ impl Index {
         }
         let mut hits = Vec::new();
         let mut remaining = 16 * 1024 * 1024;
-        for ((key, id, address), group) in page.into_sorted_vec().into_iter().skip(request.from) {
+        for (((key, id, address), count, others), group) in
+            page.into_sorted_vec().into_iter().skip(request.from)
+        {
             cancel.check()?;
             let mut hit =
                 self.cursor_hit(searcher, address, ordered(sort, key), id, &mut remaining)?;
+            if limit > 0 {
+                let mut keys = Vec::with_capacity(1 + others.len());
+                keys.push((ordered(sort, key), hit.id.clone()));
+                keys.extend(others.into_iter().map(|(n, id)| (ordered(sort, n), id)));
+                hit.members = Some(GroupMembers { total: count, keys });
+            }
             hit.collapse_key = group;
             hits.push(hit);
         }

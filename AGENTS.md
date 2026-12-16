@@ -69,7 +69,7 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | Run several queries (main only) | POST /{index}/_msearch | Use a read grant. Send 1 to 32 newline-terminated NDJSON header/body pairs with `{}` headers. Inspect every status in response order. Searches may see different generations. |
 | Count documents by time (main only) | [date_histogram](docs/date-histogram.md) | Check the field is date. Use UTC or a fixed offset and one calendar or fixed interval. For daylight saving transitions use a supported named zone with calendar_interval day in 1970 through 2099. |
 | Export sorted pages (main only) | [Scroll](docs/scroll.md) | Admin only. Replace the ID after each page and close it explicitly. |
-| Pick a representative hit (main only) | [Collapse](docs/collapse.md) | The total counts documents before grouping. |
+| Pick a representative hit (main only) | [Collapse](docs/collapse.md) | The total counts documents before grouping. For inner group IDs repeat the sort and set inner _source to false. |
 | Count variants (main only) | [Nested aggregation](docs/nested-aggregation.md) | Parent filters select families. The bucket counts children. |
 | Page keyword groups (main only) | [Composite](docs/composite.md) | Pass after_key as after until buckets is empty. Keep the index stable. |
 | Compare histogram bucket counts (main only) | [Bucket pipelines](docs/bucket-pipeline.md) | Use >_count for a sibling (sum_bucket, avg_bucket, stats_bucket, min_bucket and max_bucket for dates) or _count for cumulative_sum and derivative inside a numeric histogram. Summed counts can include one document more than once. |

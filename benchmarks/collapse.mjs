@@ -36,6 +36,30 @@ async function run(port) {
     await page('desc',{from:1,size:2},6,[['e',4,''],['d',3]]);
     await page('asc',{from:4,size:2},6,[]);
     await page('asc',{query:{term:{brand:'x'}}},2,[['a',1,'x']]);
+    for(const order of ['asc','desc']){
+      const sort=[{rank:order},{_id:'asc'}];
+      for(const size of [1,2]){
+        const collapse={field:'brand',inner_hits:{name:'offers',size,sort,_source:false}};
+        for(const [filter,groups] of [
+          [{match_all:{}},order==='asc'?['ab','cd','e','f']:['ab','e','dc','f']],
+          [{range:{rank:{gte:2}}},order==='asc'?['a','cd','e']:['a','e','dc']]
+        ]){
+          const {hits}=await query(order,{collapse,query:filter});
+          assert.deepEqual(hits.hits.map(h=>h._id),groups.map(g=>g[0]));
+          for(const [i,h] of hits.hits.entries()){
+            const inner=h.inner_hits.offers.hits;
+            assert.equal(inner.total.value,groups[i].length);
+            assert.deepEqual(inner.hits.map(row=>row._id),[...groups[i]].slice(0,size));
+            for(const row of inner.hits){
+              assert.equal(row._source,undefined);
+              assert.equal(row.sort[1],row._id);
+              assert.equal(row._score,null);
+            }
+          }
+        }
+      }
+    }
+    console.log(port,'8 collapse inner hit cases verified');
     await send('PUT',index+'/_doc/m?refresh=true',{brand:['x','y'],rank:7},201);
     await send('POST',index+'/_search',{collapse:{field:'brand'},sort:[{rank:'asc'},{_id:'asc'}]},reference?500:400);
     console.log(port, 'collapse OK: numeric arrays, ties, missing, pages, total, filter, multivalue rejection');
