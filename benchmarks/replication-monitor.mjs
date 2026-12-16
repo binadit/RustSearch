@@ -57,11 +57,14 @@ async function real(){
   await run(p,r,1,files[2]);
   await run(p,r,1,files[1],files[0]);
   await run(r,p,1,files[1],files[0]);
-  const response=await fetch('http://127.0.0.1:'+p+'/books/_doc/a',{method:'PUT',body:'{"stock":1}',
-    headers:{authorization:'Bearer '+tokens[0],'content-type':'application/json'},redirect:'error',signal:AbortSignal.timeout(5000)});
-  assert.equal(response.status,201);
-  for(let n=0;n<150 && !readFileSync(out,'utf8').includes('"stock":1');n++)await delay(100);
-  await run(p,r,2);
+  async function checkReplica(stock){
+    const reply=await fetch('http://127.0.0.1:'+r+'/books/_doc/a',{
+      headers:{authorization:'Bearer '+tokens[1]},redirect:'error',signal:AbortSignal.timeout(3000)});
+    assert.equal(reply.status,200);
+    const doc=await reply.json();
+    assert.equal(doc._version,stock);
+    assert.deepEqual(doc._source,{stock});
+  }
   async function waitError(expected){
     for(let i=0;i<100;i++){
       const reply=await fetch('http://127.0.0.1:'+r+'/_rustsearch/replication',{
@@ -72,12 +75,25 @@ async function real(){
     }
     assert.fail('replica error flag did not converge');
   }
-  renameSync(file,join(root,'held'));
-  await waitError(true);
-  await run(p,r,4);
-  deliver();
-  await waitError(false);
-  await run(p,r,0);
+  for(const stock of [1,2]){
+    const body=JSON.stringify({stock});
+    const response=await fetch('http://127.0.0.1:'+p+'/books/_doc/a',{method:'PUT',body,
+      headers:{authorization:'Bearer '+tokens[0],'content-type':'application/json'},redirect:'error',signal:AbortSignal.timeout(5000)});
+    assert.equal(response.status,stock===1?201:200);
+    assert.equal((await response.json())._version,stock);
+    const published=()=>readFileSync(out,'utf8').includes(body);
+    for(let n=0;n<150 && !published();n++)await delay(100);
+    assert.ok(published(),'publisher did not export the expected document');
+    await run(p,r,2);
+    renameSync(file,join(root,'held-'+stock));
+    await waitError(true);
+    await run(p,r,4);
+    if(stock===2)await checkReplica(1);
+    deliver();
+    await waitError(false);
+    await run(p,r,0);
+    await checkReplica(stock);
+  }
 }
 
 async function fixtures(){
@@ -118,7 +134,7 @@ try{
   tokens.forEach((v,i)=>writeFileSync(files[i],v+'\n',{mode:0o600}));
   await fixtures();
   await real();
-  console.log('Replica monitor passed: access, changing generations, frozen inbox, missing snapshot and catch-up.');
+  console.log('Replica monitor passed: access, changing generations, frozen inbox, two missing snapshots and verified catch-ups.');
 }finally{
   for(const [proc,closed] of children.reverse()){proc.kill();await closed}
   rmSync(root,{recursive:true,force:true});

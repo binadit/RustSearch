@@ -33,3 +33,12 @@ A successful measurement writes one Prometheus sample with a fixed state label, 
 Generation IDs are opaque. A mismatch can reflect a normal rebuild, a stalled transfer or a misconfigured pair. Alert on repeated mismatches beyond the expected transfer and rebuild time for your workload. Investigate sustained inconclusive measurements separately. A match proves neither that the latest acknowledged write has been exported nor that the contents are current. Verify a known record and version on both processes before switching traffic. There is no estimate of seconds or writes behind and no automatic restart or promotion.
 
 Run `node benchmarks/replication-monitor.mjs target/debug/rustsearch` for private loopback tests covering healthy and interrupted delivery, missing snapshots, recovery, authorization, changing generations and invalid responses.
+
+The test keeps the same publisher and follower running for two delivery
+interruptions. Each time it checks a stable mismatch (exit 2), removes the
+follower's input snapshot and checks the reported error (exit 4). During
+the second outage the last good document remains readable at version 1.
+The fixture then delivers the new file atomically. The follower must
+recover without a restart, the monitor must report a match (exit 0) and
+the document source and version must agree with the corresponding write.
+The fixture supplies the replacement file. The monitor only observes.
