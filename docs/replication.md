@@ -94,6 +94,8 @@ For local incremental storage of frozen rs2 files, see [chunked backups](backup-
 
 See the [downgrade drill](downgrade.md) for replay into a separate legacy installation from a frozen rs1 snapshot.
 
+Use the [local generation monitor](replication-monitor.md) to compare an authenticated publisher with a replica before investigating delayed delivery.
+
 ## Rehearse delayed delivery on main
 
 Run `bash benchmarks/feed-interruption.sh target/debug/rustsearch` on a development machine with Bash, curl and jq. The probe uses disposable loopback processes with separate outbound and inbound directories. It stops copying snapshots while the publisher updates one record and deletes another. A frozen but valid inbox reports `error: false` despite serving stale data. Removing the inbound snapshot sets the error flag while the last good view remains readable.
