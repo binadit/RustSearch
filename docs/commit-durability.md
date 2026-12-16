@@ -50,3 +50,20 @@ On Unix the mmap backend calls `sync_data` on a directory handle. On
 Windows its directory sync is a no-op. Background segment merges, parent
 directory publication, replication and snapshot durability have separate
 lifecycles outside this test.
+
+### Mixed writes across metadata publication
+
+The durability tests inject one failure immediately before the directory
+wrapper calls the real metadata replacement, and another immediately
+after it returns. A mixed write replaces a document, rejects an invalid
+mapping, deletes another document and recreates a previously deleted ID.
+The earlier failure leaves the prior metadata bytes intact. The later
+failure exposes all accepted changes on reopen. Both errors report
+`PublicationUncertain` and block further writes through the old writer.
+
+The test checks the live sources, versions, active deletion markers,
+primary term and sequence counter. It repeats the checks after rebuild
+and after another reopen following a new write. Only the injected test
+knows which side of publication failed. Recovery reads the published
+Tantivy commit. There is no separate replayable transaction log and no
+hardware power-loss simulation in this test.

@@ -1,5 +1,5 @@
 //! Exercise real on-disk Tantivy commits. Only this test index observes faults.
-use super::{Error, FieldType, Index};
+use super::{Error, FieldType, Index, Revision};
 use serde_json::json;
 use std::{
     io,
@@ -18,6 +18,7 @@ enum Fault {
     #[cfg(unix)]
     Automatic,
     None,
+    BeforePublish,
     Publish,
     Sync,
     Reload,
@@ -54,6 +55,10 @@ impl Directory for Trace {
         self.inner.watch(cb)
     }
     fn atomic_write(&self, path: &Path, data: &[u8]) -> io::Result<()> {
+        if path == Path::new("meta.json") && self.fault == Fault::BeforePublish {
+            self.events.lock().unwrap().push("before-rename");
+            return Err(io::Error::other("pre-rename fault"));
+        }
         self.inner.atomic_write(path, data)?;
         if path == Path::new("meta.json") {
             self.events.lock().unwrap().push("rename");
@@ -97,9 +102,20 @@ fn probe(fault: Fault) {
     let dir = tempfile::tempdir().unwrap();
     let schema = std::collections::BTreeMap::from([("qty".to_owned(), FieldType::Long)]);
     let initial = Index::create(dir.path(), schema.clone()).unwrap();
-    initial.put("a", json!({"qty":10})).unwrap();
+    initial
+        .write_versioned(
+            vec![
+                ("a".into(), Some(json!({"qty":10})), 7),
+                ("b".into(), Some(json!({"qty":20})), 8),
+                ("c".into(), None, 9),
+            ],
+            false,
+        )
+        .unwrap();
     let before = initial.last_revision().unwrap();
-    drop(initial);
+    initial.close().unwrap();
+    let meta = dir.path().join("meta.json");
+    let previous = std::fs::read(&meta).unwrap();
     let events = Arc::new(Mutex::new(Vec::new()));
     let trace = Trace {
         inner: MmapDirectory::open(dir.path()).unwrap(),
@@ -108,13 +124,21 @@ fn probe(fault: Fault) {
         fault,
     };
     let index = Index::attach(tantivy::Index::open(trace).unwrap(), false).unwrap();
-    let outcome = index.bulk_partial(vec![
-        ("a".into(), Some(json!({"qty":11}))),
-        ("bad".into(), Some(json!({"qty":"bad"}))),
-    ]);
+    let outcome = index.write_versioned(
+        vec![
+            ("a".into(), Some(json!({"qty":11})), 10),
+            ("bad".into(), Some(json!({"qty":"bad"})), 11),
+            ("b".into(), None, 12),
+            ("c".into(), Some(json!({"qty":30})), 13),
+        ],
+        true,
+    );
     let log = events.lock().unwrap().clone();
     if fault == Fault::None {
-        assert_eq!(outcome.unwrap()[0], None);
+        assert!(matches!(
+            outcome.unwrap().as_slice(),
+            [None, Some(_), None, None]
+        ));
         assert_eq!(log, ["rename", "sync", "reload"]);
     } else {
         assert!(
@@ -123,7 +147,9 @@ fn probe(fault: Fault) {
         );
         assert_eq!(
             log,
-            if fault == Fault::Publish {
+            if fault == Fault::BeforePublish {
+                vec!["before-rename"]
+            } else if fault == Fault::Publish {
                 vec!["rename"]
             } else if fault == Fault::Sync {
                 vec!["rename", "sync"]
@@ -152,16 +178,52 @@ fn probe(fault: Fault) {
         ));
     }
     drop(index);
+    // Only the test adapter knows which side of publication this error came from.
+    let published = fault != Fault::BeforePublish;
+    assert_eq!(previous != std::fs::read(meta).unwrap(), published);
+    let revision = |seq_no| {
+        Some(Revision {
+            seq_no,
+            primary_term: before.primary_term,
+        })
+    };
+    let last = if published { 5 } else { 2 };
+    let verify = |index: &Index| {
+        let row = |id| index.get_revision(id).unwrap();
+        assert_eq!(row("bad"), None);
+        if published {
+            assert_eq!(row("a"), Some((json!({"qty":11}), revision(3), 10)));
+            assert_eq!(row("b"), None);
+            assert_eq!(row("c"), Some((json!({"qty":30}), revision(5), 13)));
+            assert_eq!(index.deleted_version("b").unwrap(), Some(12));
+            assert_eq!(index.deleted_version("c").unwrap(), None);
+        } else {
+            assert_eq!(row("a"), Some((json!({"qty":10}), revision(0), 7)));
+            assert_eq!(row("b"), Some((json!({"qty":20}), revision(1), 8)));
+            assert_eq!(row("c"), None);
+            assert_eq!(index.deleted_version("b").unwrap(), None);
+            assert_eq!(index.deleted_version("c").unwrap(), Some(9));
+        }
+    };
     let reopened = Index::open(dir.path()).unwrap();
-    let (value, revision, _) = reopened.get_revision("a").unwrap().unwrap();
-    assert_eq!(value, json!({"qty":11}));
-    assert_eq!(revision.unwrap().seq_no, before.seq_no + 1);
-    assert_eq!(reopened.last_revision(), revision);
-    assert_eq!(reopened.num_docs(), 1);
+    verify(&reopened);
+    assert_eq!(reopened.last_revision(), revision(last));
+    assert_eq!(reopened.num_docs(), 2);
     let staging = tempfile::tempdir().unwrap();
     let rebuilt = reopened.rebuild(staging.path(), schema).unwrap();
-    assert_eq!(rebuilt.last_revision(), revision);
-    assert_eq!(rebuilt.get_revision("a").unwrap().unwrap().1, revision);
+    verify(&rebuilt);
+    assert_eq!(rebuilt.last_revision(), revision(last));
+    // A fresh write must continue the recovered clock without replaying the batch.
+    reopened.put("d", json!({"qty":40})).unwrap();
+    reopened.close().unwrap();
+    let again = Index::open(dir.path()).unwrap();
+    verify(&again);
+    assert_eq!(again.num_docs(), 3);
+    assert_eq!(again.last_revision(), revision(last + 1));
+    assert_eq!(
+        again.get_revision("d").unwrap(),
+        Some((json!({"qty":40}), revision(last + 1), 1))
+    );
 }
 #[test]
 fn sync_after_metadata_before_ack() {
@@ -174,6 +236,11 @@ fn failed_directory_sync_blocks_replay() {
 #[test]
 fn failed_reload_blocks_replay() {
     probe(Fault::Reload);
+}
+
+#[test]
+fn commit_error_before_rename_blocks_replay() {
+    probe(Fault::BeforePublish);
 }
 
 #[test]
