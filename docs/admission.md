@@ -34,7 +34,7 @@ to exactly one counter.
 
 | Counter | Reason |
 | --- | --- |
-| `nonqueueable` | All workers were occupied and the request could not wait, for example a bulk write. |
+| `nonqueueable` | The request could not wait and its admission threshold was not met, including a write refused with one worker free. |
 | `queue_full` | All workers and waiting slots were occupied. |
 | `timeout` | A waiting request did not acquire a worker permit within 250 ms. |
 
@@ -66,3 +66,22 @@ cancellation, timeout, recovery and reopening. The Unix CLI test verifies
 the access matrix over a temporary loopback socket.
 
 Use the [local monitor](admission-monitor.md) to emit Prometheus text or detect new rejections over a short interval.
+
+## Keep one slot available during indexing
+
+On main, the admission check for document writes, updates and deletes,
+both bulk routes and reindex needs two free slots. The check acquires
+the pair atomically, releases one immediately and holds one during
+execution. With 15 of 16 workers occupied, another such operation
+receives HTTP 429 before dispatch. The `nonqueueable` counter increases.
+A short read can still use the remaining slot. Under concurrent activity
+a sample can briefly count both permits. All 16 remain usable by reads.
+
+This is admission priority only. Metadata and other routes can also
+occupy the last slot. It does not reserve CPU, memory, I/O or a lock
+on an index. Limit concurrent ingestion and back off on HTTP 429.
+Do not replay a whole acknowledged batch to retry individual item errors.
+
+The `last_slot_stays_available_to_search_during_indexing` test holds
+15 indexing permits and checks seven refusal paths, a search after
+each refusal and successful indexing after a permit is released.

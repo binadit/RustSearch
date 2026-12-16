@@ -1,8 +1,8 @@
 //! Admin-only multi-index bulk. Validate all targets before taking the first
 //! writer lock. Each index commits independently, never as a distributed transaction.
 use super::{
-    ApiError, BULK_OUTPUT_LIMIT, BulkItem, Catalog, Prepared, Result, admission, bulk_items,
-    bulk_result, invalid, parse_bulk_items, precondition, valid_name, worker,
+    ApiError, BULK_OUTPUT_LIMIT, BulkItem, Catalog, Prepared, Result, bulk_items, bulk_result,
+    invalid, parse_bulk_items, precondition, pressure, valid_name, worker,
 };
 use axum::{
     Json,
@@ -36,7 +36,7 @@ pub(super) async fn handle(
             "global bulk does not support browsers or import markers",
         ));
     }
-    let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
+    let slot = pressure::indexing(&catalog)?;
     worker(slot, move |_| {
         catalog.mirror.require_writer()?;
         let id = options

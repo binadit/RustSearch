@@ -314,7 +314,7 @@ Use the same aggregation in a single `/_search`. Top-level `stats`, `value_count
 | Multi-search (main only) | 1 MiB request, 16 MiB combined response. Reduce the batch or page size on HTTP 413. |
 | Local server | 32 indexes, 8 MiB request body, 16 active tasks |
 
-During a burst, up to 160 search or count requests with bodies of at most 64 KiB can wait up to 250 ms for an execution slot. This timeout covers queueing only. When all slots are busy, writes and larger requests receive HTTP 429 immediately. Limit concurrent imports at the client.
+During a burst, up to 160 search or count requests with bodies of at most 64 KiB can wait up to 250 ms for an execution slot. This timeout covers queueing only. On main, document mutations, bulk and reindex return HTTP 429 immediately when fewer than two slots are free. They leave the last slot for other requests. Larger requests cannot queue. Limit concurrent imports at the client.
 
 ## Explore your data in the dashboard
 

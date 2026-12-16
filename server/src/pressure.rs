@@ -53,6 +53,20 @@ fn rejected(counter: &AtomicU64) -> ApiError {
     )
 }
 
+// Acquire both atomically so concurrent writers cannot all observe the same
+// spare slot. Return one immediately and keep one through worker completion.
+pub(super) fn indexing(c: &Catalog) -> Result<OwnedSemaphorePermit> {
+    let mut pair = c.slots.clone().try_acquire_many_owned(2).map_err(|_| {
+        c.waiting.nonqueueable.fetch_add(1, Relaxed);
+        ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "busy",
+            "insufficient indexing capacity".into(),
+        )
+    })?;
+    pair.split(1).ok_or_else(ApiError::internal)
+}
+
 // Never queue bulk writes behind searches or retain large bodies while waiting.
 pub(super) async fn admission(
     slots: &Arc<Semaphore>,
@@ -189,5 +203,74 @@ mod tests {
         drop(app);
         drop(c);
         assert_snapshot(&crate::app(dir.path()).unwrap(), 0, 0, [0, 0, 0]).await;
+    }
+
+    #[tokio::test]
+    async fn last_slot_stays_available_to_search_during_indexing() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = load_catalog(dir.path(), None, None, None).unwrap();
+        let app = router(c.clone());
+        let send = |method: &str, uri: &str, body: &'static str| {
+            let req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .body(Body::from(body))
+                .unwrap();
+            app.clone().oneshot(req)
+        };
+        let held: Vec<_> = (0..14)
+            .map(|_| indexing(&c).unwrap_or_else(|_| panic!("expected indexing capacity")))
+            .collect();
+        assert_eq!(
+            send("PUT", "/probe/_doc/a", r#"{"title":"one"}"#)
+                .await
+                .unwrap()
+                .status(),
+            201
+        );
+        let last_writer = indexing(&c).unwrap_or_else(|_| panic!("expected indexing capacity"));
+        for (i, (method, path, data)) in [
+            ("PUT", "/probe/_doc/b", "{}"),
+            ("POST", "/probe/_create/b", "{}"),
+            ("DELETE", "/probe/_doc/a", ""),
+            ("POST", "/probe/_update/a", r#"{"doc":{"title":"two"}}"#),
+            ("POST", "/probe/_bulk", "{\"index\":{\"_id\":\"b\"}}\n{}\n"),
+            (
+                "POST",
+                "/_bulk",
+                "{\"index\":{\"_index\":\"probe\",\"_id\":\"b\"}}\n{}\n",
+            ),
+            (
+                "POST",
+                "/_reindex",
+                r#"{"source":{"index":"probe"},"dest":{"index":"copy"}}"#,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(
+                send(method, path, data).await.unwrap().status(),
+                429,
+                "{method} {path}"
+            );
+            assert_eq!(search_status(&app).await, 200);
+            assert_snapshot(&app, 15, 0, [(i + 1) as u64, 0, 0]).await;
+        }
+        assert_eq!(
+            send("GET", "/probe/_doc/a", "").await.unwrap().status(),
+            200
+        );
+        assert_eq!(
+            send("GET", "/probe/_doc/b", "").await.unwrap().status(),
+            404
+        );
+        drop(last_writer);
+        assert_eq!(
+            send("PUT", "/probe/_doc/b", "{}").await.unwrap().status(),
+            201
+        );
+        drop(held);
+        assert_snapshot(&app, 0, 0, [7, 0, 0]).await;
     }
 }

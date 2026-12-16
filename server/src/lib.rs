@@ -749,12 +749,16 @@ async fn handle(
         }
         return pit::scroll::open(catalog, name.clone(), owner.map(|x| x.0), ttl, bytes).await;
     }
-    let queueable = bytes.len() <= 65536
-        && matches!(
-            uri.path().split('/').nth(2),
-            Some("_search" | "_count" | "_explain")
-        );
-    let slot = admission(&catalog.slots, &catalog.waiting, queueable).await?;
+    let route = uri.path().split('/').nth(2);
+    let writing = matches!(route, Some("_doc" | "_bulk" | "_update" | "_create"))
+        && !matches!(method, Method::GET | Method::HEAD);
+    let slot = if writing {
+        pressure::indexing(&catalog)?
+    } else {
+        let queueable =
+            bytes.len() <= 65536 && matches!(route, Some("_search" | "_count" | "_explain"));
+        admission(&catalog.slots, &catalog.waiting, queueable).await?
+    };
     worker(slot, move |cancelled| {
         let name = path.get("index").ok_or_else(|| invalid("missing index"))?;
         let action = match uri.path().split('/').nth(2) {
@@ -774,8 +778,6 @@ async fn handle(
                 "_search" | "_count" | "_mget" | "_refresh" | "_explain"
             );
         let _mark = catalog.mirror.write_guard(modifying)?;
-        let writing = matches!(action, "_doc" | "_bulk" | "_update" | "_create")
-            && !matches!(method, Method::GET | Method::HEAD);
         // Ingest may take time. A deleted and recreated stream is a different target.
         let observed_stream = if writing {
             catalog.streams.identity(name)?

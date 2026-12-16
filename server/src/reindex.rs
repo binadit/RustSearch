@@ -1,7 +1,7 @@
 //! Synchronous local reindex. The destination must be new. No remote sources,
 //! scripts, partial copies, background tasks or writes to the original index.
 use super::{
-    ApiError, Catalog, Entry, Result, admission, invalid, new_generation, parse_json, publish,
+    ApiError, Catalog, Entry, Result, invalid, new_generation, parse_json, pressure, publish,
     query, sync_directory, valid_name,
 };
 use axum::{
@@ -55,7 +55,7 @@ pub(super) async fn handle(
     if source == dest {
         return Err(invalid("source and destination must differ"));
     }
-    let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
+    let slot = pressure::indexing(&catalog)?;
     let (sender, receiver) = oneshot::channel();
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
