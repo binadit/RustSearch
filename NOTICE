@@ -1,0 +1,9 @@
+RustSearch
+
+docs/routes.tsv and docs/extensions.tsv summarize and classify selected
+metadata from the OpenSearch API specification (Apache License 2.0),
+revision 1687111aaf6d3983811be203b021bfb3fbd814b6.
+RustSearch adds its own coverage evidence and compatibility assessments.
+
+OpenSearch (https://opensearch.org/)
+Copyright OpenSearch Contributors

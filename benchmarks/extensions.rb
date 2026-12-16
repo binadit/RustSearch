@@ -1,3 +1,4 @@
+require 'digest'
 # Offline fixture. Exercise drift detection without touching the actual inventory.
 require 'open3'
 require 'tmpdir'
@@ -36,3 +37,15 @@ Dir.mktmpdir do |dir|
   abort 'summary drift undetected' unless error.include?('extensions.tsv')
 end
 puts 'Extension inventory and drift checks passed.'
+
+# The generated source inventories retain the attribution from the pinned spec.
+notice = File.binread(File.join(__dir__, '..', 'NOTICE'))
+%w[LICENSE.txt NOTICE.txt].zip(%w[
+  09e8a9bcec8067104652c168685ab0931e7868f9c8284b66f5ae6edae5f1130b
+  82fe15d9af0f3a70585ef8e976bc77a8ac9571e93d084c9dbf7a01b82e82b884
+]).each do |name, digest|
+  bytes = File.binread(File.join(root, name))
+  abort "review changed upstream #{name}" unless Digest::SHA256.hexdigest(bytes) == digest
+  abort 'missing upstream attribution' if name == 'NOTICE.txt' && !notice.include?(bytes)
+end
+puts 'Pinned upstream license and source attribution verified.'

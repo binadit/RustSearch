@@ -128,3 +128,29 @@ updating dependencies:
 Cargo notices cover neither the compiler runtime nor the source-only
 [route inventory](plan.md) derived from the OpenSearch API specification.
 Review their upstream terms and any accompanying NOTICE files separately.
+
+### Source and toolchain review, 16 December 2026
+
+The [source NOTICE](../NOTICE) retains the OpenSearch attribution for
+the generated route and extension summaries. The upstream
+[license](https://github.com/opensearch-project/opensearch-api-specification/blob/1687111aaf6d3983811be203b021bfb3fbd814b6/LICENSE.txt)
+and [notice](https://github.com/opensearch-project/opensearch-api-specification/blob/1687111aaf6d3983811be203b021bfb3fbd814b6/NOTICE.txt)
+are pinned by the [inventory test](../benchmarks/extensions.rb).
+Use a full upstream checkout, including both files. The tables are
+source documentation outside the server archives.
+
+The [IANA 2026f data archive](https://data.iana.org/time-zones/releases/tzdata2026f.tar.gz)
+had SHA-256 `01b4a91cec5167ed48c11e8ab78f2048cead78ce94b0cafcad0ae8c5a3044d3d`.
+Its LICENSE identifies the data as public domain. The three exceptional
+C and manual files listed there were absent from this data archive.
+The Jiff wrapper has separate terms included in the Cargo notices.
+This checks the upstream data revision named by Jiff, without reproducing
+the compressed TZif files.
+
+For Rust 1.98.1 the installed standard library inventory at
+`$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html` had
+SHA-256 `68129500b616d5838629e68f55ff3aed5e096dacf60ce9eb41bbe599a563afa6`.
+It lists Apache-2.0 or MIT as the default with individual exceptions.
+Preserve the toolchain-specific inventory for release review. Check
+target-specific runtime and linker components separately before shipping
+new binaries. The Cargo dependency count alone does not identify them.
