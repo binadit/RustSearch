@@ -221,3 +221,19 @@ must return no hits and contribute no denominator.
 
 These fixed-case measurements establish neither a speed advantage nor
 a recall guarantee. There is no graph index or server-side ANN here.
+
+### Verify references independently
+
+Run `node benchmarks/vector-references.mjs PORT` against a disposable
+RustSearch instance. This probe uses raw requests without the profile
+helper. Three paraphrased questions have zero lexical hits against three
+manual entries. Supplied coordinates bring the expected entry to the top
+in all three cases. Across nine combinations of question vector and real
+reference, fusion ranks the requested keyword first and a separate term
+query verifies the exact ID.
+
+For the absent code `P-410`, all three hybrid queries still return
+candidates. All three exact term lookups return no hits. Report the
+reference as unverified. In a changing index use the authoritative source
+and check identity and revision before relying on a hit. Two independent
+searches do not share a pinned reader.
