@@ -272,8 +272,29 @@ struct Snapshot {
     id: String,
 }
 
+pub(super) fn validate_publisher(expected: &str) -> Outcome<()> {
+    if expected.len() != 32
+        || !expected
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    {
+        return Err("expected 32 lowercase hex characters for publisher".into());
+    }
+    Ok(())
+}
+
+/// Restore only an identified snapshot from a preselected trusted publisher.
+pub fn restore_identified_snapshot(file: &Path, destination: &Path, expected: &str) -> Outcome<()> {
+    validate_publisher(expected)?;
+    restore_to(file, destination, Some(expected))
+}
+
 /// Rebuild a trusted snapshot in a new directory without replacing existing data.
 pub fn restore_snapshot(file: &Path, destination: &Path) -> Outcome<()> {
+    restore_to(file, destination, None)
+}
+
+fn restore_to(file: &Path, destination: &Path, expected: Option<&str>) -> Outcome<()> {
     if destination.symlink_metadata().is_ok() {
         return Err("restore needs a new data directory".into());
     }
@@ -282,7 +303,7 @@ pub fn restore_snapshot(file: &Path, destination: &Path) -> Outcome<()> {
         .filter(|v| !v.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
-    let snapshot = decode(file, parent, "", None)?.ok_or("missing snapshot")?;
+    let snapshot = decode(file, parent, "", expected)?.ok_or("missing snapshot")?;
     drop(snapshot.indexes);
     for entry in fs::read_dir(snapshot.storage.path())? {
         let path = entry?.path();

@@ -183,7 +183,7 @@ The embedded functions are `identified_publisher_app` and
 `identified_follower_app`. The generation monitor understands rs3.
 
 Ordinary publication and `--publish-bound` still produce rs2. Plain
-`--follow`, `--restore` and the rs2 incremental backup tool do not accept
+`--follow`, unpinned `--restore` and the rs2 incremental backup tool do not accept
 rs3. Keep the existing backup workflow separate. To roll back, stop
 the new processes, use a separate rs2 feed and reader directory, and
 verify the data before redirecting reads. Never strip role markers.
@@ -193,3 +193,26 @@ no cryptographic authentication, replay prevention, distributed lease
 or quorum. Keep directories private and transport trusted. Run
 `node benchmarks/identified-feed.mjs target/debug/rustsearch` for the
 two-publisher interruption, wrong delivery, restart and catch-up test.
+
+### Recover an identified snapshot
+
+Use a complete, verified rs3 file from a trusted source, an independently
+recorded publisher ID and a new destination in a private directory.
+Quiesce other activity in that directory during restore.
+
+```sh
+rustsearch --data recovered-rs3 --restore backup-01/books.rsnap --expect-publisher "$expected"
+```
+
+The embedded entry point is `restore_identified_snapshot`. Both require
+the expected ID and check the checksum before publication. A missing
+or different ID, a legacy snapshot with this option, or an existing
+destination fails. Plain `--restore` still accepts only rs1 and rs2.
+Restore identifies the input only. The new catalog does not inherit
+publisher identity or credentials. Configure access again and reconcile
+writes newer than the backup. Stop or isolate the former writer before
+cutover. Check version expiry and read back fresh revision tokens.
+
+Run `node benchmarks/identified-restore.mjs target/debug/rustsearch`
+to verify that the rs2 backup tool accepts rs2 and rejects rs3 without publishing chunks. It also checks five restore refusals, preserved live and deletion versions, stale
+writes and a subsequent recreation in a disposable local process.

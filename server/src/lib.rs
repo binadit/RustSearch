@@ -49,7 +49,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
-pub use replication::restore_snapshot;
+pub use replication::{restore_identified_snapshot, restore_snapshot};
 use rustsearch_core::{Index, Revision};
 use serde_json::{Value, json};
 use std::{
@@ -418,13 +418,7 @@ pub fn identified_follower_app(
     feed: PathBuf,
     expected: String,
 ) -> std::result::Result<Router, Failure> {
-    if expected.len() != 32
-        || !expected
-            .bytes()
-            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-    {
-        return Err("expected 32 lowercase hex characters for publisher".into());
-    }
+    replication::validate_publisher(&expected)?;
     open_catalog(
         dir,
         None,

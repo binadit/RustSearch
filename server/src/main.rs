@@ -49,7 +49,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH [--audit-access]] [--failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE]\n       rustsearch --data DIRECTORY --verify-index NAME"
+                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH [--audit-access]] [--failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE [--expect-publisher ID]]\n       rustsearch --data DIRECTORY --verify-index NAME"
                 );
                 return Ok(());
             }
@@ -59,8 +59,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if audit_access && auth_file.is_none() {
         return Err("--audit-access requires --auth-file".into());
     }
-    if expected.is_some() && follow.is_none() {
-        return Err("--expect-publisher requires --follow".into());
+    if expected.is_some() && follow.is_none() && restore.is_none() {
+        return Err("--expect-publisher requires --follow or --restore".into());
     }
     if publish.is_some() && follow.is_some() {
         let flag = if identified {
@@ -108,7 +108,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         if publish.is_some() || follow.is_some() || auth_file.is_some() {
             return Err("restore is an offline operation".into());
         }
-        rustsearch_server::restore_snapshot(&snapshot, &path)?;
+        if let Some(id) = expected {
+            rustsearch_server::restore_identified_snapshot(&snapshot, &path, &id)?;
+        } else {
+            rustsearch_server::restore_snapshot(&snapshot, &path)?;
+        }
         println!("Snapshot restored into a new data directory.");
         return Ok(());
     }
