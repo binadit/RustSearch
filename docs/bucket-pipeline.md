@@ -1,4 +1,4 @@
-# Summarize numeric histogram counts
+# Summarize histogram counts
 
 RustSearch is designed as an alternative to OpenSearch for local full-text search.
 
@@ -47,12 +47,40 @@ floating-point boundary and formatting differences.
   and average, and `bucket_metric_value#` for minimum and maximum. Keep
   the original histogram name in the request path.
 
+## Sum and average over time
+
+For an index with a date field named `at`, this request summarizes the
+emitted calendar months.
+
+```json
+{
+  "size": 0,
+  "aggs": {
+    "months": {"date_histogram": {"field": "at", "calendar_interval": "1M"}},
+    "total": {"sum_bucket": {"buckets_path": "months>_count"}},
+    "mean": {"avg_bucket": {"buckets_path": "months>_count"}}
+  }
+}
+```
+
+Counts of 2, 0 and 1 return a total of 3 and a mean of 1. Setting
+`min_doc_count` to 1 omits the empty month and changes the mean to 1.5.
+No emitted buckets give a zero total and a null mean. Each emitted
+bucket has equal weight regardless of month length or daylight saving
+transitions. One document can count in several months.
+
+All [date histogram](date-histogram.md) field, interval, zone and span
+limits apply. With typed keys, the source is `date_histogram#months`
+and the outputs are `simple_value#total` and `simple_value#mean`.
+Only these two sibling operations accept a date histogram. Extrema,
+combined statistics and child pipelines require a numeric histogram.
+
 ## Sibling limits
 
-Only a top-level sibling numeric histogram is accepted. Its name must use
+The source must be a top-level sibling histogram. Its name must use
 1 to 128 ASCII letters, digits, hyphens or underscores. The sole option is
 a string `buckets_path` ending in `>_count`. Missing targets, chained
-pipelines, date histograms, scripts, formatting and gap policies are rejected.
+pipelines, scripts, formatting and gap policies are rejected.
 
 The request limit of 16 top-level aggregations includes the source and all
 sibling pipelines. Each reduction visits at most 1,024 buckets and performs no
@@ -100,3 +128,6 @@ and `derivative#change`.
 Run `node benchmarks/bucket-pipeline.mjs PORT [SECOND_PORT]` on disposable
 loopback servers to compare fixed expectations with and without typed keys.
 The probe removes its own randomly named index.
+
+Run `node benchmarks/date-histogram.mjs PORT [SECOND_PORT]` for fixed and
+calendar intervals with both sibling reductions on disposable loopback servers.

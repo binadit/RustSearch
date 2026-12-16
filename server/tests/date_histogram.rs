@@ -206,3 +206,31 @@ async fn named_days_follow_local_midnight_and_reject_other_intervals() {
     }
     call(&api,"POST","_search",json!({"query":{"term":{"tag":"y"}},"aggs":{"a":{"date_histogram":{"field":"at","calendar_interval":"day","time_zone":"America/New_York"}}}}),400).await;
 }
+
+#[tokio::test]
+async fn sibling_date_pipelines_reduce_emitted_counts_only() {
+    let (_dir, api) = fixture().await;
+    let mut body = json!({"size":0,"query":{"term":{"tag":"x"}},"aggs":{
+        "months":{"date_histogram":{"field":"at","calendar_interval":"1M"}},
+        "total":{"sum_bucket":{"buckets_path":"months>_count"}},
+        "mean":{"avg_bucket":{"buckets_path":"months>_count"}}
+    }});
+    let result = call(&api, "POST", "_search", body.clone(), 200).await;
+    assert_eq!(result["aggregations"]["total"], json!({"value":3.0}));
+    assert_eq!(result["aggregations"]["mean"], json!({"value":1.0}));
+
+    body["aggs"]["months"]["date_histogram"]["min_doc_count"] = json!(1);
+    let result = call(&api, "POST", "_search?typed_keys=true", body.clone(), 200).await;
+    let values = &result["aggregations"];
+    assert_eq!(values["simple_value#total"], json!({"value":3.0}));
+    assert_eq!(values["simple_value#mean"], json!({"value":1.5}));
+
+    body["query"]["term"]["tag"] = json!("missing");
+    let result = call(&api, "POST", "_search", body.clone(), 200).await;
+    assert_eq!(result["aggregations"]["total"], json!({"value":0.0}));
+    assert_eq!(result["aggregations"]["mean"], json!({"value":null}));
+    for kind in ["stats_bucket", "min_bucket", "max_bucket"] {
+        body["aggs"]["mean"] = json!({(kind):{"buckets_path":"months>_count"}});
+        call(&api, "POST", "_search", body.clone(), 400).await;
+    }
+}

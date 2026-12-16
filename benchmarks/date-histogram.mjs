@@ -111,17 +111,27 @@ async function probe(port) {
     for (const [i,[group,options,expected]] of trials.entries()) {
       const typed = i % 2 === 1;
       const result = await call('POST','/_search?typed_keys=' + typed,{
-        from:1, size:typed ? 1 : 0, query:{term:{group}}, aggs:{bands:{date_histogram:{field:'at',...options}}}
+        from:1, size:typed ? 1 : 0, query:{term:{group}}, aggs:{
+          bands:{date_histogram:{field:'at',...options}},
+          total:{sum_bucket:{buckets_path:'bands>_count'}},
+          mean:{avg_bucket:{buckets_path:'bands>_count'}}
+        }
       });
       const name = typed ? 'date_histogram#bands' : 'bands';
-      assert.deepEqual(result.aggregations,{[name]:{
-        buckets:expected.map(([date,doc_count]) => ({key:Date.parse(date),key_as_string:/[+-]\d\d:\d\d$/.test(date) ? date : new Date(date).toISOString(),doc_count}))
-      }},'trial ' + i);
+      const prefix = typed ? 'simple_value#' : '';
+      const sum = expected.reduce((n,[,count]) => n+count,0);
+      assert.deepEqual(result.aggregations,{
+        [prefix+'total']:{value:sum},
+        [prefix+'mean']:{value:expected.length ? sum/expected.length : null},
+        [name]:{
+          buckets:expected.map(([date,doc_count]) => ({key:Date.parse(date),key_as_string:/[+-]\d\d:\d\d$/.test(date) ? date : new Date(date).toISOString(),doc_count}))
+        }
+      },'trial ' + i);
     }
     for (const time_zone of ['+18:01','-18:01','+01:60']) {
       await call('POST','/_search',{aggs:{invalid:{date_histogram:{field:'at',calendar_interval:'year',time_zone}}}},400);
     }
-    console.log(port, trials.length, 'date histograms and 3 invalid offsets passed');
+    console.log(port, trials.length, 'date histograms with count pipelines and 3 invalid offsets passed');
   } finally {
     await call('DELETE','');
   }

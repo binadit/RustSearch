@@ -15,6 +15,7 @@ pub struct Pipeline {
     name: String,
     source: String,
     kind: Kind,
+    date_source: bool,
 }
 
 impl Pipeline {
@@ -37,21 +38,34 @@ impl Pipeline {
             .strip_suffix(">_count")
             .filter(|s| valid_name(s))
             .ok_or_else(|| invalid("expected a direct histogram>_count path"))?;
-        if siblings
+        let sibling = siblings
             .get(source)
-            .and_then(|v| v.get("histogram"))
-            .is_none()
-        {
-            return Err(invalid("bucket path requires a sibling numeric histogram"));
+            .ok_or_else(|| invalid("missing bucket source"))?;
+        let date_source = sibling.get("date_histogram").is_some();
+        if date_source && !matches!(kind, Kind::Sum | Kind::Average) {
+            return Err(invalid(
+                "date histograms support only sum_bucket and avg_bucket",
+            ));
+        }
+        if !date_source && sibling.get("histogram").is_none() {
+            return Err(invalid("bucket path requires a sibling histogram"));
         }
         Ok(Some(Self {
             name: name.to_owned(),
             source: source.to_owned(),
             kind,
+            date_source,
         }))
     }
     pub(super) fn type_keys(&mut self) {
-        self.source.insert_str(0, "histogram#");
+        self.source.insert_str(
+            0,
+            if self.date_source {
+                "date_histogram#"
+            } else {
+                "histogram#"
+            },
+        );
         self.name.insert_str(
             0,
             match self.kind {
