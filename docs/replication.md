@@ -216,3 +216,42 @@ cutover. Check version expiry and read back fresh revision tokens.
 Run `node benchmarks/identified-restore.mjs target/debug/rustsearch`
 to verify that the rs2 backup tool accepts rs2 and rejects rs3 without publishing chunks. It also checks five restore refusals, preserved live and deletion versions, stale
 writes and a subsequent recreation in a disposable local process.
+
+## Plan shard placement for a frozen dataset
+
+On main, use the local Node helper to plan a fixed set of virtual shards.
+Node names identify destinations in your own configuration. They are never
+interpreted as URLs or credentials.
+
+```js
+import {shardPlan} from './tools/shard-plan.mjs';
+const a = shardPlan(['east', 'north', 'south'], 64, 2);
+const b = shardPlan(['east', 'north', 'south', 'west'], 64, 2);
+console.log(a.route('item-0')); // shard 10, nodes north and south
+console.log(a.changes(b)); // ordered before and after placements
+```
+
+Use 1 to 32 unique lowercase ASCII node labels, starting with a letter
+and followed by up to 31 letters, digits or hyphens. Choose a power of
+two from 1 to 4096 for the shard count. Copies include the preferred
+destination and must fit on distinct nodes. Keep shard count and ID
+encoding fixed. The planner refuses comparisons across shard counts.
+
+For a nonempty Unicode ID of up to 512 UTF-8 bytes, take the low bits
+of the first big-endian 32-bit word of SHA-256 over `route-v1:` followed
+by the exact UTF-8 ID. For each shard, sort nodes by descending SHA-256
+of `place-v1:<decimal shard>:<label>` with ascending ASCII label as
+tie-breaker. This unweighted rendezvous scheme minimizes membership
+churn. It cannot balance hot keys or account for capacity or fault zones.
+The first node is a preference, never a lease or an elected leader.
+
+Run `node benchmarks/shard-plan.mjs target/debug/rustsearch` to rehearse
+with four disposable loopback servers. The test freezes 256 synthetic rows,
+creates two copies on three servers and checks every assigned ID and source.
+It stages 124 additional copies on the fourth server, then validates the
+expanded placement and the original placement again. Old copies remain.
+Only query assigned copies. Summing all physical counts would double count
+replicas and include retired placements. The helper does no network I/O,
+membership discovery, routing of live writes, quorum or automatic failover.
+A change plan assumes an authoritative frozen input and independent
+verification before switching clients. It is not OpenSearch shard routing.
