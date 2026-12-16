@@ -1020,7 +1020,11 @@ pub fn output(
                 row["fields"] = json!({ (field): [key] });
             }
             if let Some(keys) = h.sort {
-                row["sort"] = json!(keys);
+                row["sort"] = if request.sort.is_some() && request.cursor.is_none() {
+                    json!([keys.0])
+                } else {
+                    json!(keys)
+                };
                 row["_score"] = Value::Null;
             }
             row

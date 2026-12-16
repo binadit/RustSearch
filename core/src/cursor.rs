@@ -34,7 +34,9 @@ impl Index {
             .sort
             .as_ref()
             .ok_or_else(|| Error::Invalid("cursor requires a sort field".into()))?;
-        if request.from != 0 || self.field(&sort.field)?.1 != FieldType::Long {
+        if (request.cursor.is_some() && request.from != 0)
+            || self.field(&sort.field)?.1 != FieldType::Long
+        {
             return Err(Error::Invalid(
                 "cursor requires a long field and from=0".into(),
             ));
@@ -42,11 +44,22 @@ impl Index {
         if let Some((_, id)) = &cursor.after {
             validate_id(id)?;
         }
-        let (total, page) =
-            Self::candidates(sort, cursor, request.size, searcher, query, cancel, false)?;
+        let (total, page) = Self::candidates(
+            sort,
+            cursor,
+            if request.size == 0 {
+                0
+            } else {
+                request.from + request.size
+            },
+            searcher,
+            query,
+            cancel,
+            false,
+        )?;
         let mut remaining = 16 * 1024 * 1024;
-        let mut hits = Vec::with_capacity(page.len());
-        for (key, id, address) in page.into_sorted_vec() {
+        let mut hits = Vec::with_capacity(page.len().saturating_sub(request.from));
+        for (key, id, address) in page.into_sorted_vec().into_iter().skip(request.from) {
             cancel.check()?;
             let hit = self.cursor_hit(searcher, address, ordered(sort, key), id, &mut remaining)?;
             hits.push(hit);

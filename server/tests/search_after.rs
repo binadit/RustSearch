@@ -72,6 +72,24 @@ async fn stable_cursor_across_segments_absent_id_arrays_and_missing_extremes() {
             ],
         ),
     ] {
+        for from in [0, 2, 5, 6] {
+            let plain = call(
+                &api,
+                "POST",
+                "/items/_search",
+                json!({"sort":[{"n":order}],"from":from,"size":2,"_source":false}),
+                200,
+            )
+            .await;
+            let hits = plain["hits"]["hits"].as_array().unwrap();
+            assert_eq!(hits.len(), 2.min(expected.len() - from));
+            for (hit, (id, key)) in hits.iter().zip(expected.iter().skip(from)) {
+                assert_eq!(hit["_id"], *id);
+                assert_eq!(hit["sort"], json!([key]));
+                assert_eq!(hit["_score"], Value::Null);
+                assert!(hit.get("_source").is_none());
+            }
+        }
         let mut query = json!({"sort":[{"n":{"order":order}},{"_id":"asc"}],"size":1,"aggs":{"n":{"value_count":{"field":"n"}}}});
         for (id, value) in expected {
             let result = call(&api, "POST", "/items/_search", query.clone(), 200).await;
@@ -167,5 +185,5 @@ async fn reject_ambiguous_cursor_and_unsupported_sort() {
         200,
     )
     .await;
-    assert!(normal["hits"]["hits"][0].get("sort").is_none());
+    assert_eq!(normal["hits"]["hits"][0]["sort"], json!([1]));
 }

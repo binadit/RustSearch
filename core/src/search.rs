@@ -509,7 +509,7 @@ impl Index {
     }
 
     pub fn search(&self, request: &Search) -> Result<SearchResult> {
-        self.run_search(request, Cancellation::default())
+        self.run_search(request, Cancellation::default(), false)
     }
 
     /// Check for cancellation during scanning, hit loading and aggregation.
@@ -520,10 +520,26 @@ impl Index {
         request: &Search,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<SearchResult> {
-        self.run_search(request, Cancellation(Some(cancelled)))
+        self.run_search(request, Cancellation(Some(cancelled)), false)
     }
 
-    fn run_search(&self, request: &Search, cancel: Cancellation<'_>) -> Result<SearchResult> {
+    /// HTTP-compatible long ordering, including single-key offset requests.
+    /// Hit.sort retains the ID for internal tie-breaking. Existing embedded
+    /// search methods preserve their original first-value offset sorting.
+    pub fn search_with_long_keys(
+        &self,
+        request: &Search,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<SearchResult> {
+        self.run_search(request, Cancellation(Some(cancelled)), true)
+    }
+
+    fn run_search(
+        &self,
+        request: &Search,
+        cancel: Cancellation<'_>,
+        long_keys: bool,
+    ) -> Result<SearchResult> {
         cancel.check()?;
         if request.from.saturating_add(request.size) > 10_000
             || request.facets.len() + request.metrics.len() + request.filter_aggregations.len() > 16
@@ -572,6 +588,17 @@ impl Index {
             self.collapse_page(request, group, &searcher, &query, cancel)?
         } else if let Some(cursor) = &request.cursor {
             self.cursor_page(request, cursor, &searcher, &query, cancel)?
+        } else if long_keys
+            && let Some(sort) = &request.sort
+            && self.field(&sort.field)?.1 == FieldType::Long
+        {
+            self.cursor_page(
+                request,
+                &super::Cursor::default(),
+                &searcher,
+                &query,
+                cancel,
+            )?
         } else {
             self.offset_page(request, &searcher, &query, cancel)?
         };

@@ -11208,7 +11208,8 @@
           },
           "sort": {
             "type": "array",
-            "minItems": 2,
+            "description": "One long key for ordinary offset pages or a long and explicit ID for cursor pages.",
+            "minItems": 1,
             "maxItems": 2,
             "prefixItems": [
               {

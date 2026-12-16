@@ -1173,7 +1173,7 @@ async fn handle(
                 if typed_keys == Some(true) {
                     query::type_keys(&mut query, &mut terms, index.schema())?;
                 }
-                let result = index.search_checked(&query, cancelled)?;
+                let result = index.search_with_long_keys(&query, cancelled)?;
                 let mut out =
                     query::output(&query, name, result, terms, start.elapsed().as_millis())?;
                 if let Some(highlight) = highlight {

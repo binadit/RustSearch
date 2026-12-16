@@ -40,6 +40,21 @@ async function probe(port) {
     assert.equal(written.errors,false);
     let pages = 0;
     for (const [direction, rows] of Object.entries(expected)) {
+      // Tie order differs by engine without an explicit ID. Check both the
+      // global key order and each document's chosen value, independently.
+      const keys=new Map(rows);
+      for(const [from,size] of [[0,20],[2,4],[12,3],[13,1]]){
+        const {hits}=await call('POST','/_search',{sort:[{price:direction}],from,size,
+          _source:false,query:{term:{active:true}}});
+        assert.equal(hits.total.value,rows.length);
+        assert.deepEqual(hits.hits.map(h=>h.sort),rows.slice(from,from+size).map(([,value])=>[value]));
+        assert.equal(new Set(hits.hits.map(h=>h._id)).size,hits.hits.length);
+        for(const hit of hits.hits){
+          assert.deepEqual(hit.sort,[keys.get(hit._id)]);
+          assert.equal(hit._score,null);
+          assert.equal(hit._source,undefined);
+        }
+      }
       let search_after;
       const sort = [{price:direction},{_id:'asc'}];
       for (let offset=0;offset<=rows.length+1;offset+=2) {
@@ -57,7 +72,7 @@ async function probe(port) {
       const result = await call('POST','/_search',{sort, size:1,search_after:[5,'c'],query:{term:{active:true}}});
       assert.equal(result.hits.hits[0]._id,'dup');
     }
-    console.log(port, 'OK:',pages,'cursor pages including empty final pages, plus two absent cursor IDs');
+    console.log(port, 'OK:',pages,'cursor pages, two absent cursor IDs and eight single-key pages');
   } finally { await call('DELETE',''); }
 }
 assert.ok(process.argv.length >= 3, 'Usage: node benchmarks/search-after.mjs PORT [SECOND_PORT]');

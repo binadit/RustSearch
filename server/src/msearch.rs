@@ -130,7 +130,10 @@ fn run(
                         "unknown index".into(),
                     )
                 })?;
-                entry.read()?.index.search_checked(&query, &cancelled)?
+                entry
+                    .read()?
+                    .index
+                    .search_with_long_keys(&query, &cancelled)?
             };
             let mut out = query::output(&query, name, result, aggs, now.elapsed().as_millis())?;
             source.apply(&mut out)?;
