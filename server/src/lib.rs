@@ -759,7 +759,9 @@ async fn handle(
             bytes.len() <= 65536 && matches!(route, Some("_search" | "_count" | "_explain"));
         admission(&catalog.slots, &catalog.waiting, queueable).await?
     };
-    let charge = writing.then(|| catalog.waiting.charge(bytes.len()));
+    let charge = writing
+        .then(|| catalog.waiting.charge(bytes.len()))
+        .transpose()?;
     worker(slot, move |cancelled| {
         let _charge = charge;
         let name = path.get("index").ok_or_else(|| invalid("missing index"))?;

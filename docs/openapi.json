@@ -9297,7 +9297,7 @@
         "description": "Compressed or decoded body exceeds the route limit."
       },
       "Error429": {
-        "description": "No worker available within the queue limit, all request decoders busy or required gzip encoding at capacity.",
+        "description": "No worker available within the queue limit, indexing body budget exhausted (64 MiB per catalog), all request decoders busy or required gzip encoding at capacity.",
         "content": {
           "application/json": {
             "schema": {
@@ -15443,11 +15443,13 @@
           "indexing_body_bytes": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 67108864,
             "description": "Decoded document and bulk request body bytes held for admitted work, current sample."
           },
           "indexing_body_peak_bytes": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 67108864,
             "description": "Decoded document and bulk request body bytes held for admitted work, peak since catalog open."
           }
         },

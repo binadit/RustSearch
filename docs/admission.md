@@ -36,7 +36,7 @@ to exactly one counter.
 
 | Counter | Reason |
 | --- | --- |
-| `nonqueueable` | The request could not wait and its admission threshold was not met, including a write refused with one worker free. |
+| `nonqueueable` | The request could not wait and its admission threshold was not met, including a write refused with one worker free or over the indexing body budget. |
 | `queue_full` | All workers and waiting slots were occupied. |
 | `timeout` | A waiting request did not acquire a worker permit within 250 ms. |
 
@@ -97,6 +97,21 @@ from admission through the end of the blocking job, including parsing
 failures. Disconnecting does not remove a charge from a running job.
 A refused request has no charge. The sample and peak need not be taken
 at the same instant.
+
+The per-catalog budget is 64 MiB (67,108,864 bytes). The worker limit alone
+allowed 15 concurrent 8 MiB inputs, or 120 MiB. The budget admits up to
+eight maximum-size inputs while still allowing 15 simultaneous small
+writes that fit. The normal worker limit applies independently.
+
+After HTTP body extraction and any gzip decoding, the server reserves
+the entire decoded length atomically. An exact fit is accepted. A write
+that would cross the limit returns HTTP 429 with reason
+`indexing body budget exhausted` before dispatch to a worker. It increments
+`rejected.nonqueueable` once, leaves the current and peak byte counts
+unchanged and releases its worker slot. No part of a refused batch has
+been indexed. Reduce parallelism or batch size and retry with backoff.
+Charges expire automatically when processing ends. A bodyless delete
+requires no bytes but still needs indexing capacity.
 
 These counts describe logical input bytes. They exclude bodies still
 arriving, decompression buffers, allocation overhead, copies, reindex,

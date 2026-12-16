@@ -37,7 +37,7 @@ pub(super) async fn handle(
         ));
     }
     let slot = pressure::indexing(&catalog)?;
-    let charge = catalog.waiting.charge(bytes.len());
+    let charge = catalog.waiting.charge(bytes.len())?;
     worker(slot, move |_| {
         let _charge = charge;
         catalog.mirror.require_writer()?;
