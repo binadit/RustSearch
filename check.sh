@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 node benchmarks/documentation.mjs
 bash benchmarks/installer.sh
+bash benchmarks/release-staging.sh
 node benchmarks/assess.mjs
 node benchmarks/assess-https.mjs
 node --check benchmarks/export-security.mjs

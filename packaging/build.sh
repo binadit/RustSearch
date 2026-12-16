@@ -2,9 +2,15 @@
 # Release host: Apple Silicon macOS with Rust, cargo-zigbuild, Python 3 and Zig.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# The signer and both Linux archives consume files from this exact tree.
+export CARGO_TARGET_DIR="$PWD/target"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' server/Cargo.toml)
 out="target/dist/$version"
-mkdir -p "$out"
+mkdir -p target/dist
+if ! mkdir "$out"; then
+  echo "Refusing to reuse or overwrite $out. Choose a fresh release directory." >&2
+  exit 1
+fi
 python3 packaging/notices.py >"$out/THIRD-PARTY-NOTICES.txt"
 cargo build --locked --release -p rustsearch-server --target aarch64-apple-darwin
 cargo zigbuild --locked --release -p rustsearch-server --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
