@@ -1,7 +1,10 @@
 //! Inspect terms produced by the same tokenizer registry used for indexing.
 use super::{Error, FieldType, Index, Result, mapping::MAX_KEYWORD_BYTES};
 use serde::Serialize;
-use std::{collections::HashSet, sync::LazyLock};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
 use tantivy::schema::{IndexRecordOption, TextFieldIndexing, TextOptions};
 use tantivy::tokenizer::{
     AsciiFoldingFilter, Language, LowerCaser, RemoveLongFilter, SimpleTokenizer, Stemmer,
@@ -48,6 +51,11 @@ pub enum Analyzer<'a> {
         words: &'a [&'a str],
         lowercase: bool,
     },
+    /// One explicit replacement per source term, only for this request.
+    Synonym {
+        rules: &'a [&'a str],
+        lowercase: bool,
+    },
     Standard,
     FoldV1,
     DutchV1,
@@ -87,10 +95,21 @@ impl Analyzer<'_> {
         if text.len() > 16 * 1024 {
             return Err(Error::Invalid("analysis text exceeds 16 KiB".into()));
         }
-        let mut dictionary = None;
+        enum Filter<'a> {
+            Dictionary(HashSet<&'a str>),
+            Synonym(HashMap<&'a str, &'a str>),
+        }
+        let mut filter = None;
         let (mut tokenizer, keyword) = match self {
             Analyzer::Dictionary { words, lowercase } => {
-                dictionary = Some((word_set(words)?, lowercase));
+                filter = Some((Filter::Dictionary(word_set(words)?), lowercase));
+                (
+                    TextAnalyzer::builder(SimpleTokenizer::default()).build(),
+                    false,
+                )
+            }
+            Analyzer::Synonym { rules, lowercase } => {
+                filter = Some((Filter::Synonym(synonym_map(rules)?), lowercase));
                 (
                     TextAnalyzer::builder(SimpleTokenizer::default()).build(),
                     false,
@@ -131,7 +150,9 @@ impl Analyzer<'_> {
                     Analyzer::FoldV1 => FOLD_NAME,
                     Analyzer::DutchV1 => NL_NAME,
                     Analyzer::EnglishV1 => EN_NAME,
-                    Analyzer::Field(_) | Analyzer::Dictionary { .. } => return Err(Error::Corrupt),
+                    Analyzer::Field(_) | Analyzer::Dictionary { .. } | Analyzer::Synonym { .. } => {
+                        return Err(Error::Corrupt);
+                    }
                 };
                 (DEFAULTS.get(name).ok_or(Error::Corrupt)?, keyword)
             }
@@ -155,7 +176,7 @@ impl Analyzer<'_> {
                 .ok_or(Error::Corrupt)?;
             let start_offset = offset + gap.encode_utf16().count();
             let end_offset = start_offset + original.encode_utf16().count();
-            let token = Token {
+            let mut token = Token {
                 token: term.text.clone(),
                 start_offset,
                 end_offset,
@@ -168,8 +189,31 @@ impl Analyzer<'_> {
                 },
                 position: term.position,
             };
-            if let Some((words, lowercase)) = &dictionary {
-                expand(token, words, *lowercase, &mut tokens)?;
+            if let Some((filter, lowercase)) = &filter {
+                if token.end_offset - token.start_offset > 255 {
+                    return Err(Error::Invalid(
+                        "analysis token exceeds 255 UTF-16 units".into(),
+                    ));
+                }
+                if *lowercase {
+                    // Simple lowercase mapping, one code point per input point.
+                    token.token = token
+                        .token
+                        .chars()
+                        .map(|ch| ch.to_lowercase().next().unwrap_or(ch))
+                        .collect();
+                }
+                match filter {
+                    Filter::Dictionary(words) => expand(token, words, &mut tokens)?,
+                    Filter::Synonym(map) => {
+                        if let Some(&replacement) = map.get(token.token.as_str()) {
+                            token.token.clear();
+                            token.token.push_str(replacement);
+                            token.kind = "SYNONYM";
+                        }
+                        tokens.push(token);
+                    }
+                }
             } else {
                 tokens.push(token);
             }
@@ -197,25 +241,7 @@ fn word_set<'a>(words: &[&'a str]) -> Result<HashSet<&'a str>> {
     Ok(words.iter().copied().collect())
 }
 
-fn expand(
-    mut original: Token,
-    words: &HashSet<&str>,
-    lowercase: bool,
-    tokens: &mut Vec<Token>,
-) -> Result<()> {
-    if original.end_offset - original.start_offset > 255 {
-        return Err(Error::Invalid(
-            "compound token exceeds 255 UTF-16 units".into(),
-        ));
-    }
-    if lowercase {
-        // Simple lowercase mapping, one code point per input point.
-        original.token = original
-            .token
-            .chars()
-            .map(|ch| ch.to_lowercase().next().unwrap_or(ch))
-            .collect();
-    }
+fn expand(original: Token, words: &HashSet<&str>, tokens: &mut Vec<Token>) -> Result<()> {
     let text = &original.token;
     if text.encode_utf16().count() < 5 {
         tokens.push(original);
@@ -247,4 +273,33 @@ fn expand(
         }
     }
     Ok(())
+}
+
+fn synonym_map<'a>(rules: &[&'a str]) -> Result<HashMap<&'a str, &'a str>> {
+    if !(1..=128).contains(&rules.len()) {
+        return Err(Error::Invalid(
+            "expected 1 to 128 inline synonym rules".into(),
+        ));
+    }
+    let valid = |word: &str| {
+        (1..=32).contains(&word.len())
+            && word
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    };
+    let mut map = HashMap::with_capacity(rules.len());
+    for rule in rules {
+        let invalid =
+            || Error::Invalid("expected unique single-term rules like pc => computer".into());
+        if rule.len() > 68 {
+            return Err(invalid());
+        }
+        let (source, target) = rule.split_once("=>").ok_or_else(invalid)?;
+        let source = source.strip_suffix(' ').unwrap_or(source);
+        let target = target.strip_prefix(' ').unwrap_or(target);
+        if !valid(source) || !valid(target) || map.insert(source, target).is_some() {
+            return Err(invalid());
+        }
+    }
+    Ok(map)
 }

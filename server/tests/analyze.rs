@@ -321,3 +321,77 @@ async fn reject_unsupported_filters_and_never_truncate_compound_output() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn explicit_synonyms_are_single_pass_and_request_local() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    call(&api, "PUT", "/docs/_doc/1", json!({"subject":"PC"}), 201).await;
+    let rules = json!({"type":"synonym","synonyms":["pc => computer","computer=>device"]});
+    for path in ["/_analyze", "/docs/_analyze"] {
+        let result = call(
+            &api,
+            "POST",
+            path,
+            json!({"tokenizer":"standard","filter":["lowercase", rules],"text":"PC computer x"}),
+            200,
+        )
+        .await;
+        assert_eq!(
+            result,
+            json!({"tokens":[
+              {"token":"computer","start_offset":0,"end_offset":2,"position":0,"type":"SYNONYM"},
+              {"token":"device","start_offset":3,"end_offset":11,"position":1,"type":"SYNONYM"},
+              {"token":"x","start_offset":12,"end_offset":13,"position":2,"type":"<ALPHANUM>"}
+            ]})
+        );
+        let result = call(
+            &api,
+            "GET",
+            path,
+            json!({"tokenizer":"standard","filter":[rules],"text":"PC"}),
+            200,
+        )
+        .await;
+        assert_eq!(result["tokens"][0]["token"], "PC");
+        assert_eq!(
+            call(&api, "POST", path, json!({"text":"PC"}), 200).await["tokens"][0]["token"],
+            "pc"
+        );
+    }
+}
+
+#[tokio::test]
+async fn synonyms_reject_ambiguous_or_unbounded_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let rules: Vec<_> = (0..128).map(|i| format!("a{i}=>b")).collect();
+    let body = |text: &str, synonyms: Value| json!({"text":text,"tokenizer":"standard","filter":[{"type":"synonym","synonyms":synonyms}]});
+    for synonyms in [
+        json!([]),
+        json!(["x,y"]),
+        json!(["x,y=>z"]),
+        json!(["x=>y z"]),
+        json!(["x=>"]),
+        json!(["=>z"]),
+        json!(["X=>y"]),
+        json!(["x=>y", "x => z"]),
+        json!(["x=>y=>z"]),
+        json!([format!("x=>{}", "a".repeat(33))]),
+        json!([format!("x{}=>y", " ".repeat(80))]),
+        json!([null]),
+        json!([rules.clone(), vec!["x=>z".into()]].concat()),
+    ] {
+        call(&api, "POST", "/_analyze", body("x", synonyms), 400).await;
+    }
+    let mut extra = body("x", json!(["x=>z"]));
+    extra["filter"][0]["expand"] = json!(false);
+    call(&api, "POST", "/_analyze", extra, 400).await;
+    for (text, code) in [
+        ("a127".to_string(), 200),
+        ("x".repeat(256), 400),
+        ("x ".repeat(4097), 400),
+    ] {
+        call(&api, "POST", "/_analyze", body(&text, json!(rules)), code).await;
+    }
+}

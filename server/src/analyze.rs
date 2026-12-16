@@ -65,24 +65,27 @@ async fn run(
                 Some([lower, dictionary]) if lower == "lowercase" => (dictionary, true),
                 _ => {
                     return Err(invalid(
-                        "expected optional lowercase then one dictionary_decompounder",
+                        "expected optional lowercase then one synonym or dictionary_decompounder filter",
                     ));
                 }
             };
-            query::object(filter, &["type", "word_list"])?;
-            if filter["type"] != "dictionary_decompounder" {
-                return Err(invalid("expected dictionary_decompounder"));
-            }
-            words = filter["word_list"]
+            let (key, limit) = match filter["type"].as_str() {
+                Some("dictionary_decompounder") => ("word_list",256),
+                Some("synonym") => ("synonyms",128),
+                _ => return Err(invalid("unsupported analysis filter")),
+            };
+            query::object(filter, &["type", key])?;
+            words = filter[key]
                 .as_array()
-                .filter(|v| v.len() <= 256)
-                .ok_or_else(|| invalid("expected up to 256 dictionary words"))?
+                .filter(|v| v.len() <= limit)
+                .ok_or_else(|| invalid("invalid or oversized inline analysis list"))?
                 .iter()
                 .map(query::string)
                 .collect::<Result<Vec<_>>>()?;
-            Analyzer::Dictionary {
-                words: &words,
-                lowercase,
+            if key == "synonyms" {
+                Analyzer::Synonym { rules:&words,lowercase }
+            } else {
+                Analyzer::Dictionary {words:&words,lowercase}
             }
         } else {
             match (body.get("field"), body.get("analyzer")) {

@@ -12054,6 +12054,9 @@
             }
           },
           {
+            "$ref": "#/components/schemas/SynonymRequest"
+          },
+          {
             "$ref": "#/components/schemas/DecompoundRequest"
           }
         ]
@@ -13911,6 +13914,9 @@
             ]
           },
           {
+            "$ref": "#/components/schemas/SynonymRequest"
+          },
+          {
             "$ref": "#/components/schemas/DecompoundRequest"
           }
         ]
@@ -15688,6 +15694,71 @@
           "timed_out",
           "hits",
           "_scroll_id"
+        ]
+      },
+      "SynonymRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "tokenizer": {
+            "const": "standard"
+          },
+          "filter": {
+            "oneOf": [
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 1,
+                "items": {
+                  "$ref": "#/components/schemas/SynonymFilter"
+                }
+              },
+              {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "prefixItems": [
+                  {
+                    "const": "lowercase"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SynonymFilter"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "text",
+          "tokenizer",
+          "filter"
+        ]
+      },
+      "SynonymFilter": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "synonym"
+          },
+          "synonyms": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128,
+            "description": "Unique source terms. Single-pass explicit replacements only.",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9]{1,32} ?=> ?[a-z0-9]{1,32}$"
+            }
+          }
+        },
+        "required": [
+          "type",
+          "synonyms"
         ]
       },
       "DecompoundRequest": {
