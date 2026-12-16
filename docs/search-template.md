@@ -52,3 +52,38 @@ Run `node benchmarks/search-template.mjs` with Node.js 22.13+ for
 offline validation. Append one or two disposable loopback ports to
 also verify seven result sets on each server. The probe creates six
 synthetic offers and deletes its own temporary index.
+
+## Match incoming offers against saved filters
+
+Import `percolator` from `tools/search-template.mjs` to match one event
+against up to 256 named subscriptions in your application, without
+storing or sending the event.
+
+```js
+import {percolator} from './tools/search-template.mjs';
+const match = percolator({
+  index:'offers', size:10,
+  fields:{brand:'keyword', stock:'boolean', cents:'lte'}
+}, {
+  standard:{brand:'Nova', stock:true, cents:1000},
+  premium:{brand:'Nova', stock:true, cents:2000}
+});
+match({brand:'Nova',stock:true,cents:1001}); // ['premium']
+```
+
+All subscriptions use the same template. Every field must match.
+Keywords are case sensitive, booleans are strict and the incoming
+integer must be at most the subscribed limit. Project the event onto
+the template fields first. Missing fields yield no matches. Null,
+arrays, unknown fields and invalid types throw TypeError. Analyzed text
+is unsupported. Use subscription names following the field name rules.
+The template index and size are validated for reuse in forward searches.
+The local scan returns all matching names in declaration order regardless
+of page size. Recompile when subscriptions change and isolate each
+tenant's authorized subscriptions in a separate matcher.
+
+This is a client helper. It does not add a percolator mapping or a
+percolate endpoint to RustSearch. Run `node benchmarks/percolate.mjs`
+offline, or append disposable RustSearch and OpenSearch ports in that
+order. The probe checks four equivalent forward searches on each engine
+and seven native OpenSearch percolations using temporary indexes.
