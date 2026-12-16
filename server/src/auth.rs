@@ -18,6 +18,7 @@ struct Key {
 const ADMISSION: &str = "/_rustsearch/admission";
 
 enum Role {
+    Source(rustsearch_server::SourceGrant),
     Admin,
     Monitor,
     Scoped {
@@ -35,7 +36,7 @@ impl Access {
         };
         let text = read_private_file(path)?;
         let mut keys: Vec<Key> = Vec::new();
-        const INVALID: &str = "invalid auth file, expected unique 64-character lowercase hex tokens followed by admin, monitor or read:INDEX / write:INDEX grants";
+        const INVALID: &str = "invalid auth file, expected unique 64-character lowercase hex tokens followed by admin, monitor or source:INDEX:ID:FIELDS or read:INDEX / write:INDEX grants";
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let mut fields = line.split_ascii_whitespace();
             let token: [u8; 64] = fields
@@ -54,6 +55,12 @@ impl Access {
             }
             let first = fields.next().ok_or(INVALID)?;
             let role = match first {
+                value if value.starts_with("source:") => {
+                    if fields.next().is_some() {
+                        return Err(INVALID);
+                    }
+                    Role::Source(rustsearch_server::SourceGrant::parse(&value[7..]).ok_or(INVALID)?)
+                }
                 "admin" | "monitor" => {
                     if fields.next().is_some() {
                         return Err(INVALID);
@@ -142,6 +149,7 @@ impl Role {
     fn permits(&self, method: &Method, path: &str, public: bool) -> bool {
         let (read, write) = match self {
             Self::Admin => return true,
+            Self::Source(grant) => return method == Method::GET && grant.matches(path),
             Self::Monitor => {
                 return path == ADMISSION && matches!(*method, Method::GET | Method::HEAD);
             }
@@ -256,6 +264,7 @@ async fn authorize_request(
             path,
             "/_dashboard" | "/_dashboard/app.css" | "/_dashboard/app.js"
         );
+    let mut projected = false;
     let physical = req.headers().contains_key(physical::HEADER);
     if physical && (access.0.is_none() || public) {
         return StatusCode::FORBIDDEN.into_response();
@@ -291,7 +300,13 @@ async fn authorize_request(
         {
             return StatusCode::FORBIDDEN.into_response();
         }
-        if path == ADMISSION {
+        if let Role::Source(grant) = &key.role {
+            if req.uri().query().is_some() {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            req.extensions_mut().insert(grant.clone());
+            projected = true;
+        } else if path == ADMISSION {
             // Only admin and monitor can pass permits() on this exact path.
             req.extensions_mut()
                 .insert(rustsearch_server::AdminAdmission);
@@ -306,6 +321,19 @@ async fn authorize_request(
     req.headers_mut().remove(header::AUTHORIZATION);
     req.headers_mut().remove(header::ORIGIN);
     let mut response = next.run(req).await;
+    if projected
+        && response
+            .extensions()
+            .get::<rustsearch_server::ProjectedSource>()
+            .is_none()
+    {
+        let status = match response.status() {
+            StatusCode::TOO_MANY_REQUESTS => StatusCode::TOO_MANY_REQUESTS,
+            status if status.is_server_error() => StatusCode::SERVICE_UNAVAILABLE,
+            _ => StatusCode::FORBIDDEN,
+        };
+        return status.into_response();
+    }
     if physical && response.status() == StatusCode::OK {
         response
             .headers_mut()

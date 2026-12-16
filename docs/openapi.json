@@ -715,7 +715,8 @@
         "operationId": "getSource",
         "summary": "Fetch the original document",
         "x-required-grant": "read:{index}",
-        "description": "Required grant when authentication is enabled: read:{index}.",
+        "x-projected-grant": "source:{index}:{id}:FIELDS",
+        "description": "Full source requires read:{index} when authenticated. On main the CLI also accepts a single source grant for this exact physical index and document. It returns only the named scalar fields. Missing or non-scalar selections return 403.",
         "responses": {
           "200": {
             "description": "Success",

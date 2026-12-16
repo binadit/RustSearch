@@ -35,6 +35,8 @@ mod replication;
 mod search_pipeline;
 mod segments;
 mod source_filter;
+mod source_grant;
+pub use source_grant::{ProjectedSource, SourceGrant};
 mod stats;
 mod streams;
 mod suggest;
@@ -752,15 +754,18 @@ async fn worker(
     receiver.await.map_err(|_| ApiError::internal())?
 }
 
+type RequestGrants = (
+    Option<axum::Extension<ScopedGrant>>,
+    Option<axum::Extension<PitOwner>>,
+    Option<axum::Extension<SourceGrant>>,
+);
+
 async fn handle(
     State(catalog): State<Arc<Catalog>>,
     Path(path): Path<HashMap<String, String>>,
     (method, uri): (Method, axum::http::Uri),
     Query(options): Query<Vec<(String, String)>>,
-    (scoped, owner): (
-        Option<axum::Extension<ScopedGrant>>,
-        Option<axum::Extension<PitOwner>>,
-    ),
+    (scoped, owner, source_grant): RequestGrants,
     headers: axum::http::HeaderMap,
     bytes: Bytes,
 ) -> Result<Response> {
@@ -804,6 +809,16 @@ async fn handle(
         .transpose()?;
     let task = worker(slot, move |cancelled| {
         let _charge = charge;
+        if let Some(axum::Extension(grant)) = source_grant {
+            if method != Method::GET
+                || !grant.matches(uri.path())
+                || uri.query().is_some()
+                || !bytes.is_empty()
+            {
+                return Ok(StatusCode::FORBIDDEN.into_response());
+            }
+            return grant.project(&catalog);
+        }
         let name = path.get("index").ok_or_else(|| invalid("missing index"))?;
         let action = match uri.path().split('/').nth(2) {
             Some("_mappings") => "_mapping",

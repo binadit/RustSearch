@@ -58,3 +58,44 @@ and a valid reader for the other index must produce empty 401 and 403 responses
 respectively, also with `no-store`. It checks response headers and bodies for
 the generated tokens. This local test covers neither intermediary cache behavior
 nor field-level permissions or external identity providers.
+
+## Restrict one token to selected fields on a single document
+
+On main, the Unix CLI accepts a standalone grant with the following
+syntax after the token in the private file.
+
+```text
+source:items:one:label,amount
+```
+
+This allows exactly `GET /items/_source/one` without query parameters
+or a body. The response is a JSON object containing only `label` and
+`amount`. Both fields must exist at the top level and each value must
+be a string, number, boolean or null. A missing field, array, object,
+unknown document or unresolved physical index produces an empty 403.
+Source selection occurs under the catalog read lock before serialization.
+A successful response must carry an internal projection marker before
+the CLI can release it. Storage errors can produce 503.
+
+- Use one grant per token. Combining it with another grant is rejected
+  at startup. Never distribute an ordinary read token alongside it.
+- Use an existing physical index name. Aliases and data streams are
+  unsupported. The document ID starts with an ASCII letter or digit and
+  contains at most 128 ASCII letters, digits, dots, underscores or hyphens.
+- List 1 to 16 distinct case-sensitive fields separated by commas.
+  Each starts with an ASCII letter and contains up to 64 ASCII letters,
+  digits or underscores. There is no wildcard or nested path syntax.
+- The grant has no search, counts, suggestions, multi-get, write or
+  other document access. It does not configure the embedded API, MCP
+  adapter, external identity provider or OpenSearch Security plugin.
+
+The grant binds names. Updates change what the reader receives. Reusing an
+index name or ID can expose a replacement document. Revoke the grant before
+reallocating a name, repurposing a field or changing ownership. Keep private
+fields out of selected scalar values. This feature does not inspect their
+contents. Restrict access to all writers and trust only local operators.
+Grant changes need a restart. Older binaries reject this file syntax.
+
+Run `node benchmarks/source-grant.mjs target/debug/rustsearch` on a
+disposable local process to exercise the selection, denials, alias,
+field shape changes and an unrestricted admin read.
