@@ -515,3 +515,42 @@ On 2026-12-16 the Linux x86-64 smoke run completed all four imports of
 each restart. The largest observed service memory sample was 2,480,427,008
 bytes. The retained local smoke log including the launcher's exit marker
 has SHA-256 `2555545945371401a48fff44f6c938526e113ab54c37659a28090891eb1067e5`.
+
+### Four-CPU 1M result, 16 December 2026
+
+Runner 59c964c on the same Linux x86-64 build host used the same
+RustSearch executable as the two-CPU import comparison (SHA-256
+`471a33c9f79a9b7228e8d43bfabd068ad56f25cf31051442ababa76c10eac927`).
+The preflight saw 12 logical CPUs and about 60 GiB available memory.
+The service exited 0. Each import processed 121,377,890 input bytes
+with SHA-256 `0c38467d9c5d354abb7a06937e4886940ed15d4eb5845112d61664b66a61ac78`.
+All four restarts confirmed 1,000,000 documents and the same five
+source and EAN samples as the two-CPU trial.
+
+| Order | Engine | Policy | Startup s | Bulk s | Build s | Documents/s |
+| ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 1 | RustSearch | each | 0.273 | 109.813 | 115.731 | 8,641 |
+| 2 | RustSearch | final | 0.168 | 95.964 | 100.850 | 9,916 |
+| 3 | OpenSearch 3.9.0 | each | 44.553 | 93.926 | 101.978 | 9,806 |
+| 4 | OpenSearch 3.9.0 | final | 36.829 | 60.198 | 72.211 | 13,848 |
+
+| Engine | Peak sampled service bytes | Server RSS bytes | Peak sampled data bytes |
+| --- | ---: | ---: | ---: |
+| RustSearch | 1,639,149,568 | 406,138,880 | 59,876,462 |
+| OpenSearch | 2,793,164,800 | 1,469,423,616 | 203,732,500 |
+
+These peaks span both policies. The local log including the exit marker
+has SHA-256 `f088ab06f379e67c5a9573e2ab4c2c51eb31eae7e5c34e51862fa4a4bdc798b8`.
+Treat this as a single fixed-order observation. The final policy ran
+second for both engines and could benefit from warmer caches. Neither
+RustSearch build improved over the two-CPU observation.
+
+For planning, multiply each pair of build times by 50 for scale and
+two for the rebuild. This gives 6.05 hours for each-batch refresh and
+4.81 hours for final refresh before startup, verification and searches.
+Multiplying sampled data peaks by 50 gives about 2.79 GiB for RustSearch
+and 9.49 GiB for OpenSearch. Actual merge peaks and RSS may scale
+differently. Neither the four-hour profile nor the 8 GiB data guard
+has demonstrated sufficient margin. No 50M run was started. A larger
+trial would first need an isolated intermediate capacity measurement
+and a separately agreed run window.
