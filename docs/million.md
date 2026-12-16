@@ -379,6 +379,54 @@ These are single calibration runs. Build times exclude startup. The
 100k builds total 61.134 seconds. A simple 500-fold extrapolation gives
 about 8.5 hours for the builds alone, beyond the four-hour unit deadline.
 Startup costs, JVM warmup, merges and dataset size make linear scaling
-unreliable. Do not schedule 50M on that assumption. Neither 1M nor larger
-isolated profiles were measured here. Reassess the time budget on a
-dedicated host before increasing the size.
+unreliable. Use the larger calibration below to reassess the budget.
+
+### Isolated million-product calibration, 16 December 2026
+
+Run `sudo bash benchmarks/isolated-linux.sh 1m < bundle.tar > 1m.log 2>&1`
+with the 644d017 launcher and the same executable and bundle as at 100k.
+This profile uses the two-CPU service, tmpfs and 900-second deadline
+described above. The completed input streams contain 121,377,890 bytes
+each with SHA-256
+`0c38467d9c5d354abb7a06937e4886940ed15d4eb5845112d61664b66a61ac78`.
+
+RustSearch imported the million documents in 96.604 s and rebuilt them
+in 100.819 s. Sampled peaks were 403,972,096 bytes of server RSS,
+282,427,392 bytes of client RSS, 59,227,942 bytes of data and
+1,712,332,800 bytes for the service.
+
+RustSearch completed 26,556 requests successfully and rejected 2,594
+with HTTP 429. The 2,000 serial requests and 150 warmup requests all
+succeeded. The table counts rejections separately for each set of
+1,500 attempts, without retries. The second round ran in reverse order.
+
+| Workers | Round 1 | Round 2 | Round 3 | Rejected out of 4,500 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0 | 0 | 0 | 0 |
+| 10 | 0 | 0 | 0 | 0 |
+| 25 | 0 | 0 | 0 | 0 |
+| 50 | 10 | 0 | 31 | 41 (0.91%) |
+| 100 | 217 | 220 | 464 | 901 (20.02%) |
+| 150 | 414 | 558 | 680 | 1,652 (36.71%) |
+
+OpenSearch imported the same documents in 126.353 s. The stopped import
+directory measured 45,534,284 bytes. This is a point measurement.
+The 900-second service deadline interrupted round 3 at concurrency 1,
+request index 814. The runner exited 1 and systemd recorded a timeout.
+Only completed rows count. All 20,150 recorded OpenSearch requests
+succeeded, including both complete rounds at every level, with zero
+HTTP 429s. Across those same rows RustSearch returned 1,419 HTTP 429s.
+The interrupted round, OpenSearch rebuild and its final per-engine
+resource samples are unavailable. The service memory peak observed
+before timeout was 2,749,808,640 bytes with no recorded OOM events
+at that sample. This partial run cannot establish overall throughput
+parity or the cause of the rejections.
+
+Keep 50M on hold. Four builds of 50 million documents in four hours
+require at least 13,889 documents/s across the sequential builds before
+allowing time for queries, restarts or setup. Observed rates were 10,352
+and 9,919 documents/s for RustSearch and 7,914 documents/s for the
+OpenSearch import. At unchanged rates these three phases alone would
+take about 4.50 hours (323.776 s times 50). This is a budget check,
+not a forecast. Test the cost of refreshing after each bulk separately
+before considering another large run. Keep the existing resource limits.
