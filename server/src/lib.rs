@@ -1143,11 +1143,17 @@ async fn handle(
                     )?)
                     .into_response());
                 }
-                if body["query"].get("knn").is_some() {
+                let fusion = body["query"].get("rustsearch_rrf").is_some();
+                if fusion || body["query"].get("knn").is_some() {
                     if pipeline.is_some() {
                         return Err(invalid("search pipelines do not support knn"));
                     }
-                    let result = index.knn_checked(vectors::parse(&body)?, cancelled)?;
+                    let result = if fusion {
+                        let (req, text) = vectors::rrf(&body)?;
+                        index.rrf_checked(req, text, cancelled)?
+                    } else {
+                        index.knn_checked(vectors::parse(&body)?, cancelled)?
+                    };
                     return Ok(Json(query::output(
                         &rustsearch_core::Search::default(),
                         name,

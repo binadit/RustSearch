@@ -1938,6 +1938,9 @@
                       },
                       {
                         "$ref": "#/components/schemas/KnnRequest"
+                      },
+                      {
+                        "$ref": "#/components/schemas/RrfRequest"
                       }
                     ]
                   },
@@ -2106,6 +2109,9 @@
                       },
                       {
                         "$ref": "#/components/schemas/KnnRequest"
+                      },
+                      {
+                        "$ref": "#/components/schemas/RrfRequest"
                       }
                     ]
                   },
@@ -13243,6 +13249,50 @@
           "buckets"
         ],
         "additionalProperties": false
+      },
+      "RrfRequest": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "object",
+            "properties": {
+              "rustsearch_rrf": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "maxProperties": 1,
+                    "additionalProperties": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    }
+                  },
+                  "knn": {
+                    "$ref": "#/components/schemas/KnnRequest/properties/query/properties/knn"
+                  }
+                },
+                "required": [
+                  "text",
+                  "knn"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "rustsearch_rrf"
+            ],
+            "additionalProperties": false
+          },
+          "size": {
+            "$ref": "#/components/schemas/KnnRequest/properties/size"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false,
+        "description": "RustSearch extension. Shared term prefilter, top k per branch, reciprocal rank fusion with constant 60, size <= k."
       },
       "KnnRequest": {
         "type": "object",

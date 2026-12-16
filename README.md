@@ -202,7 +202,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Date histograms](docs/date-histogram.md) (main only) | UTC, fixed offsets or local days in five named zones | Up to 1,024 positions. Named zones track daylight saving for calendar days in 1970 through 2099. |
 | [Bucket pipelines](docs/bucket-pipeline.md) (main only) | Summaries, cumulative sums and differences over numeric histogram counts | Includes empty buckets when present and returns all tied extrema. |
 | [Numeric histograms](docs/histogram.md) (main only) | Top-level histogram over long or double fields | Up to 1,024 positions, counting a document once per bucket. |
-| [Exact vector search](docs/vectors.md) (main only) | knn on one mapped field | Squared L2 with one optional term filter. No approximate graph or embedding generation. |
+| [Exact vector search](docs/vectors.md) (main only) | knn on one mapped field or rustsearch_rrf | Squared L2 with one optional term filter. Rank fusion shares the filter with text search. No approximate graph or embedding generation. |
 | [Field weights](docs/field-boost.md) (main only) | multi_match with title^3 | Add weighted matches per token. All query tokens must match. |
 | [Multi-index search](docs/multi-search.md) (main only) | GET or POST /first,second/_search | Admin only. Match all or filter by one exact keyword term, sort by a long field. No score merging or aggregations. |
 | [Multi-index counts](docs/multi-count.md) (main only) | GET or POST /first,second/_count | Admin only. Up to 16 physical indexes. A missing target fails the request. |

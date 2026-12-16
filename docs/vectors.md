@@ -63,9 +63,31 @@ for the top k. A client-supplied filter is never an authorization boundary.
   copies existing coordinates and mapping. To change the model or dimension,
   create a new mapped index and supply fresh vectors.
 
-No approximate graph, cosine similarity, embeddings service, hybrid ranking,
+No approximate graph, cosine similarity, embeddings service,
 script execution, aggregations on k-NN results or multi-search vector queries
 are supported in this subset.
+
+## Combine text with vectors
+
+On main, use the RustSearch-specific `rustsearch_rrf` query on one physical index. This is a separate interface from OpenSearch search pipelines. For example, a reader might ask how to change the paper drawer while the manual calls it a paper tray. The application supplies the question vector. The lexical branch can also use a known product reference.
+
+```json
+{
+  "size": 3,
+  "query": {
+    "rustsearch_rrf": {
+      "text": {"title": "paper tray"},
+      "knn": {"point": {"vector": [0.5, 0, 1], "k": 10, "filter": {"term": {"section": "repair"}}}}
+    }
+  }
+}
+```
+
+The optional term filter inside `knn` applies to **both** branches. A text field requires all analyzed tokens. A keyword field matches the trimmed input as one term. Use a separate exact lookup to verify a reference since the vector branch may return other IDs. A document without a vector may rank through text alone.
+
+The engine pins one reader, takes up to k hits per branch, then combines their ranks by document ID. A match at rank r (starting at 1) adds `1 / (60 + r)`. Equal scores break by ascending ID. Only final hits load source documents. The total counts the candidate union (at most 2k), even if size is zero. Size defaults to the smaller of k and 10 and cannot exceed k. The vector scan limits still apply. No aggregations, paging, pipelines or multi-search are supported for this query.
+
+These tests use supplied coordinates and synthetic text. They verify fusion and filtering. They do not measure an embedding model's ability to recognize paraphrases.
 
 ## Reproduce the comparison
 

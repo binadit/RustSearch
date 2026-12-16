@@ -524,6 +524,11 @@ def vector_examples(spec, port, tokens, compress):
         Draft202012Validator({"components":spec["components"], "$ref":"#/components/schemas/SearchResponse"}).validate(response)
         if [item["_id"] for item in response["hits"]["hits"]] != ["b"]:
             raise AssertionError("Vector prefilter failed")
+        fusion = {"query":{"rustsearch_rrf":{"text":{"group":"east"}, **request["query"]}}}
+        reply = send(method, "/_search", fusion, "RrfRequest", 200)
+        Draft202012Validator({"components":spec["components"], "$ref":"#/components/schemas/SearchResponse"}).validate(reply)
+        if [item["_id"] for item in reply["hits"]["hits"]] != ["b"] or reply["hits"]["total"]["value"] != 1:
+            raise AssertionError("Rank fusion must filter both branches")
 
 
 def main():

@@ -90,7 +90,7 @@ pub(super) fn filter(field: Field, kind: FieldType, value: &Value) -> Result<Box
 }
 
 impl Index {
-    fn text_query(
+    pub(super) fn text_query(
         &self,
         q: &str,
         fields: &[String],

@@ -203,3 +203,53 @@ async fn vector_fields_preserve_lexical_queries_and_typed_filters() {
     empty["size"] = json!(0);
     assert_eq!(ids(&api, "old", empty, &[]).await["total"]["value"], 2);
 }
+
+#[tokio::test]
+async fn fuse_ranks_on_one_index_with_shared_filter_and_exact_references() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let mut schema = mapping();
+    schema["mappings"]["properties"]["title"] = json!({"type":"text"});
+    schema["mappings"]["properties"]["code"] = json!({"type":"keyword"});
+    send(&api, "PUT", "/manuals", schema, 200).await;
+    for (id, title, point, group) in [
+        ("a", "paper jam", json!([1, 0]), "v1"),
+        ("b", "sheet stuck", json!([0, 0]), "v1"),
+        ("c", "paper jam", Value::Null, "v1"),
+        ("d", "paper jam", json!([0, 0]), "v2"),
+    ] {
+        send(
+            &api,
+            "PUT",
+            &format!("/manuals/_doc/{id}"),
+            json!({"title":title,"point":point,"group":group,"code":id}),
+            201,
+        )
+        .await;
+    }
+    let q = json!({"query":{"rustsearch_rrf":{"text":{"title":"paper jam"},"knn":{"point":{"vector":[0,0],"k":3,"filter":{"term":{"group":"v1"}}}}}}});
+    let hits = ids(&api, "manuals", q.clone(), &["a", "b", "c"]).await;
+    assert_eq!(hits["total"]["value"], 3);
+    assert!((hits["hits"][0]["_score"].as_f64().unwrap() - (1.0 / 61.0 + 1.0 / 62.0)).abs() < 1e-7);
+    let mut one = q.clone();
+    one["size"] = json!(1);
+    one["query"]["rustsearch_rrf"]["text"] = json!({"code":"a"});
+    ids(&api, "manuals", one, &["a"]).await;
+    let mut tie = q.clone();
+    tie["query"]["rustsearch_rrf"]["text"] = json!({"code":"c"});
+    tie["query"]["rustsearch_rrf"]["knn"]["point"]["k"] = json!(1);
+    assert_eq!(ids(&api, "manuals", tie, &["b"]).await["total"]["value"], 2);
+    for (key, value) in [
+        ("text", json!({"title":" "})),
+        ("text", json!({"title":"paper","code":"a"})),
+        ("text", json!({"unknown":"x"})),
+        ("extra", json!(true)),
+        ("knn", json!({})),
+    ] {
+        let mut bad = q.clone();
+        bad["query"]["rustsearch_rrf"][key] = value;
+        send(&api, "POST", "/manuals/_search", bad, 400).await;
+    }
+    send(&api, "DELETE", "/manuals/_doc/a", "", 200).await;
+    ids(&api, "manuals", q, &["b", "c"]).await;
+}

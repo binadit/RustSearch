@@ -50,7 +50,7 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | Explain a score (main only) | POST /{index}/_explain/{id} with a query | Use [matched](docs/explain.md) to check inclusion. Descriptions can contain query terms. Keep them private. |
 | Match one variant (main only) | POST /{index}/_search with [one nested clause](docs/nested.md) | Verify the explicit nested mapping. Put all child predicates in one bool.filter with score_mode none. Hits count parents. |
 | Require a subset of terms (main only) | [minimum_should_match](docs/minimum-match.md) in bool or text match | Keep mandatory criteria in a filter. Use exact keyword terms for identifiers. |
-| Find similar vectors (main only) | [knn](docs/vectors.md) via index-scoped _search | Supply vectors from the same model and dimension. Similarity does not verify an identifier. |
+| Find similar vectors (main only) | [knn](docs/vectors.md) via index-scoped _search | Supply vectors from the same model and dimension. Use rustsearch_rrf for text plus vectors. Verify identifiers separately. |
 | Weight title matches (main only) | [multi_match](docs/field-boost.md) with title^3 | Check scores with _explain. Matching fields contribute additively. |
 | Page across indexes (main only) | [multi-index search](docs/multi-search.md) | Admin only. Use match_all or one exact keyword term and a shared long sort. Ascending ID and index break ties. |
 | Count across indexes (main only) | [multi-index count](docs/multi-count.md) | Requires admin access and 2 through 16 distinct physical names. Never escalate a scoped grant. |

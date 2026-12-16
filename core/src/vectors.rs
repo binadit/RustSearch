@@ -3,8 +3,12 @@
 use super::{Error, FieldType, Index, Result, SearchResult, Value, cancel::Cancellation, search};
 use std::collections::{BTreeMap, BinaryHeap};
 use tantivy::{
-    DocAddress, TERMINATED, TantivyDocument,
-    query::{AllQuery, EnableScoring, Query},
+    DocAddress, Order, TERMINATED, TantivyDocument,
+    collector::{
+        TopDocs,
+        sort_key::{SortBySimilarityScore, SortByString},
+    },
+    query::{AllQuery, BooleanQuery, ConstScoreQuery, EnableScoring, Query},
     schema::{Field, Schema},
 };
 
@@ -88,12 +92,35 @@ impl Index {
 
     /// Exhaustive scoring within explicit scan limits. Never return partial neighbors.
     pub fn knn_checked(&self, req: Knn<'_>, cancelled: &dyn Fn() -> bool) -> Result<SearchResult> {
-        self.vector_scan(req, Cancellation(Some(cancelled)), MAX_DOCS, MAX_COMPONENTS)
+        self.vector_scan(
+            req,
+            None,
+            Cancellation(Some(cancelled)),
+            MAX_DOCS,
+            MAX_COMPONENTS,
+        )
+    }
+
+    /// Fuse the top k from both branches on one searcher, sharing the term filter.
+    pub fn rrf_checked(
+        &self,
+        req: Knn<'_>,
+        text: (&str, &str),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<SearchResult> {
+        self.vector_scan(
+            req,
+            Some(text),
+            Cancellation(Some(cancelled)),
+            MAX_DOCS,
+            MAX_COMPONENTS,
+        )
     }
 
     fn vector_scan(
         &self,
         req: Knn<'_>,
+        text: Option<(&str, &str)>,
         cancel: Cancellation<'_>,
         max_docs: usize,
         mut remaining: usize,
@@ -124,6 +151,14 @@ impl Index {
         } else {
             Box::new(AllQuery)
         };
+        let lexical = text
+            .map(|(field, q)| {
+                if q.trim().is_empty() {
+                    return Err(Error::Invalid("expected non-empty text".into()));
+                }
+                self.text_query(q, &[field.to_owned()], None, true)
+            })
+            .transpose()?;
         let searcher = self.reader.searcher();
         let weight = filter.weight(EnableScoring::disabled_from_searcher(&searcher))?;
         let column = column(req.field, n);
@@ -187,12 +222,47 @@ impl Index {
                 }
             }
         }
-        let total = best.len();
+        let ranked = if let Some(lexical) = lexical {
+            // The identical filter constrains both branches, without adding lexical score.
+            let query = BooleanQuery::intersection(vec![
+                lexical,
+                Box::new(ConstScoreQuery::new(filter, 0.0)),
+            ]);
+            let top = TopDocs::with_limit(req.k).order_by((
+                (SortBySimilarityScore, Order::Desc),
+                (SortByString::for_field("_id"), Order::Asc),
+            ));
+            let docs = cancel.collect(&searcher, &query, &top)?;
+            let mut candidates = BTreeMap::new();
+            let credit = |i: usize| 1.0 / (61 + i) as f64;
+            for (i, (_, id, addr)) in best.into_sorted_vec().into_iter().enumerate() {
+                candidates.insert(id, (credit(i), addr));
+            }
+            for (i, ((_, id), addr)) in docs.into_iter().enumerate() {
+                let entry = candidates
+                    .entry(id.ok_or(Error::Corrupt)?)
+                    .or_insert((0.0, addr));
+                if entry.1 != addr {
+                    return Err(Error::Corrupt);
+                }
+                entry.0 += credit(i);
+            }
+            // Stable score sort retains the ascending ID order of the map on ties.
+            let mut rows: Vec<_> = candidates.into_values().collect();
+            rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+            rows
+        } else {
+            best.into_sorted_vec()
+                .into_iter()
+                .map(|(distance, _, addr)| (1.0 / (1.0 + f64::from_bits(distance)), addr))
+                .collect()
+        };
+        let total = ranked.len();
         let mut budget = 16 * 1024 * 1024;
         let mut hits = Vec::with_capacity(req.size);
-        for (distance, _, addr) in best.into_sorted_vec().into_iter().take(req.size) {
+        for (score, addr) in ranked.into_iter().take(req.size) {
             cancel.check()?;
-            let score = (1.0 / (1.0 + f64::from_bits(distance))) as f32;
+            let score = score as f32;
             hits.push(self.hit(&searcher, addr, score, Some(&mut budget))?);
         }
         cancel.check()?;
@@ -237,7 +307,7 @@ mod tests {
         };
         for (docs, coords) in [(255, 512), (256, 511)] {
             assert!(matches!(
-                index.vector_scan(request(), Cancellation::default(), docs, coords),
+                index.vector_scan(request(), None, Cancellation::default(), docs, coords),
                 Err(Error::Invalid(_))
             ));
         }
@@ -252,7 +322,7 @@ mod tests {
         ));
         assert_eq!(
             index
-                .vector_scan(request(), Cancellation::default(), 256, 512)
+                .vector_scan(request(), None, Cancellation::default(), 256, 512)
                 .unwrap()
                 .hits[0]
                 .id,
