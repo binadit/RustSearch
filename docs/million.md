@@ -224,3 +224,39 @@ Samples may miss transient peaks and do not account for child processes.
 A sampled limit violation aborts the run and triggers normal cleanup.
 No retries, cache clearing, system tuning or changes to existing services
 are attempted. Reserve a quiet window for this opt-in comparison.
+
+## Optional fifty-million run
+
+Prepare the disposable host as above. Run these first, keeping the smoke
+output separate from full results.
+
+```sh
+node benchmarks/million.mjs --fifty-million --check
+nice -n 10 node benchmarks/million.mjs --fifty-million --smoke > high-ids-50m.jsonl
+```
+
+The offline check samples both ends of all 10,000 batches, verifies the
+payload size transition at ID 10,000,000 and checks 1,650 query IDs.
+Smoke uses IDs 49,990,000 through 49,999,999. Neither proves full-scale
+performance. Only schedule this command in an isolated maintenance window:
+
+```sh
+nice -n 10 node benchmarks/million.mjs --fifty-million --run > fifty-million.jsonl
+```
+
+Each of the four builds streams 6,257,777,890 bytes in 5,000-product batches
+of at most 628,000 bytes. The process restart, checks and sweep follow the
+10M protocol. The new stride spans all ten deciles in the serial pass.
+Each series still matches only 100 products. These queries exercise a
+larger index with selective matches. Broad queries and vector search
+require separate tests. The full run checks for more than 10% plus 35 GiB
+free at setup and requests shutdown after four hours. Allow extra time
+for cleanup. All existing 10M checks remain, including the sampled
+4 GiB data-directory limit. Temporary merges or RSS can abort the run.
+Retain partial logs separately. There is no resume checkpoint.
+
+For planning only, scaling the [10M results](ten-million.md) linearly
+would require about 136 minutes for imports and rebuilds alone and up to
+2.73 GiB per stopped directory. Actual growth and peak usage are unknown.
+A completed run still needs comparable CPU limits and controlled caches
+for an equal-resource comparison.
