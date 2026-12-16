@@ -179,3 +179,45 @@ reference can promote a different record in the fused ranking. The
 probe verifies that reference with a separate term query, checks the
 other candidates stay visible and verifies exclusion from both branches.
 It tests the supplied coordinates, without evaluating an encoder.
+
+### Optional prefix shortlist and full-vector reranking
+
+For a separate approximate client path, store a prefix alongside the full
+vector. Use this only with a model whose leading dimensions retain enough
+information for your workload. The default exact query stays available.
+
+```js
+const projected = profile.project(1); // first coordinate of the 2D example
+const mapping = {mappings: {properties: projected.properties}};
+const source = projected.embed(profile.embed([1, 0]));
+const {body, rerank} = projected.search(profile.embed([1, 0]), 5, 40);
+// Send body to the mapped index's _search endpoint.
+// Pass the complete parsed response from that request to rerank(response).
+```
+
+Choose a prefix width from 1 to dimension minus one. The two fields use two
+of four vector slots. Always rewrite both together. The second and third
+search arguments are the desired result count and the candidate budget
+(up to 100). A fourth argument optionally supplies one filter as above.
+The server scans the prefix exactly. The client sorts only those candidates
+by full float32 squared L2 distance and UTF-8 ID, returning objects with
+`id`, `distance` and `source`. It cannot recover omitted neighbors. Use a
+trusted, authorized endpoint. Response validation cannot prove that a
+server applied your filter. Both vectors travel back for every candidate.
+
+Run `node benchmarks/vector-recall.mjs PORT` on a disposable RustSearch
+server. Seed 1414 produces 512 synthetic 32-dimensional rows. Twelve
+queries across five scopes include a three-document scope and an empty
+one. The independent exhaustive calculation checks all 60 ordered exact
+lists. Recall@10 below pools their 396 available neighbors. Empty scopes
+must return no hits and contribute no denominator.
+
+| First 16 coordinates, candidate budget | Recovered | Recall@10 |
+| ---: | ---: | ---: |
+| 10 | 153 | 38.64% |
+| 40 | 300 | 75.76% |
+| 100 | 381 | 96.21% |
+| Full exact search | 396 | 100% |
+
+These fixed-case measurements establish neither a speed advantage nor
+a recall guarantee. There is no graph index or server-side ANN here.

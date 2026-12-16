@@ -45,5 +45,44 @@ export function vectorProfile(spec){
     const {knn}=query(encoded,k,filter).query;
     return {size:k,query:{rustsearch_rrf:{text:clause(text,true),knn}}};
   }
-  return Object.freeze({field,properties,embed,query,hybrid});
+  // The shorter field is a projection of this exact encoding revision.
+  function project(width){
+    if(!Number.isInteger(width) || width<1 || width>=dimension)throw new RangeError('Invalid prefix width');
+    const prefix=field+'_prefix_'+width;
+    const mappings=Object.freeze({...properties,[prefix]:Object.freeze({type:'knn_vector',dimension:width})});
+    function pair(encoded){
+      const full=query(encoded,1).query.knn[field].vector;
+      return {[field]:full,[prefix]:full.slice(0,width)};
+    }
+    function search(encoded,k,budget,filter){
+      if(!Number.isInteger(k) || k<1 || k>budget)throw new RangeError('Invalid rerank size');
+      const options=query(encoded,budget,filter).query.knn[field];
+      const q=options.vector;
+      const body={size:budget,query:{knn:{[prefix]:{...options,vector:q.slice(0,width)}}}};
+      function rerank(response){
+        const hits=response?.hits?.hits;
+        if(response?.timed_out!==false || response?._shards?.failed!==0 ||
+          !Array.isArray(hits) || hits.length>budget || response.hits.total?.value!==hits.length){
+          throw new Error('Incomplete candidate response');
+        }
+        const ids=new Set();
+        const ranked=hits.map(({_id:id,_source:source})=>{
+          if(typeof id!=='string' || ids.has(id))throw new Error('Invalid candidate ID');
+          ids.add(id);
+          const full=checked(source[field]);
+          const projected=source[prefix];
+          if(!Array.isArray(projected) || projected.length!==width ||
+            !full.slice(0,width).every((x,i)=>x===projected[i]))throw new Error('Inconsistent projection');
+          let distance=0;
+          for(let i=0;i<dimension;i++)distance+=(Math.fround(full[i])-Math.fround(q[i]))**2;
+          return {id,distance,source};
+        });
+        return ranked.sort((a,b)=>a.distance-b.distance ||
+          Buffer.compare(Buffer.from(a.id),Buffer.from(b.id))).slice(0,k);
+      }
+      return {body,rerank};
+    }
+    return Object.freeze({properties:mappings,embed:pair,search});
+  }
+  return Object.freeze({field,properties,embed,query,hybrid,project});
 }
