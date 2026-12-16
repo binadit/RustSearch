@@ -382,7 +382,17 @@ pub fn replicated_app(
     publish: Option<PathBuf>,
     follow: Option<PathBuf>,
 ) -> std::result::Result<Router, Failure> {
-    open_catalog(dir, publish, follow, None)
+    open_catalog(
+        dir,
+        publish.map(replication::Publisher::Legacy),
+        follow,
+        None,
+    )
+}
+
+/// Start or resume publication into a feed bound to this local catalog.
+pub fn bound_publisher_app(dir: &FsPath, feed: PathBuf) -> std::result::Result<Router, Failure> {
+    open_catalog(dir, Some(replication::Publisher::Bound(feed)), None, None)
 }
 
 /// Wait for exclusive ownership of an authenticated local service.
@@ -398,7 +408,7 @@ pub fn failover_app(
 
 fn open_catalog(
     dir: &FsPath,
-    publish: Option<PathBuf>,
+    publish: Option<replication::Publisher>,
     follow: Option<PathBuf>,
     identity: Option<Vec<u8>>,
 ) -> std::result::Result<Router, Failure> {
@@ -407,7 +417,7 @@ fn open_catalog(
 
 fn load_catalog(
     dir: &FsPath,
-    publish: Option<PathBuf>,
+    publish: Option<replication::Publisher>,
     follow: Option<PathBuf>,
     identity: Option<Vec<u8>>,
 ) -> std::result::Result<Arc<Catalog>, Failure> {

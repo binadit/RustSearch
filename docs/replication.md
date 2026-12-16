@@ -33,11 +33,49 @@ curl -fsS http://127.0.0.1:19265/books/_source/1
 
 A write can succeed before it reaches the feed. Poll for the document you wrote before relying on a follower. Equal generation IDs alone do not prove that the primary is alive or that recent changes were exported.
 
+## Bind a new feed to one publisher on main
+
+For a fresh, empty feed use this command instead of the first command
+above. Keep the writer's existing data directory when restarting.
+
+```sh
+rustsearch --data primary --publish-bound dedicated-feed --bind 127.0.0.1:19264
+```
+
+Use `--follow dedicated-feed` on readers. The snapshot format is unchanged.
+The embedded entry point is `rustsearch_server::bound_publisher_app`.
+No HTTP configuration is needed.
+
+Under the catalog and feed locks, the publisher creates or reuses a
+random 128-bit ID in the catalog's `.publisher-id` file. A new feed
+must be empty apart from an empty publisher lock. The server persists
+the same ID in the feed's `.publisher-id` and `.publisher.lock` before
+the first snapshot. A restart checks the IDs and confirms the feed
+directory sync before publication. A different catalog, an inconsistent
+binding, or plain `--publish` against a bound feed fails before publishing.
+The copy in the lock prevents a missing feed marker alone from silently
+enabling legacy writes. Keep all three files intact.
+
+To switch from an unbound feed, stop the publisher, retain the original
+feed, and start the same catalog with `--publish-bound` at a new path.
+Point readers at the new feed and verify the generation and recent
+documents. To roll back, stop the new writer and use a separate legacy
+feed. Older executables ignore the binding. Do not mix publisher versions
+on a bound feed. If the binding cannot be confirmed after an interruption,
+preserve the directory for inspection and recover from verified data
+using a fresh feed.
+
+The ID detects accidental writer changes between restarts on a trusted
+local filesystem. A copied catalog can have the same ID. The binding
+does not authenticate writers or snapshots, prevent filesystem changes,
+pin readers to a feed, elect a leader or coordinate hosts. Keep exclusive
+operator control of catalog and feed paths.
+
 ## Restart a follower on main
 
 Always restart a reader with `--follow` and the intended feed. After the first successful snapshot load, the server records the role in `.follower.json` before listening. Reusing that directory for standalone writes, `--publish` or `--failover` now fails before opening a feed. An invalid marker also blocks startup. If the first snapshot cannot load, the server leaves a new directory unmarked.
 
-Older readers left no role marker. Upgrade and start each one with `--follow` first. Keep the marker intact and never downgrade a reader in place. It protects the local directory only. It does not bind a feed to a publisher or stop another directory from publishing to a stopped writer's feed. Restrict feed write access to the intended publisher. To recover a writer, restore a verified snapshot into a new directory and reconcile later writes.
+Older readers left no role marker. Upgrade and start each one with `--follow` first. Keep the marker intact and never downgrade a reader in place. It protects the local reader directory only. Plain `--publish` leaves an unbound feed available to another writer after shutdown. Restrict feed write access to the intended publisher. To recover a writer, restore a verified snapshot into a new directory and reconcile later writes.
 
 ## Snapshot compatibility on main
 

@@ -8,6 +8,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut data = None;
     let mut auth_file = None;
     let mut publish = None;
+    let mut bound = false;
     let mut follow = None;
     let mut failover = false;
     let mut restore = None;
@@ -29,7 +30,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--verify-index" if verify.is_none() => verify = Some(value()?),
             "--auth-file" if auth_file.is_none() => auth_file = Some(PathBuf::from(value()?)),
-            "--publish" if publish.is_none() => publish = Some(PathBuf::from(value()?)),
+            "--publish" | "--publish-bound" if publish.is_none() => {
+                bound = arg == "--publish-bound";
+                publish = Some(PathBuf::from(value()?));
+            }
             "--restore" if restore.is_none() => restore = Some(PathBuf::from(value()?)),
             "--follow" if follow.is_none() => follow = Some(PathBuf::from(value()?)),
             "--version" | "-V" => {
@@ -38,7 +42,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH] [--failover | --publish DIRECTORY | --follow DIRECTORY | --restore FILE]\n       rustsearch --data DIRECTORY --verify-index NAME"
+                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH] [--failover | --publish DIRECTORY | --publish-bound DIRECTORY | --follow DIRECTORY | --restore FILE]\n       rustsearch --data DIRECTORY --verify-index NAME"
                 );
                 return Ok(());
             }
@@ -46,7 +50,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     }
     if publish.is_some() && follow.is_some() {
-        return Err("--publish and --follow are mutually exclusive".into());
+        let flag = if bound {
+            "--publish-bound"
+        } else {
+            "--publish"
+        };
+        return Err(format!("{flag} and --follow are mutually exclusive").into());
     }
     if !bind.ip().is_loopback() {
         return Err("only loopback addresses are supported".into());
@@ -103,6 +112,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let listener = TcpListener::bind(bind).await?;
     let app = match pending {
         Some(app) => app,
+        None if bound => {
+            rustsearch_server::bound_publisher_app(&path, publish.ok_or("missing bound feed")?)?
+        }
         None => rustsearch_server::replicated_app(&path, publish, follow)?,
     };
     let app = access.protect(app, listener.local_addr()?);

@@ -46,6 +46,11 @@ pub(super) fn mark_follower(data: &Path) -> Outcome<()> {
     Ok(())
 }
 
+mod binding;
+pub(super) enum Publisher {
+    Bound(PathBuf),
+    Legacy(PathBuf),
+}
 struct Feed {
     dir: PathBuf,
     primary: bool,
@@ -65,14 +70,15 @@ impl Drop for Dirty<'_> {
 impl Mirror {
     pub fn open(
         data: &Path,
-        publish: Option<PathBuf>,
+        publish: Option<Publisher>,
         follow: Option<PathBuf>,
         existing: bool,
     ) -> Outcome<Self> {
-        let (dir, primary) = match (publish, follow) {
+        let (dir, primary, bound) = match (publish, follow) {
             (None, None) => return Ok(Self(None)),
-            (Some(d), None) => (d, true),
-            (None, Some(d)) if !existing => (d, false),
+            (Some(Publisher::Legacy(d)), None) => (d, true, false),
+            (Some(Publisher::Bound(d)), None) => (d, true, true),
+            (None, Some(d)) if !existing => (d, false, false),
             _ => {
                 return Err(
                     "select one replication role and use an empty replica data directory".into(),
@@ -88,13 +94,7 @@ impl Mirror {
             return Err("use separate data and feed paths".into());
         }
         let lock = if primary {
-            let file = File::options()
-                .create(true)
-                .append(true)
-                .open(dir.join(".publisher.lock"))?;
-            file.try_lock()
-                .map_err(|_| "another publisher controls the feed")?;
-            Some(file)
+            Some(binding::lock(&data, &dir, bound)?)
         } else {
             None
         };

@@ -501,3 +501,24 @@ fn follower_restart_reconfirms_visible_marker_before_serving() {
     drop(fault);
     assert!(follow().is_ok());
 }
+
+#[test]
+fn bound_publisher_reconfirms_visible_feed_binding_before_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("primary");
+    let feed = dir.path().join("feed");
+    fs::create_dir(&feed).unwrap();
+    let start = || crate::bound_publisher_app(&data, feed.clone());
+    let fault = Fault::at(&feed.canonicalize().unwrap());
+    assert!(start().is_err());
+    assert!(feed.join(".publisher-id").is_file());
+    assert!(!feed.join("current.rsnap").exists());
+    assert!(start().is_err());
+    assert!(!feed.join("current.rsnap").exists());
+    drop(fault);
+    drop(start().unwrap());
+    let prior = fs::read(feed.join("current.rsnap")).unwrap();
+    let _fault = Fault::at(&feed.canonicalize().unwrap());
+    assert!(start().is_err());
+    assert_eq!(fs::read(feed.join("current.rsnap")).unwrap(), prior);
+}
