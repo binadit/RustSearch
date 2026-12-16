@@ -390,3 +390,57 @@ Run `node benchmarks/count-deviation.mjs target/debug/rustsearch` for the
 offline series and isolated reader check. This stateless rule provides
 no native OpenSearch Anomaly Detection plugin compatibility. It imports
 no trained model, handles no seasonality and sends no alerts.
+
+## Preview one ML prediction as a vector
+
+On main, use Node 24+ with a previously authorized HTTP response. This
+offline adapter accepts a narrow subset of the pinned specification for
+`POST /_plugins/_ml/models/{model_id}/_predict` (`ml.predict_model.0`,
+added in 2.12). The fixture uses synthetic bytes.
+
+```js
+import {predictionVector} from './tools/prediction-vector.mjs';
+
+const {profile, decode} = predictionVector(
+  {model:'manuals', revision:'1', preprocessing:'plain', dimension:2},
+  'embedding'
+);
+const bytes = Buffer.from(JSON.stringify({
+  inference_results:[{output:[
+    {name:'embedding', data_type:'FLOAT32', shape:[2], data:[1, 0]}
+  ]}]
+}));
+const point = decode(200, bytes);
+const mapping = {mappings:{properties:profile.properties}};
+const query = profile.query(point, 2);
+```
+
+Pass a numeric HTTP 200 status and at most 128 KiB of UTF-8 JSON.
+The adapter requires exactly the fields shown, one result and one
+output. Choose a case-sensitive ASCII output name starting with a
+letter and containing up to 64 letters, digits or underscores. The
+shape must contain only the declared dimension (1 to 2048). Data
+must contain that many numbers finite after float32 conversion.
+Other types, binary buffers, multiple outputs, extra fields and
+duplicate keys require separate review. Invalid responses throw
+without returning coordinates.
+
+Verify the model, revision, preprocessing, distance metric and access
+rights independently before binding bytes to a [vector profile](vectors.md).
+The response cannot prove which model produced it. Use the same profile
+for indexed documents and queries. Keep response bytes and vectors private.
+
+Run the following with the local specification checkout described above.
+
+```sh
+ruby docs/extensions.rb target/upstream --check
+node benchmarks/prediction-vector.mjs target/upstream target/debug/rustsearch
+```
+
+The second command pins both `spec/namespaces/ml.yaml` and
+`spec/schemas/ml._common.yaml` by SHA-256. It checks the synthetic
+conversion and uses a private RustSearch reader to rank two points
+and confirm HTTP 403 on a second index. Omit the binary for the
+offline checks alone. No model or OpenSearch ML Commons plugin runs.
+This provides no native route, inference, model grant or ranking parity
+evidence.
