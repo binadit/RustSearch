@@ -83,4 +83,48 @@ Record the build with `git rev-parse HEAD`. Before an update, stop the server, k
 
 ## Development checks
 
-With the default Rust toolchain selected, install rustfmt and Clippy using `rustup component add rustfmt clippy` and cargo-audit using `cargo install --locked cargo-audit`. Install Bash, OpenSSL, curl, jq, ps, either `sha256sum` or `shasum`, and Node.js 22.13+ with node:sqlite. Run `./check.sh` from the checkout. The tests use temporary loopback ports. Java is only relevant if you separately start an OpenSearch reference server for comparisons.
+With the default Rust toolchain selected, install rustfmt and Clippy using `rustup component add rustfmt clippy` and cargo-audit using `cargo install --locked cargo-audit`. Install Python 3 for the release notice fixtures, Bash, OpenSSL, curl, jq, ps, either `sha256sum` or `shasum`, and Node.js 22.13+ with node:sqlite. Run `./check.sh` from the checkout. The tests use temporary loopback ports. Java is only relevant if you separately start an OpenSearch reference server for comparisons.
+
+## Release provenance and maintenance
+
+Record the source commit, Cargo.lock, Rust toolchain, target, archive
+SHA-256 and executable SHA-256 for each release. Keep published tags
+and binaries immutable. Use a new version for a changed release and
+record compatibility, migration and rollback steps. A development
+version ending in `+main` identifies no unique build. Review the
+[reporting and maintenance policy](../SECURITY.md) before publishing.
+
+Run these from the root with dependencies already cached:
+
+```sh
+mkdir -p target
+python3 -B benchmarks/check_notices.py
+CARGO_NET_OFFLINE=true python3 -B packaging/notices.py > target/THIRD-PARTY-NOTICES.txt
+```
+
+The generator combines the
+locked normal server dependency trees for four target triples. That
+inventory can include more packages than any individual binary. The
+review at c3062c2 found 143 third-party packages. Release archives carry
+the project LICENSE and the generated notices. Check these inputs when
+updating dependencies:
+
+- Rust Stemmers 1.2.0 includes Snowball algorithms. Keep the algorithm
+  license alongside the crate license. Regex Syntax 0.8.12 and
+  Unicode Ident 1.0.27 include Unicode tables with separate terms.
+  The generator checks those three files by version, path and SHA-256.
+- The generator pins supplementary DataSketches LICENSE and NOTICE,
+  the Apache license selected for htmlescape and the upstream Tantivy
+  license for recognized subcrate revisions. Review upstream changes
+  before replacing any pin.
+- Jiff uses a bundled time zone database. The reviewed jiff-tzdb 1.0.0
+  contains 2026f. Check its data provenance separately from the Rust
+  wrapper's license when upgrading. Recheck named-zone boundaries.
+- The dictionary decompounder accepts a caller's word list. Vector
+  requests supply numbers. The release includes no pretrained model
+  weights or external decompounding dictionary. Review any new assets
+  and their redistribution terms before inclusion.
+
+Cargo notices cover neither the compiler runtime nor the source-only
+[route inventory](plan.md) derived from the OpenSearch API specification.
+Review their upstream terms and any accompanying NOTICE files separately.

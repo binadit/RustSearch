@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 node benchmarks/documentation.mjs
 bash benchmarks/installer.sh
 bash benchmarks/release-staging.sh
+python3 -B benchmarks/check_notices.py
 node benchmarks/assess.mjs
 node benchmarks/assess-https.mjs
 node --check benchmarks/export-security.mjs

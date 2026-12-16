@@ -26,6 +26,16 @@ SUPPLEMENTS = {
         "LICENSE-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     },
 }
+# Derived algorithms and tables have additional attribution inside the crate.
+# Review the path and text again when changing the locked package version.
+DERIVED = {
+    "rust-stemmers": ("1.2.0", "algorithms/LICENSE",
+                      "ea2879fe94b4b2e6b3c6fb18b3bf265f9ff162637e5e1ac21fabc43d8cf34961"),
+    "regex-syntax": ("0.8.12", "src/unicode_tables/LICENSE-UNICODE",
+                     "74db5baf44a41b1000312c673544b3374e4198af5605c7f9080a402cec42cfa3"),
+    "unicode-ident": ("1.0.27", "LICENSE-UNICODE",
+                      "f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1"),
+}
 # Exact root LICENSE at both upstream revisions used by the subcrates.
 TANTIVY_REVISIONS = {
     "c6e77d27c605cb3cea1a933fa7d68632aeb7865e",
@@ -84,6 +94,11 @@ def files_for(package, tantivy_root):
                 found = True
     if declared and declared not in files:
         raise ValueError(f"absent declared license for {label}")
+    if package["name"] in DERIVED:
+        version, name, digest = DERIVED[package["name"]]
+        if (version != package["version"] or name not in files
+                or hashlib.sha256(files[name].encode("utf-8")).hexdigest() != digest):
+            raise ValueError(f"review derived notice {name} for {label}")
     if label in SUPPLEMENTS:
         for name, digest in SUPPLEMENTS[label].items():
             files["upstream/" + name] = read_text(HERE / label / name, digest)
