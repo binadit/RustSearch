@@ -14,7 +14,7 @@ node benchmarks/restore-drill.mjs target/debug/rustsearch
 
 With no argument the script looks for the debug CLI under
 `CARGO_TARGET_DIR` or the repository's `target` directory. Normal cleanup
-stops the child and removes the temporary tree.
+stops all children and removes the temporary tree.
 
 ## Recovery boundary
 
@@ -42,8 +42,15 @@ stops the child and removes the temporary tree.
    a stale CRC. Confirm the damaged restore published no destination.
    Restart the reconciled writer and repeat the content and stale-token checks.
 
+6. Publish from the recovered writer into a fresh feed. Start two followers
+   with separate, previously absent data paths. Require both to report the
+   writer's generation, reject deletion with HTTP 403 and match the full
+   reconciled state, including the missing ID and external version. Stop
+   all three, restart with the same paths and repeat the checks. The output
+   must show two verified replicas, two replica restarts and four refusals.
+
 A failed assertion exits nonzero. On success stdout contains one JSON
-line. The four recovery timings use a monotonic clock starting immediately
+line. The first four recovery timings use a monotonic clock starting immediately
 before launching the offline restore command. They are cumulative.
 
 | Metric | End of measurement | Median ms | Observed range ms |
@@ -60,6 +67,12 @@ measures the time from the completed backup copy to the acknowledgement
 of the final test write. It ranged from 228.6 to 1105 ms. The later
 restart and refusal checks are outside the four recovery timings.
 
+The two additional timings each start immediately before launching the
+recovered publisher and end after checking all three processes. They exclude
+shutdown. In three separate local debug runs, `publish_and_verify_ms` ranged
+from 497.9 to 738.5 ms with fresh followers. `restart_and_verify_ms` ranged
+from 479.7 to 781.3 ms with existing paths.
+
 ## Limits
 
 This small local experiment demonstrates a chosen recovery point and
@@ -69,6 +82,6 @@ log or recover missing writes from the snapshot itself. It cannot
 establish a production recovery objective, a bound on replication lag
 or a maximum amount of data loss. Disk caches were uncontrolled.
 Transfer time, failure detection, incremental and remote backups,
-multi-node recovery and downgrade behavior are outside the experiment.
+multi-host recovery, quorum and downgrade behavior are outside the experiment.
 Keep snapshots private and trusted. See [replication and recovery](replication.md)
 for compatibility, exclusions and operational safeguards.

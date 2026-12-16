@@ -18,26 +18,32 @@ const auth=join(work,'keys'),feed=join(work,'feed'),backup=join(work,'backup.rsn
 const primary=join(work,'primary'),recovered=join(work,'recovered');
 const token=randomBytes(32).toString('hex');
 const digest=()=>createHash('sha256').update(readFileSync(backup)).digest('hex');
-let cli,base;
+const children=new Set();
 
 async function start(path,options=[]) {
-  cli=spawn(binary,['--data',path,'--bind','127.0.0.1:0','--auth-file',auth,...options],
+  const cli=spawn(binary,['--data',path,'--bind','127.0.0.1:0','--auth-file',auth,...options],
     {stdio:['ignore','pipe','ignore']});
+  children.add(cli);
   const lines=createInterface({input:cli.stdout});
   const [line]=await once(lines,'line',{signal:AbortSignal.timeout(20000)});
   lines.close();
   assert.match(line,/^RustSearch listening on http:\/\/127\.0\.0\.1:[0-9]+$/);
-  base=line.split(' ').at(-1);
+  return request.bind(null,line.split(' ').at(-1));
 }
 
 async function stop() {
+  await Promise.all([...children].map(stopChild));
+  children.clear();
+}
+
+async function stopChild(cli) {
   if (cli?.pid && cli.exitCode===null && cli.signalCode===null) {
     cli.kill('SIGINT');
     await once(cli,'close',{signal:AbortSignal.timeout(10000)});
   }
 }
 
-async function call(method,path,body,status=200) {
+async function request(base,method,path,body,status=200) {
   const bulk=typeof body==='string';
   const response=await fetch(base+path,{method,headers:{authorization:'Bearer '+token,
     'content-type':bulk?'application/x-ndjson':'application/json'},redirect:'error',
@@ -69,14 +75,14 @@ function guard(doc) {
   return '?if_seq_no='+doc._seq_no+'&if_primary_term='+doc._primary_term;
 }
 
-async function verify(rows) {
-  const match=await call('POST','/items/_search',{query:{match:{title:'Synthetic'}},size:0});
+async function verify(rows,read) {
+  const match=await read('POST','/items/_search',{query:{match:{title:'Synthetic'}},size:0});
   assert.equal(match.hits.total.value,[...rows.values()].filter(row=>row.title.startsWith('Synthetic')).length);
-  assert.equal((await call('GET','/items/_count')).count,rows.size);
+  assert.equal((await read('GET','/items/_count')).count,rows.size);
   const keys=[...checkpoint.keys(),'new'];
   for (let offset=0;offset<keys.length;offset+=128) {
     const ids=keys.slice(offset,offset+128);
-    const {docs}=await call('POST','/items/_mget',{ids});
+    const {docs}=await read('POST','/items/_mget',{ids});
     assert.equal(docs.length,ids.length);
     for (const [i,id] of ids.entries()) {
       assert.equal(docs[i]._id,id);
@@ -90,7 +96,7 @@ async function verify(rows) {
 
 async function run() {
   writeFileSync(auth,token+' admin\n',{mode:0o600});
-  await start(primary);
+  let call=await start(primary);
   await call('PUT','/items',{mappings:{properties:{title:{type:'text'},units:{type:'long'},active:{type:'boolean'}}}});
   const pairs=[...checkpoint].map(([id,doc])=>JSON.stringify({index:{_id:id,...(id==='2'?{version:88,version_type:'external'}:{})}})+'\n'+JSON.stringify(doc)+'\n');
   for (let i=0;i<pairs.length;i+=250) {
@@ -100,12 +106,12 @@ async function run() {
   }
   await stop();
   // Startup publishes the entire committed catalog before the CLI is ready.
-  await start(primary,['--publish',feed]);
+  call=await start(primary,['--publish',feed]);
   const status=await call('GET','/_rustsearch/replication');
   assert.equal(status.role,'primary');
   assert.equal(status.error,false);
   assert.match(status.generation,/^rs2-/);
-  await verify(checkpoint);
+  await verify(checkpoint,call);
   const before=await call('GET','/items/_doc/0');
   copyFileSync(join(feed,'current.rsnap'),backup);
   const frozen=performance.now();
@@ -114,7 +120,7 @@ async function run() {
   await call('DELETE','/items/_doc/1');
   await call('PUT','/items/_create/new',insert,201);
   const lastAck=performance.now();
-  await verify(latest);
+  await verify(latest,call);
   await stop();
   assert.equal(digest(),original);
 
@@ -122,9 +128,9 @@ async function run() {
   const started=performance.now();
   restore(backup,recovered,true);
   const restored=performance.now();
-  await start(recovered);
+  call=await start(recovered);
   // Same total as the latest state. Check every ID and source before replay.
-  await verify(checkpoint);
+  await verify(checkpoint,call);
   const verified=performance.now();
   const fresh=await call('GET','/items/_doc/0');
   assert.equal(fresh._version,before._version);
@@ -137,7 +143,7 @@ async function run() {
   const remove=await call('GET','/items/_doc/1');
   await call('DELETE','/items/_doc/1'+guard(remove));
   await call('PUT','/items/_create/new',insert,201);
-  await verify(latest);
+  await verify(latest,call);
   const reconciled=performance.now();
   await stop();
 
@@ -153,10 +159,38 @@ async function run() {
   restore(damaged,rejected,false);
   assert.ok(!existsSync(rejected));
   assert.equal(digest(),original);
-  await start(recovered);
-  await verify(latest);
-  await call('PUT','/items/_doc/0'+guard(fresh),change,409);
+  const readerTimings=[];
+  const outbox=join(work,'restored-feed');
 
+  const replicas=[join(work,'reader-a'),join(work,'reader-b')];
+  let restarts=0,refusals=0;
+  for (let pass=0;pass<2;pass++) {
+    if (pass) await stop();
+    const publishing=performance.now();
+    call=await start(recovered,['--publish',outbox]);
+    await call('PUT','/items/_doc/0'+guard(fresh),change,409);
+    const publisher=await call('GET','/_rustsearch/replication');
+    assert.equal(publisher.role,'primary');
+    assert.equal(publisher.error,false);
+    assert.match(publisher.generation,/^rs2-/);
+    const readers=[];
+    for (const path of replicas) {
+      assert.equal(existsSync(path),pass===1);
+      readers.push(await start(path,['--follow',outbox]));
+    }
+    for (const read of readers) {
+      const replica=await read('GET','/_rustsearch/replication');
+      assert.equal(replica.role,'replica');
+      assert.equal(replica.error,false);
+      assert.equal(replica.generation,publisher.generation);
+      await read('DELETE','/items/_doc/0',undefined,403);
+      refusals++;
+      await verify(latest,read);
+      if (pass) restarts++;
+    }
+    await verify(latest,call);
+    readerTimings.push(performance.now()-publishing);
+  }
   const ms=value=>Number(value.toFixed(1));
   console.log(JSON.stringify({
     snapshot_bytes:statSync(backup).size,restored_documents:checkpoint.size,
@@ -164,6 +198,8 @@ async function run() {
     freeze_to_last_ack_ms:ms(lastAck-frozen),
     restore_ms:ms(restored-started),verified_ms:ms(verified-started),
     guarded_write_ms:ms(guarded-started),reconciled_ms:ms(reconciled-started),
+    publish_and_verify_ms:ms(readerTimings[0]),restart_and_verify_ms:ms(readerTimings[1]),
+    replicas_verified:replicas.length,replica_restarts:restarts,replica_write_refusals:refusals,
     unreconciled_after_restart:0
   }));
 }
