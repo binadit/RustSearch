@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 enum Kind {
     Sum,
     Average,
+    Stats,
     Minimum,
     Maximum,
 }
@@ -26,6 +27,7 @@ impl Pipeline {
         let kind = match kind {
             "sum_bucket" => Kind::Sum,
             "avg_bucket" => Kind::Average,
+            "stats_bucket" => Kind::Stats,
             "min_bucket" => Kind::Minimum,
             "max_bucket" => Kind::Maximum,
             _ => return Ok(None),
@@ -54,6 +56,7 @@ impl Pipeline {
             0,
             match self.kind {
                 Kind::Sum | Kind::Average => "simple_value#",
+                Kind::Stats => "stats_bucket#",
                 Kind::Minimum | Kind::Maximum => "bucket_metric_value#",
             },
         );
@@ -64,6 +67,7 @@ impl Pipeline {
             .and_then(|source| source["buckets"].as_array())
             .ok_or_else(ApiError::internal)?;
         let mut sum = 0u64;
+        let mut bounds: Option<(u64, u64)> = None;
         let mut best = None;
         let mut keys = Vec::new();
         for bucket in buckets {
@@ -74,6 +78,12 @@ impl Pipeline {
             sum += count;
             let better = match self.kind {
                 Kind::Sum | Kind::Average => continue,
+                Kind::Stats => {
+                    let (low, high) = bounds.get_or_insert((count, count));
+                    *low = (*low).min(count);
+                    *high = (*high).max(count);
+                    continue;
+                }
                 Kind::Minimum => best.is_none_or(|n| count < n),
                 Kind::Maximum => best.is_none_or(|n| count > n),
             };
@@ -86,11 +96,15 @@ impl Pipeline {
                 keys.push(label(key));
             }
         }
+        let average = || (!buckets.is_empty()).then(|| sum as f64 / buckets.len() as f64);
         let value = match self.kind {
             Kind::Sum => json!({"value":sum as f64}),
-            Kind::Average => {
-                json!({"value":(!buckets.is_empty()).then(||sum as f64 / buckets.len() as f64)})
-            }
+            Kind::Average => json!({"value":average()}),
+            Kind::Stats => json!({
+                "count":buckets.len(),"sum":sum as f64,"avg":average(),
+                "min":bounds.map(|(low,_)|low as f64),
+                "max":bounds.map(|(_,high)|high as f64)
+            }),
             Kind::Minimum | Kind::Maximum => json!({"value":best.map(|n|n as f64),"keys":keys}),
         };
         aggs.insert(self.name, value);

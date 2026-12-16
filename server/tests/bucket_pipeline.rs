@@ -199,3 +199,25 @@ async fn series_rejects_bad_names_paths_options_and_gaps() {
     body["aggs"]["bands"]["histogram"]["min_doc_count"] = json!(1);
     call(&api, "POST", "_search", body, 400).await;
 }
+
+#[tokio::test]
+async fn stats_count_emitted_buckets_including_empty_intervals() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    call(&api, "PUT", "_doc/a", json!({"price":[-10,-9,10,30]}), 201).await;
+    let mut body = request();
+    body["aggs"]["summary"] = json!({"stats_bucket":{"buckets_path":"bands>_count"}});
+    let result = call(&api, "POST", "_search", body.clone(), 200).await;
+    assert_eq!(
+        result["aggregations"]["summary"],
+        json!({"count":5,"min":0.0,"max":1.0,"avg":0.6,"sum":3.0})
+    );
+    body["query"] = json!({"term":{"price":999}});
+    let empty = call(&api, "POST", "_search?typed_keys=true", body.clone(), 200).await;
+    assert_eq!(
+        empty["aggregations"]["stats_bucket#summary"],
+        json!({"count":0,"min":null,"max":null,"avg":null,"sum":0.0})
+    );
+    body["aggs"]["summary"]["stats_bucket"]["buckets_path"] = json!("sum>_count");
+    call(&api, "POST", "_search", body, 400).await;
+}

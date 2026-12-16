@@ -2226,6 +2226,11 @@
                       "buckets_path": "bands>_count"
                     }
                   },
+                  "stats_bucket_result": {
+                    "stats_bucket": {
+                      "buckets_path": "bands>_count"
+                    }
+                  },
                   "min_bucket_result": {
                     "min_bucket": {
                       "buckets_path": "bands>_count"
@@ -10810,6 +10815,29 @@
             },
             "required": [
               "avg_bucket"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "stats_bucket": {
+                "type": "object",
+                "properties": {
+                  "buckets_path": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{1,128}>_count$",
+                    "description": "Direct sibling numeric histogram only."
+                  }
+                },
+                "required": [
+                  "buckets_path"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "stats_bucket"
             ],
             "additionalProperties": false
           },

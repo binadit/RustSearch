@@ -46,12 +46,16 @@ async function probe(port) {
     assert.equal(written.errors,false);
     for (const [query,histogram,sum,avg,min,max] of trials) {
       const aggs = {bands:{histogram}};
-      for (const kind of ['sum','avg','max','min']) aggs[kind] = {[kind+'_bucket']:{buckets_path:'bands>_count'}};
+      for (const kind of ['sum','avg','max','min','stats']) aggs[kind] = {[kind+'_bucket']:{buckets_path:'bands>_count'}};
       for (const typed of [false,true]) {
         const response = await call('POST','/_search?typed_keys=' + typed,{size:1,from:1,query,aggs});
         const values = response.aggregations;
         const scalar = typed ? 'simple_value#' : '';
         const extrema = typed ? 'bucket_metric_value#' : '';
+        const buckets=values[typed?'histogram#bands':'bands'].buckets;
+        assert.deepEqual(values[typed?'stats_bucket#stats':'stats'],{
+          count:buckets.length,min:min[0],max:max[0],avg,sum
+        });
         assert.deepEqual(values[scalar+'sum'],{value:sum});
         assert.deepEqual(values[scalar+'avg'],{value:avg});
         assert.deepEqual(values[extrema+'min'],{value:min[0],keys:min[1]});

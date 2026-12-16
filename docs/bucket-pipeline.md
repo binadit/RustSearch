@@ -10,6 +10,7 @@ index with a numeric `price_cents` field.
   "size": 0,
   "aggs": {
     "bands": {"histogram": {"field": "price_cents", "interval": 1000}},
+    "summary": {"stats_bucket": {"buckets_path": "bands>_count"}},
     "entries": {"sum_bucket": {"buckets_path": "bands>_count"}},
     "mean": {"avg_bucket": {"buckets_path": "bands>_count"}},
     "quietest": {"min_bucket": {"buckets_path": "bands>_count"}},
@@ -18,10 +19,18 @@ index with a numeric `price_cents` field.
 }
 ```
 
-All four metrics read the emitted `doc_count` values from the same
+All five metrics read the emitted `doc_count` values from the same
 [numeric histogram](histogram.md). Query filters apply before bucketing.
 Hit pagination does not affect the metrics. A document contributes once to
 each price band it occupies, so the sum can exceed the number of matches.
+
+Use `stats_bucket` for one summary of the emitted bands. Its `count`
+is the number of bands, including empty intervals. For counts 2, 0 and 2
+it returns `{"count":3,"sum":4,"min":0,"max":2,"avg":1.3333333333333333}`.
+If no bands are emitted, count and sum are zero. Minimum, maximum and
+average are null. The typed prefix is `stats_bucket#`. This calculation
+visits the buckets once and uses constant additional space. Count and sum
+are exact within the request limits. The average uses binary64 division.
 
 For counts 2, 0 and 2 at keys 0, 1000 and 2000, the sum is 4, the average
 is 4/3 and the busiest result is `{"value":2,"keys":["0.0","2000.0"]}`.
@@ -32,7 +41,7 @@ floating-point boundary and formatting differences.
 
 - Empty intervals contribute zero, including any from `extended_bounds`.
   Intervals excluded by `min_doc_count` do not enter the calculation.
-- If the histogram emits no buckets, the sum is zero and the other three
+- If the histogram emits no buckets, the sum is zero and the three other individual
   values are null. Both extrema return empty key lists.
 - With `?typed_keys=true`, the result prefixes are `simple_value#` for sum
   and average, and `bucket_metric_value#` for minimum and maximum. Keep
@@ -68,6 +77,14 @@ For example, send this body to `POST /products/_search`.
   }
 }
 ```
+
+Use `stats_bucket` for one summary of the emitted bands. Its `count`
+is the number of bands, including empty intervals. For counts 2, 0 and 2
+it returns `{"count":3,"sum":4,"min":0,"max":2,"avg":1.3333333333333333}`.
+If no bands are emitted, count and sum are zero. Minimum, maximum and
+average are null. The typed prefix is `stats_bucket#`. This calculation
+visits the buckets once and uses constant additional space. Count and sum
+are exact within the request limits. The average uses binary64 division.
 
 For counts 2, 0 and 2, the running totals are 2, 2 and 4. The first bucket
 omits `change` because it has no predecessor. The next two changes are -2
