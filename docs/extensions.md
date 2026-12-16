@@ -204,3 +204,50 @@ For a second comparison against an isolated RustSearch process, run
 `node benchmarks/sql-count.mjs target/debug/rustsearch`. The test writes
 the same rows into a fresh keyword index, repeats all eight counts for both modes with a
 scoped reader and checks that another index returns 403.
+
+## Rehearse a count alert locally
+
+Use Node 24+ on main to test a fixed rule before migrating an alert.
+This example runs entirely in memory. The supplied callback stands in
+for a trusted reader. No message is sent.
+
+```js
+import {countAlert} from './tools/count-alert.mjs';
+
+const sample = countAlert(
+  {index:'tickets', fields:{state:'keyword'}},
+  {state:'open'},
+  {threshold:3, recoverAt:1}
+);
+const result = count => ({
+  status:200, body:{count, _shards:{total:1, successful:1, failed:0}}
+});
+for (const reply of [result(3), null, result(2), result(1)]) {
+  console.log((await sample(() => reply)).event);
+}
+```
+
+This prints `trigger`, `unknown`, `suppressed` and `recovered`.
+An inactive rule stays `quiet` below the threshold. It triggers once
+at or above it. While active, further valid counts above the recovery
+limit are suppressed. At or below that limit the alert clears and can
+trigger again. Both settings must be nonnegative safe integers with
+`recoverAt` strictly below `threshold`.
+
+The helper fixes one target and one to eight exact keyword equalities
+using the local search template. Each invocation passes the reader a
+fresh `{index,body}` candidate for `POST /{index}/_count`. Use a scoped
+reader, enforce a deadline, refuse redirects and verify target identity
+and freshness separately. Supply only a parsed `{status,body}` result
+in the exact local single-shard format shown above. A non-200 status,
+incomplete result, thrown error or concurrent call gives `unknown` and
+leaves the previous `active` flag unchanged. Treat unknown as a failed
+observation even when active is false. A stalled callback blocks new
+measurements until it settles.
+
+The rule has no scheduler, persistent state, notification destination
+or time-based throttle. Restarting forgets prior triggers. This test
+does not establish compatibility with OpenSearch Alerting policies.
+Run `node benchmarks/count-alert.mjs target/debug/rustsearch` for the
+synthetic sequence and an isolated reader that gets HTTP 403 on a
+second index without reporting a recovery.
