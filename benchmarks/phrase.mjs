@@ -17,6 +17,13 @@ const terms = {
 };
 const phrase = (query,slop) => ({match_phrase:{title:{query,slop}}});
 const cases = [
+  [{term:{code:'0001'}},'b'],
+  [{term:{code:{value:'0001'}}},'b'],
+  [{term:{code:{value:'1'}}},''],
+  [{term:{rank:{value:0}}},'a'],
+  [{term:{price:{value:1.5}}},'b'],
+  [{term:{active:{value:false}}},'acegikmo'],
+  [{bool:{must:phrase('blue boat',1),filter:{term:{active:{value:true}}}}},'jln'],
   [phrase('blue boat',0),'ajln'],
   [phrase('blue boat',1),'acjln'],
   [phrase('blue boat',2),'abcijkln'],
@@ -44,10 +51,10 @@ async function probe(port) {
     assert.equal(response.status, 200, method + ' ' + path + ' ' + JSON.stringify(data.error));
     return data;
   }
-  await send('PUT', '', {mappings:{properties:{title:{type:'text'},rank:{type:'long'}}}});
+  await send('PUT', '', {mappings:{properties:{title:{type:'text'},rank:{type:'long'},code:{type:'keyword'},price:{type:'double'},active:{type:'boolean'}}}});
   try {
     const rows = Object.entries(terms).flatMap(([id,word],rank) => [
-      {index:{_id:id}}, {rank,title:word}
+      {index:{_id:id}}, {rank,title:word,code:String(rank).padStart(4,'0'),price:rank+0.5,active:rank%2===1}
     ]);
     assert.equal((await send('POST','/_bulk?refresh=true',rows)).errors,false);
     for(const [query,expected] of cases){

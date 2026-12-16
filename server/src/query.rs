@@ -186,6 +186,12 @@ fn leaf(clause: &Value) -> Result<Clause> {
         ));
     }
     let (field, value) = single(body)?;
+    let value = if kind == "term" && value.is_object() {
+        object(value, &["value"])?;
+        &value["value"]
+    } else {
+        value
+    };
     match kind {
         "match_bool_prefix" | "match" => {
             let (query, all, minimum) = if value.is_object() {
@@ -1079,4 +1085,29 @@ pub fn output(
         out["aggregations"] = Value::Object(aggs);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod explicit_term {
+    use super::*;
+
+    #[test]
+    fn only_a_single_scalar_value_is_supported() {
+        for value in [json!("00042"), json!(false), json!(42), json!(3.5)] {
+            let query = json!({"term":{"code":{"value":value}}});
+            assert!(
+                matches!(leaf(&query), Ok(Clause::Condition(name,v)) if name=="code" && v==value)
+            );
+        }
+        for options in [
+            json!({}),
+            json!({"value":null}),
+            json!({"value":[]}),
+            json!({"value":{"gt":1}}),
+            json!({"value":"x","boost":2}),
+            json!({"value":"x","case_insensitive":true}),
+        ] {
+            assert!(leaf(&json!({"term":{"code":options}})).is_err());
+        }
+    }
 }

@@ -10426,10 +10426,30 @@
             "minProperties": 1,
             "maxProperties": 1,
             "additionalProperties": {
-              "type": [
-                "number",
-                "boolean",
-                "string"
+              "oneOf": [
+                {
+                  "type": [
+                    "number",
+                    "boolean",
+                    "string"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": [
+                        "number",
+                        "boolean",
+                        "string"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
               ]
             }
           },

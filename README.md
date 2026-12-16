@@ -271,6 +271,8 @@ curl -fsS "$base/tickets/_search" -H 'Content-Type: application/json' -d '{
 }'
 ```
 
+**Exact terms on main.** For a single-index search or count, `{"term":{"code":{"value":"0001"}}}` and `{"term":{"code":"0001"}}` use the same exact condition. Keep identifiers as strings on keyword fields. The long form accepts only `value`. Continue using the short form in nested filters and specialized multi-index queries.
+
 **HTTP query migration on main.** A text `match` now accepts any word by default. To preserve the earlier all-word behavior use `{"match":{"title":{"query":"boat blue","operator":"and"}}}`. Also review exclusions in `must_not`. The published beta.1 still requires all words and lacks the operator option. See [migration examples](docs/minimum-match.md). A phrase also requires their order and positions. Prefix and wildcard queries compare case-sensitive indexed terms. Use `.keyword` for an entire original string. Wildcards must start with a literal and can use up to three `*` or `?` operators without backslash escapes.
 
 Each of `must`, `filter`, `must_not` and `should` accepts a single leaf or a nonempty array. An explicit nested path accepts its own bounded bool.filter. Other nested Boolean groups are unsupported. When a query has `should` clauses and no `must` or `filter`, at least one must match. Otherwise the default is zero.
