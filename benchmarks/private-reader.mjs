@@ -23,10 +23,10 @@ export async function withReader(binary,index,run){
       lines.close();
       const base=/^RustSearch listening on (http:\/\/127\.0\.0\.1:\d+)$/.exec(line)?.[1];
       assert.ok(base);
-      async function send(key,method,path,body){
+      async function send(key,method,path,body,raw=false){
         const res=await fetch(base+path,{method,body:typeof body==='string'?body:JSON.stringify(body),redirect:'error',
           signal:AbortSignal.timeout(5000),headers:{authorization:'Bearer '+key,'content-type':typeof body==='string'?'application/x-ndjson':'application/json'}});
-        return {status:res.status,body:res.ok?await res.json():null};
+        return {status:res.status,body:res.ok?(raw?new Uint8Array(await res.arrayBuffer()):await res.json()):null};
       }
       await run({admin,reader,send});
     }finally{cli.kill();await closed}

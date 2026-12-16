@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {shardPlan} from '../tools/shard-plan.mjs';
+import {shardPlan,readCopies} from '../tools/shard-plan.mjs';
 import {withReader} from './private-reader.mjs';
 
 const names=['east','north','south'];
@@ -56,23 +56,50 @@ if(process.argv[2]){
     assert.equal(response.body.errors,false);
     assert.deepEqual(response.body.items.map(x=>[x.create._id,x.create.status]),records.map(x=>[x.id,201]));
   }
+  async function read(node,index,body){
+    const {reader,send}=clients.get(node);
+    return send(reader,'POST','/'+index+'/_mget',body,true);
+  }
   async function verify(plan){
-    for(const [name,{send,reader}] of clients){
-      const expected=rows.filter(row=>plan.route(row.id).nodes.includes(name));
-      if(!expected.length)continue;
-      const response=await send(reader,'POST','/items/_mget',{ids:expected.map(row=>row.id)});
-      assert.equal(response.status,200);
-      assert.deepEqual(response.body.docs.map(x=>[x._id,x._source]),expected.map(x=>[x.id,x]));
-    }
+    const docs=await readCopies(plan,'items',ids,read);
+    assert.deepEqual(docs,rows);
   }
   async function rehearse(){
     for(const name of names)await place(name,rows.filter(row=>original.route(row.id).nodes.includes(name)));
     await verify(original);
     const needed=rows.filter(row=>expanded.route(row.id).nodes.includes('west'));
+    const refused={message:'Shard read incomplete'};
+    await assert.rejects(readCopies(expanded,'items',ids,read),refused);
     await place('west',needed);
     await verify(expanded);
+    await verify(original);
+    await assert.rejects(readCopies(original,'other',ids,read),refused);
+    const {send,admin}=clients.get('west');
+    const changed=needed[0];
+    assert.equal((await send(admin,'PUT','/items/_doc/'+changed.id,{...changed,shard:63-changed.shard})).status,200);
+    await assert.rejects(readCopies(expanded,'items',ids,read),refused);
     await verify(original);
     console.log('Four processes: 512 initial copies,',needed.length,'new copies, expansion and rollback verified.');
   }
   await start([...names,'west']);
 }
+
+const sample={_id:'x',_index:'items',found:true,_source:{n:1}};
+const raw=doc=>Buffer.from(JSON.stringify({docs:[doc]}));
+const denied={message:'Shard read incomplete'};
+for(const bytes of [
+  raw({...sample,_id:'y'}),raw({...sample,_index:'other'}),raw({...sample,error:{}}),
+  raw({...sample,found:false}),raw({...sample,_source:null}),raw({...sample,_source:{n:1.5}}),
+  Buffer.from(raw(sample).toString().replace('"n":1','"n":0,"n":1')),
+  Buffer.from(raw(sample).toString().replace('"n":1','"n":1.000000000000000001')),
+  Buffer.from('{"docs":[]}'),Buffer.from([255]),Buffer.alloc(4*1024*1024+1)
+]){
+  await assert.rejects(readCopies(original,'items',['x'],async()=>({status:200,body:bytes})),denied);
+}
+for(const invalid of [[],['x','x'],[...ids,'one-too-many'],['']]){
+  let invoked=false;
+  await assert.rejects(readCopies(original,'items',invalid,async()=>{invoked=true}),denied);
+  assert.equal(invoked,false);
+}
+assert.deepEqual(await readCopies(original,'items',['x'],async()=>({status:200,body:raw(sample)})),[{n:1}]);
+console.log('All-copy reads refused 11 incomplete or ambiguous replies and 4 invalid batches.');

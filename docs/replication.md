@@ -255,3 +255,28 @@ replicas and include retired placements. The helper does no network I/O,
 membership discovery, routing of live writes, quorum or automatic failover.
 A change plan assumes an authoritative frozen input and independent
 verification before switching clients. It is not OpenSearch shard routing.
+
+### Read a frozen batch from all assigned copies
+
+`await readCopies(plan, 'items', ids, read)` from the same module takes 1 to
+256 distinct IDs. Supply a trusted `read(node, index, body)` callback that
+sends the generated body to the authorized node's `POST /items/_mget`
+and returns `{status, body}` with the raw UTF-8 response as a Uint8Array.
+Map each label to a distinct, preconfigured destination. Apply the same
+reader rights, verify transport, refuse redirects, set deadlines and
+limit bytes while receiving. The helper checks sizes after receipt
+(4 MiB per node, 16 MiB total). It sends one batch per participating
+node sequentially. Use Node 24+.
+
+The result contains sources in input order only when every requested
+copy is found with the expected index, position, ID and matching JSON
+source. Object key order can differ. This subset accepts canonical safe
+integers only, including metadata numbers. Decimal and exponent tokens
+are refused to avoid silent rounding. Local revision numbers need not
+agree. A denial, missing copy, divergent source or incomplete batch
+rejects with `Shard read incomplete` and no partial result.
+
+The four-process probe also checks an unstaged fourth node, a denied
+index and a divergent fourth copy. The old layout remains readable.
+Equal copies can all be stale. This compares a frozen selection only.
+It provides no shared snapshot, latest-write guarantee or automatic repair.
