@@ -182,7 +182,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Document statistics](docs/stats.md) (main only) | GET `/{index}/_stats/docs` or `/_stats/docs` | Physical deletions vary after merges. Global counts require admin. |
 | Index management | PUT, GET, HEAD and DELETE on the index, GET `/_mapping` | Explicit mappings are strict. DELETE removes the index. |
 | [Increment a counter](docs/increment.md) (main only) | POST `/_update/{id}` | One checked addition to an existing long. Protect retries with both revision guards. |
-| Documents | PUT, GET and DELETE `/_doc/{id}`, POST `/_update/{id}` | PUT replaces a document. Update requires an existing document. |
+| Documents | PUT, GET and DELETE `/_doc/{id}`, POST `/_update/{id}` | PUT replaces a document. Update requires an existing document. On main, [POST with an ID, op_type and upserts](docs/document-forms.md) are accepted as well. |
 | Create only | POST `/_doc` for a generated ID, PUT or POST `/_create/{id}` for a known ID | A create-only collision returns HTTP 409. Save the generated `_id` for later retrieval. |
 | [Explain a score](docs/explain.md) (main) | GET or POST `/_explain/{id}` | Supply one query. Check `matched` even if the score is zero. |
 | [Dictionary decompounding](docs/decompound.md) (main only) | Explicit word list on both analysis routes | Inspect tokens without changing indexed text. |

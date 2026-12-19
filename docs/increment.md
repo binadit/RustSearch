@@ -31,7 +31,7 @@ RustSearch recognizes one statement, `ctx._source.FIELD += params.delta`, and pe
 - Replace `FIELD` with one top-level name matching `[A-Za-z][A-Za-z0-9_]{0,63}`. ASCII whitespace is allowed around the statement and the `+=` operator. One optional trailing semicolon is accepted.
 - The script update body is limited to 4 KiB after decompression. The decoded source is limited to 256 UTF-8 bytes.
 - The only parameter is `delta`, a signed 64-bit JSON integer. Missing fields, nulls, arrays, strings, fractions, other mappings and arithmetic overflow return HTTP 400. The document and version remain unchanged.
-- Duplicate keys, extra statements, comments, stored scripts, upserts, additional options and mixing `doc` with `script` are rejected. The separate `doc` merge form remains available. Bulk scripts are unsupported.
+- Duplicate keys, extra statements, comments, stored scripts, [upserts](document-forms.md) next to a script, additional options and mixing `doc` with `script` are rejected. The separate `doc` merge form remains available. Bulk scripts are unsupported.
 - A missing document without a revision guard returns HTTP 404. Aliases and followers retain their write restrictions.
 
 ## Reproduce

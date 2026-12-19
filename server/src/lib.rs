@@ -957,7 +957,10 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .route("/{index}/_mget", post(handle).get(handle))
         .route("/{index}/_doc", post(handle))
         .route("/{index}/_create/{id}", post(handle).put(handle))
-        .route("/{index}/_doc/{id}", put(handle).get(handle).delete(handle))
+        .route(
+            "/{index}/_doc/{id}",
+            put(handle).post(handle).get(handle).delete(handle),
+        )
         .route("/{index}/_update/{id}", post(handle))
         .route("/{index}/_bulk", post(handle).put(handle))
         .route("/{index}/_delete_by_query", post(handle))
@@ -1011,6 +1014,12 @@ async fn handle(
         return Err(invalid("browser requests are disabled"));
     }
     let route = uri.path().split('/').nth(2);
+    // With an ID, POST stores the document exactly like PUT.
+    let method = if route == Some("_doc") && method == Method::POST && path.contains_key("id") {
+        Method::PUT
+    } else {
+        method
+    };
     let search = route == Some("_search");
     let scroll = search && options.iter().any(|(key, _)| key == "scroll");
     let deadline = deadline::Deadline::parse(&headers, search && !scroll)?;
@@ -1138,6 +1147,18 @@ async fn handle(
                 (options, bytes)
             };
         let mut options = options;
+        // op_type=create turns an index request into a create.
+        let mut forced_create = false;
+        if action == "_doc"
+            && matches!(method, Method::PUT | Method::POST)
+            && let Some(at) = options.iter().position(|(key, _)| key == "op_type")
+        {
+            forced_create = match options.remove(at).1.as_str() {
+                "create" => true,
+                "index" => false,
+                _ => return Err(invalid("op_type must be index or create")),
+            };
+        }
         let sweep = if action == "_delete_by_query" {
             Some(Sweep::take(&mut options)?)
         } else {
@@ -1162,8 +1183,10 @@ async fn handle(
         let guard = precondition(
             if typed_keys.is_some() { &[] } else { &options },
             writing,
-            matches!(action, "_doc" | "_update") && !(action == "_doc" && method == Method::POST),
-            action == "_doc" && matches!(method, Method::PUT | Method::DELETE),
+            matches!(action, "_doc" | "_update")
+                && !(action == "_doc" && method == Method::POST)
+                && !forced_create,
+            action == "_doc" && matches!(method, Method::PUT | Method::DELETE) && !forced_create,
         )?;
         let start = Instant::now();
         let missing = || {
@@ -1263,7 +1286,7 @@ async fn handle(
                 .map(String::as_str)
                 .ok_or_else(|| invalid("missing id"))
         };
-        let create_only = action == "_create" || auto_id;
+        let create_only = action == "_create" || auto_id || forced_create;
         let explicit = action.is_empty() && method == Method::PUT;
         let mut indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
         // Check before resolving aliases or streams and keep this guard
@@ -1775,25 +1798,55 @@ fn document(
             }
         }
         Method::POST if !create_only => {
-            let mut value = previous.ok_or_else(|| {
+            let missing = || {
                 ApiError(
                     StatusCode::NOT_FOUND,
                     "document_missing_exception",
                     "missing document".into(),
                 )
-            })?;
+            };
             let mut body = parse_json(bytes)?;
             if let Some(script) = body.get("script") {
+                // The increment reads an existing value. It never creates.
+                let mut value = previous.ok_or_else(missing)?;
                 increment::apply(&entry.read()?.index, &mut value, bytes, script)?;
+                entry.put(id, value, next)?;
+                (StatusCode::OK, "updated")
             } else {
-                query::object(&body, &["doc"])?;
-                if !body["doc"].is_object() {
-                    return Err(invalid("expected doc object"));
+                let fields = query::object(&body, &["doc", "doc_as_upsert", "upsert"])?;
+                let as_upsert = match fields.get("doc_as_upsert") {
+                    None => false,
+                    Some(Value::Bool(flag)) => *flag,
+                    Some(_) => return Err(invalid("expected boolean doc_as_upsert")),
+                };
+                if !body["doc"].is_object()
+                    || fields
+                        .get("upsert")
+                        .is_some_and(|upsert| !upsert.is_object())
+                {
+                    return Err(invalid("expected doc object and, if given, upsert object"));
                 }
-                merge_document(&mut value, body["doc"].take());
+                match previous {
+                    Some(mut value) => {
+                        merge_document(&mut value, body["doc"].take());
+                        entry.put(id, value, next)?;
+                        (StatusCode::OK, "updated")
+                    }
+                    // The document to create is the doc itself or the
+                    // separate upsert, which is stored without the doc.
+                    None => {
+                        let value = if as_upsert {
+                            body["doc"].take()
+                        } else {
+                            body.get_mut("upsert")
+                                .map(Value::take)
+                                .ok_or_else(missing)?
+                        };
+                        entry.put(id, value, next)?;
+                        (StatusCode::CREATED, "created")
+                    }
+                }
             }
-            entry.put(id, value, next)?;
-            (StatusCode::OK, "updated")
         }
         Method::PUT | Method::POST => {
             let value = parse_json(bytes)?;

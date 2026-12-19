@@ -552,7 +552,7 @@ impl Role {
             (&Method::GET | &Method::POST, (Some("_refresh"), None, None))
             | (&Method::POST, (Some("_doc"), None, None))
             | (&Method::POST | &Method::PUT, (Some("_create"), Some(_), None))
-            | (&Method::PUT | &Method::DELETE, (Some("_doc"), Some(_), None))
+            | (&Method::PUT | &Method::POST | &Method::DELETE, (Some("_doc"), Some(_), None))
             | (&Method::POST, (Some("_update"), Some(_), None))
             | (&Method::PUT | &Method::POST, (Some("_bulk"), None, None)) => write,
             _ => return false,

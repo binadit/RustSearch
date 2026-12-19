@@ -109,6 +109,7 @@ global_bulk = ['PUT /_bulk', 'POST /_bulk']
 global_get = ['GET /_mget', 'POST /_mget']
 global_multi = ['GET /_msearch','POST /_msearch']
 sweeps = ['POST /{index}/_delete_by_query']
+forms = ['POST /{index}/_doc/{id}']
 multi = ['GET /{index}/_msearch', 'POST /{index}/_msearch']
 parity = [
   'HEAD /', 'HEAD /{index}/_source/{id}', 'GET /{index}/_refresh', 'POST /{index}/_refresh',
@@ -150,6 +151,7 @@ register = routes.sort.map do |method, path, operation, version|
   evidence = 'benchmarks/search-pipeline.mjs' if search_pipelines.include?(key)
   evidence = 'benchmarks/msearch.mjs' if multi.include?(key)
   evidence = 'benchmarks/delete-by-query.mjs' if sweeps.include?(key)
+  evidence = 'benchmarks/document-forms.mjs' if forms.include?(key)
   evidence = 'benchmarks/parity.mjs' if parity.include?(key)
   { route: key, operation: operation, added: version,
     status: evidence ? 'partial' : 'unverified', evidence: evidence }

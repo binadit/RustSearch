@@ -58,8 +58,10 @@ pub(super) async fn handle(
     let slot = pressure::indexing(&catalog)?;
     let (sender, receiver) = oneshot::channel();
     tokio::task::spawn_blocking(move || {
-        let _slot = slot;
         let result = run(&catalog, &source, &dest, || sender.is_closed());
+        // Release the catalog before answering. A caller that closes the
+        // server on the response must not find this thread still holding it.
+        drop((catalog, slot));
         let _ = sender.send(result);
     });
     receiver.await.map_err(|_| ApiError::internal())?

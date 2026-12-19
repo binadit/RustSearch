@@ -1072,6 +1072,152 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "op_type",
+            "description": "On main. Use create to store the document only when the ID is absent, which returns HTTP 409 for an existing ID. The default index replaces it. Create cannot be combined with version and version_type.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "index",
+                "create"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Document"
+              },
+              "example": {
+                "subject": "Printer offline",
+                "open": true
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postIndexDocument",
+        "summary": "Insert or replace a document with POST (main only)",
+        "x-required-grant": "write:{index}",
+        "description": "Stores the document exactly like PUT on this path. Absent indexes are inferred. New fields in inferred indexes trigger an atomic full rebuild. Required grant when authentication is enabled: write:{index}. On main, send both if_seq_no and if_primary_term to change only the observed revision. Sending just one returns HTTP 400. A stale revision or missing document in an existing index returns HTTP 409.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResponse"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Refresh"
+          },
+          {
+            "$ref": "#/components/parameters/IfSequenceNumber"
+          },
+          {
+            "$ref": "#/components/parameters/IfPrimaryTerm"
+          },
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          },
+          {
+            "$ref": "#/components/parameters/VersionType"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "in": "query",
+            "name": "pipeline",
+            "description": "Admin only. Apply one named ingest pipeline before indexing. Incompatible with import markers.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+              "description": "Lowercase index name, excluding healthz.",
+              "not": {
+                "const": "healthz"
+              }
+            }
+          },
+          {
+            "in": "query",
+            "name": "require_alias",
+            "description": "Set true to reject a physical or missing target. Only administrators can write via a configured write alias.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "op_type",
+            "description": "On main. Use create to store the document only when the ID is absent, which returns HTTP 409 for an existing ID. The default index replaces it. Create cannot be combined with version and version_type.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "index",
+                "create"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -1207,7 +1353,7 @@
         "operationId": "updateDocument",
         "summary": "Merge object fields and replace arrays",
         "x-required-grant": "write:{index}",
-        "description": "Required grant when authentication is enabled: write:{index}. On main, send both if_seq_no and if_primary_term to change only the observed revision. Sending just one returns HTTP 400. A stale revision or missing document in an existing index returns HTTP 409.",
+        "description": "Required grant when authentication is enabled: write:{index}. On main, send both if_seq_no and if_primary_term to change only the observed revision. Sending just one returns HTTP 400. A stale revision or missing document in an existing index returns HTTP 409. On main, doc_as_upsert or upsert creates a missing document and returns HTTP 201. Without either a missing document returns HTTP 404.",
         "responses": {
           "200": {
             "description": "Success",
@@ -1254,6 +1400,16 @@
           },
           "503": {
             "$ref": "#/components/responses/Error503Cluster"
+          },
+          "201": {
+            "description": "Created from doc or upsert because the document was missing (main only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResponse"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -10294,6 +10450,14 @@
             "properties": {
               "doc": {
                 "$ref": "#/components/schemas/Document"
+              },
+              "doc_as_upsert": {
+                "type": "boolean",
+                "description": "On main. When the document is missing, store doc as the new document."
+              },
+              "upsert": {
+                "$ref": "#/components/schemas/Document",
+                "description": "On main. When the document is missing, store this document as it is, without merging doc. Ignored when doc_as_upsert is true."
               }
             },
             "additionalProperties": false,
@@ -10343,7 +10507,7 @@
             "additionalProperties": false
           }
         ],
-        "description": "Merge a document or add a signed delta to an existing scalar long. Only this fixed statement is recognized. Script requests are limited to 4 KiB. Use both revision guards before retrying increments."
+        "description": "Merge a document or add a signed delta to an existing scalar long. Only this fixed statement is recognized. Script requests are limited to 4 KiB. Use both revision guards before retrying increments. On main, a doc request can create a missing document with doc_as_upsert or upsert. A script request never creates a document."
       },
       "MultiGetRequest": {
         "type": "object",

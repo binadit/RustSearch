@@ -654,7 +654,7 @@ POST /{index}/_count	count.3	1.0	partial	benchmarks/catalog.mjs
 POST /{index}/_create/{id}	create.0	1.0	partial	benchmarks/parity.mjs
 POST /{index}/_delete_by_query	delete_by_query.0	1.0	partial	benchmarks/delete-by-query.mjs
 POST /{index}/_doc	index.0	1.0	partial	benchmarks/parity.mjs
-POST /{index}/_doc/{id}	index.1	1.0	unverified	-
+POST /{index}/_doc/{id}	index.1	1.0	partial	benchmarks/document-forms.mjs
 POST /{index}/_explain/{id}	explain.1	1.0	partial	benchmarks/explain.mjs
 POST /{index}/_field_caps	field_caps.3	1.0	unverified	-
 POST /{index}/_flush	indices.flush.3	1.0	partial	benchmarks/flush.mjs

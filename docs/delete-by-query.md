@@ -83,9 +83,11 @@ comes from the rows the check generated.
 - Five deletions are compared ID by ID with the generated rows: a text
   match, a `bool` filter over five batches, two with `max_docs` and one
   that matches nothing. The result is the same after a restart.
-- 35000 documents: the request without `max_docs` is refused whole, and
-  sweeps of 10000 run until the deletion history stops one with 429
-  after whole batches only.
+- 35000 documents: the request without `max_docs` is refused whole.
+  Four sweeps of 10000 follow. One that the deletion history stops must
+  return 429 after whole batches only. On a slow run the history expires
+  in between and no sweep is stopped. The summary line reports how many
+  were.
 - Three writers run next to a deletion of 1500 documents. Every write
   they were told succeeded is present afterwards and no matching
   document is left.
