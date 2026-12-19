@@ -99,7 +99,7 @@ To fill an empty group from a snapshot, see the [group restore drill](restore-dr
 
 ## Limits
 
-- Membership is fixed. Members cannot be added, removed or replaced.
+- Membership is fixed. Members cannot be added, removed or replaced. The consensus model underneath can change one voting member at a time, but the write group does not use that yet.
 - A member still cannot be replaced. State transfer serves a member that kept its own vote and log.
 - State transfer copies the whole catalog and needs free disk for it twice on the receiver.
 - All addresses are loopback. Peer traffic is neither encrypted nor authenticated beyond the shared secret.
@@ -116,5 +116,7 @@ Unit tests send a real stream and then replay it with a changed byte at every se
 `node benchmarks/cluster-partition.mjs target/debug/rustsearch` starts three processes on fresh loopback data and reaches every peer through a local relay. Every member runs with the same `--auth-file`, and a missing token, a reader's write and a reader's status request are refused on each. With four concurrent writers it isolates a follower, isolates the leader, cuts links in one direction, kills the leader, kills two members and kills all three with SIGKILL. After each fault it requires that all members hold identical documents and revisions, that every acknowledged write is present, that no refused write was applied and that an uncertain write was applied on all members or on none. The probe sets `retain` to 6. One round keeps a member down for 20 acknowledged writes and requires that it adopts the leader's state. Another kills that member six times at random moments within 600 ms of its start, during transfer and replacement. Every member must keep a bounded log.
 
 Deliberate defects in a scratch build made the probe fail: applying a replayed batch twice, reporting an unconfirmed write as refused and recording the position before applying. Four more made the transfer tests fail: keeping indexes the adopted state lacks, swapping version and sequence number, not recording the adopted position and accepting a damaged stream.
+
+The consensus model also covers membership change, which the write group does not use yet. `cargo test --locked -p rustsearch-server --lib consensus::` runs 300 seeded schedules that add and remove voting members among message loss, duplication, partitions, restarts and dropped log prefixes. A new member starts with nothing and adopts a snapshot that names the voters. The schedules require one leader per term, one history, every acknowledged entry and convergence of the final voters. Removed members keep asking for votes and must not depose the leader. A directed test replaces a lost member by a new identity and then loses the old leader as well. Ten deliberate rule breaks each made a test fail. Allowing two uncommitted changes at once made members disagree on an entry.
 
 Not tested: separate hosts, real networks, power loss, disk faults, a full disk during a transfer, clock steps, large catalogs, groups of five or seven processes and mixed versions.

@@ -769,11 +769,13 @@ fn encode(message: &Message) -> Vec<u8> {
                 out.extend_from_slice(&entry.payload);
             }
         }
-        Message::Install { term, last } => {
+        Message::Install { term, last, voters } => {
             out.push(5);
             number(&mut out, *term);
             number(&mut out, last.term);
             number(&mut out, last.index);
+            out.push(voters.len() as u8);
+            out.extend_from_slice(voters);
         }
         Message::Appended {
             term,
@@ -862,6 +864,10 @@ fn decode(frame: &[u8]) -> Option<Message> {
                 term: input.number()?,
                 index: input.number()?,
             },
+            voters: {
+                let count = usize::from(input.take(1)?[0]);
+                input.take(count)?.to_vec()
+            },
         },
         _ => return None,
     };
@@ -902,9 +908,11 @@ impl Runner {
                     Ok(Event::Message(_, Message::Install { .. })) => continue,
                     Ok(Event::Message(from, message)) => self.node.step(from, message),
                     Ok(Event::Snapshot(offer)) => {
+                        // Membership is fixed, so the voters are those of the file.
                         let message = Message::Install {
                             term: offer.term,
                             last: offer.last,
+                            voters: self.config.members.iter().map(|member| member.id).collect(),
                         };
                         let ready = self.node.step(offer.from, message);
                         if ready.reset == Some(offer.last) {
@@ -1271,7 +1279,11 @@ mod tests {
         let last = Position { term: 3, index: 9 };
         let messages = [
             Message::RequestVote { term: 4, last },
-            Message::Install { term: 6, last },
+            Message::Install {
+                term: 6,
+                last,
+                voters: vec![1, 2, 3],
+            },
             Message::Vote {
                 term: 4,
                 granted: true,

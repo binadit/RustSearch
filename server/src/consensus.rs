@@ -1,7 +1,8 @@
 //! Deterministic replicated-log state machine in the style of Raft.
 //! It performs no I/O and owns no clock, thread or entropy source.
-//! Membership is fixed for the life of a group. A member can drop an applied
-//! prefix of its log. A member that needs dropped entries adopts a snapshot.
+//! A member can drop an applied prefix of its log. A member that needs
+//! dropped entries adopts a snapshot. Membership changes by one member at a
+//! time through an entry of the log, and takes effect where it is appended.
 //!
 //! The caller drives it with `tick`, `step` and `propose` and must make the
 //! reported hard state and log durable before sending any returned message.
@@ -19,6 +20,9 @@ pub const MAX_MEMBERS: usize = 7;
 // prefix of earlier terms without the entry of the current term.
 const MAX_BATCH: usize = if cfg!(test) { 2 } else { 64 };
 const MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;
+/// A member that knows no voters cannot tell who voted before the entries
+/// it is offered. It starts from a snapshot, which names them.
+pub const NEEDS_STATE: u64 = u64::MAX;
 
 /// An empty payload is the marker a new leader commits to learn its prefix.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,8 +66,11 @@ pub enum Message {
     Install {
         term: u64,
         last: Position,
+        /// The voting members as of `last`.
+        voters: Vec<NodeId>,
     },
-    /// `matched` confirms a durable prefix. Otherwise `hint` bounds the retry.
+    /// `matched` confirms a durable prefix. Otherwise `hint` bounds the retry,
+    /// and `NEEDS_STATE` asks for the sender's state instead of entries.
     Appended {
         term: u64,
         matched: Option<u64>,
@@ -93,6 +100,19 @@ pub struct NotLeader {
     pub leader: Option<NodeId>,
 }
 
+/// Why a membership change was not appended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refused {
+    NotLeader(Option<NodeId>),
+    /// An earlier change, or the first entry of this term, is not committed.
+    Busy,
+    /// Not exactly one member more or less, or the leader would leave.
+    Invalid,
+}
+
+/// Reads the voting members out of a payload that changes them.
+pub type Membership = fn(&[u8]) -> Option<Vec<NodeId>>;
+
 #[derive(Clone, Copy)]
 struct Progress {
     peer: NodeId,
@@ -108,7 +128,17 @@ enum Role {
 
 pub struct Node {
     id: NodeId,
+    // The voting members other than this one, per the latest entry that
+    // names them, committed or not. Otherwise per `base_voters`.
     peers: Vec<NodeId>,
+    voter: bool,
+    // Never changes its members and hears only them.
+    fixed: bool,
+    membership: Membership,
+    // Voting members as of the base, and the retained entry that last
+    // changed them.
+    base_voters: BTreeSet<NodeId>,
+    changed_at: Option<u64>,
     hard: Hard,
     // Position of the last dropped entry. `log` holds what follows it.
     base: Position,
@@ -124,10 +154,7 @@ pub struct Node {
 }
 
 impl Node {
-    /// Start a member from durable state. `base` is the position of the
-    /// last dropped entry and `log` what follows it. `applied` is the last
-    /// index its state machine has durably applied. `seed` varies election
-    /// waits and should differ between members.
+    /// Start a member of a group whose membership never changes.
     pub fn restore(
         id: NodeId,
         members: &[NodeId],
@@ -137,7 +164,38 @@ impl Node {
         applied: u64,
         seed: u64,
     ) -> Option<Self> {
-        let unique: BTreeSet<_> = members.iter().copied().collect();
+        if members.len().is_multiple_of(2)
+            || !members.contains(&id)
+            || hard.vote.is_some_and(|vote| !members.contains(&vote))
+        {
+            return None;
+        }
+        let mut node = Self::restore_with(id, members, hard, base, log, applied, seed, |_| None)?;
+        node.fixed = true;
+        Some(node)
+    }
+
+    /// Start a member from durable state. `base` is the position of the
+    /// last dropped entry and `log` what follows it. `applied` is the last
+    /// index its state machine has durably applied. `seed` varies election
+    /// waits and should differ between members.
+    ///
+    /// `voters` are the voting members named by the last applied entry that
+    /// changed them, or the founding members. A member that is not among
+    /// them, such as one that joins with nothing, follows and never starts
+    /// an election until an entry or a snapshot names it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_with(
+        id: NodeId,
+        voters: &[NodeId],
+        hard: Hard,
+        base: Position,
+        log: Vec<Entry>,
+        applied: u64,
+        seed: u64,
+        membership: Membership,
+    ) -> Option<Self> {
+        let unique: BTreeSet<_> = voters.iter().copied().collect();
         let mut term = base.term;
         for entry in &log {
             if entry.term < term.max(1) {
@@ -145,22 +203,26 @@ impl Node {
             }
             term = entry.term;
         }
-        if unique.len() != members.len()
-            || members.len() > MAX_MEMBERS
-            || members.len().is_multiple_of(2)
-            || !unique.contains(&id)
+        if unique.len() != voters.len()
+            || voters.len() > MAX_MEMBERS
+            || id == 0
             || unique.contains(&0)
             || term > hard.term
             || (base.index == 0) != (base.term == 0)
             || applied < base.index
             || applied - base.index > log.len() as u64
-            || hard.vote.is_some_and(|vote| !unique.contains(&vote))
+            || hard.vote == Some(0)
         {
             return None;
         }
         let mut node = Self {
             id,
-            peers: unique.into_iter().filter(|peer| *peer != id).collect(),
+            peers: Vec::new(),
+            voter: false,
+            fixed: false,
+            membership,
+            base_voters: unique,
+            changed_at: None,
             hard,
             base,
             log,
@@ -173,8 +235,51 @@ impl Node {
             random: seed ^ 0x9e37_79b9_7f4a_7c15 ^ (u64::from(id) << 56),
             ready: Ready::default(),
         };
+        node.recount();
         node.rearm();
         Some(node)
+    }
+
+    /// The voting members as this member knows them now.
+    pub fn voters(&self) -> Vec<NodeId> {
+        let mut voters = self.peers.clone();
+        if self.voter {
+            voters.push(self.id);
+        }
+        voters.sort_unstable();
+        voters
+    }
+
+    /// Index of the retained entry that names the current voters, if any.
+    pub fn membership_index(&self) -> Option<u64> {
+        self.changed_at
+    }
+
+    fn voters_in(&self, index: u64) -> Option<BTreeSet<NodeId>> {
+        let offset = index.checked_sub(self.base.index + 1)?;
+        let members = (self.membership)(&self.log.get(offset as usize)?.payload)?;
+        Some(members.into_iter().collect())
+    }
+
+    /// Voting members as of this index, which must not lie below the base.
+    fn voters_as_of(&self, index: u64) -> BTreeSet<NodeId> {
+        (self.base.index + 1..=index.min(self.last_index()))
+            .rev()
+            .find_map(|at| self.voters_in(at))
+            .unwrap_or_else(|| self.base_voters.clone())
+    }
+
+    /// Recompute who votes after the log changed in any way.
+    fn recount(&mut self) {
+        self.changed_at = (self.base.index + 1..=self.last_index())
+            .rev()
+            .find(|at| self.voters_in(*at).is_some());
+        let voters = match self.changed_at {
+            Some(at) => self.voters_in(at).unwrap_or_default(),
+            None => self.base_voters.clone(),
+        };
+        self.voter = voters.contains(&self.id);
+        self.peers = voters.into_iter().filter(|peer| *peer != self.id).collect();
     }
 
     pub fn hard(&self) -> Hard {
@@ -212,6 +317,11 @@ impl Node {
         };
         if through <= self.base.index || through > self.applied {
             return false;
+        }
+        // The base remembers who voted where the log now begins.
+        self.base_voters = self.voters_as_of(through);
+        if self.changed_at.is_some_and(|at| at <= through) {
+            self.changed_at = None;
         }
         self.log.drain(..(through - self.base.index) as usize);
         self.base = Position {
@@ -251,7 +361,7 @@ impl Node {
     }
 
     fn majority(&self) -> usize {
-        self.peers.len().div_ceil(2) + 1
+        (self.peers.len() + usize::from(self.voter)) / 2 + 1
     }
 
     fn rearm(&mut self) {
@@ -295,7 +405,12 @@ impl Node {
                 self.broadcast();
             }
         } else if self.elapsed >= self.timeout {
-            self.campaign();
+            if self.voter {
+                self.campaign();
+            } else {
+                // Only a voting member may ask for votes.
+                self.rearm();
+            }
         }
         self.finish()
     }
@@ -327,7 +442,11 @@ impl Node {
         let Role::Candidate { votes } = &self.role else {
             return;
         };
-        if votes.len() < self.majority() {
+        let counted = votes
+            .iter()
+            .filter(|vote| **vote == self.id || self.peers.contains(vote))
+            .count();
+        if !self.voter || counted < self.majority() {
             return;
         }
         let next = self.last_index() + 1;
@@ -355,8 +474,8 @@ impl Node {
     }
 
     fn append_for(&self, progress: Progress) -> Message {
-        let previous = progress.next - 1;
-        if previous < self.base.index {
+        let previous = progress.next.saturating_sub(1);
+        if progress.next == 0 || previous < self.base.index {
             // What this member needs is gone. Offer the applied state.
             return Message::Install {
                 term: self.hard.term,
@@ -364,6 +483,7 @@ impl Node {
                     term: self.term_at(self.applied).unwrap_or(self.base.term),
                     index: self.applied,
                 },
+                voters: self.voters_as_of(self.applied).into_iter().collect(),
             };
         }
         let start = (previous - self.base.index) as usize;
@@ -405,9 +525,13 @@ impl Node {
             return;
         };
         let mut matched: Vec<u64> = peers.iter().map(|progress| progress.matched).collect();
-        matched.push(self.last_index());
+        if self.voter {
+            matched.push(self.last_index());
+        }
         matched.sort_unstable_by(|a, b| b.cmp(a));
-        let agreed = matched[self.majority() - 1];
+        let Some(&agreed) = matched.get(self.majority() - 1) else {
+            return;
+        };
         // Counting replicas commits only an entry of the current term.
         if agreed > self.commit && self.term_at(agreed) == Some(self.hard.term) {
             self.commit = agreed;
@@ -417,8 +541,9 @@ impl Node {
     /// Offer one non-empty payload. The returned position is committed only
     /// when `Ready::committed` later reports that index with that term.
     /// A different term at that index means this payload was lost.
+    /// A payload that names voting members is refused here. Use `reconfigure`.
     pub fn propose(&mut self, payload: Vec<u8>) -> Result<(Position, Ready), NotLeader> {
-        if !self.is_leader() || payload.is_empty() {
+        if !self.is_leader() || payload.is_empty() || (self.membership)(&payload).is_some() {
             return Err(NotLeader {
                 leader: self.leader.filter(|leader| *leader != self.id),
             });
@@ -434,10 +559,80 @@ impl Node {
         Ok((position, self.finish()))
     }
 
-    /// Handle one message from a member. Others are ignored.
+    /// Offer a payload that adds or removes exactly one voting member. It
+    /// takes effect here at once and elsewhere where it is appended. The
+    /// leader itself stays. One change must be committed before the next,
+    /// and so must an entry of the leader's own term.
+    pub fn reconfigure(&mut self, payload: Vec<u8>) -> Result<(Position, Ready), Refused> {
+        if !self.is_leader() {
+            return Err(Refused::NotLeader(
+                self.leader.filter(|leader| *leader != self.id),
+            ));
+        }
+        let Some(wanted) = (self.membership)(&payload) else {
+            return Err(Refused::Invalid);
+        };
+        let wanted: BTreeSet<NodeId> = wanted.into_iter().collect();
+        let current: BTreeSet<NodeId> = self.voters().into_iter().collect();
+        if wanted.symmetric_difference(&current).count() != 1
+            || !wanted.contains(&self.id)
+            || wanted.contains(&0)
+            || wanted.len() > MAX_MEMBERS
+        {
+            return Err(Refused::Invalid);
+        }
+        if self.changed_at.is_some_and(|at| at > self.commit)
+            || self.term_at(self.commit) != Some(self.hard.term)
+        {
+            return Err(Refused::Busy);
+        }
+        self.log.push(Entry {
+            term: self.hard.term,
+            payload,
+        });
+        let position = self.last();
+        self.touch_log(position.index);
+        self.recount();
+        let Role::Leader { peers, .. } = &mut self.role else {
+            return Err(Refused::NotLeader(None));
+        };
+        peers.retain(|progress| self.peers.contains(&progress.peer));
+        for &peer in &self.peers {
+            if !peers.iter().any(|progress| progress.peer == peer) {
+                peers.push(Progress {
+                    peer,
+                    next: position.index,
+                    matched: 0,
+                });
+            }
+        }
+        self.broadcast();
+        self.advance();
+        Ok((position, self.finish()))
+    }
+
+    /// Handle one message from another member of the group.
     pub fn step(&mut self, from: NodeId, message: Message) -> Ready {
-        if !self.peers.contains(&from) {
+        if from == self.id || from == 0 || (self.fixed && !self.peers.contains(&from)) {
             return Ready::default();
+        }
+        // A member that was removed, or added by an entry that was later
+        // overwritten, may never learn it and keeps asking for votes. Such a
+        // request must not raise the term and depose a working leader. One
+        // from a real new member is heard once the leader goes quiet.
+        if let Message::RequestVote { last, .. } = &message
+            && !self.peers.contains(&from)
+            && !(self.peers.is_empty() && !self.voter)
+        {
+            let named = self.changed_at.unwrap_or(self.base.index);
+            let position = Position {
+                term: self.term_at(named).unwrap_or(self.base.term),
+                index: named,
+            };
+            let led = self.is_leader() || (self.leader.is_some() && self.elapsed < ELECTION_TICKS);
+            if *last < position || led {
+                return Ready::default();
+            }
         }
         let term = match &message {
             Message::RequestVote { term, .. }
@@ -470,6 +665,7 @@ impl Node {
                 if let Role::Candidate { votes } = &mut self.role
                     && term == current
                     && granted
+                    && self.peers.contains(&from)
                 {
                     votes.insert(from);
                     self.promote_on_majority();
@@ -481,7 +677,7 @@ impl Node {
                 commit,
                 ..
             } => self.accept(from, term, previous, entries, commit),
-            Message::Install { last, .. } => self.install(from, term, last),
+            Message::Install { last, voters, .. } => self.install(from, term, last, voters),
             Message::Appended { matched, hint, .. } => {
                 if term == current {
                     self.acknowledge(from, matched, hint);
@@ -513,6 +709,10 @@ impl Node {
         self.role = Role::Follower;
         self.leader = Some(from);
         self.rearm();
+        if self.peers.is_empty() && !self.voter {
+            self.ready.messages.push((from, refuse(NEEDS_STATE)));
+            return;
+        }
         // Entries at or below the base are committed and equal everywhere.
         let (previous, mut entries) = (previous, entries);
         let previous = if previous.index < self.base.index {
@@ -562,6 +762,9 @@ impl Node {
             self.log.push(entry);
             self.touch_log(index);
         }
+        if self.ready.log_from.is_some() {
+            self.recount();
+        }
         self.commit = self.commit.max(commit.min(matched));
         self.ready.messages.push((
             from,
@@ -574,7 +777,7 @@ impl Node {
     }
 
     /// Adopt the sender's applied state unless this log already holds it.
-    fn install(&mut self, from: NodeId, term: u64, last: Position) {
+    fn install(&mut self, from: NodeId, term: u64, last: Position, voters: Vec<NodeId>) {
         let current = self.hard.term;
         let reply = |ready: &mut Ready, matched| {
             ready.messages.push((
@@ -586,7 +789,16 @@ impl Node {
                 },
             ));
         };
-        if term < current || self.is_leader() || last.term == 0 || last.term > term {
+        let unique: BTreeSet<NodeId> = voters.iter().copied().collect();
+        if term < current
+            || self.is_leader()
+            || last.term == 0
+            || last.term > term
+            || unique.is_empty()
+            || unique.len() != voters.len()
+            || unique.len() > MAX_MEMBERS
+            || unique.contains(&0)
+        {
             reply(&mut self.ready, None);
             return;
         }
@@ -606,6 +818,8 @@ impl Node {
         }
         self.log.clear();
         self.base = last;
+        self.base_voters = unique;
+        self.recount();
         self.commit = last.index;
         self.applied = last.index;
         self.ready.log_from = None;
@@ -628,6 +842,11 @@ impl Node {
                 progress.next <= last
             }
             Some(_) => return,
+            None if hint == NEEDS_STATE || progress.next == 0 => {
+                // Offer the applied state until the member confirms it.
+                progress.next = 0;
+                true
+            }
             None => {
                 let retry = (progress.next - 1).min(hint + 1);
                 progress.next = retry.max(progress.matched + 1);

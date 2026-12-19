@@ -275,7 +275,14 @@ fn a_dropped_prefix_and_an_adopted_base_survive_reopen() {
     let (mut store, hard, base, log) = Store::open(dir, GROUP, 2).unwrap();
     let mut node = Node::restore(2, &MEMBERS, hard, base, log, 3, 1).unwrap();
     let last = Position { term: 2, index: 9 };
-    let ready = node.step(1, Message::Install { term: 2, last });
+    let ready = node.step(
+        1,
+        Message::Install {
+            term: 2,
+            last,
+            voters: MEMBERS.to_vec(),
+        },
+    );
     assert_eq!(ready.reset, Some(last));
     assert!(ready.hard_changed && ready.log_from.is_none());
     store.persist(&node, &ready).unwrap();

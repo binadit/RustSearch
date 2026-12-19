@@ -21,6 +21,17 @@ struct Disk {
     base: Position,
     log: Vec<Entry>,
     applied: u64,
+    // The voting members named by the last applied change, or the founders.
+    voters: Vec<NodeId>,
+}
+
+/// A payload of this form changes the voting members.
+fn membership(payload: &[u8]) -> Option<Vec<NodeId>> {
+    payload.strip_prefix(b"members:").map(<[u8]>::to_vec)
+}
+
+fn members(voters: &[NodeId]) -> Vec<u8> {
+    [b"members:", voters].concat()
 }
 
 impl Default for Position {
@@ -32,7 +43,11 @@ impl Default for Position {
 const ZERO: Position = Position { term: 0, index: 0 };
 
 struct Cluster {
+    // Every member that was ever started, voting or not.
     members: Vec<NodeId>,
+    founders: Vec<NodeId>,
+    changes: u64,
+    joined: u64,
     nodes: Vec<Node>,
     disks: Vec<Disk>,
     wire: VecDeque<(NodeId, NodeId, Message)>,
@@ -61,11 +76,30 @@ impl Cluster {
         let nodes = members
             .iter()
             .map(|&id| {
-                Node::restore(id, &members, Hard::default(), ZERO, Vec::new(), 0, seed).unwrap()
+                Node::restore_with(
+                    id,
+                    &members,
+                    Hard::default(),
+                    ZERO,
+                    Vec::new(),
+                    0,
+                    seed,
+                    membership,
+                )
+                .unwrap()
             })
             .collect();
         Self {
-            disks: vec![Disk::default(); members.len()],
+            disks: vec![
+                Disk {
+                    voters: members.clone(),
+                    ..Disk::default()
+                };
+                members.len()
+            ],
+            founders: members.clone(),
+            changes: 0,
+            joined: 0,
             members,
             nodes,
             wire: VecDeque::new(),
@@ -120,6 +154,9 @@ impl Cluster {
             self.disks[at].base = last;
             self.disks[at].log.clear();
             self.disks[at].applied = last.index;
+            // The adopted state names the voters of exactly that position.
+            assert_eq!(node.voters(), self.voters_as_of(last.index));
+            self.disks[at].voters = node.voters();
             self.resets += 1;
         }
         if let Some(from) = ready.log_from {
@@ -153,6 +190,8 @@ impl Cluster {
                 "two leaders in term {term}"
             );
         }
+        // Messages leave before the entries of the same call are applied.
+        let sent_at = self.disks[at].applied;
         for (index, entry) in ready.committed {
             assert_eq!(
                 index,
@@ -160,6 +199,9 @@ impl Cluster {
                 "member {id} skipped an entry"
             );
             self.disks[at].applied = index;
+            if let Some(voters) = membership(&entry.payload) {
+                self.disks[at].voters = voters;
+            }
             match self.canon.get(index as usize - 1) {
                 Some(known) => assert_eq!(known, &entry, "members disagree at index {index}"),
                 None => {
@@ -178,12 +220,73 @@ impl Cluster {
             }
         }
         for (to, message) in ready.messages {
-            if let Message::Install { last, .. } = &message {
+            if let Message::Install { last, voters, .. } = &message {
                 // The transport ships the sender's own applied state.
-                assert_eq!(last.index, self.disks[at].applied);
+                assert_eq!(last.index, sent_at);
                 assert_eq!(self.canon[last.index as usize - 1].term, last.term);
+                assert_eq!(voters, &self.voters_as_of(last.index));
             }
             self.wire.push_back((id, to, message));
+        }
+    }
+
+    /// The voting members after the committed entry at this index.
+    fn voters_as_of(&self, index: u64) -> Vec<NodeId> {
+        let mut voters = self.canon[..index as usize]
+            .iter()
+            .rev()
+            .find_map(|entry| membership(&entry.payload))
+            .unwrap_or_else(|| self.founders.clone());
+        voters.sort_unstable();
+        voters
+    }
+
+    /// Start a member that knows nothing, not even who votes.
+    fn join(&mut self) -> NodeId {
+        let id = self.members.len() as NodeId + 1;
+        let seed = self.random.next();
+        self.nodes.push(
+            Node::restore_with(
+                id,
+                &[],
+                Hard::default(),
+                ZERO,
+                Vec::new(),
+                0,
+                seed,
+                membership,
+            )
+            .unwrap(),
+        );
+        self.disks.push(Disk::default());
+        self.members.push(id);
+        self.joined += 1;
+        id
+    }
+
+    /// Ask this member to add a new member or to remove another one.
+    fn reconfigure(&mut self, id: NodeId) {
+        let at = Self::slot(id);
+        let mut voters = self.nodes[at].voters();
+        let others: Vec<NodeId> = voters.iter().copied().filter(|v| *v != id).collect();
+        let grow = voters.len() < 3 || (voters.len() < 5 && self.random.below(2) == 0);
+        if grow && self.members.len() < 24 {
+            // The identity is new. A removed member never returns.
+            voters.push(self.members.len() as NodeId + 1);
+        } else if !others.is_empty() && voters.len() > 2 {
+            let gone = others[self.random.below(others.len())];
+            voters.retain(|v| *v != gone);
+        } else {
+            return;
+        }
+        let payload = members(&voters);
+        if let Ok((position, ready)) = self.nodes[at].reconfigure(payload.clone()) {
+            if voters.contains(&(self.members.len() as NodeId + 1)) {
+                self.join();
+            }
+            self.offered.insert(position, payload);
+            self.changes += 1;
+            self.absorb(id, ready);
         }
     }
 
@@ -281,14 +384,15 @@ impl Cluster {
             );
             *store = Some(opened);
         }
-        self.nodes[at] = Node::restore(
+        self.nodes[at] = Node::restore_with(
             id,
-            &self.members,
+            &disk.voters,
             disk.hard,
             disk.base,
             disk.log,
             disk.applied,
             self.random.next(),
+            membership,
         )
         .unwrap();
     }
@@ -305,9 +409,14 @@ impl Cluster {
     }
 
     fn chaos(&mut self, steps: usize) {
+        self.disorder(steps, false);
+    }
+
+    fn disorder(&mut self, steps: usize, changing: bool) {
         for _ in 0..steps {
             let member = self.members[self.random.below(self.members.len())];
             match self.random.below(100) {
+                85..=86 if changing => self.reconfigure(member),
                 0..=44 if !self.wire.is_empty() => {
                     let at = self.random.below(self.wire.len());
                     self.deliver(at);
@@ -343,29 +452,51 @@ impl Cluster {
         }
     }
 
-    /// With every link restored the group must converge on one history.
+    /// The leader of the highest term, if any member leads.
+    fn lead(&self) -> Option<&Node> {
+        self.nodes
+            .iter()
+            .filter(|node| node.is_leader())
+            .max_by_key(|node| node.hard().term)
+    }
+
+    /// With every link restored the voting members must converge on one
+    /// history. Members that were removed may stay behind for good.
     fn settle(&mut self) {
         self.cut.clear();
         let mut delivered = 0_u64;
-        for round in 0..2000 {
+        let mut voters = Vec::new();
+        for round in 0..4000 {
             while !self.wire.is_empty() {
                 self.deliver(0);
                 delivered += 1;
-                assert!(delivered < 2_000_000, "members keep talking in circles");
+                assert!(delivered < 4_000_000, "members keep talking in circles");
             }
-            let done = self.nodes.iter().filter(|node| node.is_leader()).count() == 1
-                && self.nodes.iter().all(|node| {
-                    node.commit() == self.nodes[0].last_index()
-                        && node.last_index() == self.nodes[0].last_index()
-                });
+            let done = self.lead().is_some_and(|lead| {
+                voters = lead.voters();
+                lead.commit() == lead.last_index()
+                    && self.voters_as_of(lead.commit()) == voters
+                    && voters.iter().all(|id| {
+                        let node = &self.nodes[Self::slot(*id)];
+                        node.commit() == lead.commit() && node.last_index() == lead.last_index()
+                    })
+                    && self
+                        .nodes
+                        .iter()
+                        .filter(|node| voters.contains(&node.id) && node.is_leader())
+                        .count()
+                        == 1
+            });
             if done && round > 0 {
                 break;
             }
+            assert!(round < 3999, "the voting members did not converge");
             for &member in &self.members.clone() {
                 self.tick(member);
             }
         }
-        for (node, disk) in self.nodes.iter().zip(&self.disks) {
+        for id in &voters {
+            let (node, disk) = (&self.nodes[Self::slot(*id)], &self.disks[Self::slot(*id)]);
             assert_eq!(
                 node.log(),
                 &self.canon[node.base().index as usize..],
@@ -373,13 +504,21 @@ impl Cluster {
                 node.id
             );
             assert_eq!(disk.applied, self.canon.len() as u64);
+            assert_eq!(node.voters(), voters);
         }
         let mut seen = BTreeSet::new();
         for entry in &self.canon {
-            assert!(entry.payload.is_empty() || seen.insert(entry.payload.clone()));
+            assert!(
+                entry.payload.is_empty()
+                    || membership(&entry.payload).is_some()
+                    || seen.insert(entry.payload.clone())
+            );
         }
         for payload in &self.acknowledged {
-            assert!(seen.contains(payload), "an acknowledged write was lost");
+            assert!(
+                membership(payload).is_some() || seen.contains(payload),
+                "an acknowledged write was lost"
+            );
         }
     }
 }
@@ -679,8 +818,14 @@ fn a_member_behind_a_dropped_prefix_adopts_the_applied_state() {
         ),
         (term + 1, Position { term: 0, index: 9 }),
     ] {
-        let ready =
-            cluster.nodes[Cluster::slot(behind)].step(lead, Message::Install { term, last });
+        let ready = cluster.nodes[Cluster::slot(behind)].step(
+            lead,
+            Message::Install {
+                term,
+                last,
+                voters: vec![1, 2, 3],
+            },
+        );
         assert!(ready.reset.is_none());
         cluster.absorb(behind, ready);
     }
@@ -695,4 +840,325 @@ fn a_member_behind_a_dropped_prefix_adopts_the_applied_state() {
     cluster.propose(behind);
     cluster.settle();
     assert_eq!(cluster.acknowledged.len(), 6);
+}
+
+#[test]
+fn membership_changes_never_break_agreement() {
+    let (mut changes, mut joined, mut acknowledged, mut resets, mut largest) = (0, 0, 0, 0, 0);
+    for seed in 1..=300 {
+        let mut cluster = Cluster::new(3, seed);
+        cluster.disorder(6000, true);
+        cluster.settle();
+        // Members that were removed keep asking for votes. With every voting
+        // member up to date, none of that may depose the leader.
+        let (lead, term) = cluster.lead().map(|n| (n.id, n.hard().term)).unwrap();
+        for _ in 0..12 * ELECTION_TICKS {
+            for &member in &cluster.members.clone() {
+                cluster.tick(member);
+            }
+            cluster.drain();
+        }
+        let after = cluster.lead().map(|n| (n.id, n.hard().term)).unwrap();
+        assert_eq!(after, (lead, term), "a removed member deposed the leader");
+        cluster.propose(lead);
+        cluster.settle();
+        changes += cluster
+            .canon
+            .iter()
+            .filter(|entry| membership(&entry.payload).is_some())
+            .count();
+        joined += cluster.joined;
+        acknowledged += cluster.acknowledged.len();
+        resets += cluster.resets;
+        largest = largest.max(cluster.members.len());
+    }
+    // The schedule must really change members, and new ones must adopt state.
+    assert!(
+        changes > 1500 && joined > 800 && acknowledged > 3000 && resets > 300 && largest >= 8,
+        "{changes} {joined} {acknowledged} {resets} {largest}"
+    );
+}
+
+#[test]
+fn a_lost_member_is_replaced_by_a_new_identity() {
+    let mut cluster = Cluster::new(3, 21);
+    cluster.settle();
+    let lead = cluster.lead().unwrap().id;
+    for _ in 0..4 {
+        cluster.propose(lead);
+    }
+    cluster.settle();
+    let lost = cluster
+        .members
+        .iter()
+        .copied()
+        .find(|id| *id != lead)
+        .unwrap();
+    let kept = cluster
+        .members
+        .iter()
+        .copied()
+        .find(|id| *id != lead && *id != lost)
+        .unwrap();
+    // The lost member never speaks again. Remove it, then add a blank one.
+    cluster.isolate(&[lost]);
+    let without: Vec<NodeId> = [lead, kept].into_iter().collect();
+    let node = &mut cluster.nodes[Cluster::slot(lead)];
+    // One step at a time: no swap, no departure of the leader, no stranger.
+    assert_eq!(
+        node.reconfigure(members(&[lead, kept, 4])).unwrap_err(),
+        Refused::Invalid
+    );
+    assert_eq!(
+        node.reconfigure(members(&[kept, lost])).unwrap_err(),
+        Refused::Invalid
+    );
+    assert_eq!(
+        node.reconfigure(members(&[lead, kept, lost])).unwrap_err(),
+        Refused::Invalid
+    );
+    assert_eq!(
+        node.reconfigure(members(&[lead, kept, lost, 0]))
+            .unwrap_err(),
+        Refused::Invalid
+    );
+    assert_eq!(
+        node.reconfigure(b"write".to_vec()).unwrap_err(),
+        Refused::Invalid
+    );
+    assert!(node.propose(members(&without)).is_err());
+    assert_eq!(
+        cluster.nodes[Cluster::slot(kept)]
+            .reconfigure(members(&without))
+            .unwrap_err(),
+        Refused::NotLeader(Some(lead))
+    );
+    let (_, ready) = cluster.nodes[Cluster::slot(lead)]
+        .reconfigure(members(&without))
+        .unwrap();
+    // The next change waits until this one is committed.
+    assert_eq!(
+        cluster.nodes[Cluster::slot(lead)]
+            .reconfigure(members(&[lead, kept, 4]))
+            .unwrap_err(),
+        Refused::Busy
+    );
+    cluster.absorb(lead, ready);
+    cluster.drain();
+    assert_eq!(cluster.nodes[Cluster::slot(lead)].voters().len(), 2);
+    let new = cluster.join();
+    let mut with = without.clone();
+    with.push(new);
+    let (_, ready) = cluster.nodes[Cluster::slot(lead)]
+        .reconfigure(members(&with))
+        .unwrap();
+    cluster.absorb(lead, ready);
+    // Keep the lost member cut off while the others converge.
+    for _ in 0..40 {
+        for id in [lead, kept, new] {
+            cluster.tick(id);
+        }
+        cluster.drain();
+    }
+    cluster.propose(lead);
+    for _ in 0..10 {
+        for id in [lead, kept, new] {
+            cluster.tick(id);
+        }
+        cluster.drain();
+    }
+    let joined = &cluster.nodes[Cluster::slot(new)];
+    assert_eq!(joined.last_index(), cluster.canon.len() as u64);
+    assert_eq!(joined.commit(), cluster.canon.len() as u64);
+    let mut expected = with.clone();
+    expected.sort_unstable();
+    assert_eq!(joined.voters(), expected);
+    assert_eq!(cluster.acknowledged.len(), 5);
+    // The new member is a full voter: with the old leader gone as well, it
+    // and the remaining founder still elect a leader and commit.
+    cluster.isolate(&[lost, lead]);
+    cluster
+        .cut
+        .retain(|(a, b)| *a != lost && *b != lost || true);
+    for _ in 0..20 * ELECTION_TICKS {
+        for id in [kept, new] {
+            cluster.tick(id);
+        }
+        cluster.drain();
+    }
+    let next = [kept, new]
+        .into_iter()
+        .find(|id| cluster.nodes[Cluster::slot(*id)].is_leader())
+        .expect("two of three voting members elect a leader");
+    let before = cluster.acknowledged.len();
+    cluster.propose(next);
+    for _ in 0..10 {
+        for id in [kept, new] {
+            cluster.tick(id);
+        }
+        cluster.drain();
+    }
+    assert_eq!(cluster.acknowledged.len(), before + 1);
+    // The lost member returns with its old log. It is not a voter and
+    // cannot disturb the group, however long it asks.
+    cluster.cut.clear();
+    let term = cluster.nodes[Cluster::slot(next)].hard().term;
+    for _ in 0..30 * ELECTION_TICKS {
+        cluster.tick(lost);
+        cluster.drain();
+    }
+    for _ in 0..10 {
+        for &id in &cluster.members.clone() {
+            cluster.tick(id);
+        }
+        cluster.drain();
+    }
+    let node = &cluster.nodes[Cluster::slot(next)];
+    assert!(
+        node.is_leader() && node.hard().term == term,
+        "the removed member deposed the leader"
+    );
+    assert!(cluster.nodes[Cluster::slot(lost)].hard().term > term);
+    cluster.settle();
+}
+
+fn change_again(term: u64) -> Entry {
+    Entry {
+        term,
+        payload: members(&[2, 9, 12]),
+    }
+}
+
+#[test]
+fn a_member_without_voters_follows_and_never_asks_for_votes() {
+    let mut node =
+        Node::restore_with(9, &[], Hard::default(), ZERO, Vec::new(), 0, 5, membership).unwrap();
+    for _ in 0..10 * ELECTION_TICKS {
+        let ready = node.tick();
+        assert!(ready.messages.is_empty() && !ready.hard_changed);
+    }
+    assert!(node.voters().is_empty() && !node.is_leader());
+    assert_eq!(
+        node.reconfigure(members(&[9])).unwrap_err(),
+        Refused::NotLeader(None)
+    );
+    // It cannot tell who voted before the entries it is offered, so it
+    // asks whoever leads for a snapshot, which names the voters.
+    let offer = |previous, entries| Message::Append {
+        term: 3,
+        previous,
+        entries,
+        commit: 1,
+    };
+    let empty = Entry {
+        term: 3,
+        payload: Vec::new(),
+    };
+    let ready = node.step(1, offer(ZERO, vec![empty.clone()]));
+    assert!(ready.log_from.is_none() && node.last_index() == 0);
+    assert_eq!(
+        ready.messages,
+        vec![(
+            1,
+            Message::Appended {
+                term: 3,
+                matched: None,
+                hint: NEEDS_STATE
+            }
+        )]
+    );
+    let last = Position { term: 3, index: 30 };
+    for voters in [vec![], vec![1, 1, 9], vec![0, 9]] {
+        let install = Message::Install {
+            term: 3,
+            last,
+            voters,
+        };
+        assert!(node.step(1, install).reset.is_none());
+    }
+    let install = Message::Install {
+        term: 3,
+        last,
+        voters: vec![1, 2],
+    };
+    assert_eq!(node.step(1, install).reset, Some(last));
+    assert_eq!(node.voters(), vec![1, 2]);
+    // An entry that names it makes it a voter where it is appended.
+    let change = Entry {
+        term: 3,
+        payload: members(&[1, 2, 9]),
+    };
+    let ready = node.step(1, offer(last, vec![empty, change]));
+    assert_eq!(ready.log_from, Some(31));
+    assert_eq!(node.voters(), vec![1, 2, 9]);
+    assert_eq!(node.membership_index(), Some(32));
+    // An uncommitted change that is overwritten is undone.
+    let other = Entry {
+        term: 4,
+        payload: b"other".to_vec(),
+    };
+    let ready = node.step(
+        2,
+        Message::Append {
+            term: 4,
+            previous: Position { term: 3, index: 31 },
+            entries: vec![other.clone()],
+            commit: 31,
+        },
+    );
+    assert_eq!(ready.log_from, Some(32));
+    assert_eq!(node.voters(), vec![1, 2]);
+    assert_eq!(node.membership_index(), None);
+    let ready = node.step(
+        2,
+        Message::Append {
+            term: 4,
+            previous: Position { term: 3, index: 31 },
+            entries: vec![other, change_again(4)],
+            commit: 31,
+        },
+    );
+    assert_eq!(ready.log_from, Some(33));
+    assert_eq!(node.voters(), vec![2, 9, 12]);
+    assert_eq!(node.membership_index(), Some(33));
+    // Now it votes, and it asks for votes when the leader goes quiet.
+    let mut asked = false;
+    for _ in 0..3 * ELECTION_TICKS {
+        asked |= !node.tick().messages.is_empty();
+    }
+    assert!(asked);
+}
+
+#[test]
+fn only_voting_members_elect_a_leader() {
+    let start = || {
+        let mut node = Node::restore_with(
+            1,
+            &[1, 2, 3, 4, 5],
+            Hard::default(),
+            ZERO,
+            Vec::new(),
+            0,
+            9,
+            membership,
+        )
+        .unwrap();
+        for _ in 0..2 * ELECTION_TICKS {
+            node.tick();
+        }
+        assert_eq!(node.hard().term, 1);
+        node
+    };
+    let vote = Message::Vote {
+        term: 1,
+        granted: true,
+    };
+    // Two strangers and one voter do not make three of five.
+    let mut node = start();
+    for from in [7, 8, 2] {
+        node.step(from, vote.clone());
+    }
+    assert!(!node.is_leader());
+    node.step(3, vote.clone());
+    assert!(node.is_leader());
 }
