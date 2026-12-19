@@ -17,7 +17,174 @@ struct Key {
 }
 const ADMISSION: &str = "/_rustsearch/admission";
 
+/// Search and count on one index, limited to documents whose field holds
+/// one exact value. The server adds that condition to every query.
+struct Filter {
+    index: String,
+    field: String,
+    value: String,
+}
+
+impl Filter {
+    fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.splitn(3, ':');
+        let (index, field, value) = (parts.next()?, parts.next()?, parts.next()?);
+        let plain = |text: &str, extra: &[u8]| {
+            (1..=64).contains(&text.len())
+                && text
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
+        };
+        (valid_index(index)
+            && plain(field, b"_.")
+            && !field.starts_with(['_', '.'])
+            && !field.ends_with('.')
+            && plain(value, b"_.-"))
+        .then(|| Self {
+            index: index.into(),
+            field: field.into(),
+            value: value.into(),
+        })
+    }
+
+    fn route(&self, method: &Method, path: &str) -> Option<&'static [&'static str]> {
+        let action = path.strip_prefix('/')?.strip_prefix(self.index.as_str())?;
+        if !matches!(*method, Method::GET | Method::POST) {
+            return None;
+        }
+        // Nothing that reads beyond the matching documents is accepted:
+        // no aggregations, suggestions, vectors, cursors or pipelines.
+        match action {
+            "/_search" => Some(&[
+                "query",
+                "size",
+                "from",
+                "sort",
+                "_source",
+                "track_total_hits",
+                "search_after",
+            ]),
+            "/_count" => Some(&["query"]),
+            _ => None,
+        }
+    }
+
+    /// Add the grant's condition to the caller's query. None refuses the body.
+    fn confine(&self, body: &[u8], allowed: &[&str]) -> Option<Vec<u8>> {
+        use serde_json::{Value, json};
+        let mut request = if body.iter().all(u8::is_ascii_whitespace) {
+            serde_json::Map::new()
+        } else {
+            match serde_json::from_slice(body).ok()? {
+                Value::Object(request) => request,
+                _ => return None,
+            }
+        };
+        if request.keys().any(|key| !allowed.contains(&key.as_str())) {
+            return None;
+        }
+        let asked = request
+            .remove("query")
+            .unwrap_or_else(|| json!({"match_all": {}}));
+        let term = json!({"term": {(self.field.as_str()): self.value}});
+        // The parser accepts one flat boolean query, so the condition joins
+        // the caller's own filters instead of wrapping them.
+        let query = match asked
+            .as_object()
+            .filter(|query| query.len() == 1)?
+            .get("bool")
+        {
+            None => {
+                if !plain_clause(&asked) {
+                    return None;
+                }
+                json!({"bool": {"must": [asked], "filter": [term]}})
+            }
+            Some(Value::Object(groups)) => {
+                let mut groups = groups.clone();
+                let mut filter = Vec::new();
+                for (name, clauses) in &groups {
+                    let clauses = match (name.as_str(), clauses) {
+                        ("minimum_should_match", _) => continue,
+                        ("must" | "filter" | "must_not" | "should", Value::Array(list)) => {
+                            list.iter().collect()
+                        }
+                        ("must" | "filter" | "must_not" | "should", one) => vec![one],
+                        _ => return None,
+                    };
+                    if !clauses.iter().all(|clause| plain_clause(clause)) {
+                        return None;
+                    }
+                    if name == "filter" {
+                        filter = clauses.into_iter().cloned().collect();
+                    }
+                }
+                // A filter makes optional clauses optional. Keep the caller's
+                // meaning: without must or filter, one of them had to match.
+                if groups.contains_key("should")
+                    && !["must", "filter", "minimum_should_match"]
+                        .iter()
+                        .any(|name| groups.contains_key(*name))
+                {
+                    groups.insert("minimum_should_match".into(), json!(1));
+                }
+                filter.push(term);
+                groups.insert("filter".into(), Value::Array(filter));
+                json!({"bool": groups})
+            }
+            Some(_) => return None,
+        };
+        request.insert("query".into(), query);
+        serde_json::to_vec(&request).ok()
+    }
+}
+
+/// One query on the fields of a single document, without term expansion.
+/// Joins and patterns could report on documents outside the grant.
+fn plain_clause(clause: &serde_json::Value) -> bool {
+    fn expands(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Object(fields) => fields
+                .iter()
+                .any(|(name, value)| name == "fuzziness" || expands(value)),
+            serde_json::Value::Array(items) => items.iter().any(expands),
+            _ => false,
+        }
+    }
+    clause.as_object().is_some_and(|fields| {
+        fields.len() == 1
+            && fields.keys().all(|kind| {
+                matches!(
+                    kind.as_str(),
+                    "match_all"
+                        | "match"
+                        | "match_phrase"
+                        | "multi_match"
+                        | "term"
+                        | "terms"
+                        | "range"
+                )
+            })
+    }) && !expands(clause)
+}
+
+/// Relevance scores depend on how often a term occurs in the whole index.
+fn unscored(body: &[u8]) -> Option<Vec<u8>> {
+    let mut reply: serde_json::Value = serde_json::from_slice(body).ok()?;
+    if let Some(hits) = reply.get_mut("hits").and_then(|hits| hits.as_object_mut()) {
+        if hits.contains_key("max_score") {
+            hits.insert("max_score".into(), serde_json::Value::Null);
+        }
+        for hit in hits.get_mut("hits")?.as_array_mut()? {
+            hit.as_object_mut()?
+                .insert("_score".into(), serde_json::Value::Null);
+        }
+    }
+    serde_json::to_vec(&reply).ok()
+}
+
 enum Role {
+    Filtered(Filter),
     Source(rustsearch_server::SourceGrant),
     Admin,
     Monitor,
@@ -36,7 +203,7 @@ impl Access {
         };
         let text = read_private_file(path)?;
         let mut keys: Vec<Key> = Vec::new();
-        const INVALID: &str = "invalid auth file, expected unique 64-character lowercase hex tokens followed by admin, monitor or source:INDEX:ID:FIELDS or read:INDEX / write:INDEX grants";
+        const INVALID: &str = "invalid auth file, expected unique 64-character lowercase hex tokens followed by admin, monitor, source:INDEX:ID:FIELDS, filter:INDEX:FIELD:VALUE or read:INDEX / write:INDEX grants";
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let mut fields = line.split_ascii_whitespace();
             let token: [u8; 64] = fields
@@ -55,6 +222,12 @@ impl Access {
             }
             let first = fields.next().ok_or(INVALID)?;
             let role = match first {
+                value if value.starts_with("filter:") => {
+                    if fields.next().is_some() {
+                        return Err(INVALID);
+                    }
+                    Role::Filtered(Filter::parse(&value[7..]).ok_or(INVALID)?)
+                }
                 value if value.starts_with("source:") => {
                     if fields.next().is_some() {
                         return Err(INVALID);
@@ -149,6 +322,7 @@ impl Role {
     fn permits(&self, method: &Method, path: &str, public: bool) -> bool {
         let (read, write) = match self {
             Self::Admin => return true,
+            Self::Filtered(filter) => return filter.route(method, path).is_some(),
             Self::Source(grant) => return method == Method::GET && grant.matches(path),
             Self::Monitor => {
                 return path == ADMISSION && matches!(*method, Method::GET | Method::HEAD);
@@ -264,7 +438,7 @@ async fn authorize_request(
             path,
             "/_dashboard" | "/_dashboard/app.css" | "/_dashboard/app.js"
         );
-    let mut projected = false;
+    let (mut projected, mut filtered) = (false, false);
     let physical = req.headers().contains_key(physical::HEADER);
     if physical && (access.0.is_none() || public) {
         return StatusCode::FORBIDDEN.into_response();
@@ -300,7 +474,38 @@ async fn authorize_request(
         {
             return StatusCode::FORBIDDEN.into_response();
         }
-        if let Role::Source(grant) = &key.role {
+        if let Role::Filtered(filter) = &key.role {
+            // Parameters and encodings could carry a query past the wrapper.
+            let Some(allowed) = filter.route(req.method(), path) else {
+                return StatusCode::FORBIDDEN.into_response();
+            };
+            if req.uri().query().is_some()
+                || physical
+                || req.headers().contains_key(header::CONTENT_ENCODING)
+            {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            let (mut parts, body) = req.into_parts();
+            let Ok(bytes) = axum::body::to_bytes(body, 1024 * 1024).await else {
+                return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+            };
+            let Some(confined) = filter.confine(&bytes, allowed) else {
+                return StatusCode::FORBIDDEN.into_response();
+            };
+            parts.headers.remove(header::CONTENT_LENGTH);
+            parts.headers.remove(header::TRANSFER_ENCODING);
+            // The reply is rewritten below, so it must not arrive compressed.
+            parts.headers.remove(header::ACCEPT_ENCODING);
+            parts.headers.insert(
+                header::CONTENT_TYPE,
+                header::HeaderValue::from_static("application/json"),
+            );
+            req = Request::from_parts(parts, axum::body::Body::from(confined));
+            req.extensions_mut()
+                .insert(rustsearch_server::PitOwner(ordinal));
+            req.extensions_mut().insert(rustsearch_server::ScopedGrant);
+            filtered = true;
+        } else if let Role::Source(grant) = &key.role {
             if req.uri().query().is_some() {
                 return StatusCode::FORBIDDEN.into_response();
             }
@@ -321,6 +526,18 @@ async fn authorize_request(
     req.headers_mut().remove(header::AUTHORIZATION);
     req.headers_mut().remove(header::ORIGIN);
     let mut response = next.run(req).await;
+    if filtered && response.status() == StatusCode::OK {
+        let (mut parts, body) = response.into_parts();
+        let rewritten = match axum::body::to_bytes(body, 32 * 1024 * 1024).await {
+            Ok(bytes) => unscored(&bytes),
+            Err(_) => None,
+        };
+        let Some(rewritten) = rewritten else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        parts.headers.remove(header::CONTENT_LENGTH);
+        return Response::from_parts(parts, axum::body::Body::from(rewritten));
+    }
     if projected
         && response
             .extensions()
@@ -340,4 +557,162 @@ async fn authorize_request(
             .insert(physical::HEADER, header::HeaderValue::from_static("v1"));
     }
     response
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn a_filter_grant_wraps_every_query_and_refuses_everything_else() {
+        for bad in [
+            "tickets:team",
+            "tickets::west",
+            "tickets:team:",
+            "Tickets:team:west",
+            "tickets:_id:west",
+            "tickets:team.:west",
+            "tickets:team:we st",
+            "tickets:team:west\"",
+            "tickets:te*m:west",
+        ] {
+            assert!(Filter::parse(bad).is_none(), "{bad}");
+        }
+        let filter = Filter::parse("tickets:owner.team:it-west:1")
+            .unwrap_or_else(|| Filter::parse("tickets:owner.team:it-west").expect("valid grant"));
+        assert_eq!(filter.value, "it-west");
+        assert!(Filter::parse("tickets:team:a:b").is_none());
+        let search = filter.route(&Method::POST, "/tickets/_search").unwrap();
+        let count = filter.route(&Method::GET, "/tickets/_count").unwrap();
+        for (method, path) in [
+            (Method::POST, "/tickets/_msearch"),
+            (Method::POST, "/tickets/_mget"),
+            (Method::GET, "/tickets/_doc/1"),
+            (Method::GET, "/tickets/_source/1"),
+            (Method::POST, "/tickets/_explain/1"),
+            (Method::GET, "/tickets/_mapping"),
+            (Method::GET, "/tickets"),
+            (Method::GET, "/tickets2/_search"),
+            (Method::GET, "/other/_search"),
+            (Method::POST, "/_search"),
+            (Method::POST, "/tickets/_search/x"),
+            (Method::PUT, "/tickets/_search"),
+            (Method::DELETE, "/tickets/_search"),
+            (Method::HEAD, "/tickets/_count"),
+        ] {
+            assert!(filter.route(&method, path).is_none(), "{method} {path}");
+            assert!(
+                !Role::Filtered(Filter::parse("tickets:team:west").unwrap())
+                    .permits(&method, path, false)
+            );
+        }
+        let term = json!({"term": {"owner.team": "it-west"}});
+        let wrapped = |body: &str, allowed| -> Option<Value> {
+            filter
+                .confine(body.as_bytes(), allowed)
+                .map(|bytes| serde_json::from_slice(&bytes).unwrap())
+        };
+        let empty = wrapped("", search).unwrap();
+        assert_eq!(
+            empty,
+            json!({"query": {"bool": {"must": [{"match_all": {}}], "filter": [term]}}})
+        );
+        assert_eq!(wrapped(" \n", count), Some(empty.clone()));
+        assert_eq!(wrapped("{}", count), Some(empty));
+        let leaf = wrapped(
+            r#"{"size":3,"query":{"match":{"subject":"printer"}}}"#,
+            search,
+        )
+        .unwrap();
+        assert_eq!(leaf["size"], 3);
+        assert_eq!(
+            leaf["query"],
+            json!({"bool": {"must": [{"match": {"subject": "printer"}}], "filter": [term]}})
+        );
+        // The caller's own boolean logic keeps its meaning and gains the condition.
+        let own = r#"{"query":{"bool":{"should":[{"match_all":{}}],"filter":{"term":{"owner.team":"other"}}}}}"#;
+        assert_eq!(
+            wrapped(own, search).unwrap()["query"],
+            json!({"bool": {"should": [{"match_all": {}}],
+                "filter": [{"term": {"owner.team": "other"}}, term]}})
+        );
+        let optional =
+            r#"{"query":{"bool":{"should":[{"term":{"a":"b"}}],"must_not":{"term":{"c":"d"}}}}}"#;
+        assert_eq!(
+            wrapped(optional, search).unwrap()["query"],
+            json!({"bool": {"should": [{"term": {"a": "b"}}], "must_not": {"term": {"c": "d"}},
+                "minimum_should_match": 1, "filter": [term]}})
+        );
+        let chosen =
+            r#"{"query":{"bool":{"should":[{"term":{"a":"b"}}],"minimum_should_match":0}}}"#;
+        assert_eq!(
+            wrapped(chosen, search).unwrap()["query"]["bool"]["minimum_should_match"],
+            0
+        );
+        assert_eq!(
+            wrapped(r#"{"query":{"bool":{}}}"#, search).unwrap()["query"],
+            json!({"bool": {"filter": [term]}})
+        );
+        for refused in [
+            r#"{"aggs":{"all":{"global":{}}}}"#,
+            r#"{"aggregations":{}}"#,
+            r#"{"suggest":{"s":{"text":"x","term":{"field":"subject"}}}}"#,
+            r#"{"knn":{}}"#,
+            r#"{"pit":{"id":"x"}}"#,
+            r#"{"highlight":{}}"#,
+            r#"{"collapse":{"field":"owner.team"}}"#,
+            r#"{"post_filter":{"match_all":{}}}"#,
+            r#"{"min_score":0}"#,
+            r#"{"query":"x"}"#,
+            r#"{"query":null}"#,
+            r#"{"query":{}}"#,
+            r#"{"query":[{"match_all":{}}]}"#,
+            r#"{"query":{"match_all":{},"term":{"a":"b"}}}"#,
+            r#"{"query":{"bool":[]}}"#,
+            r#"{"query":{"bool":{"filter":[{"term":{"a":"b"}}]},"match_all":{}}}"#,
+            r#"{"query":{"bool":{"must":[{"bool":{"should":[{"match_all":{}}]}}]}}}"#,
+            r#"{"query":{"bool":{"other":[{"match_all":{}}]}}}"#,
+            r#"{"query":{"has_child":{"type":"child","query":{"term":{"a":"b"}}}}}"#,
+            r#"{"query":{"bool":{"filter":[{"has_parent":{"parent_type":"parent","query":{"term":{"a":"b"}}}}]}}}"#,
+            r#"{"query":{"nested":{"path":"v","query":{"term":{"v.a":"b"}}}}}"#,
+            r#"{"query":{"prefix":{"code":"EAST"}}}"#,
+            r#"{"query":{"wildcard":{"code":"E*"}}}"#,
+            r#"{"query":{"regexp":{"code":"E.*"}}}"#,
+            r#"{"query":{"fuzzy":{"subject":{"value":"zebr","fuzziness":1}}}}"#,
+            r#"{"query":{"match":{"subject":{"query":"zebr","fuzziness":1}}}}"#,
+            r#"{"query":{"bool":{"should":[{"match":{"subject":{"query":"zebr","fuzziness":"AUTO"}}}]}}}"#,
+            r#"{"query":{"match_bool_prefix":{"subject":"ze"}}}"#,
+            r#"{"query":{"function_score":{"query":{"term":{"a":"b"}},"boost_mode":"replace","weight":2}}}"#,
+            r#"{"query":{"knn":{"v":{"vector":[1],"k":1}}}}"#,
+            r#"{"query":{"no_such_query":{}}}"#,
+            r#"[]"#,
+            r#"{"query":{}"#,
+        ] {
+            assert!(wrapped(refused, search).is_none(), "{refused}");
+        }
+        assert!(wrapped(r#"{"size":1}"#, count).is_none());
+        // A repeated key cannot carry a second query past the condition.
+        let twice = wrapped(
+            r#"{"query":{"match_all":{}},"query":{"term":{"a":"b"}}}"#,
+            search,
+        )
+        .unwrap();
+        assert_eq!(twice["query"]["bool"]["filter"], json!([term]));
+        assert_eq!(twice.as_object().unwrap().len(), 1);
+        // Scores would report term statistics of the whole index.
+        let reply = br#"{"hits":{"total":{"value":1,"relation":"eq"},"max_score":1.5,"hits":[{"_id":"a","_score":1.5,"_source":{"n":1}}]},"took":1}"#;
+        let plain: Value = serde_json::from_slice(&unscored(reply).unwrap()).unwrap();
+        assert_eq!(plain["hits"]["max_score"], Value::Null);
+        assert_eq!(
+            plain["hits"]["hits"][0],
+            json!({"_id": "a", "_score": null, "_source": {"n": 1}})
+        );
+        assert_eq!(plain["hits"]["total"]["value"], 1);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&unscored(br#"{"count":3}"#).unwrap()).unwrap(),
+            json!({"count": 3})
+        );
+        assert!(unscored(b"not json").is_none());
+    }
 }

@@ -1909,7 +1909,7 @@
         "operationId": "getSearch",
         "summary": "Search and aggregate documents",
         "x-required-grant": "read:{index}",
-        "description": "Prefer POST for clients that cannot send GET bodies. Required grant when authentication is enabled: read:{index}. For comma-separated targets use admin authority, MultiIndexRequest and no URL options. Returns MultiIndexResponse. Do not retry denied calls with elevated credentials. Reading one stream with a long field, _id and _index in the sort uses the same page shape with ordinary stream read authority. SuggestionRequest requires read authority on one physical index, no URL parameters and at most 4096 bytes. No document hits.",
+        "description": "Prefer POST for clients that cannot send GET bodies. Required grant when authentication is enabled: read:{index}. For comma-separated targets use admin authority, MultiIndexRequest and no URL options. Returns MultiIndexResponse. Do not retry denied calls with elevated credentials. Reading one stream with a long field, _id and _index in the sort uses the same page shape with ordinary stream read authority. SuggestionRequest requires read authority on one physical index, no URL parameters and at most 4096 bytes. No document hits. On main a token with the single grant filter:{index}:FIELD:VALUE may call this operation without URL parameters. The server adds an exact term condition on that field to the query, accepts only match_all, match, match_phrase, multi_match, term, terms, range and one flat bool of those, and returns null scores. Every other body field returns an empty 403.",
         "responses": {
           "200": {
             "description": "Success",
@@ -2075,13 +2075,14 @@
             },
             "description": "Admin only. Start a bounded physical match-all scroll with a long sort followed by ascending _id. Use size 1 to 1000 and from 0. No other search options."
           }
-        ]
+        ],
+        "x-filtered-grant": "filter:{index}:FIELD:VALUE"
       },
       "post": {
         "operationId": "postSearch",
         "summary": "Search and aggregate documents",
         "x-required-grant": "read:{index}",
-        "description": "Required grant when authentication is enabled: read:{index}. For comma-separated targets use admin authority, MultiIndexRequest and no URL options. Returns MultiIndexResponse. Do not retry denied calls with elevated credentials. Reading one stream with a long field, _id and _index in the sort uses the same page shape with ordinary stream read authority. SuggestionRequest requires read authority on one physical index, no URL parameters and at most 4096 bytes. No document hits.",
+        "description": "Required grant when authentication is enabled: read:{index}. For comma-separated targets use admin authority, MultiIndexRequest and no URL options. Returns MultiIndexResponse. Do not retry denied calls with elevated credentials. Reading one stream with a long field, _id and _index in the sort uses the same page shape with ordinary stream read authority. SuggestionRequest requires read authority on one physical index, no URL parameters and at most 4096 bytes. No document hits. On main a token with the single grant filter:{index}:FIELD:VALUE may call this operation without URL parameters. The server adds an exact term condition on that field to the query, accepts only match_all, match, match_phrase, multi_match, term, terms, range and one flat bool of those, and returns null scores. Every other body field returns an empty 403.",
         "responses": {
           "200": {
             "description": "Success",
@@ -2361,7 +2362,8 @@
             },
             "description": "Admin only. Start a bounded physical match-all scroll with a long sort followed by ascending _id. Use size 1 to 1000 and from 0. No other search options."
           }
-        ]
+        ],
+        "x-filtered-grant": "filter:{index}:FIELD:VALUE"
       }
     },
     "/{index}/_count": {
@@ -2394,7 +2396,7 @@
         "operationId": "getCount",
         "summary": "Count matching documents",
         "x-required-grant": "read:{index}",
-        "description": "A single name requires read:{index}. An explicit comma-separated list requires admin access. The count combines local readers without a cross-index transaction. An unavailable target fails the request.",
+        "description": "A single name requires read:{index}. An explicit comma-separated list requires admin access. The count combines local readers without a cross-index transaction. An unavailable target fails the request. On main a token with the single grant filter:{index}:FIELD:VALUE may call this operation without URL parameters. The server adds an exact term condition on that field to the query, accepts only match_all, match, match_phrase, multi_match, term, terms, range and one flat bool of those, and returns null scores. Every other body field returns an empty 403.",
         "responses": {
           "200": {
             "description": "Success",
@@ -2462,13 +2464,14 @@
             "$ref": "#/components/parameters/AcceptEncoding"
           }
         ],
-        "x-multi-index-grant": "admin"
+        "x-multi-index-grant": "admin",
+        "x-filtered-grant": "filter:{index}:FIELD:VALUE"
       },
       "post": {
         "operationId": "postCount",
         "summary": "Count matching documents",
         "x-required-grant": "read:{index}",
-        "description": "A single name requires read:{index}. An explicit comma-separated list requires admin access. The count combines local readers without a cross-index transaction. An unavailable target fails the request.",
+        "description": "A single name requires read:{index}. An explicit comma-separated list requires admin access. The count combines local readers without a cross-index transaction. An unavailable target fails the request. On main a token with the single grant filter:{index}:FIELD:VALUE may call this operation without URL parameters. The server adds an exact term condition on that field to the query, accepts only match_all, match, match_phrase, multi_match, term, terms, range and one flat bool of those, and returns null scores. Every other body field returns an empty 403.",
         "responses": {
           "200": {
             "description": "Success",
@@ -2555,7 +2558,8 @@
             "description": "Optional stricter local read mode for one existing physical index with exactly one matching read grant. No alias, stream, URL parameters or admin credential. Require confirmation in the response."
           }
         ],
-        "x-multi-index-grant": "admin"
+        "x-multi-index-grant": "admin",
+        "x-filtered-grant": "filter:{index}:FIELD:VALUE"
       }
     },
     "/{index}/_msearch": {

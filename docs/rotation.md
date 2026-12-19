@@ -57,7 +57,7 @@ Routed successes and 404s must return `Cache-Control: no-store`. Missing credent
 and a valid reader for the other index must produce empty 401 and 403 responses
 respectively, also with `no-store`. It checks response headers and bodies for
 the generated tokens. This local test covers neither intermediary cache behavior
-nor field-level permissions or external identity providers.
+nor external identity providers. The two narrower grants below are separate.
 
 ## Restrict one token to selected fields on a single document
 
@@ -99,3 +99,63 @@ Grant changes need a restart. Older binaries reject this file syntax.
 Run `node benchmarks/source-grant.mjs target/debug/rustsearch` on a
 disposable local process to exercise the selection, denials, alias,
 field shape changes and an unrestricted admin read.
+
+## Restrict one token to documents with one field value
+
+On main, the Unix CLI accepts a standalone grant with the following
+syntax after the token in the private file.
+
+```text
+filter:tickets:team:west
+```
+
+This token may search and count in the physical index `tickets`, and
+sees only documents whose `team` field holds exactly `west`. The server
+adds that term condition to every query before it runs. The token's own
+query can narrow the result and can never widen it.
+
+- Allowed requests are GET or POST on `/tickets/_search` and
+  `/tickets/_count` without URL parameters. A search body may contain
+  `query`, `size`, `from`, `sort`, `_source`, `track_total_hits` and
+  `search_after`. A count body may contain `query`.
+- A query is `match_all`, `match`, `match_phrase`, `multi_match`, `term`,
+  `terms`, `range` or one flat `bool` of those. With only `should`
+  clauses, at least one must still match.
+- Everything else returns an empty 403: aggregations, suggestions,
+  highlighting, collapse, vectors, prefix, wildcard, regexp and fuzzy
+  queries, the `fuzziness` option, parent and nested queries, cursors,
+  pipelines, compressed request bodies, document reads by ID, multi-get,
+  multi-search, explain, mappings, statistics, analysis, writes, other
+  indexes and all global routes. These either read beyond the matching
+  documents or depend on terms in documents the token cannot see.
+- Hits carry a null `_score` and `max_score`. A relevance score depends
+  on how often a term occurs in the whole index.
+- Use one grant per token. Combining it with another grant is rejected
+  at startup. The field holds 1 to 64 ASCII letters, digits, dots or
+  underscores and starts with a letter or digit. The value holds 1 to 64
+  ASCII letters, digits, dots, underscores or hyphens.
+- Map the field as `keyword`. On a text field the condition would match
+  a single word of a longer value. The server does not check the mapping.
+  An unmapped field matches nothing.
+
+Run `node benchmarks/filtered-search.mjs target/debug/rustsearch` for the
+isolation check. It starts one disposable loopback server with fresh
+tokens for two teams. Each team asks in 12 ways, including queries that
+name the other team, and gets only its own documents and counts. Words,
+codes and IDs of other documents never match. 45 other requests are
+refused. No response to a filtered token contains another team's text,
+and identical requests from both teams return different results. Six
+deliberate defects in the grant each make the check fail.
+
+Limits that remain:
+
+- Without an explicit sort, the order of hits still follows relevance
+  and therefore whole-index term statistics. Sort explicitly when that
+  matters.
+- Response time and the 400 error for an invalid query are the same as
+  for any reader and are not hidden.
+- One exact value per token. No ranges, lists, templates per user, field
+  masking or external identity provider. The grant does not configure the
+  embedded API, the MCP adapter or the OpenSearch Security plugin.
+- A document whose field changes moves between tokens at the next
+  refresh. Revoke a token by removing it and restarting, as above.

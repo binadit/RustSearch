@@ -1,0 +1,200 @@
+// Start one disposable loopback server with fresh tokens and check that a
+// filter grant sees only its own documents. No existing server is accepted.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
+import {chmodSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {createInterface} from 'node:readline';
+import {gzipSync} from 'node:zlib';
+
+const [binary, ...extra] = process.argv.slice(2);
+assert.ok(binary && extra.length === 0 && process.platform !== 'win32',
+  'Usage: node benchmarks/filtered-search.mjs BINARY (Unix only)');
+const root = mkdtempSync(join(tmpdir(), 'rustsearch-filter-'));
+const token = () => randomBytes(32).toString('hex');
+const tokens = {admin: token(), west: token(), east: token(), unmapped: token(), reader: token()};
+const grants = join(root, 'tokens');
+writeFileSync(grants, [
+  `${tokens.admin} admin`, `${tokens.west} filter:tickets:team:west`, `${tokens.east} filter:tickets:team:east`,
+  `${tokens.unmapped} filter:tickets:absent:west`, `${tokens.reader} read:tickets`, ''
+].join('\n'), {mode: 0o600});
+chmodSync(grants, 0o600);
+
+let child;
+try {
+  // A malformed grant must prevent startup instead of widening access.
+  for (const bad of ['filter:tickets:team', 'filter:tickets:team:we*st', 'filter:tickets:_id:x', 'filter:tickets:team:west read:tickets']) {
+    const file = join(root, 'bad');
+    writeFileSync(file, `${token()} ${bad}\n`, {mode: 0o600});
+    chmodSync(file, 0o600);
+    const failed = spawn(resolve(binary), ['--data', join(root, 'never'), '--bind', '127.0.0.1:0', '--auth-file', file], {stdio: 'ignore'});
+    const code = await new Promise(done => failed.once('close', done));
+    assert.notEqual(code, 0, bad);
+  }
+  child = spawn(resolve(binary), ['--data', join(root, 'data'), '--bind', '127.0.0.1:0', '--auth-file', grants],
+    {stdio: ['ignore', 'pipe', 'ignore']});
+  const lines = createInterface({input: child.stdout});
+  const greeting = (await lines[Symbol.asyncIterator]().next()).value;
+  lines.close();
+  const port = /^RustSearch listening on http:\/\/127\.0\.0\.1:(\d+)$/.exec(greeting ?? '')?.[1];
+  assert.ok(port, 'server did not start');
+
+  const seen = [];
+  async function send(bearer, method, path, body, headers = {}) {
+    const raw = body instanceof Uint8Array || typeof body === 'string';
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method, body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
+      redirect: 'error', signal: AbortSignal.timeout(20000),
+      headers: {authorization: `Bearer ${bearer}`, ...(body === undefined ? {} : {'content-type': 'application/json'}), ...headers}
+    });
+    const text = await response.text();
+    if (bearer !== tokens.admin) {
+      assert.equal(response.headers.get('cache-control'), 'no-store', `${method} ${path}`);
+      seen.push({bearer, text});
+    }
+    let json = null;
+    try { json = JSON.parse(text); } catch { /* refusals have no body */ }
+    return {status: response.status, body: json, text};
+  }
+
+  const mapping = {mappings: {properties: {team: {type: 'keyword'}, subject: {type: 'text'}, code: {type: 'keyword'}, n: {type: 'long'}}}};
+  assert.equal((await send(tokens.admin, 'PUT', '/tickets', mapping)).status, 200);
+  assert.equal((await send(tokens.admin, 'PUT', '/other', mapping)).status, 200);
+  const rows = [];
+  for (let n = 0; n < 5; n++) rows.push([`w${n}`, {team: 'west', subject: `printer offline walrus ${n}`, code: `WEST-CODE-${n}`, n}]);
+  for (let n = 0; n < 7; n++) rows.push([`e${n}`, {team: 'east', subject: `printer offline zebra ${n}`, code: `EAST-CODE-${n}`, n: 100 + n}]);
+  rows.push(['x0', {team: 'west-coast', subject: 'printer offline quokka', code: 'COAST-CODE-0', n: 200}]);
+  rows.push(['x1', {subject: 'printer without a team yak', code: 'NONE-CODE-0', n: 201}]);
+  const ndjson = rows.map(([id, doc]) => JSON.stringify({index: {_id: id}}) + '\n' + JSON.stringify(doc) + '\n').join('');
+  const loaded = await send(tokens.admin, 'POST', '/tickets/_bulk', ndjson, {'content-type': 'application/x-ndjson'});
+  assert.equal(loaded.body.errors, false);
+  assert.equal((await send(tokens.admin, 'PUT', '/other/_doc/o1', {team: 'west', subject: 'elsewhere okapi', code: 'OTHER-CODE-0', n: 1})).status, 201);
+
+  const ids = reply => reply.body.hits.hits.map(hit => hit._id).sort();
+  const own = {west: ['w0', 'w1', 'w2', 'w3', 'w4'], east: ['e0', 'e1', 'e2', 'e3', 'e4', 'e5', 'e6']};
+  for (const team of ['west', 'east']) {
+    const bearer = tokens[team];
+    // Every way of asking returns the team's documents and nothing else.
+    const widening = [
+      undefined,
+      {},
+      {query: {match_all: {}}},
+      {query: {match: {subject: 'printer'}}},
+      {query: {bool: {should: [{term: {team: 'east'}}, {term: {team: 'west'}}, {term: {team: 'west-coast'}}]}}},
+      {query: {bool: {must_not: [{term: {team: team}}], should: [{match_all: {}}]}}, expect: []},
+      {query: {range: {n: {gte: 0}}}},
+      // Optional clauses alone still have to match once the condition joins them.
+      {query: {bool: {should: [{term: {code: `${team.toUpperCase()}-CODE-1`}}, {term: {code: 'COAST-CODE-0'}}]}}, expect: [own[team][1]]},
+      {query: {bool: {filter: [{range: {n: {gte: 0}}}], must: [{match: {subject: 'offline'}}]}}},
+      {query: {terms: {team: ['east', 'west', 'west-coast']}}}
+    ];
+    for (const {expect, optional, ...body} of widening.map(body => body ?? {})) {
+      for (const method of ['POST', 'GET']) {
+        // fetch cannot send a body with GET, so GET covers the empty request.
+        if (method === 'GET' && Object.keys(body).length > 0) continue;
+        const sent = method === 'GET' ? undefined : {size: 100, ...body};
+        const reply = await send(bearer, method, '/tickets/_search', sent);
+        if (optional && reply.status === 400) continue;
+        assert.equal(reply.status, 200, `${team} ${JSON.stringify(body)} ${reply.text}`);
+        assert.deepEqual(ids(reply), sent ? (expect ?? own[team]) : (expect ?? own[team]).slice(0, ids(reply).length));
+        assert.ok(ids(reply).every(id => own[team].includes(id)));
+        // Scores would report term statistics of the whole index.
+        assert.equal(reply.body.hits.max_score ?? null, null);
+        assert.ok(reply.body.hits.hits.every(hit => hit._score === null));
+        const counted = await send(bearer, method, '/tickets/_count', body.query ? {query: body.query} : undefined);
+        assert.equal(counted.body.count, (expect ?? own[team]).length, `${team} count ${JSON.stringify(body)}`);
+      }
+    }
+    // Words, codes and IDs that exist only for others never match.
+    const foreign = team === 'west' ? ['zebra', 'EAST-CODE-3', 'e3'] : ['walrus', 'WEST-CODE-3', 'w3'];
+    for (const query of [{match: {subject: foreign[0]}}, {term: {code: foreign[1]}}, {term: {_id: foreign[2]}},
+      {match: {subject: 'quokka'}}, {match: {subject: 'yak'}}, {term: {team: 'west-coast'}}]) {
+      const reply = await send(bearer, 'POST', '/tickets/_search', {query});
+      if (reply.status === 400) continue;
+      assert.deepEqual([reply.status, reply.body.hits.total.value, ids(reply)], [200, 0, []], JSON.stringify(query));
+      assert.equal((await send(bearer, 'POST', '/tickets/_count', {query})).body.count, 0);
+    }
+    // Sorted pages walk the team's documents only.
+    const walked = [];
+    let after;
+    for (;;) {
+      const page = await send(bearer, 'POST', '/tickets/_search', {size: 2, sort: [{n: 'asc'}, {_id: 'asc'}], ...(after ? {search_after: after} : {})});
+      assert.equal(page.status, 200, page.text);
+      if (page.body.hits.hits.length === 0) break;
+      walked.push(...ids(page));
+      after = page.body.hits.hits.at(-1).sort;
+    }
+    assert.deepEqual(walked.sort(), own[team]);
+    // Everything that could read beyond the matching documents is refused.
+    const refused = [
+      ['POST', '/tickets/_search', {aggs: {teams: {terms: {field: 'team'}}}}],
+      ['POST', '/tickets/_search', {aggregations: {codes: {terms: {field: 'code'}}}}],
+      ['POST', '/tickets/_search', {suggest: {s: {text: 'zebr', term: {field: 'subject'}}}}],
+      ['POST', '/tickets/_search', {query: {match_all: {}}, post_filter: {term: {team: 'east'}}}],
+      ['POST', '/tickets/_search', {query: {match_all: {}}, highlight: {fields: {subject: {}}}}],
+      ['POST', '/tickets/_search', {collapse: {field: 'team'}}],
+      ['POST', '/tickets/_search', [{query: {match_all: {}}}]],
+      ['POST', '/tickets/_search', {query: {prefix: {code: 'EAST'}}}], ['POST', '/tickets/_search', {query: {wildcard: {code: '*CODE*'}}}],
+      ['POST', '/tickets/_search', {query: {regexp: {code: '.*'}}}], ['POST', '/tickets/_search', {query: {fuzzy: {subject: {value: 'zebr', fuzziness: 1}}}}],
+      ['POST', '/tickets/_search', {query: {match: {subject: {query: 'zebr', fuzziness: 1}}}}],
+      ['POST', '/tickets/_search', {query: {match_bool_prefix: {subject: 'ze'}}}],
+      ['POST', '/tickets/_search', {query: {bool: {must: [{bool: {should: [{match_all: {}}]}}]}}}],
+      ['POST', '/tickets/_search', {query: {has_child: {type: 'child', query: {term: {team: 'east'}}}}}],
+      ['POST', '/tickets/_count', {query: {no_such_query: {team: 'east'}}}],
+      ['POST', '/tickets/_search', '{"query":'],
+      ['POST', '/tickets/_search?q=team:east'], ['GET', '/tickets/_search?size=100'], ['GET', '/tickets/_count?q=zebra'],
+      ['POST', '/tickets/_search?search_pipeline=x', {}], ['POST', '/tickets/_search?scroll=1m', {}],
+      ['POST', '/tickets/_count', {query: {match_all: {}}, size: 1}],
+      ['GET', `/tickets/_doc/${own[team][0]}`], ['GET', `/tickets/_source/${own[team][0]}`], ['GET', '/tickets/_doc/x0'],
+      ['POST', '/tickets/_mget', {ids: ['e0', 'w0']}], ['POST', '/tickets/_msearch', '{}\n{}\n'],
+      ['POST', `/tickets/_explain/${own[team][0]}`, {query: {match_all: {}}}],
+      ['GET', '/tickets/_mapping'], ['GET', '/tickets'], ['GET', '/tickets/_stats/docs'], ['POST', '/tickets/_analyze', {text: 'x'}],
+      ['GET', '/other/_search'], ['POST', '/other/_count', {}], ['GET', '/_search'], ['GET', '/'], ['GET', '/_cat/indices'],
+      ['GET', '/_rustsearch/replication'], ['POST', '/tickets/_pit?keep_alive=1m'],
+      ['PUT', '/tickets/_doc/new', {team, subject: 'x', n: 1}], ['DELETE', `/tickets/_doc/${own[team][0]}`],
+      ['POST', '/tickets/_bulk', '{}\n'], ['POST', '/tickets/_refresh'], ['DELETE', '/tickets']
+    ];
+    for (const [method, path, body] of refused) {
+      const reply = await send(bearer, method, path, body);
+      assert.equal(reply.status, 403, `${team} ${method} ${path} ${JSON.stringify(body)} returned ${reply.status}`);
+      assert.equal(reply.text, '');
+    }
+    // A compressed body would hide the query from the wrapper.
+    const packed = await send(bearer, 'POST', '/tickets/_search', gzipSync('{"query":{"match_all":{}}}'), {'content-encoding': 'gzip', 'content-type': 'application/json'});
+    assert.equal(packed.status, 403);
+    // An invalid query fails without showing anything of other documents.
+    const invalid = await send(bearer, 'POST', '/tickets/_search', {query: {term: {team: {no_such_option: 'east'}}}});
+    assert.equal(invalid.status, 400);
+    assert.equal((await send(bearer, 'POST', '/tickets/_search', {size: -1})).status, 400);
+    const big = await send(bearer, 'POST', '/tickets/_search', '{"query":{"match":{"subject":"' + 'a'.repeat(1100000) + '"}}}');
+    assert.equal(big.status, 413);
+  }
+  // A grant on an unmapped field fails closed.
+  const unmapped = await send(tokens.unmapped, 'POST', '/tickets/_search', {});
+  assert.ok(unmapped.status === 400 || (unmapped.status === 200 && unmapped.body.hits.hits.length === 0), unmapped.text);
+  const counted = await send(tokens.unmapped, 'GET', '/tickets/_count');
+  assert.ok(counted.status === 400 || counted.body.count === 0);
+  // Nothing a filtered token received mentions another team's documents.
+  const secrets = {
+    [tokens.west]: ['zebra', 'EAST-CODE', '"e0"', '"e6"', 'quokka', 'COAST-CODE', 'yak', 'NONE-CODE', 'okapi', 'OTHER-CODE'],
+    [tokens.east]: ['walrus', 'WEST-CODE', '"w0"', '"w4"', 'quokka', 'COAST-CODE', 'yak', 'NONE-CODE', 'okapi', 'OTHER-CODE'],
+    [tokens.unmapped]: ['zebra', 'walrus', 'quokka', 'yak', 'okapi', '-CODE-']
+  };
+  let checked = 0;
+  for (const {bearer, text} of seen) {
+    for (const secret of secrets[bearer] ?? []) {
+      assert.ok(!text.includes(secret), `a filtered response contained ${secret}`);
+      checked++;
+    }
+    for (const value of Object.values(tokens)) assert.ok(!text.includes(value));
+  }
+  // The grant changes nothing for other roles.
+  assert.equal((await send(tokens.reader, 'POST', '/tickets/_search', {size: 100, aggs: {teams: {terms: {field: 'team'}}}})).body.hits.total.value, 14);
+  assert.equal((await send(tokens.admin, 'GET', '/tickets/_count')).body.count, 14);
+  console.log(`Filtered search grant passed: ${seen.length} responses for 3 filtered tokens, ${checked} checks for foreign content, every other route refused`);
+} finally {
+  child?.kill('SIGKILL');
+  rmSync(root, {recursive: true, force: true});
+}
