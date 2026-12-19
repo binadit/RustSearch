@@ -487,8 +487,9 @@ This is a model, not a cluster. The simulation is single-threaded and
 persists synchronously. It does not test a network, clocks, concurrent
 application to an index or process loss. Membership cannot change.
 The model drops and adopts positions only. Building, moving and
-installing the state behind a position is the caller's work, and the
-write group does not do it yet, so its log still grows without bound.
+installing the state behind a position is the caller's work. The
+[write group](cluster.md#log-length-and-members-that-fall-far-behind)
+does that for its indexes.
 There is no pre-vote, leader lease, read barrier or
 check that a leader still reaches a majority. A leader cut off from the
 others keeps its role and accepts proposals that never commit.

@@ -355,3 +355,108 @@ fn chosen_term_survives_reopen_and_matches_between_copies() {
         );
     }
 }
+
+#[test]
+fn an_exact_copy_keeps_documents_revisions_history_and_clock() {
+    let types = || -> std::collections::BTreeMap<_, _> {
+        [
+            ("n".to_owned(), FieldType::Long),
+            ("label".to_owned(), FieldType::Text),
+        ]
+        .into_iter()
+        .collect()
+    };
+    let (origin, copy) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let index = Index::create_with_term(origin.path(), types(), 41).unwrap();
+    let put = |id: &str, n: i64, version| {
+        (
+            id.to_owned(),
+            Some(json!({"n": n, "label": "row"})),
+            version,
+        )
+    };
+    index
+        .write_versioned(vec![put("a", 1, 1), put("b", 2, 1), put("c", 3, 1)], false)
+        .unwrap();
+    index
+        .write_versioned(vec![put("b", 20, 2), ("c".into(), None, 2)], false)
+        .unwrap();
+    let frozen = index.freeze().unwrap();
+    // The view ignores what happens afterwards.
+    index.write_versioned(vec![put("d", 4, 1)], false).unwrap();
+    assert_eq!(
+        frozen.clock,
+        Revision {
+            seq_no: 5,
+            primary_term: 41
+        }
+    );
+    let mut rows = Vec::new();
+    frozen
+        .visit(|id, source, version, seq_no| {
+            rows.push((id.to_owned(), source.to_vec(), version, seq_no));
+            Ok(())
+        })
+        .unwrap();
+    rows.sort();
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.0.as_str(), r.2, r.3))
+            .collect::<Vec<_>>(),
+        [("a", 1, 0), ("b", 2, 3)]
+    );
+    let build = |path: &Path, rows: &[(String, Vec<u8>, u64, u64)], history| {
+        let mut exact = Index::exact(path, types(), frozen.clock)?;
+        for (id, source, version, seq_no) in rows {
+            exact.add(
+                id,
+                serde_json::from_slice(source).unwrap(),
+                *version,
+                *seq_no,
+            )?;
+        }
+        exact.finish(history)
+    };
+    let restored = build(copy.path(), &rows, frozen.history.clone()).unwrap();
+    for (id, version, seq_no) in [("a", 1, 0), ("b", 2, 3)] {
+        let row = restored.get_revision(id).unwrap().unwrap();
+        assert_eq!(
+            (row.1, row.2),
+            (
+                Some(Revision {
+                    seq_no,
+                    primary_term: 41
+                }),
+                version
+            )
+        );
+    }
+    assert!(restored.get_revision("c").unwrap().is_none());
+    assert_eq!(restored.clock(), frozen.clock);
+    assert_eq!(restored.freeze().unwrap().history, frozen.history);
+    // The next write continues both the sequence and the deleted version.
+    restored
+        .write_changes(
+            [("c".to_owned(), Some(json!({"n": 5})), None)].into_iter(),
+            false,
+        )
+        .unwrap();
+    assert_eq!(restored.get_revision("c").unwrap().unwrap().2, 3);
+    assert_eq!(restored.last_revision().unwrap().seq_no, 5);
+    drop(restored);
+    let reopened = Index::open(copy.path()).unwrap();
+    assert_eq!(reopened.clock().seq_no, 6);
+    // Inconsistent input is refused.
+    let scratch = || tempfile::tempdir().unwrap();
+    let mut live_and_deleted = rows.clone();
+    live_and_deleted.push(("c".into(), b"{\"n\":1}".to_vec(), 1, 2));
+    assert!(build(scratch().path(), &live_and_deleted, frozen.history.clone()).is_err());
+    let mut ahead = rows.clone();
+    ahead[0].3 = 5;
+    assert!(build(scratch().path(), &ahead, frozen.history.clone()).is_err());
+    let zero = Revision {
+        seq_no: 0,
+        primary_term: 0,
+    };
+    assert!(Index::exact(scratch().path(), types(), zero).is_err());
+}

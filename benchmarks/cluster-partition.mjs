@@ -97,6 +97,8 @@ for (const member of members) {
     group: '5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e',
     id: member + 1,
     secret: 'disposable probe secret, never used elsewhere',
+    // A short log, so that members that miss a fault round need a state transfer.
+    retain: 6,
     members: members.map(other => ({
       id: other + 1,
       peer: `127.0.0.1:${other === member ? peer[other] : links[member][other].port}`,
@@ -185,6 +187,8 @@ async function leader(candidates = live(), wait = 60000) {
 const model = new Map();
 let serial = 0;
 const totals = {ack: 0, refused: 0, uncertain: 0};
+// Process IDs of members that adopted a peer's state instead of its log.
+const adopters = new Set();
 const row = (ack, source) => ({_source: source, _version: ack._version, _seq_no: ack._seq_no, _primary_term: ack._primary_term});
 
 async function writer(number, control) {
@@ -249,7 +253,13 @@ async function converge(label) {
     await leader(members);
     const states = await Promise.all(members.map(status));
     if (states.every(state => state && state.applied === state.last && state.last === states[0].last
-      && state.commit === state.last && state.error === false)) break;
+      && state.commit === state.last && state.error === false)) {
+      states.forEach((state, member) => {
+        if (state.adopted > 0) adopters.add(running[member].child.pid);
+        assert.ok(state.last - state.base < 20, `${label}: member ${member} kept ${state.last - state.base} entries`);
+      });
+      break;
+    }
     assert.ok(performance.now() < until, `${label}: members did not converge ${JSON.stringify(states)}`);
     await delay(100);
   }
@@ -299,10 +309,10 @@ async function round(label, fault) {
   console.log(`${label}: ok (${control.ack ?? 0} acknowledged, ${control.refused ?? 0} refused, ${control.uncertain ?? 0} uncertain)`);
 }
 const follower = lead => others(lead)[Math.floor(Math.random() * (SIZE - 1))];
-async function progress(control, label) {
+async function progress(control, label, count = 3) {
   const before = control.ack ?? 0;
-  const until = performance.now() + remaining(30000);
-  while ((control.ack ?? 0) < before + 3) {
+  const until = performance.now() + remaining(60000);
+  while ((control.ack ?? 0) < before + count) {
     assert.ok(performance.now() < until, `${label}: the majority made no progress`);
     await delay(100);
   }
@@ -440,6 +450,28 @@ try {
     await progress(control, 'all members killed');
   });
 
+  // A member that misses more than the retained log adopts the leader's state.
+  let late;
+  await round('state transfer', async control => {
+    late = follower(await leader());
+    await kill(late);
+    await progress(control, 'state transfer', 20);
+  });
+  assert.equal((await status(late)).adopted, 1, 'the returning member replayed a log that should be gone');
+
+  // Killing it at arbitrary moments of the transfer and the replacement
+  // must leave the old state or the new one, never a mix.
+  await round('interrupted transfer', async control => {
+    const victim = follower(await leader());
+    await kill(victim);
+    await progress(control, 'interrupted transfer', 20);
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await start(victim);
+      await delay(Math.random() * 600);
+      await kill(victim);
+    }
+  });
+
   for (let extra = 0; extra < 3; extra++) {
     await round(`random fault ${extra + 1}`, async control => {
       const victim = Math.floor(Math.random() * SIZE);
@@ -455,8 +487,8 @@ try {
       await progress(control, 'random fault');
     });
   }
-  assert.ok(totals.ack >= 50 && totals.refused > 0, `too little coverage ${JSON.stringify(totals)}`);
-  console.log(`Cluster partition probe passed: ${totals.ack} acknowledged, ${totals.refused} refused and ${totals.uncertain} uncertain writes over ${model.size} IDs on ${SIZE} members`);
+  assert.ok(totals.ack >= 50 && totals.refused > 0 && adopters.size >= 1, `too little coverage ${JSON.stringify(totals)}, ${adopters.size} state transfers`);
+  console.log(`Cluster partition probe passed: ${totals.ack} acknowledged, ${totals.refused} refused and ${totals.uncertain} uncertain writes over ${model.size} IDs on ${SIZE} members, ${adopters.size} member processes adopted a peer's state`);
 } catch (error) {
   for (const member of members) {
     if (running[member]?.notes) console.error(`member ${member} stderr: ${running[member].notes}`);

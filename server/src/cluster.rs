@@ -36,9 +36,14 @@ const COMMIT_WAIT: Duration = Duration::from_secs(10);
 pub(crate) const MAX_COMMAND: usize = 32 * 1024 * 1024;
 const MAX_FRAME: usize = MAX_COMMAND + 8 * 1024 * 1024;
 const ZERO: Position = Position { term: 0, index: 0 };
+const MESSAGES: &[u8; 4] = b"RSP1";
 const BATCH: u8 = 1;
 const CREATE: u8 = 2;
 const DELETE: u8 = 3;
+/// Applied entries kept for members that fall behind, unless configured.
+const RETAIN: u64 = 4096;
+
+mod snapshot;
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +60,7 @@ struct File {
     id: NodeId,
     secret: String,
     members: Vec<Member>,
+    retain: Option<u64>,
 }
 
 pub struct Config {
@@ -62,6 +68,7 @@ pub struct Config {
     id: NodeId,
     secret: Vec<u8>,
     members: Vec<Member>,
+    retain: u64,
 }
 
 impl Config {
@@ -93,6 +100,9 @@ impl Config {
         if group == [0; 16]
             || file.secret.len() < 32
             || file.secret.len() > 1024
+            || file
+                .retain
+                .is_some_and(|retain| !(1..=1_000_000).contains(&retain))
             || addresses.len() != 2 * ids.len()
             || addresses
                 .iter()
@@ -100,7 +110,7 @@ impl Config {
             || Node::restore(file.id, &ids, Hard::default(), ZERO, Vec::new(), 0, 0).is_none()
         {
             return Err(
-                "cluster file needs a nonzero group, a secret of 32 to 1024 bytes and 1, 3, 5 or 7 members with distinct loopback addresses"
+                "cluster file needs a nonzero group, a secret of 32 to 1024 bytes, 1, 3, 5 or 7 members with distinct loopback addresses and, if set, retain from 1 to 1000000"
                     .into(),
             );
         }
@@ -109,6 +119,7 @@ impl Config {
             id: file.id,
             secret: file.secret.into_bytes(),
             members: file.members,
+            retain: file.retain.unwrap_or(RETAIN),
         })
     }
 }
@@ -207,6 +218,8 @@ enum Event {
         payload: Vec<u8>,
         reply: mpsc::Sender<Outcome>,
     },
+    /// A checked copy of a peer's applied state, staged for adoption.
+    Snapshot(snapshot::Offer),
     Stop,
 }
 
@@ -218,6 +231,8 @@ struct Shared {
     commit: u64,
     applied: u64,
     last: u64,
+    base: u64,
+    adopted: u64,
     // Logged commands not yet applied, by index name. Empty names count
     // commands that change the set of indexes and block every write.
     pending: HashMap<String, usize>,
@@ -394,6 +409,8 @@ impl Handle {
             "commit": shared.commit,
             "applied": shared.applied,
             "last": shared.last,
+            "base": shared.base,
+            "adopted": shared.adopted,
             "error": shared.failed,
         })
     }
@@ -453,9 +470,11 @@ pub(crate) fn prepare(
     let (store, hard, base, log) = if path.symlink_metadata().is_ok() {
         Store::open(&path, config.group, config.id)
             .map_err(|_| "consensus state is damaged, in use or belongs to another member")?
+    } else if dir.join(CURSOR).symlink_metadata().is_ok() {
+        return Err("the consensus state of this member is missing".into());
     } else {
         // Copies must start equal. Only an empty catalog can join a new group.
-        if !empty || dir.join(CURSOR).symlink_metadata().is_ok() {
+        if !empty {
             return Err("a new cluster member needs an empty data directory".into());
         }
         let staging = tempfile::Builder::new()
@@ -467,6 +486,8 @@ pub(crate) fn prepare(
         crate::publication::sync(dir)?;
         Store::open(&path, config.group, config.id)?
     };
+    // Finish or discard an interrupted installation before reading its result.
+    snapshot::recover(dir, base)?;
     let applied = read_cursor(&dir.join(CURSOR))?;
     let ids: Vec<_> = config.members.iter().map(|member| member.id).collect();
     let seed = getrandom::u64().map_err(|_| "entropy unavailable")?;
@@ -488,6 +509,7 @@ pub(crate) fn prepare(
             term: hard.term,
             applied,
             commit: applied,
+            base: base.index,
             ..Shared::default()
         }),
         order: RwLock::new(()),
@@ -536,6 +558,7 @@ pub(crate) fn start(
         config.clone(),
         listener,
         handle.events.clone(),
+        catalog.dir.clone(),
     )));
     *handle.tasks.lock().map_err(|_| "task registry")? = tasks;
     let member = Runner {
@@ -546,6 +569,9 @@ pub(crate) fn start(
         outbound,
         waiting: BTreeMap::new(),
         dir: catalog.dir.clone(),
+        config,
+        sending: Arc::new(Mutex::new(BTreeMap::new())),
+        adopted: 0,
     };
     let thread = std::thread::Builder::new()
         .name("consensus".into())
@@ -554,8 +580,8 @@ pub(crate) fn start(
     Ok(())
 }
 
-fn hello(config: &Config, to: NodeId) -> Vec<u8> {
-    let mut bytes = b"RSP1".to_vec();
+fn hello(config: &Config, to: NodeId, magic: &[u8; 4]) -> Vec<u8> {
+    let mut bytes = magic.to_vec();
     bytes.extend_from_slice(&config.group);
     bytes.push(config.id);
     bytes.push(to);
@@ -589,7 +615,10 @@ async fn dial(
         // Dialing a loopback port nobody listens on can connect a socket to
         // itself. Require the answer only the intended member gives.
         let mut answer = [0; 5];
-        let greeted = stream.write_all(&hello(&config, member.id)).await.is_ok()
+        let greeted = stream
+            .write_all(&hello(&config, member.id, MESSAGES))
+            .await
+            .is_ok()
             && matches!(
                 tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut answer)).await,
                 Ok(Ok(_))
@@ -616,7 +645,10 @@ async fn accept(
     config: Arc<Config>,
     listener: tokio::net::TcpListener,
     events: mpsc::SyncSender<Event>,
+    dir: PathBuf,
 ) {
+    // One incoming state transfer at a time bounds the disk it can take.
+    let receiving = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut connections = tokio::task::JoinSet::new();
     loop {
         let Ok((stream, _)) = listener.accept().await else {
@@ -626,7 +658,13 @@ async fn accept(
         // Dropping the set with this task closes every accepted connection.
         while connections.try_join_next().is_some() {}
         if connections.len() < 64 {
-            connections.spawn(receive(config.clone(), stream, events.clone()));
+            connections.spawn(receive(
+                config.clone(),
+                stream,
+                events.clone(),
+                dir.clone(),
+                receiving.clone(),
+            ));
         }
     }
 }
@@ -635,9 +673,11 @@ async fn receive(
     config: Arc<Config>,
     mut stream: tokio::net::TcpStream,
     events: mpsc::SyncSender<Event>,
+    dir: PathBuf,
+    receiving: Arc<std::sync::atomic::AtomicBool>,
 ) {
     use subtle::ConstantTimeEq;
-    let expected = hello(&config, config.id);
+    let expected = hello(&config, config.id, MESSAGES);
     let mut greeting = vec![0; expected.len()];
     let read = tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut greeting));
     if !matches!(read.await, Ok(Ok(_))) {
@@ -646,11 +686,29 @@ async fn receive(
     // Everything but the sender must match, compared without early exit.
     let from = greeting[20];
     greeting[20] = config.id;
+    // The purpose of the connection is not a secret.
+    let transfer = greeting[..4] == snapshot::MAGIC[..];
+    if transfer {
+        greeting[..4].copy_from_slice(MESSAGES);
+    }
     let known = config.members.iter().any(|m| m.id == from) && from != config.id;
     if !bool::from(greeting.ct_eq(&expected)) || !known {
         return;
     }
     if stream.write_all(&welcome(config.id)).await.is_err() {
+        return;
+    }
+    if transfer {
+        if receiving.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        if let Ok(stream) = stream.into_std() {
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = snapshot::receive(stream, from, &dir, &events);
+            })
+            .await;
+        }
+        receiving.store(false, Ordering::Release);
         return;
     }
     loop {
@@ -819,6 +877,10 @@ struct Runner {
     // Proposals made here, by log index, with the term they were given.
     waiting: BTreeMap<u64, (u64, mpsc::Sender<Outcome>)>,
     dir: PathBuf,
+    config: Arc<Config>,
+    // Peers with a state transfer under way, and when the last one began.
+    sending: Arc<Mutex<BTreeMap<NodeId, (bool, Instant)>>>,
+    adopted: u64,
 }
 
 /// The member cannot continue. Its copy may no longer follow the log.
@@ -830,12 +892,26 @@ impl Runner {
         let mut applied = self.node.commit();
         loop {
             let now = Instant::now();
+            let mut staged = None;
             let ready = if now >= next_tick {
                 next_tick = now + TICK;
                 self.node.tick()
             } else {
                 match inbox.recv_timeout(next_tick - now) {
+                    // An offer of state arrives only with that state.
+                    Ok(Event::Message(_, Message::Install { .. })) => continue,
                     Ok(Event::Message(from, message)) => self.node.step(from, message),
+                    Ok(Event::Snapshot(offer)) => {
+                        let message = Message::Install {
+                            term: offer.term,
+                            last: offer.last,
+                        };
+                        let ready = self.node.step(offer.from, message);
+                        if ready.reset == Some(offer.last) {
+                            staged = Some(offer);
+                        }
+                        ready
+                    }
                     Ok(Event::Propose {
                         term,
                         payload,
@@ -857,15 +933,22 @@ impl Runner {
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 }
             };
-            // No member drops entries yet, so no snapshot can be on offer.
-            if ready.reset.is_some() || self.store.persist(&self.node, &ready).is_err() {
+            let adopting = match (ready.reset, staged) {
+                (None, _) => None,
+                (Some(last), Some(offer)) => {
+                    // What was proposed here at or below that position may
+                    // be part of the adopted state. Its outcome is unknown.
+                    self.waiting.retain(|index, _| *index > last.index);
+                    match snapshot::intend(&self.dir, offer) {
+                        Ok((staging, names)) => Some((staging, names, last)),
+                        Err(_) => return self.fail(),
+                    }
+                }
+                (Some(_), None) => return self.fail(),
+            };
+            if self.store.persist(&self.node, &ready).is_err() {
                 eprintln!("RustSearch cluster member could not persist its log and stopped");
                 return self.fail();
-            }
-            for (to, message) in &ready.messages {
-                if let Some(queue) = self.outbound.get(to) {
-                    let _ = queue.try_send(encode(message));
-                }
             }
             // Release callers whose position was replaced before anything
             // that may need the locks they hold is applied.
@@ -877,6 +960,27 @@ impl Runner {
                 }
                 kept
             });
+            if let Some((staging, names, last)) = adopting {
+                let Some(catalog) = self.catalog.upgrade() else {
+                    return;
+                };
+                if let Err(step) = adopt(&catalog, &self.handle, &staging, &names, last.index) {
+                    eprintln!(
+                        "RustSearch cluster member could not adopt a peer's state ({step}) and stopped, restart it"
+                    );
+                    return self.fail();
+                }
+                applied = last.index;
+                self.adopted += 1;
+            }
+            let mut wanted = Vec::new();
+            for (to, message) in &ready.messages {
+                if matches!(message, Message::Install { .. }) {
+                    wanted.push(*to);
+                } else if let Some(queue) = self.outbound.get(to) {
+                    let _ = queue.try_send(encode(message));
+                }
+            }
             for (index, entry) in ready.committed {
                 let Some(catalog) = self.catalog.upgrade() else {
                     return;
@@ -892,11 +996,85 @@ impl Runner {
                     return self.fail();
                 }
                 applied = index;
+                // The caller's next request must already see this resolved.
+                self.publish(applied);
                 if let Some((_, reply)) = self.waiting.remove(&index) {
                     let _ = reply.send(outcome);
                 }
             }
+            for peer in wanted {
+                self.offer(peer, applied);
+            }
+            // Keep a window of applied entries for members that fall behind.
+            let retain = self.config.retain;
+            if applied - self.node.base().index >= 2 * retain {
+                // The position must be durable before the entries go.
+                let dropped = write_cursor(&self.dir, applied, true).is_ok()
+                    && self.node.compact(applied - retain)
+                    && self.store.compact(&self.node).is_ok();
+                if !dropped {
+                    eprintln!("RustSearch cluster member could not shorten its log and stopped");
+                    return self.fail();
+                }
+            }
             self.publish(applied);
+        }
+    }
+
+    /// Send this member's applied state to a peer that needs dropped entries.
+    fn offer(&self, peer: NodeId, applied: u64) {
+        let (Some(catalog), Some(term)) = (self.catalog.upgrade(), self.node.term_at(applied))
+        else {
+            return;
+        };
+        let Some(member) = self.config.members.iter().find(|m| m.id == peer).copied() else {
+            return;
+        };
+        let Ok(mut sending) = self.sending.lock() else {
+            return;
+        };
+        let now = Instant::now();
+        if sending.get(&peer).is_some_and(|(busy, began)| {
+            *busy || now.duration_since(*began) < Duration::from_secs(1)
+        }) {
+            return;
+        }
+        // Frozen here, between two applied entries, so every view matches
+        // exactly this position.
+        let mut views = Vec::new();
+        {
+            let Ok(indices) = catalog.indices.read() else {
+                return;
+            };
+            for (name, entry) in indices.iter() {
+                let Ok(view) = entry.read().and_then(|g| Ok(g.index.freeze()?)) else {
+                    return;
+                };
+                views.push((name.clone(), view));
+            }
+        }
+        let last = Position {
+            term,
+            index: applied,
+        };
+        let (config, registry, leader_term) = (
+            self.config.clone(),
+            self.sending.clone(),
+            self.node.hard().term,
+        );
+        sending.insert(peer, (true, now));
+        let spawned = std::thread::Builder::new()
+            .name("state-transfer".into())
+            .spawn(move || {
+                let _ = snapshot::send(&config, member, leader_term, last, views);
+                if let Ok(mut sending) = registry.lock()
+                    && let Some(slot) = sending.get_mut(&peer)
+                {
+                    slot.0 = false;
+                }
+            });
+        if spawned.is_err() {
+            sending.remove(&peer);
         }
     }
 
@@ -926,9 +1104,42 @@ impl Runner {
             shared.commit = self.node.commit();
             shared.applied = applied;
             shared.last = self.node.last_index();
+            shared.base = self.node.base().index;
+            shared.adopted = self.adopted;
             shared.pending = pending;
         }
     }
+}
+
+/// Replace every index by the staged copies of a peer's applied state.
+/// The error names the step that failed.
+fn adopt(
+    catalog: &Arc<Catalog>,
+    handle: &Arc<Handle>,
+    staging: &Path,
+    names: &[String],
+    last: u64,
+) -> std::result::Result<(), String> {
+    let _creator = catalog.creating.lock().map_err(|_| "catalog lock")?;
+    let mut indices = catalog.indices.write().map_err(|_| "catalog lock")?;
+    for name in indices.keys() {
+        catalog.pits.invalidate(name);
+    }
+    // Close every index before its directory is replaced.
+    indices.clear();
+    snapshot::complete(&catalog.dir, staging, names, last)
+        .map_err(|error| format!("replacing directories: {}", error.kind()))?;
+    for name in names {
+        let mut entry = Entry::open(&catalog.dir.join(format!("index-{name}")))
+            .map_err(|error| format!("opening an adopted index: {}", error.1))?;
+        entry.cluster = Some(Binding::new(handle, name));
+        indices.insert(name.clone(), entry);
+    }
+    catalog
+        .namespace
+        .confirm(&catalog.dir)
+        .map_err(|_| "confirming the catalog")?;
+    Ok(())
 }
 
 fn apply(

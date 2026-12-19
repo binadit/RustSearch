@@ -9751,6 +9751,16 @@
                 "type": "integer",
                 "minimum": 0
               },
+              "base": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Position of the last log entry this member dropped."
+              },
+              "adopted": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How often this process replaced its indexes by a peer's applied state."
+              },
               "error": {
                 "type": "boolean",
                 "description": "True after the member stopped applying its log."
@@ -9765,6 +9775,8 @@
               "commit",
               "applied",
               "last",
+              "base",
+              "adopted",
               "error"
             ]
           }

@@ -41,7 +41,7 @@ impl Group {
         self.root.path().join(format!("member-{member}.json"))
     }
 
-    fn new(size: usize) -> Self {
+    fn new(size: usize, retain: u64) -> Self {
         // Reserve distinct loopback ports, then release them for the members.
         let sockets: Vec<_> = (0..2 * size)
             .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
@@ -63,7 +63,7 @@ impl Group {
         };
         for member in 0..size {
             let config = json!({"group":"00112233445566778899aabbccddeeff","id":member+1,
-                "secret":"a shared secret of at least thirty-two bytes","members":members});
+                "secret":"a shared secret of at least thirty-two bytes","members":members,"retain":retain});
             write_private(&group.file(member), &config.to_string());
         }
         group
@@ -148,7 +148,7 @@ const MAPPING: &str =
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn three_members_agree_and_survive_losing_the_leader() {
-    let mut group = Group::new(3);
+    let mut group = Group::new(3, 4096);
     for member in 0..3 {
         group.start(member);
     }
@@ -365,4 +365,183 @@ async fn refuse_unsafe_configuration_and_foreign_directories() {
     }
     let api = reopened.expect("member reopens");
     assert_eq!(call(&api, "GET", "/items/_count", "").await.1["count"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_member_behind_the_retained_log_adopts_the_leaders_state() {
+    let mut group = Group::new(3, 4);
+    for member in 0..3 {
+        group.start(member);
+    }
+    let lead = group.leader().await;
+    let api = group.api(lead);
+    assert_eq!(call(api, "PUT", "/items", MAPPING).await.0, 200);
+    assert_eq!(call(api, "PUT", "/doomed", MAPPING).await.0, 200);
+    for n in 0..4 {
+        let body = format!(r#"{{"n":{n},"label":"early"}}"#);
+        assert_eq!(
+            call(api, "PUT", &format!("/items/_doc/early-{n}"), &body)
+                .await
+                .0,
+            201
+        );
+        assert_eq!(
+            call(api, "PUT", &format!("/doomed/_doc/{n}"), &body)
+                .await
+                .0,
+            201
+        );
+    }
+    group.settled().await;
+    let behind = (lead + 1) % 3;
+    group.apps[behind] = None;
+    // Far more than the retained window, across three indexes.
+    let lead = group.leader().await;
+    let api = group.api(lead);
+    let gone = call(api, "DELETE", "/doomed", "").await;
+    assert_eq!(gone.0, 200, "{} {}", gone.1, group.status(lead).await);
+    assert_eq!(call(api, "PUT", "/late", MAPPING).await.0, 200);
+    for n in 0..12 {
+        let body = format!(r#"{{"n":{n},"label":"late"}}"#);
+        assert_eq!(
+            call(api, "PUT", &format!("/items/_doc/late-{n}"), &body)
+                .await
+                .0,
+            201
+        );
+        assert_eq!(
+            call(api, "PUT", &format!("/late/_doc/{n}"), &body).await.0,
+            201
+        );
+    }
+    assert_eq!(
+        call(
+            api,
+            "PUT",
+            "/items/_doc/early-0",
+            r#"{"n":100,"label":"again"}"#
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(call(api, "DELETE", "/items/_doc/early-1", "").await.0, 200);
+    assert_eq!(call(api, "DELETE", "/items/_doc/late-3", "").await.0, 200);
+    group.settled().await;
+    let status = group.status(lead).await;
+    assert!(status["base"].as_u64().unwrap() > 20, "{status}");
+    assert!(status["last"].as_u64().unwrap() - status["base"].as_u64().unwrap() < 8);
+    group.start(behind);
+    group.settled().await;
+    let status = group.status(behind).await;
+    assert_eq!(status["adopted"], 1, "{status}");
+    assert_eq!(group.status(lead).await["adopted"], 0);
+    let ids: Vec<String> = (0..4)
+        .map(|n| format!("early-{n}"))
+        .chain((0..12).map(|n| format!("late-{n}")))
+        .collect();
+    let ask = json!({"ids": ids}).to_string();
+    let compare = |group: &Group| {
+        let ask = ask.clone();
+        let apis: Vec<Router> = (0..3).map(|m| group.api(m).clone()).collect();
+        async move {
+            let expected = call(&apis[0], "POST", "/items/_mget", &ask).await.1;
+            for (member, api) in apis.iter().enumerate() {
+                assert_eq!(
+                    call(api, "POST", "/items/_mget", &ask).await.1,
+                    expected,
+                    "member {member}"
+                );
+                assert_eq!(call(api, "GET", "/doomed/_count", "").await.0, 404);
+                assert_eq!(call(api, "GET", "/late/_count", "").await.1["count"], 12);
+                let found = call(
+                    api,
+                    "POST",
+                    "/items/_search",
+                    r#"{"query":{"match":{"label":"again"}}}"#,
+                )
+                .await
+                .1;
+                assert_eq!(found["hits"]["hits"][0]["_id"], "early-0");
+            }
+            expected
+        }
+    };
+    let docs = compare(&group).await;
+    assert_eq!(docs["docs"][0]["_version"], 2);
+    assert_eq!(docs["docs"][1]["found"], false);
+    assert_eq!(
+        docs["docs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["found"] == true)
+            .count(),
+        14
+    );
+    // The adopted copy leads: a revision read from it guards the next
+    // write, and a deleted ID continues its version.
+    let other = (0..3).find(|m| *m != behind && *m != lead).unwrap();
+    group.apps[lead] = None;
+    group.apps[other] = None;
+    group.start(other);
+    let mut now = group.leader().await;
+    for _ in 0..20 {
+        if now == behind {
+            break;
+        }
+        group.apps[now] = None;
+        group.start(now);
+        now = group.leader().await;
+    }
+    assert_eq!(now, behind, "the adopting member never led");
+    // A new leader first confirms the entries it inherited.
+    group.settled().await;
+    let api = group.api(behind);
+    let token = &docs["docs"][0];
+    let guarded = format!(
+        "/items/_update/early-0?if_seq_no={}&if_primary_term={}",
+        token["_seq_no"], token["_primary_term"]
+    );
+    assert_eq!(
+        call(api, "POST", &guarded, r#"{"doc":{"n":101}}"#).await.0,
+        200
+    );
+    assert_eq!(
+        call(api, "POST", &guarded, r#"{"doc":{"n":102}}"#).await.0,
+        409
+    );
+    let (status, revived) = call(
+        api,
+        "PUT",
+        "/items/_doc/early-1",
+        r#"{"n":7,"label":"back"}"#,
+    )
+    .await;
+    assert_eq!((status, &revived["_version"]), (201, &json!(3)));
+    group.start(lead);
+    group.settled().await;
+    compare(&group).await;
+    // Nothing of the installation is left behind, and it survives a restart.
+    for entry in fs::read_dir(group.data(behind)).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        assert!(
+            [
+                "index-items",
+                "index-late",
+                ".consensus",
+                ".cluster-applied"
+            ]
+            .contains(&name.as_str())
+                || !name.starts_with(".cluster-")
+                    && !name.starts_with(".installing-")
+                    && !name.starts_with(".snapshot-")
+                    && !name.starts_with("index-"),
+            "{name}"
+        );
+    }
+    group.apps[behind] = None;
+    group.start(behind);
+    group.settled().await;
+    compare(&group).await;
 }

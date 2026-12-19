@@ -333,6 +333,120 @@ impl Revision {
     }
 }
 
+/// See `Index::freeze`.
+pub struct Frozen {
+    searcher: tantivy::Searcher,
+    id: Field,
+    source: Field,
+    pub types: BTreeMap<String, FieldType>,
+    /// Next unallocated sequence number and the term of every document.
+    pub clock: Revision,
+    /// Opaque deletion history for `Exact::finish`.
+    pub history: Value,
+}
+
+impl Frozen {
+    /// Visit each live document: ID, source JSON, version and sequence number.
+    pub fn visit(&self, mut f: impl FnMut(&str, &[u8], u64, u64) -> Result<()>) -> Result<()> {
+        for (segment, reader) in self.searcher.segment_readers().iter().enumerate() {
+            for doc in reader.doc_ids_alive() {
+                let address = tantivy::DocAddress::new(segment as u32, doc);
+                let doc: TantivyDocument = self.searcher.doc(address)?;
+                let id = doc
+                    .get_first(self.id)
+                    .and_then(|v| v.as_str())
+                    .ok_or(Error::Corrupt)?;
+                let bytes = doc
+                    .get_first(self.source)
+                    .and_then(|v| v.as_bytes())
+                    .ok_or(Error::Corrupt)?;
+                // An exact copy needs the revision of every document.
+                let revision = Revision::from_doc(&doc, self.source)?
+                    .filter(|revision| {
+                        revision.primary_term == self.clock.primary_term
+                            && revision.seq_no < self.clock.seq_no
+                    })
+                    .ok_or(Error::Corrupt)?;
+                f(
+                    id,
+                    bytes,
+                    Revision::version(&doc, self.source)?,
+                    revision.seq_no,
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// See `Index::exact`.
+pub struct Exact {
+    index: Index,
+    count: u64,
+}
+
+impl Exact {
+    /// Add one live document under the revision it had in the frozen view.
+    /// The caller supplies each ID at most once.
+    pub fn add(&mut self, id: &str, source: Value, version: u64, seq_no: u64) -> Result<()> {
+        validate_id(id)?;
+        if version == 0
+            || version > i64::MAX as u64
+            || seq_no >= self.index.next.load(Ordering::Relaxed)
+        {
+            return Err(Error::Corrupt);
+        }
+        let mut doc = self.index.document(id, source)?;
+        let revision = Revision {
+            seq_no,
+            primary_term: self.index.term,
+        };
+        revision.store(&mut doc, self.index.source, version);
+        let guard = self
+            .index
+            .writer
+            .lock()
+            .map_err(|_| Error::WriterUnavailable)?;
+        let writer = guard.as_ref().ok_or(Error::WriterUnavailable)?;
+        writer.inner.add_document(doc)?;
+        self.count += 1;
+        Ok(())
+    }
+
+    /// Commit the documents, the deletion history and the clock.
+    pub fn finish(self, history: Value) -> Result<Index> {
+        let Self { index, count } = self;
+        {
+            let mut guard = index.writer.lock().map_err(|_| Error::WriterUnavailable)?;
+            let writer = guard.as_mut().ok_or(Error::WriterUnavailable)?;
+            let (history, payload) = deletes::restored(index.clock(), history, deletes::now_ms()?)?;
+            Index::commit_clock(&mut writer.inner, &payload)?;
+            writer.deleted = history;
+            writer.can_restore = false;
+        }
+        index
+            .reader
+            .reload()
+            .map_err(|_| Error::PublicationUncertain)?;
+        let searcher = index.reader.searcher();
+        let guard = index.writer.lock().map_err(|_| Error::WriterUnavailable)?;
+        let writer = guard.as_ref().ok_or(Error::WriterUnavailable)?;
+        let deleted = writer
+            .deleted
+            .keys()
+            .map(|id| Term::from_field_text(index.id, id));
+        let collisions = tantivy::query::TermSetQuery::new(deleted);
+        // A deleted ID that is also live means the view was not consistent.
+        if searcher.num_docs() != count
+            || searcher.search(&collisions, &tantivy::collector::Count)? != 0
+        {
+            return Err(Error::Corrupt);
+        }
+        drop(guard);
+        Ok(index)
+    }
+}
+
 struct Writer {
     inner: IndexWriter,
     deleted: deletes::History,
@@ -447,6 +561,41 @@ impl Index {
             .reload()
             .map_err(|_| Error::PublicationUncertain)?;
         Ok(index)
+    }
+
+    /// Freeze every live document with its revision, the deletion history
+    /// and the clock as one consistent view. Later writes do not change it.
+    /// Sample only while the service holds no half-applied batch.
+    pub fn freeze(&self) -> Result<Frozen> {
+        let guard = self.writer.lock().map_err(|_| Error::WriterUnavailable)?;
+        let writer = guard.as_ref().ok_or(Error::WriterUnavailable)?;
+        let now = deletes::now_ms()?;
+        let mut history = writer.deleted.clone();
+        history.retain(|_, marker| marker.active(now));
+        Ok(Frozen {
+            searcher: self.reader.searcher(),
+            id: self.id,
+            source: self.source,
+            types: self.types.clone(),
+            clock: self.clock(),
+            history: serde_json::to_value(history).map_err(|_| Error::Corrupt)?,
+        })
+    }
+
+    /// Start an exact copy of a frozen view in an empty directory. Discard
+    /// the directory unless `Exact::finish` succeeds.
+    pub fn exact(
+        path: impl AsRef<Path>,
+        types: BTreeMap<String, FieldType>,
+        clock: Revision,
+    ) -> Result<Exact> {
+        if !(1..=(1_u64 << 52)).contains(&clock.primary_term) || clock.seq_no > i64::MAX as u64 {
+            return Err(Error::Invalid("clock out of range".into()));
+        }
+        let mut index = Self::create(path, types)?;
+        index.term = clock.primary_term;
+        index.next.store(clock.seq_no, Ordering::Relaxed);
+        Ok(Exact { index, count: 0 })
     }
 
     // Derive the mapping from Tantivy's committed schema, avoiding a second metadata file.

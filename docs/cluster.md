@@ -4,7 +4,7 @@ RustSearch is designed as an alternative to OpenSearch for local full-text searc
 
 `--cluster FILE` starts one member of a fixed group of RustSearch processes on Unix. Every member keeps a full copy of every index. One member leads. It applies a write only after a majority of members stored it in their [consensus log](replication.md#keep-a-members-term-vote-and-log-on-disk), and every member applies the same writes in the same order.
 
-This is an experimental building block for loopback tests. It has no shards, no membership changes, no log compaction and no TLS. Do not use it for data you cannot rebuild.
+This is an experimental building block for loopback tests. It has no shards, no membership changes and no TLS. Do not use it for data you cannot rebuild.
 
 ## Start three members
 
@@ -33,6 +33,7 @@ rustsearch --data data-1 --bind 127.0.0.1:19201 --cluster member-1.json
 - `secret` has 32 to 1024 bytes. Peers send it in clear text over loopback and compare it in constant time.
 - A group has 1, 3, 5 or 7 members. Every `peer` and `http` address is a distinct loopback address with a fixed port.
 - `--bind` must equal the member's own `http` address.
+- Optional `retain` sets how many applied log entries a member keeps for peers that fall behind. The default is 4096. Allowed values are 1 to 1000000.
 - `--cluster` excludes `--translog`, `--failover`, `--publish`, `--follow` and `--restore`. `--auth-file` works as usual. Give every member the same tokens.
 
 A new member needs a data directory without indexes. It creates `.consensus` for its term, vote and log and `.cluster-applied` for its position. Afterwards the directory opens only with `--cluster`, the same group and the same member ID.
@@ -44,7 +45,7 @@ Never start a member on an empty directory to replace one that lost its disk. Th
 Send writes to the leader. `GET /_rustsearch/replication` on any member reports it.
 
 ```json
-{"role":"member","member":2,"term":4,"leader":"http://127.0.0.1:19201","commit":18,"applied":18,"last":18,"error":false}
+{"role":"member","member":2,"term":4,"leader":"http://127.0.0.1:19201","commit":18,"applied":18,"last":18,"base":0,"adopted":0,"error":false}
 ```
 
 | Field | Meaning |
@@ -52,6 +53,8 @@ Send writes to the leader. `GET /_rustsearch/replication` on any member reports 
 | role | `leader` or `member`. An isolated leader can report `leader` until it hears a newer term. |
 | leader | HTTP address from the cluster file, or null while unknown. |
 | commit, applied, last | Log positions: confirmed by a majority, applied to the local indexes and stored locally. |
+| base | Position of the last log entry this member dropped. |
+| adopted | How often this process replaced its indexes by a peer's state. |
 | error | True after the member stopped applying its log. Restart it. |
 
 The leader accepts:
@@ -77,10 +80,26 @@ A leader without a majority never acknowledges a write. Its logged entry either 
 
 A group of three keeps accepting writes with one member down or isolated. With two down, nothing is acknowledged until a majority is back. A returning member receives the missing entries and replays them in order, including index removal and re-creation.
 
+## Log length and members that fall far behind
+
+Once a member has applied twice `retain` entries beyond its base, it drops all but the last `retain` of them. Memory and the log file stay bounded by that window plus whatever is not applied yet.
+
+A member that needs entries the leader dropped receives the leader's applied state instead:
+
+1. The leader freezes a consistent view of every index between two applied entries and streams it over a separate peer connection, with one checksum over the whole stream.
+2. The receiver stores the stream in its data directory, checks it and builds an exact copy of every index in a staging directory: documents, `_version`, `_seq_no`, `_primary_term`, deletion history and sequence counter.
+3. Its member thread adopts the copy only if the position is beyond what it committed and its own log does not already hold it. It then records the decision, replaces its consensus log, replaces all index directories and records the position.
+4. A restart at any point finishes the replacement or discards the staged copy. The member never serves a mix.
+
+Adoption removes every local index, including ones the leader no longer has. Open point-in-time views end. A write that this member logged as a former leader and that falls at or below the adopted position reports `publication_uncertain`.
+
+The transfer holds one stream of the complete catalog on the receiver's disk next to the staged copy and the current indexes. It is not incremental and not resumable. A leader sends to one peer at a time per member and retries after a second.
+
 ## Limits
 
 - Membership is fixed. Members cannot be added, removed or replaced.
-- The log is never truncated. Disk use and the memory of every member grow with every write, and a restart reads the whole log.
+- A member still cannot be replaced. State transfer serves a member that kept its own vote and log.
+- State transfer copies the whole catalog and needs free disk for it twice on the receiver.
 - All addresses are loopback. Peer traffic is neither encrypted nor authenticated beyond the shared secret.
 - No shards, rebalancing, rolling upgrade, snapshot transfer or cross-cluster search.
 - A burst of more than 32,768 deletions inside the deletion history window delays every member until the history expires.
@@ -88,10 +107,12 @@ A group of three keeps accepting writes with one member down or isolated. With t
 
 ## Evidence
 
-`server/tests/cluster.rs` runs three members in one process: refusal on a non-leader, equal documents and revision tokens on all members, loss and return of the leader, and refusal of unsafe files and foreign directories.
+`server/tests/cluster.rs` runs three members in one process: refusal on a non-leader, equal documents and revision tokens on all members, loss and return of the leader, and refusal of unsafe files and foreign directories. With `retain` set to 4, a member that missed some 30 entries, an index removal and an index creation adopts the leader's state, later leads the group, honors a revision read before the transfer and continues the version of a deleted ID.
 
-`node benchmarks/cluster-partition.mjs target/debug/rustsearch` starts three processes on fresh loopback data and reaches every peer through a local relay. With four concurrent writers it isolates a follower, isolates the leader, cuts links in one direction, kills the leader, kills two members and kills all three with SIGKILL. After each fault it requires that all members hold identical documents and revisions, that every acknowledged write is present, that no refused write was applied and that an uncertain write was applied on all members or on none.
+Unit tests send a real stream and then replay it with a changed byte at every seventh offset and cut at every eleventh. Each one is refused and leaves no file. They also interrupt the directory replacement after each step and require the same final state.
 
-Deliberate defects in a scratch build made the probe fail: applying a replayed batch twice, reporting an unconfirmed write as refused and recording the position before applying.
+`node benchmarks/cluster-partition.mjs target/debug/rustsearch` starts three processes on fresh loopback data and reaches every peer through a local relay. With four concurrent writers it isolates a follower, isolates the leader, cuts links in one direction, kills the leader, kills two members and kills all three with SIGKILL. After each fault it requires that all members hold identical documents and revisions, that every acknowledged write is present, that no refused write was applied and that an uncertain write was applied on all members or on none. The probe sets `retain` to 6. One round keeps a member down for 20 acknowledged writes and requires that it adopts the leader's state. Another kills that member six times at random moments within 600 ms of its start, during transfer and replacement. Every member must keep a bounded log.
 
-Not tested: separate hosts, real networks, power loss, disk faults, clock steps, groups of five or seven processes and mixed versions.
+Deliberate defects in a scratch build made the probe fail: applying a replayed batch twice, reporting an unconfirmed write as refused and recording the position before applying. Four more made the transfer tests fail: keeping indexes the adopted state lacks, swapping version and sequence number, not recording the adopted position and accepting a damaged stream.
+
+Not tested: separate hosts, real networks, power loss, disk faults, a full disk during a transfer, clock steps, large catalogs, groups of five or seven processes and mixed versions.
