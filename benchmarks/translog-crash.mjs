@@ -20,8 +20,15 @@ function remaining(ms) {
 }
 const REPLAY='RustSearch applied one unconfirmed transaction log batch';
 
+// Every child still alive. A failed or interrupted run must not leave one.
+const children=new Set();
+function reap() { for(const child of children) child.kill('SIGKILL'); }
+for(const signal of ['SIGINT','SIGTERM','SIGHUP']) process.once(signal,()=>{ reap(); process.exit(1); });
+
 async function start(root,flags=['--translog']) {
   const child=spawn(resolve(binary),['--data',root,'--bind','127.0.0.1:0',...flags],{stdio:['ignore','pipe','pipe']});
+  children.add(child);
+  child.once('close',()=>children.delete(child));
   const stopped=new Promise(done=>{
     child.once('error',()=>done({code:-1}));
     child.once('close',(code,signal)=>done({code,signal}));
@@ -175,5 +182,6 @@ try {
   console.log('Transaction log survived '+rounds+' SIGKILL rounds: '+acknowledged+' acknowledged writes intact, '+
     landed+' interrupted batches landed whole ('+replayed+' applied from the log), '+lost+' never started.');
 } finally {
+  reap();
   rmSync(root,{recursive:true,force:true});
 }

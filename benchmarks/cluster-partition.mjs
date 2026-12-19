@@ -116,12 +116,22 @@ writeFileSync(grants, `${tokens.admin} admin\n${tokens.reader} read:items\n`, {m
 chmodSync(grants, 0o600);
 
 const running = members.map(() => null);
+// A failed or interrupted run must not leave a member behind.
+const children = new Set();
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.once(signal, () => {
+    for (const child of children) child.kill('SIGKILL');
+    process.exit(1);
+  });
+}
 async function start(member) {
   assert.equal(running[member], null);
   const child = spawn(resolve(binary), ['--data', join(root, `data-${member}`),
     '--bind', `127.0.0.1:${http[member]}`, '--cluster', join(root, `member-${member}.json`),
     '--auth-file', grants],
   {stdio: ['ignore', 'pipe', 'pipe']});
+  children.add(child);
+  child.once('close', () => children.delete(child));
   const stopped = new Promise(done => {
     child.once('error', () => done({code: -1}));
     child.once('close', (code, signal) => done({code, signal}));
@@ -520,6 +530,7 @@ try {
   throw error;
 } finally {
   for (const member of members) if (running[member]) await kill(member);
+  for (const child of children) child.kill('SIGKILL');
   for (const row of links) for (const link of row) link?.server.close();
   for (const row of links) for (const link of row) if (link) for (const socket of [...link.sockets]) socket.destroy();
   rmSync(root, {recursive: true, force: true});
