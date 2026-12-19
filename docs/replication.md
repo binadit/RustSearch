@@ -427,13 +427,14 @@ members. It elects one leader per term, replicates opaque entries and
 reports an entry as committed once a majority holds it beneath an entry
 of the leader's own term. No CLI option, HTTP route, catalog, index
 write or transaction log uses it. It opens no socket or file and reads
-no clock. Nothing in a running server is replicated by it.
+no clock. The experimental [local write group](cluster.md) drives it
+between processes.
 
 The caller owns everything outside the rules.
 
-1. Create each member with `Node::restore` from its durable term, vote
-   and log, the last index its state machine applied and a seed that
-   differs between members. Inconsistent state is refused.
+1. Create each member with `Node::restore` from its durable term, vote,
+   base and log, the last index its state machine applied and a seed
+   that differs between members. Inconsistent state is refused.
 2. Call `tick` at a steady rate. A member that hears no leader for 10
    to 19 ticks starts an election. A leader sends every 2 ticks.
 3. Pass each received message to `step` with its sender. Call `propose`
@@ -445,6 +446,14 @@ The caller owns everything outside the rules.
 5. A proposal succeeded only when its index is later committed with
    the term it was given. Another term at that index means it was lost.
    Until then the outcome is unknown.
+6. To shorten the log, make the state machine durable through an
+   applied index, then call `compact` with it. The position of the last
+   dropped entry becomes the base.
+7. A leader that no longer holds what a member needs sends `Install`
+   with a committed position it has applied. Deliver that message only
+   together with the leader's state through exactly that position. If
+   the returned `Ready` has `reset`, replace the state machine by the
+   delivered state and the durable log by that base before sending.
 
 Run `cargo test --locked -p rustsearch-server --lib consensus`. The
 randomized test runs 300 seeded schedules each for three and five
@@ -452,9 +461,12 @@ members. A schedule mixes delivery, loss, duplication and reordering of
 messages, ticks, proposals, restarts from persisted state and arbitrary
 partitions. Every step checks that a term has one leader, that no
 member hides a state change, that applied entries are never rewritten
-and that all members apply the same entry at each index. After the
-links are restored every member must hold the same log with each
-acknowledged payload exactly once.
+and that all members apply the same entry at each index. Members also
+drop random applied prefixes. A member may adopt only a committed
+position beyond what it applied, and a leader may offer only what it
+applied itself. After the links are restored every member must hold the
+same entries after its base, with each acknowledged payload exactly
+once.
 
 Directed tests cover a leader cut off with a minority, whose three
 unacknowledged entries are discarded after it rejoins, and the schedule
@@ -463,17 +475,23 @@ majority and are still replaced. Five deliberate rule changes were
 checked while writing the tests and each one fails them: counting an
 earlier term toward commitment, voting without comparing logs, voting
 twice in a term, committing beyond the confirmed prefix and keeping a
-conflicting entry.
+conflicting entry. A further directed test cuts off a member until the
+others dropped what it lacks. Five more rule changes each fail the
+tests: adopting a position below the commit index, offering the
+unapplied tail, keeping old entries after adopting, accepting a
+position from a later term than the sender's, and refusing entries that
+start below the base. The last one stops convergence instead of
+failing an assertion, so its test is bounded.
 
 This is a model, not a cluster. The simulation is single-threaded and
 persists synchronously. It does not test a network, clocks, concurrent
 application to an index or process loss. Membership cannot change.
-There is no snapshot transfer or log compaction, so the log grows
-without bound. There is no pre-vote, leader lease, read barrier or
+The model drops and adopts positions only. Building, moving and
+installing the state behind a position is the caller's work, and the
+write group does not do it yet, so its log still grows without bound.
+There is no pre-vote, leader lease, read barrier or
 check that a leader still reaches a majority. A leader cut off from the
 others keeps its role and accepts proposals that never commit.
-Authenticated transport, a write path and fencing of index commits by
-term remain open.
 
 ### Keep a member's term, vote and log on disk
 
@@ -512,9 +530,16 @@ flipped bit in an acknowledged entry never looks like an interrupted
 append. Replacing a conflicting suffix first records the shorter end,
 then writes, then records the new end.
 
+`Store::compact` stores what `Node::compact` dropped, and `persist`
+stores an adopted base. Both write a complete new log file, synchronize
+it and rename it over the old one. Its header carries the base index
+and term, the checksum the first retained frame chains from and its own
+checksum. A log that never dropped anything keeps the short header.
+
 `cargo test --locked -p rustsearch-server --lib consensus::store`
-changes one bit in every byte of both files, cuts an append at every length
-and tears a record of the end at every length. The randomized
+changes one bit in every byte of both files, with and without a base,
+cuts an append at every length and tears a record of the end at every
+length. The randomized
 simulation also runs four schedules against real directories and
 compares the reopened state with its model at each restart.
 

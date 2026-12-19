@@ -2,7 +2,7 @@
 //! filesystem. One process owns the directory through an advisory lock.
 //! A checksummed record of the log's end is synchronized after each append,
 //! so damage inside the recorded extent is never mistaken for a torn tail.
-use super::{Entry, Hard, Node, NodeId, Ready};
+use super::{Entry, Hard, Node, NodeId, Position, Ready};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -12,10 +12,13 @@ use std::{
 const STATE: &str = "state";
 const LOG: &str = "log";
 const STATE_LEN: usize = 34;
+// A log that never dropped a prefix has the short header and a zero base.
 const LOG_HEADER: usize = 21;
+// The long header adds the base index and term, the CRC that the first
+// retained frame chains from and a CRC over the header.
+const BASED_HEADER: usize = LOG_HEADER + 24;
 // Two alternating records of the confirmed end of the log follow the header.
 const SLOT: usize = 32;
-const DATA: usize = LOG_HEADER + 2 * SLOT;
 // Magic, payload length, index, term and the CRC of the previous frame.
 const FRAME_HEADER: usize = 28;
 const FRAME_OVERHEAD: usize = FRAME_HEADER + 4;
@@ -42,6 +45,18 @@ fn header(group: [u8; 16], id: NodeId) -> [u8; LOG_HEADER] {
     bytes[..4].copy_from_slice(b"RSL1");
     bytes[4..20].copy_from_slice(&group);
     bytes[20] = id;
+    bytes
+}
+
+fn based_header(group: [u8; 16], id: NodeId, base: Position, chain: u32) -> [u8; BASED_HEADER] {
+    let mut bytes = [0; BASED_HEADER];
+    bytes[..LOG_HEADER].copy_from_slice(&header(group, id));
+    bytes[..4].copy_from_slice(b"RSL2");
+    bytes[21..29].copy_from_slice(&base.index.to_be_bytes());
+    bytes[29..37].copy_from_slice(&base.term.to_be_bytes());
+    bytes[37..41].copy_from_slice(&chain.to_be_bytes());
+    let checksum = crc32fast::hash(&bytes[..41]);
+    bytes[41..].copy_from_slice(&checksum.to_be_bytes());
     bytes
 }
 
@@ -121,9 +136,12 @@ pub struct Store {
     id: NodeId,
     hard: Hard,
     log: File,
-    // Byte offset where each entry starts, then the end of the file.
+    // Position of the last dropped entry and the length of the header.
+    base: Position,
+    header: usize,
+    // Byte offset where each retained entry starts, then the end of the file.
     offsets: Vec<u64>,
-    // CRC of each frame, preceded by zero for the empty log.
+    // CRC of each retained frame, preceded by the one they chain from.
     chain: Vec<u32>,
     sequence: u64,
     confirmed: bool,
@@ -175,7 +193,9 @@ impl Store {
             id,
             hard: Hard::default(),
             log,
-            offsets: vec![DATA as u64],
+            base: Position { term: 0, index: 0 },
+            header: LOG_HEADER,
+            offsets: vec![(LOG_HEADER + 2 * SLOT) as u64],
             chain: vec![0],
             sequence: 0,
             confirmed: true,
@@ -189,7 +209,11 @@ impl Store {
     /// Reopen and return the state to hand to `Node::restore`. Past the
     /// confirmed end, complete chained frames are kept and the remainder of
     /// an interrupted append is removed. Any other damage is an error.
-    pub fn open(path: &Path, group: [u8; 16], id: NodeId) -> io::Result<(Self, Hard, Vec<Entry>)> {
+    pub fn open(
+        path: &Path,
+        group: [u8; 16],
+        id: NodeId,
+    ) -> io::Result<(Self, Hard, Position, Vec<Entry>)> {
         let (dir, lock) = Self::lock(path, group, id)?;
         let file = dir.join(STATE);
         let meta = file.symlink_metadata()?;
@@ -211,29 +235,57 @@ impl Store {
         let mut log = OpenOptions::new().read(true).write(true).open(path)?;
         let mut bytes = Vec::new();
         log.read_to_end(&mut bytes)?;
-        if bytes.len() < DATA || bytes[..LOG_HEADER] != header(group, id) {
+        let (base, first, header_len) = if bytes.starts_with(b"RSL2") {
+            if bytes.len() < BASED_HEADER {
+                return Err(invalid());
+            }
+            let number = |at: usize| -> io::Result<u64> {
+                Ok(u64::from_be_bytes(
+                    bytes[at..at + 8].try_into().map_err(|_| invalid())?,
+                ))
+            };
+            let base = Position {
+                index: number(21)?,
+                term: number(29)?,
+            };
+            let first = u32::from_be_bytes(bytes[37..41].try_into().map_err(|_| invalid())?);
+            if bytes[..BASED_HEADER] != based_header(group, id, base, first)
+                || base.index == 0
+                || base.term == 0
+                || base.term > hard.term
+            {
+                return Err(invalid());
+            }
+            (base, first, BASED_HEADER)
+        } else {
+            (Position { term: 0, index: 0 }, 0, LOG_HEADER)
+        };
+        let data = header_len + 2 * SLOT;
+        if bytes.len() < data
+            || (header_len == LOG_HEADER && bytes[..LOG_HEADER] != header(group, id))
+        {
             return Err(invalid());
         }
         // One record may be torn by an interrupted update. The other holds.
-        let extent = [LOG_HEADER, LOG_HEADER + SLOT]
+        let extent = [header_len, header_len + SLOT]
             .into_iter()
             .filter_map(|at| Extent::decode(&bytes[at..at + SLOT]))
             .max_by_key(|extent| extent.sequence)
             .ok_or_else(invalid)?;
         let end = usize::try_from(extent.end).map_err(|_| invalid())?;
-        if end < DATA || end > bytes.len() {
+        if end < data || end > bytes.len() {
             return Err(invalid());
         }
         let mut entries = Vec::new();
-        let mut offsets = vec![DATA as u64];
-        let mut chain = vec![0];
-        let mut at = DATA;
-        let mut term = 0;
+        let mut offsets = vec![data as u64];
+        let mut chain = vec![first];
+        let mut at = data;
+        let mut term = base.term;
         // Every confirmed frame must be intact. Nothing here is optional.
         while at < end {
             let (entry, size, crc) = parse(
                 &bytes[at..end],
-                entries.len() as u64 + 1,
+                base.index + entries.len() as u64 + 1,
                 chain[chain.len() - 1],
             )
             .ok_or_else(invalid)?;
@@ -254,7 +306,7 @@ impl Store {
         // damage to the newer record alone loses nothing.
         while let Some((entry, size, crc)) = parse(
             &bytes[at..],
-            entries.len() as u64 + 1,
+            base.index + entries.len() as u64 + 1,
             chain[chain.len() - 1],
         ) {
             if entry.term < term.max(1) || entry.term > hard.term {
@@ -280,6 +332,8 @@ impl Store {
             id,
             hard,
             log,
+            base,
+            header: header_len,
             offsets,
             chain,
             sequence: extent.sequence,
@@ -288,7 +342,7 @@ impl Store {
         if unrecorded {
             store.confirm()?;
         }
-        Ok((store, hard, entries))
+        Ok((store, hard, base, entries))
     }
 
     /// Record the current end of the log in the older of the two records.
@@ -299,7 +353,7 @@ impl Store {
             count: self.offsets.len() as u64 - 1,
             chain: self.chain[self.chain.len() - 1],
         };
-        let at = LOG_HEADER + SLOT * (extent.sequence % 2) as usize;
+        let at = self.header + SLOT * (extent.sequence % 2) as usize;
         self.log.seek(SeekFrom::Start(at as u64))?;
         self.log.write_all(&extent.encode())?;
         self.log.sync_all()?;
@@ -323,9 +377,17 @@ impl Store {
             self.write_state(hard, false)?;
             self.hard = hard;
         }
+        if let Some(base) = ready.reset {
+            if base != node.base() || base.index <= self.base.index || !node.log().is_empty() {
+                return Err(invalid());
+            }
+            // The CRC of the adopted entry is unknown. The chain restarts.
+            self.replace(base, 0, &[])?;
+        }
         if let Some(from) = ready.log_from {
-            let keep = usize::try_from(from)
-                .ok()
+            let keep = from
+                .checked_sub(self.base.index)
+                .and_then(|from| usize::try_from(from).ok())
                 .and_then(|from| from.checked_sub(1))
                 .filter(|keep| *keep < self.offsets.len() && *keep <= node.log().len())
                 .ok_or_else(invalid)?;
@@ -341,7 +403,7 @@ impl Store {
                     return Err(invalid());
                 }
                 let crc = frame(
-                    (keep + offset) as u64 + 1,
+                    self.base.index + (keep + offset) as u64 + 1,
                     entry,
                     self.chain[self.chain.len() - 1],
                     &mut bytes,
@@ -356,6 +418,72 @@ impl Store {
             self.confirm()?;
         }
         self.confirmed = true;
+        Ok(())
+    }
+
+    /// Drop the durable prefix that `Node::compact` dropped. Call when no
+    /// `Ready` is outstanding and the state machine is durable through the
+    /// node's base. After an error, drop the node and this handle.
+    pub fn compact(&mut self, node: &Node) -> io::Result<()> {
+        let base = node.base();
+        let dropped = base
+            .index
+            .checked_sub(self.base.index)
+            .and_then(|count| usize::try_from(count).ok())
+            .filter(|count| *count < self.offsets.len())
+            .ok_or_else(invalid)?;
+        if !self.confirmed || node.log().len() != self.offsets.len() - 1 - dropped {
+            return Err(invalid());
+        }
+        if dropped == 0 {
+            return Ok(());
+        }
+        self.confirmed = false;
+        self.replace(base, self.chain[dropped], node.log())?;
+        self.confirmed = true;
+        Ok(())
+    }
+
+    /// Publish a new log file holding these entries after this base.
+    fn replace(&mut self, base: Position, first: u32, entries: &[Entry]) -> io::Result<()> {
+        let data = BASED_HEADER + 2 * SLOT;
+        let mut bytes = based_header(self.group, self.id, base, first).to_vec();
+        bytes.resize(data, 0);
+        let mut offsets = vec![data as u64];
+        let mut chain = vec![first];
+        for (offset, entry) in entries.iter().enumerate() {
+            let crc = frame(
+                base.index + offset as u64 + 1,
+                entry,
+                chain[chain.len() - 1],
+                &mut bytes,
+            );
+            offsets.push(bytes.len() as u64);
+            chain.push(crc);
+        }
+        let extent = Extent {
+            sequence: 1,
+            end: bytes.len() as u64,
+            count: entries.len() as u64,
+            chain: chain[chain.len() - 1],
+        };
+        let slot = BASED_HEADER + SLOT;
+        bytes[slot..slot + SLOT].copy_from_slice(&extent.encode());
+        let mut file = tempfile::Builder::new()
+            .prefix(".pending-")
+            .tempfile_in(&self.dir)?;
+        file.write_all(&bytes)?;
+        file.as_file().sync_all()?;
+        let log = file
+            .persist(self.dir.join(LOG))
+            .map_err(|error| error.error)?;
+        crate::publication::sync(&self.dir)?;
+        self.log = log;
+        self.base = base;
+        self.header = BASED_HEADER;
+        self.offsets = offsets;
+        self.chain = chain;
+        self.sequence = 1;
         Ok(())
     }
 }

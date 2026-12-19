@@ -18,9 +18,18 @@ impl Random {
 #[derive(Clone, Default)]
 struct Disk {
     hard: Hard,
+    base: Position,
     log: Vec<Entry>,
     applied: u64,
 }
+
+impl Default for Position {
+    fn default() -> Self {
+        ZERO
+    }
+}
+
+const ZERO: Position = Position { term: 0, index: 0 };
 
 struct Cluster {
     members: Vec<NodeId>,
@@ -36,6 +45,8 @@ struct Cluster {
     acknowledged: BTreeSet<Vec<u8>>,
     serial: u64,
     restarts: u64,
+    compactions: u64,
+    resets: u64,
     // Optional real storage, checked against the model at every restart.
     #[cfg(unix)]
     stores: Vec<(tempfile::TempDir, Option<store::Store>)>,
@@ -49,7 +60,9 @@ impl Cluster {
         let members: Vec<NodeId> = (1..=size).collect();
         let nodes = members
             .iter()
-            .map(|&id| Node::restore(id, &members, Hard::default(), Vec::new(), 0, seed).unwrap())
+            .map(|&id| {
+                Node::restore(id, &members, Hard::default(), ZERO, Vec::new(), 0, seed).unwrap()
+            })
             .collect();
         Self {
             disks: vec![Disk::default(); members.len()],
@@ -64,6 +77,8 @@ impl Cluster {
             acknowledged: BTreeSet::new(),
             serial: 0,
             restarts: 0,
+            compactions: 0,
+            resets: 0,
             #[cfg(unix)]
             stores: Vec::new(),
         }
@@ -94,12 +109,25 @@ impl Cluster {
             assert!(node.hard().term >= self.disks[at].hard.term);
             self.disks[at].hard = node.hard();
         }
+        if let Some(last) = ready.reset {
+            // The state a member adopts must be a committed prefix it lacks.
+            assert!(last.index > self.disks[at].applied, "member {id} went back");
+            assert_eq!(
+                self.canon.get(last.index as usize - 1).map(|e| e.term),
+                Some(last.term),
+                "member {id} adopted state that was never committed"
+            );
+            self.disks[at].base = last;
+            self.disks[at].log.clear();
+            self.disks[at].applied = last.index;
+            self.resets += 1;
+        }
         if let Some(from) = ready.log_from {
-            let keep = from as usize - 1;
             assert!(
-                keep as u64 >= self.disks[at].applied,
+                from > self.disks[at].applied,
                 "member {id} rewrote an applied entry"
             );
+            let keep = (from - self.disks[at].base.index) as usize - 1;
             self.disks[at].log.truncate(keep);
             self.disks[at].log.extend_from_slice(&node.log()[keep..]);
         }
@@ -108,8 +136,8 @@ impl Cluster {
             store.as_mut().unwrap().persist(node, &ready).unwrap();
         }
         assert_eq!(
-            self.disks[at].log,
-            node.log(),
+            (self.disks[at].base, &self.disks[at].log[..]),
+            (node.base(), node.log()),
             "member {id} hid a log change"
         );
         assert_eq!(
@@ -150,8 +178,35 @@ impl Cluster {
             }
         }
         for (to, message) in ready.messages {
+            if let Message::Install { last, .. } = &message {
+                // The transport ships the sender's own applied state.
+                assert_eq!(last.index, self.disks[at].applied);
+                assert_eq!(self.canon[last.index as usize - 1].term, last.term);
+            }
             self.wire.push_back((id, to, message));
         }
+    }
+
+    /// Drop a random applied prefix, as after a state machine checkpoint.
+    fn compact(&mut self, id: NodeId) {
+        let at = Self::slot(id);
+        let (base, applied) = (self.disks[at].base.index, self.disks[at].applied);
+        if applied == base {
+            assert!(!self.nodes[at].compact(applied));
+            return;
+        }
+        let through = base + 1 + self.random.below((applied - base) as usize) as u64;
+        assert!(!self.nodes[at].compact(applied + 1));
+        assert!(self.nodes[at].compact(through));
+        let node = &self.nodes[at];
+        self.disks[at].log.drain(..(through - base) as usize);
+        self.disks[at].base = node.base();
+        assert_eq!(node.base().term, self.canon[through as usize - 1].term);
+        #[cfg(unix)]
+        if let Some((_, store)) = self.stores.get_mut(at) {
+            store.as_mut().unwrap().compact(node).unwrap();
+        }
+        self.compactions += 1;
     }
 
     fn tick(&mut self, id: NodeId) {
@@ -218,10 +273,10 @@ impl Cluster {
         if let Some((dir, store)) = self.stores.get_mut(at) {
             // Release the directory lock before the next owner opens it.
             drop(store.take());
-            let (opened, hard, log) = store::Store::open(dir.path(), GROUP, id).unwrap();
+            let (opened, hard, base, log) = store::Store::open(dir.path(), GROUP, id).unwrap();
             assert_eq!(
-                (hard, &log),
-                (disk.hard, &disk.log),
+                (hard, base, &log),
+                (disk.hard, disk.base, &disk.log),
                 "member {id} storage drifted"
             );
             *store = Some(opened);
@@ -230,6 +285,7 @@ impl Cluster {
             id,
             &self.members,
             disk.hard,
+            disk.base,
             disk.log,
             disk.applied,
             self.random.next(),
@@ -266,7 +322,8 @@ impl Cluster {
                         self.wire.push_back(copy);
                     }
                 }
-                50..=84 => self.tick(member),
+                50..=81 => self.tick(member),
+                82..=84 => self.compact(member),
                 85..=93 => self.propose(member),
                 94..=95 => self.restart(member),
                 96..=97 => {
@@ -289,19 +346,18 @@ impl Cluster {
     /// With every link restored the group must converge on one history.
     fn settle(&mut self) {
         self.cut.clear();
+        let mut delivered = 0_u64;
         for round in 0..2000 {
             while !self.wire.is_empty() {
                 self.deliver(0);
+                delivered += 1;
+                assert!(delivered < 2_000_000, "members keep talking in circles");
             }
             let done = self.nodes.iter().filter(|node| node.is_leader()).count() == 1
-                && self
-                    .nodes
-                    .iter()
-                    .all(|node| node.commit() == self.nodes[0].log().len() as u64)
-                && self
-                    .nodes
-                    .iter()
-                    .all(|node| node.log() == self.nodes[0].log());
+                && self.nodes.iter().all(|node| {
+                    node.commit() == self.nodes[0].last_index()
+                        && node.last_index() == self.nodes[0].last_index()
+                });
             if done && round > 0 {
                 break;
             }
@@ -309,14 +365,13 @@ impl Cluster {
                 self.tick(member);
             }
         }
-        let leader = self.nodes.iter().find(|node| node.is_leader()).unwrap();
-        assert_eq!(
-            leader.log(),
-            &self.canon[..],
-            "leader lacks a committed entry"
-        );
         for (node, disk) in self.nodes.iter().zip(&self.disks) {
-            assert_eq!(node.log(), &self.canon[..]);
+            assert_eq!(
+                node.log(),
+                &self.canon[node.base().index as usize..],
+                "member {} lacks a committed entry",
+                node.id
+            );
             assert_eq!(disk.applied, self.canon.len() as u64);
         }
         let mut seen = BTreeSet::new();
@@ -332,6 +387,7 @@ impl Cluster {
 #[test]
 fn random_faults_never_break_agreement() {
     let (mut acknowledged, mut restarts, mut terms) = (0, 0, 0);
+    let (mut compactions, mut resets) = (0, 0);
     for size in [3, 5] {
         for seed in 1..=300 {
             let mut cluster = Cluster::new(size, seed);
@@ -340,10 +396,20 @@ fn random_faults_never_break_agreement() {
             acknowledged += cluster.acknowledged.len();
             restarts += cluster.restarts;
             terms += cluster.leaders.len();
+            compactions += cluster.compactions;
+            resets += cluster.resets;
         }
     }
     // The schedule must really exercise elections, restarts and commits.
-    assert!(acknowledged > 6000 && restarts > 10_000 && terms > 3000);
+    assert!(
+        acknowledged > 6000 && restarts > 10_000 && terms > 3000,
+        "{acknowledged} {restarts} {terms}"
+    );
+    // And members that adopt a snapshot because the entries are gone.
+    assert!(
+        compactions > 10_000 && resets > 300,
+        "{compactions} {resets}"
+    );
 }
 
 #[cfg(unix)]
@@ -358,7 +424,7 @@ fn real_storage_matches_the_model_across_random_restarts() {
             cluster.restart(id);
         }
         restarts += cluster.restarts;
-        assert!(cluster.canon.len() > 3);
+        assert!(cluster.canon.len() > 3 && cluster.compactions > 5);
     }
     assert!(restarts > 40);
 }
@@ -500,8 +566,28 @@ fn restore_rejects_inconsistent_durable_state() {
         vote: Some(2),
     };
     let ok = |members: &[NodeId], hard, log, applied| {
-        Node::restore(1, members, hard, log, applied, 1).is_some()
+        Node::restore(1, members, hard, ZERO, log, applied, 1).is_some()
     };
+    let based = |term, index, log, applied| {
+        Node::restore(
+            1,
+            &[1, 2, 3],
+            hard,
+            Position { term, index },
+            log,
+            applied,
+            1,
+        )
+        .is_some()
+    };
+    assert!(based(1, 4, vec![entry(1), entry(2)], 4));
+    assert!(based(2, 4, vec![entry(2)], 5));
+    assert!(!based(2, 4, vec![entry(1)], 4));
+    assert!(!based(1, 4, vec![], 3));
+    assert!(!based(1, 4, vec![entry(1)], 6));
+    assert!(!based(3, 4, vec![], 4));
+    assert!(!based(0, 4, vec![], 4));
+    assert!(!based(1, 0, vec![], 0));
     assert!(ok(&[1, 2, 3], hard, vec![entry(1), entry(2)], 2));
     assert!(ok(&[1], Hard::default(), vec![], 0));
     assert!(!ok(&[1, 2], hard, vec![], 0));
@@ -522,7 +608,7 @@ fn restore_rejects_inconsistent_durable_state() {
 
 #[test]
 fn a_single_member_commits_alone_and_strangers_are_ignored() {
-    let mut node = Node::restore(1, &[1], Hard::default(), Vec::new(), 0, 3).unwrap();
+    let mut node = Node::restore(1, &[1], Hard::default(), ZERO, Vec::new(), 0, 3).unwrap();
     assert_eq!(
         node.propose(b"early".to_vec()).unwrap_err(),
         NotLeader { leader: None }
@@ -543,4 +629,70 @@ fn a_single_member_commits_alone_and_strangers_are_ignored() {
     };
     let ready = node.step(2, vote);
     assert!(ready.messages.is_empty() && !ready.hard_changed && node.hard().term == 1);
+}
+
+#[test]
+fn a_member_behind_a_dropped_prefix_adopts_the_applied_state() {
+    let mut cluster = Cluster::new(3, 5);
+    cluster.settle();
+    let lead = cluster.nodes.iter().find(|n| n.is_leader()).unwrap().id;
+    let behind = cluster
+        .members
+        .iter()
+        .copied()
+        .find(|m| *m != lead)
+        .unwrap();
+    cluster.isolate(&[behind]);
+    for _ in 0..5 {
+        cluster.propose(lead);
+        cluster.drain();
+    }
+    assert_eq!(cluster.acknowledged.len(), 5);
+    // A heartbeat tells the other follower what is committed.
+    for _ in 0..2 * HEARTBEAT_TICKS {
+        cluster.tick(lead);
+        cluster.drain();
+    }
+    // Both remaining members drop everything they applied.
+    for id in cluster.members.clone() {
+        if id != behind {
+            let node = &mut cluster.nodes[Cluster::slot(id)];
+            let applied = node.commit();
+            assert!(node.compact(applied) && node.log().is_empty());
+            let disk = &mut cluster.disks[Cluster::slot(id)];
+            disk.base = node.base();
+            disk.log.clear();
+        }
+    }
+    let late = &cluster.nodes[Cluster::slot(behind)];
+    assert_eq!((late.base(), late.last_index()), (ZERO, 1));
+    // A stale or self-contradicting offer changes nothing.
+    let term = late.hard().term;
+    for (term, last) in [
+        (term - 1, Position { term: 1, index: 9 }),
+        (
+            term + 1,
+            Position {
+                term: term + 2,
+                index: 9,
+            },
+        ),
+        (term + 1, Position { term: 0, index: 9 }),
+    ] {
+        let ready =
+            cluster.nodes[Cluster::slot(behind)].step(lead, Message::Install { term, last });
+        assert!(ready.reset.is_none());
+        cluster.absorb(behind, ready);
+    }
+    cluster.wire.clear();
+    cluster.settle();
+    assert_eq!(cluster.resets, 1);
+    let late = &cluster.nodes[Cluster::slot(behind)];
+    assert!(late.base().index >= 6 && late.last_index() == cluster.canon.len() as u64);
+    // It follows the log again and can lead with a dropped prefix.
+    cluster.restart(behind);
+    cluster.elect(behind);
+    cluster.propose(behind);
+    cluster.settle();
+    assert_eq!(cluster.acknowledged.len(), 6);
 }

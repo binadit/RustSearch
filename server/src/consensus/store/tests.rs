@@ -4,6 +4,8 @@ use tempfile::tempdir;
 
 const GROUP: [u8; 16] = [9; 16];
 const MEMBERS: [NodeId; 3] = [1, 2, 3];
+const DATA: usize = LOG_HEADER + 2 * SLOT;
+const ZERO: Position = Position { term: 0, index: 0 };
 
 fn entry(term: u64, text: &str) -> Entry {
     Entry {
@@ -27,7 +29,7 @@ fn append(term: u64, previous: (u64, u64), entries: Vec<Entry>) -> Message {
 /// Follower 2 with three entries of term 1, persisted through the store.
 fn seeded(dir: &Path) -> (Store, Node) {
     let mut store = Store::initialize(dir, GROUP, 2).unwrap();
-    let mut node = Node::restore(2, &MEMBERS, Hard::default(), Vec::new(), 0, 5).unwrap();
+    let mut node = Node::restore(2, &MEMBERS, Hard::default(), ZERO, Vec::new(), 0, 5).unwrap();
     let first = vec![entry(1, "a"), entry(1, "bb"), entry(1, "ccc")];
     let ready = node.step(1, append(1, (0, 0), first));
     assert!(ready.hard_changed && ready.log_from == Some(1));
@@ -36,7 +38,7 @@ fn seeded(dir: &Path) -> (Store, Node) {
 }
 
 fn reopen(dir: &Path) -> io::Result<(Hard, Vec<Entry>)> {
-    Store::open(dir, GROUP, 2).map(|(_, hard, log)| (hard, log))
+    Store::open(dir, GROUP, 2).map(|(_, hard, _, log)| (hard, log))
 }
 
 #[test]
@@ -49,7 +51,8 @@ fn state_and_log_survive_reopen_and_a_replaced_suffix() {
     assert!(Store::initialize(dir, GROUP, 2).is_err());
     assert!(Store::open(dir, [8; 16], 2).is_err());
     assert!(Store::open(dir, GROUP, 3).is_err());
-    let (reopened, hard, log) = Store::open(dir, GROUP, 2).unwrap();
+    let (reopened, hard, base, log) = Store::open(dir, GROUP, 2).unwrap();
+    assert_eq!(base, ZERO);
     assert_eq!((hard, &log[..]), (node.hard(), node.log()));
     assert_eq!(
         hard,
@@ -92,7 +95,7 @@ fn state_and_log_survive_reopen_and_a_replaced_suffix() {
             entry(3, "tail")
         ]
     );
-    assert!(Node::restore(2, &MEMBERS, hard, log, 0, 1).is_some());
+    assert!(Node::restore(2, &MEMBERS, hard, ZERO, log, 0, 1).is_some());
 }
 
 #[test]
@@ -224,4 +227,69 @@ fn a_failed_persist_fences_the_handle() {
         }
     );
     assert_eq!(log.len(), 3);
+}
+
+#[test]
+fn a_dropped_prefix_and_an_adopted_base_survive_reopen() {
+    let root = tempdir().unwrap();
+    let dir = root.path();
+    let (mut store, mut node) = seeded(dir);
+    let commit = Message::Append {
+        term: 1,
+        previous: Position { term: 1, index: 3 },
+        entries: Vec::new(),
+        commit: 3,
+    };
+    let ready = node.step(1, commit);
+    assert_eq!(ready.committed.len(), 3);
+    store.persist(&node, &ready).unwrap();
+    // Nothing dropped is a no-op. A node that ran ahead is refused.
+    store.compact(&node).unwrap();
+    assert!(fs::read(dir.join(LOG)).unwrap().starts_with(b"RSL1"));
+    assert!(node.compact(2) && !node.compact(2) && !node.compact(4));
+    store.compact(&node).unwrap();
+    let based = Position { term: 1, index: 2 };
+    let ready = node.step(1, append(1, (1, 3), vec![entry(1, "dddd")]));
+    assert_eq!(ready.log_from, Some(4));
+    store.persist(&node, &ready).unwrap();
+    drop(store);
+    let open = || Store::open(dir, GROUP, 2).map(|(_, hard, base, log)| (hard, base, log));
+    let expected = vec![entry(1, "ccc"), entry(1, "dddd")];
+    assert_eq!(open().unwrap(), (node.hard(), based, expected.clone()));
+    let path = dir.join(LOG);
+    let saved = fs::read(&path).unwrap();
+    assert!(saved.starts_with(b"RSL2"));
+    let records = BASED_HEADER..BASED_HEADER + 2 * SLOT;
+    for at in 0..saved.len() {
+        let mut bytes = saved.clone();
+        bytes[at] ^= 1;
+        fs::write(&path, &bytes).unwrap();
+        if records.contains(&at) {
+            assert_eq!(open().unwrap().2, expected, "record byte {at}");
+        } else {
+            assert!(open().is_err(), "byte {at}");
+        }
+    }
+    fs::write(&path, &saved).unwrap();
+    // The leader moved on and dropped what this member lacks.
+    let (mut store, hard, base, log) = Store::open(dir, GROUP, 2).unwrap();
+    let mut node = Node::restore(2, &MEMBERS, hard, base, log, 3, 1).unwrap();
+    let last = Position { term: 2, index: 9 };
+    let ready = node.step(1, Message::Install { term: 2, last });
+    assert_eq!(ready.reset, Some(last));
+    assert!(ready.hard_changed && ready.log_from.is_none());
+    store.persist(&node, &ready).unwrap();
+    let ready = node.step(1, append(2, (2, 9), vec![entry(2, "after")]));
+    assert_eq!(ready.log_from, Some(10));
+    store.persist(&node, &ready).unwrap();
+    // A second handle on the log would diverge from this node.
+    let mut other = Node::restore(2, &MEMBERS, node.hard(), last, Vec::new(), 9, 1).unwrap();
+    assert!(!other.compact(9));
+    assert!(store.compact(&other).is_err());
+    drop(store);
+    let term = Hard {
+        term: 2,
+        vote: None,
+    };
+    assert_eq!(open().unwrap(), (term, last, vec![entry(2, "after")]));
 }

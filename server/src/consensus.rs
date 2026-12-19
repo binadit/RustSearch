@@ -1,6 +1,7 @@
 //! Deterministic replicated-log state machine in the style of Raft.
 //! It performs no I/O and owns no clock, thread or entropy source.
-//! No server mode uses it yet. Membership is fixed for the life of a group.
+//! Membership is fixed for the life of a group. A member can drop an applied
+//! prefix of its log. A member that needs dropped entries adopts a snapshot.
 //!
 //! The caller drives it with `tick`, `step` and `propose` and must make the
 //! reported hard state and log durable before sending any returned message.
@@ -55,6 +56,13 @@ pub enum Message {
         entries: Vec<Entry>,
         commit: u64,
     },
+    /// The entries this member needs were dropped. `last` is a committed
+    /// position the sender has applied. The transport delivers this message
+    /// only together with the sender's state through exactly that position.
+    Install {
+        term: u64,
+        last: Position,
+    },
     /// `matched` confirms a durable prefix. Otherwise `hint` bounds the retry.
     Appended {
         term: u64,
@@ -68,6 +76,10 @@ pub enum Message {
 pub struct Ready {
     /// Persist `hard()` before sending.
     pub hard_changed: bool,
+    /// The member adopted a snapshot. Make the state machine equal to the
+    /// delivered state through this position and replace the durable log by
+    /// this base without entries, before sending.
+    pub reset: Option<Position>,
     /// Replace durable entries from this index on with `log()` before sending.
     pub log_from: Option<u64>,
     pub messages: Vec<(NodeId, Message)>,
@@ -98,6 +110,8 @@ pub struct Node {
     id: NodeId,
     peers: Vec<NodeId>,
     hard: Hard,
+    // Position of the last dropped entry. `log` holds what follows it.
+    base: Position,
     log: Vec<Entry>,
     commit: u64,
     applied: u64,
@@ -110,19 +124,21 @@ pub struct Node {
 }
 
 impl Node {
-    /// Start a member from durable state. `applied` is the last index its
-    /// state machine has durably applied. `seed` varies election waits and
-    /// should differ between members.
+    /// Start a member from durable state. `base` is the position of the
+    /// last dropped entry and `log` what follows it. `applied` is the last
+    /// index its state machine has durably applied. `seed` varies election
+    /// waits and should differ between members.
     pub fn restore(
         id: NodeId,
         members: &[NodeId],
         hard: Hard,
+        base: Position,
         log: Vec<Entry>,
         applied: u64,
         seed: u64,
     ) -> Option<Self> {
         let unique: BTreeSet<_> = members.iter().copied().collect();
-        let mut term = 0;
+        let mut term = base.term;
         for entry in &log {
             if entry.term < term.max(1) {
                 return None;
@@ -135,7 +151,9 @@ impl Node {
             || !unique.contains(&id)
             || unique.contains(&0)
             || term > hard.term
-            || applied > log.len() as u64
+            || (base.index == 0) != (base.term == 0)
+            || applied < base.index
+            || applied - base.index > log.len() as u64
             || hard.vote.is_some_and(|vote| !unique.contains(&vote))
         {
             return None;
@@ -144,6 +162,7 @@ impl Node {
             id,
             peers: unique.into_iter().filter(|peer| *peer != id).collect(),
             hard,
+            base,
             log,
             commit: applied,
             applied,
@@ -162,8 +181,44 @@ impl Node {
         self.hard
     }
 
+    /// Position of the last dropped entry, or zero.
+    pub fn base(&self) -> Position {
+        self.base
+    }
+
+    /// The entries after `base()`.
     pub fn log(&self) -> &[Entry] {
         &self.log
+    }
+
+    pub fn last_index(&self) -> u64 {
+        self.base.index + self.log.len() as u64
+    }
+
+    /// Retained entries after this index. Empty if it lies outside the log.
+    pub fn entries_after(&self, index: u64) -> &[Entry] {
+        index
+            .checked_sub(self.base.index)
+            .and_then(|offset| self.log.get(offset as usize..))
+            .unwrap_or(&[])
+    }
+
+    /// Drop the entries through this applied index. Make the state machine
+    /// durable through it first, then store the result with `Store::compact`
+    /// before the next call. Returns false if nothing changed.
+    pub fn compact(&mut self, through: u64) -> bool {
+        let Some(term) = self.term_at(through) else {
+            return false;
+        };
+        if through <= self.base.index || through > self.applied {
+            return false;
+        }
+        self.log.drain(..(through - self.base.index) as usize);
+        self.base = Position {
+            term,
+            index: through,
+        };
+        true
     }
 
     pub fn commit(&self) -> u64 {
@@ -181,16 +236,18 @@ impl Node {
 
     fn last(&self) -> Position {
         Position {
-            term: self.log.last().map_or(0, |entry| entry.term),
-            index: self.log.len() as u64,
+            term: self.log.last().map_or(self.base.term, |entry| entry.term),
+            index: self.last_index(),
         }
     }
 
-    fn term_at(&self, index: u64) -> Option<u64> {
-        match index {
-            0 => Some(0),
-            _ => self.log.get(index as usize - 1).map(|entry| entry.term),
+    /// Term of a retained entry or of the base. None outside the log.
+    pub fn term_at(&self, index: u64) -> Option<u64> {
+        if index == self.base.index {
+            return Some(self.base.term);
         }
+        let offset = index.checked_sub(self.base.index + 1)?;
+        self.log.get(offset as usize).map(|entry| entry.term)
     }
 
     fn majority(&self) -> usize {
@@ -223,7 +280,7 @@ impl Node {
     fn finish(&mut self) -> Ready {
         while self.applied < self.commit {
             self.applied += 1;
-            let entry = self.log[self.applied as usize - 1].clone();
+            let entry = self.log[(self.applied - self.base.index) as usize - 1].clone();
             self.ready.committed.push((self.applied, entry));
         }
         std::mem::take(&mut self.ready)
@@ -273,7 +330,7 @@ impl Node {
         if votes.len() < self.majority() {
             return;
         }
-        let next = self.log.len() as u64 + 1;
+        let next = self.last_index() + 1;
         self.role = Role::Leader {
             peers: self
                 .peers
@@ -299,7 +356,17 @@ impl Node {
 
     fn append_for(&self, progress: Progress) -> Message {
         let previous = progress.next - 1;
-        let start = previous as usize;
+        if previous < self.base.index {
+            // What this member needs is gone. Offer the applied state.
+            return Message::Install {
+                term: self.hard.term,
+                last: Position {
+                    term: self.term_at(self.applied).unwrap_or(self.base.term),
+                    index: self.applied,
+                },
+            };
+        }
+        let start = (previous - self.base.index) as usize;
         let mut end = self.log.len().min(start + MAX_BATCH);
         // Keep one message within the transport frame. Always send one entry.
         let mut bytes = 0;
@@ -338,7 +405,7 @@ impl Node {
             return;
         };
         let mut matched: Vec<u64> = peers.iter().map(|progress| progress.matched).collect();
-        matched.push(self.log.len() as u64);
+        matched.push(self.last_index());
         matched.sort_unstable_by(|a, b| b.cmp(a));
         let agreed = matched[self.majority() - 1];
         // Counting replicas commits only an entry of the current term.
@@ -376,6 +443,7 @@ impl Node {
             Message::RequestVote { term, .. }
             | Message::Vote { term, .. }
             | Message::Append { term, .. }
+            | Message::Install { term, .. }
             | Message::Appended { term, .. } => *term,
         };
         self.observe(term);
@@ -413,6 +481,7 @@ impl Node {
                 commit,
                 ..
             } => self.accept(from, term, previous, entries, commit),
+            Message::Install { last, .. } => self.install(from, term, last),
             Message::Appended { matched, hint, .. } => {
                 if term == current {
                     self.acknowledge(from, matched, hint);
@@ -444,8 +513,29 @@ impl Node {
         self.role = Role::Follower;
         self.leader = Some(from);
         self.rearm();
+        // Entries at or below the base are committed and equal everywhere.
+        let (previous, mut entries) = (previous, entries);
+        let previous = if previous.index < self.base.index {
+            let skip = (self.base.index - previous.index) as usize;
+            if entries.len() < skip {
+                let matched = Some(previous.index + entries.len() as u64);
+                self.ready.messages.push((
+                    from,
+                    Message::Appended {
+                        term: current,
+                        matched,
+                        hint: 0,
+                    },
+                ));
+                return;
+            }
+            entries.drain(..skip);
+            self.base
+        } else {
+            previous
+        };
         if self.term_at(previous.index) != Some(previous.term) {
-            let hint = (self.log.len() as u64).min(previous.index.saturating_sub(1));
+            let hint = self.last_index().min(previous.index.saturating_sub(1));
             self.ready.messages.push((from, refuse(hint)));
             return;
         }
@@ -465,7 +555,7 @@ impl Node {
                         self.ready.messages.push((from, refuse(self.commit)));
                         return;
                     }
-                    self.log.truncate(index as usize - 1);
+                    self.log.truncate((index - self.base.index) as usize - 1);
                 }
                 None => (),
             }
@@ -483,8 +573,48 @@ impl Node {
         ));
     }
 
+    /// Adopt the sender's applied state unless this log already holds it.
+    fn install(&mut self, from: NodeId, term: u64, last: Position) {
+        let current = self.hard.term;
+        let reply = |ready: &mut Ready, matched| {
+            ready.messages.push((
+                from,
+                Message::Appended {
+                    term: current,
+                    matched,
+                    hint: 0,
+                },
+            ));
+        };
+        if term < current || self.is_leader() || last.term == 0 || last.term > term {
+            reply(&mut self.ready, None);
+            return;
+        }
+        self.role = Role::Follower;
+        self.leader = Some(from);
+        self.rearm();
+        if last.index <= self.commit {
+            // Committed entries are equal everywhere. Nothing to adopt.
+            reply(&mut self.ready, Some(self.commit));
+            return;
+        }
+        if self.term_at(last.index) == Some(last.term) {
+            // The same entry here means the same prefix, and it is committed.
+            self.commit = last.index;
+            reply(&mut self.ready, Some(last.index));
+            return;
+        }
+        self.log.clear();
+        self.base = last;
+        self.commit = last.index;
+        self.applied = last.index;
+        self.ready.log_from = None;
+        self.ready.reset = Some(last);
+        reply(&mut self.ready, Some(last.index));
+    }
+
     fn acknowledge(&mut self, from: NodeId, matched: Option<u64>, hint: u64) {
-        let last = self.log.len() as u64;
+        let last = self.last_index();
         let Role::Leader { peers, .. } = &mut self.role else {
             return;
         };

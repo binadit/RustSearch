@@ -35,6 +35,7 @@ const COMMIT_WAIT: Duration = Duration::from_secs(10);
 /// One encoded command. A larger request is refused before it is proposed.
 pub(crate) const MAX_COMMAND: usize = 32 * 1024 * 1024;
 const MAX_FRAME: usize = MAX_COMMAND + 8 * 1024 * 1024;
+const ZERO: Position = Position { term: 0, index: 0 };
 const BATCH: u8 = 1;
 const CREATE: u8 = 2;
 const DELETE: u8 = 3;
@@ -96,7 +97,7 @@ impl Config {
             || addresses
                 .iter()
                 .any(|a| !a.ip().is_loopback() || a.port() == 0)
-            || Node::restore(file.id, &ids, Hard::default(), Vec::new(), 0, 0).is_none()
+            || Node::restore(file.id, &ids, Hard::default(), ZERO, Vec::new(), 0, 0).is_none()
         {
             return Err(
                 "cluster file needs a nonzero group, a secret of 32 to 1024 bytes and 1, 3, 5 or 7 members with distinct loopback addresses"
@@ -449,7 +450,7 @@ pub(crate) fn prepare(
         return Err("--bind must equal this member's http address in the cluster file".into());
     }
     let path = dir.join(STORE);
-    let (store, hard, log) = if path.symlink_metadata().is_ok() {
+    let (store, hard, base, log) = if path.symlink_metadata().is_ok() {
         Store::open(&path, config.group, config.id)
             .map_err(|_| "consensus state is damaged, in use or belongs to another member")?
     } else {
@@ -469,7 +470,7 @@ pub(crate) fn prepare(
     let applied = read_cursor(&dir.join(CURSOR))?;
     let ids: Vec<_> = config.members.iter().map(|member| member.id).collect();
     let seed = getrandom::u64().map_err(|_| "entropy unavailable")?;
-    let node = Node::restore(config.id, &ids, hard, log, applied, seed)
+    let node = Node::restore(config.id, &ids, hard, base, log, applied, seed)
         .ok_or("consensus state does not match the cluster file or the apply cursor")?;
     let own = config
         .members
@@ -710,6 +711,12 @@ fn encode(message: &Message) -> Vec<u8> {
                 out.extend_from_slice(&entry.payload);
             }
         }
+        Message::Install { term, last } => {
+            out.push(5);
+            number(&mut out, *term);
+            number(&mut out, last.term);
+            number(&mut out, last.index);
+        }
         Message::Appended {
             term,
             matched,
@@ -791,6 +798,13 @@ fn decode(frame: &[u8]) -> Option<Message> {
                 hint: input.number()?,
             }
         }
+        5 => Message::Install {
+            term,
+            last: Position {
+                term: input.number()?,
+                index: input.number()?,
+            },
+        },
         _ => return None,
     };
     input.0.is_empty().then_some(message)
@@ -843,7 +857,8 @@ impl Runner {
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 }
             };
-            if self.store.persist(&self.node, &ready).is_err() {
+            // No member drops entries yet, so no snapshot can be on offer.
+            if ready.reset.is_some() || self.store.persist(&self.node, &ready).is_err() {
                 eprintln!("RustSearch cluster member could not persist its log and stopped");
                 return self.fail();
             }
@@ -854,9 +869,9 @@ impl Runner {
             }
             // Release callers whose position was replaced before anything
             // that may need the locks they hold is applied.
-            let log = self.node.log();
+            let node = &self.node;
             self.waiting.retain(|index, (term, reply)| {
-                let kept = log.get(*index as usize - 1).map(|entry| entry.term) == Some(*term);
+                let kept = node.term_at(*index) == Some(*term);
                 if !kept {
                     let _ = reply.send(Outcome::Lost);
                 }
@@ -895,7 +910,7 @@ impl Runner {
 
     fn publish(&self, applied: u64) {
         let mut pending = HashMap::new();
-        for entry in &self.node.log()[applied as usize..] {
+        for entry in self.node.entries_after(applied) {
             if let Some((kind, name, _)) = header(&entry.payload) {
                 let key = if kind == BATCH { name } else { "" };
                 *pending.entry(key.to_owned()).or_insert(0) += 1;
@@ -910,7 +925,7 @@ impl Runner {
             shared.leader = self.node.leader();
             shared.commit = self.node.commit();
             shared.applied = applied;
-            shared.last = self.node.log().len() as u64;
+            shared.last = self.node.last_index();
             shared.pending = pending;
         }
     }
@@ -1045,6 +1060,7 @@ mod tests {
         let last = Position { term: 3, index: 9 };
         let messages = [
             Message::RequestVote { term: 4, last },
+            Message::Install { term: 6, last },
             Message::Vote {
                 term: 4,
                 granted: true,
