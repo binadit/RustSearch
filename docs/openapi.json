@@ -11210,6 +11210,12 @@
               "weight",
               "boost_mode"
             ]
+          },
+          "match_none": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false,
+            "description": "On main. Matches no document."
           }
         },
         "additionalProperties": false,
@@ -11222,9 +11228,19 @@
             "$ref": "#/components/schemas/LeafQuery"
           },
           {
+            "$ref": "#/components/schemas/InnerBooleanQuery"
+          },
+          {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/LeafQuery"
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/LeafQuery"
+                },
+                {
+                  "$ref": "#/components/schemas/InnerBooleanQuery"
+                }
+              ]
             },
             "minItems": 1,
             "maxItems": 32
@@ -11252,6 +11268,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/RelationQuery"
+                  },
+                  {
+                    "$ref": "#/components/schemas/InnerBooleanQuery"
                   }
                 ]
               },
@@ -11270,6 +11289,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/RelationQuery"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InnerBooleanQuery"
                     }
                   ]
                 },
@@ -16875,6 +16897,19 @@
           "throttled_until_millis",
           "failures"
         ]
+      },
+      "InnerBooleanQuery": {
+        "type": "object",
+        "properties": {
+          "bool": {
+            "$ref": "#/components/schemas/BooleanQuery"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "bool"
+        ],
+        "description": "On main. A bool inside a bool, at most 5 levels with the outermost one and 32 clauses and 256 match fields over all levels, each inner bool counted as a clause. Below the outermost level only match without rustsearch_bm25 or fuzziness, multi_match, match_phrase without slop, term, terms, range, ids, match_all, match_none and bool are accepted. A token with a filter grant cannot send one."
       }
     }
   }

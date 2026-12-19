@@ -256,6 +256,8 @@ impl Index {
             Clause::Regexp(name, pattern) => self.regexp_query(name, pattern, searcher, cancel),
             Clause::Fuzzy(name, spec) => self.fuzzy_query(name, spec, searcher, cancel),
             Clause::All => Ok(Box::new(AllQuery)),
+            Clause::None => Ok(Box::new(EmptyQuery)),
+            Clause::Bool(inner) => Ok(Box::new(self.boolean(inner, searcher, cancel)?)),
             Clause::MatchBoolPrefix { field, query, all } => {
                 self.autocomplete_query(field, query, *all, searcher, cancel)
             }
@@ -549,6 +551,7 @@ impl Index {
                     "use either boolean or q/fields/filters".into(),
                 ));
             }
+            boolean.bounded()?;
             self.boolean(boolean, searcher, cancel)
         } else {
             let mut parts = vec![self.text_query(&request.q, &request.fields, None, true)?];

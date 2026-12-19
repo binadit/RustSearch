@@ -171,6 +171,10 @@ fn leaf(clause: &Value) -> Result<Clause> {
         object(body, &[])?;
         return Ok(Clause::All);
     }
+    if kind == "match_none" {
+        object(body, &[])?;
+        return Ok(Clause::None);
+    }
     if kind == "function_score" {
         object(body, &["query", "boost_mode", "weight"])?;
         if body["boost_mode"] != "replace" {
@@ -469,6 +473,19 @@ fn filter_clause(clause: &Value) -> Result<Clause> {
     })
 }
 
+/// A bool inside a bool. The engine checks depth, the total number of
+/// clauses and which clauses may occur below the outermost level.
+fn inner(clause: &Value, depth: usize) -> Result<Option<Clause>> {
+    let Some(body) = clause.get("bool") else {
+        return Ok(None);
+    };
+    object(clause, &["bool"])?;
+    if depth >= Boolean::MAX_DEPTH {
+        return Err(invalid("at most 5 levels of bool"));
+    }
+    Ok(Some(Clause::Bool(Box::new(groups(body, depth + 1)?))))
+}
+
 fn boolean(q: &Value) -> Result<Boolean> {
     if ["nested", "geo_distance", "has_child", "has_parent"]
         .iter()
@@ -485,6 +502,12 @@ fn boolean(q: &Value) -> Result<Boolean> {
             ..Boolean::default()
         });
     };
+    let parsed = groups(body, 1)?;
+    parsed.bounded()?;
+    Ok(parsed)
+}
+
+fn groups(body: &Value, depth: usize) -> Result<Boolean> {
     let body = object(
         body,
         &[
@@ -496,10 +519,15 @@ fn boolean(q: &Value) -> Result<Boolean> {
         ],
     )?;
     let group = |name: &str| -> Result<Vec<Clause>> {
-        let parse = if name == "filter" {
-            filter_clause
-        } else {
-            leaf
+        let parse = |item: &Value| -> Result<Clause> {
+            if let Some(nested) = inner(item, depth)? {
+                return Ok(nested);
+            }
+            if name == "filter" {
+                filter_clause(item)
+            } else {
+                leaf(item)
+            }
         };
         match body.get(name) {
             None => Ok(Vec::new()),

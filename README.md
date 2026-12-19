@@ -194,6 +194,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Data streams](docs/streams.md) (main only) | Up to 16 local generations | Explicit creation, create-only events, mandatory @timestamp. Deletion retains files in quarantine. Unix rollover restricts search to sorted match_all or a sorted keyword term. No replication. Use a disposable catalog. |
 | [Ingest pipelines](docs/ingest.md) (main only) | Admin CRUD and simulation | Nine processors including split, join and strict type conversion on explicit single-document, scoped and global bulk writes. Definitions stay local. |
 | [Minimum matches](docs/minimum-match.md) (main only) | bool and text match | Signed counts, percentages and conditional rules. |
+| [Bool inside bool](docs/bool.md) (main only) | bool as a clause of bool, match_none | Up to 5 levels and 32 clauses in all. Patterns, fuzziness and joins stay on the outermost level. |
 | [Scroll](docs/scroll.md) (main only) | One sorted physical index | Admin only. Send the latest ID in the body. |
 | [Collapse](docs/collapse.md) (main only) | Single-valued keyword, long sort and ascending ID | Up to 1,000 groups including skipped groups. Optional inner IDs and sort keys. |
 | [Nested aggregation](docs/nested-aggregation.md) (main only) | Count child objects and group by keyword | Repeated values count once per child. |

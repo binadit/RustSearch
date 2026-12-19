@@ -153,7 +153,9 @@ async fn reject_unsupported_or_expensive_queries() {
         json!({"bool":{"should":vec![json!({"prefix":{"title":"bo"}});5]}}),
         json!({"bool":{"filter":vec![json!({"match_all":{}});33]}}),
         json!({"bool":{"should":{"match_all":{}},"minimum_should_match":"25%%"}}),
-        json!({"bool":{"must_not":{"bool":{"must":{"match_all":{}}}}}}),
+        // A bool inside a bool is accepted since nesting exists. Six levels are not.
+        json!({"bool":{"must":{"bool":{"must":{"bool":{"must":{"bool":{"must":{"bool":{"must":{"bool":{"must":{"match_all":{}}}}}}}}}}}}}}),
+        json!({"bool":{"must_not":{"bool":{"must":{"prefix":{"title":"bo"}}}}}}),
     ] {
         request(
             &api,

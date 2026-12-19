@@ -50,6 +50,7 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | Explain a score (main only) | POST /{index}/_explain/{id} with a query | Use [matched](docs/explain.md) to check inclusion. Descriptions can contain query terms. Keep them private. |
 | Filter by radius (main only) | [Geo distance](docs/geo-distance.md) | Verify latitude-first keyword strings, query limits and units. No geo_point mapping or distance sort. |
 | Match one variant (main only) | POST /{index}/_search with [one nested clause](docs/nested.md) | Verify the explicit nested mapping. Put all child predicates in one bool.filter with score_mode none. Hits count parents. |
+| Combine alternatives and exclusions (main only) | [bool inside bool](docs/bool.md) | At most 5 levels and 32 clauses in all. Keep patterns, fuzziness, nested and geo clauses on the outermost level. A 400 must not be answered by flattening the logic. |
 | Require a subset of terms (main only) | [minimum_should_match](docs/minimum-match.md) in bool or text match | Keep mandatory criteria in a filter. Use exact keyword terms for identifiers. |
 | Find similar vectors (main only) | [knn](docs/vectors.md) via index-scoped _search | Supply vectors from the same model and dimension. Use rustsearch_rrf for text plus vectors. Verify identifiers separately. |
 | Tune text scoring (main only) | [Query BM25](docs/bm25.md) | Set both k1 and b under rustsearch_bm25 for a single text match. Omit on OpenSearch. |

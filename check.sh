@@ -41,6 +41,7 @@ node benchmarks/translog-crash.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch
 node benchmarks/delete-by-query.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/document-forms.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/bulk-update.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
+node benchmarks/nested-bool.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/cluster-partition.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/cluster-replace.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/cluster-restore.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"

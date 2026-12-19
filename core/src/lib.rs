@@ -102,7 +102,8 @@ impl FieldType {
     }
 }
 
-/// A bounded, single level of Boolean composition. Filters never contribute score.
+/// A bounded Boolean composition. Filters never contribute score. A
+/// [`Clause::Bool`] nests another one, see [`Boolean::bounded`].
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Boolean {
@@ -113,9 +114,66 @@ pub struct Boolean {
     pub minimum_should_match: Option<usize>,
 }
 
+impl Boolean {
+    /// Levels of Boolean composition, the outermost one included.
+    pub const MAX_DEPTH: usize = 5;
+    /// Clauses in the whole tree, each nested Boolean included.
+    pub const MAX_CLAUSES: usize = 32;
+
+    fn groups(&self) -> impl Iterator<Item = &Clause> + Clone {
+        self.must
+            .iter()
+            .chain(&self.filter)
+            .chain(&self.should)
+            .chain(&self.must_not)
+    }
+
+    /// Check the limits that hold for the whole tree. Per-query features
+    /// such as patterns, fuzziness, joins and positive slop stay on the
+    /// outermost level, where their own limits are counted.
+    pub fn bounded(&self) -> Result<()> {
+        fn walk(b: &Boolean, depth: usize, clauses: &mut usize, fields: &mut usize) -> Result<()> {
+            if depth > Boolean::MAX_DEPTH {
+                return Err(Error::Invalid("at most 5 levels of bool".into()));
+            }
+            for clause in b.groups() {
+                *clauses += 1;
+                match clause {
+                    Clause::Bool(inner) => walk(inner, depth + 1, clauses, fields)?,
+                    Clause::Match(names, _) => *fields += names.len(),
+                    Clause::MatchMinimum(..) | Clause::MatchOperator { .. } => *fields += 1,
+                    Clause::All | Clause::None | Clause::Condition(..) | Clause::Phrase(..) => {}
+                    _ if depth == 1 => {}
+                    _ => {
+                        return Err(Error::Invalid(
+                            "a bool inside a bool accepts match, match_phrase, term, terms, range, ids, match_all, match_none and bool"
+                                .into(),
+                        ));
+                    }
+                }
+            }
+            Ok(())
+        }
+        let (mut clauses, mut fields) = (0, 0);
+        walk(self, 1, &mut clauses, &mut fields)?;
+        // The outermost level counts its own match fields as before.
+        if clauses > Self::MAX_CLAUSES || fields > 256 {
+            return Err(Error::Invalid(
+                "maximum 32 clauses and 256 match fields in all levels of bool".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Clause {
+    /// Another Boolean inside this one. Only plain clauses may occur below
+    /// the outermost level.
+    Bool(Box<Boolean>),
+    /// Matches no document.
+    None,
     GeoDistance(GeoDistance),
     Related {
         child_query: bool,
