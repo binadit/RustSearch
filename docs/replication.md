@@ -418,3 +418,59 @@ matching copies, rejects a vote for the stale third member and explicitly
 replays the missing record. Catch-up cannot restore the old term's majority.
 The parent controls delivery and replay. No network partition, disk loss
 or live replication protocol is simulated by the workers.
+
+## Simulate a replicated log in Rust
+
+The library module `rustsearch_server::consensus` holds a deterministic
+state machine in the style of Raft for a fixed group of 1, 3, 5 or 7
+members. It elects one leader per term, replicates opaque entries and
+reports an entry as committed once a majority holds it beneath an entry
+of the leader's own term. No CLI option, HTTP route, catalog, index
+write or transaction log uses it. It opens no socket or file and reads
+no clock. Nothing in a running server is replicated by it.
+
+The caller owns everything outside the rules.
+
+1. Create each member with `Node::restore` from its durable term, vote
+   and log, the last index its state machine applied and a seed that
+   differs between members. Inconsistent state is refused.
+2. Call `tick` at a steady rate. A member that hears no leader for 10
+   to 19 ticks starts an election. A leader sends every 2 ticks.
+3. Pass each received message to `step` with its sender. Call `propose`
+   on the leader with a non-empty payload. Other members refuse and
+   name the leader they last accepted.
+4. Each call returns a `Ready`. Persist the term and vote when
+   `hard_changed` is set. Replace durable entries from `log_from` on.
+   Only then send `messages`. Apply `committed` in order, exactly once.
+5. A proposal succeeded only when its index is later committed with
+   the term it was given. Another term at that index means it was lost.
+   Until then the outcome is unknown.
+
+Run `cargo test --locked -p rustsearch-server --lib consensus`. The
+randomized test runs 300 seeded schedules each for three and five
+members. A schedule mixes delivery, loss, duplication and reordering of
+messages, ticks, proposals, restarts from persisted state and arbitrary
+partitions. Every step checks that a term has one leader, that no
+member hides a state change, that applied entries are never rewritten
+and that all members apply the same entry at each index. After the
+links are restored every member must hold the same log with each
+acknowledged payload exactly once.
+
+Directed tests cover a leader cut off with a minority, whose three
+unacknowledged entries are discarded after it rejoins, and the schedule
+in figure 8 of the Raft paper, where entries of an earlier term reach a
+majority and are still replaced. Five deliberate rule changes were
+checked while writing the tests and each one fails them: counting an
+earlier term toward commitment, voting without comparing logs, voting
+twice in a term, committing beyond the confirmed prefix and keeping a
+conflicting entry.
+
+This is a model, not a cluster. The simulation is single-threaded and
+persists synchronously. It does not test real storage, a network,
+clocks, concurrent application to an index or process loss. Membership
+cannot change. There is no snapshot transfer or log compaction, so the
+log grows without bound. There is no pre-vote, leader lease, read
+barrier or check that a leader still reaches a majority. A leader cut
+off from the others keeps its role and accepts proposals that never
+commit. Durable storage, authenticated transport, a write path and
+fencing of index commits by term remain open.

@@ -5,6 +5,7 @@ mod analyze;
 pub mod ballot;
 mod cat;
 mod compression;
+pub mod consensus;
 mod dashboard;
 mod deadline;
 mod encode;
