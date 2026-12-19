@@ -35,6 +35,14 @@ def check_contract(register)
     'GET /_rustsearch/replication', 'POST /_rustsearch/cluster/members',
     'POST /_rustsearch/streams/{name}/retention'
   ])
+  # Built and locally tested, but never compared with a reference
+  # installation. These reference routes stay unverified in the register.
+  uncompared = ['POST /{index}/_delete_by_query', 'POST /{index}/_doc/{id}']
+  uncompared.each do |route|
+    row = register.find { |entry| entry.fetch(:route) == route }
+    abort "Uncompared route is not unverified: #{route}" unless row && row.fetch(:status) == 'unverified'
+  end
+  expected.concat(uncompared)
   paths = JSON.parse(File.read(File.join(__dir__, 'openapi.json'))).fetch('paths')
   actual = paths.flat_map do |path, item|
     (item.keys & %w[get head post put patch delete options trace]).map { |m| "#{m.upcase} #{path}" }
@@ -108,8 +116,6 @@ search_pipelines = ['GET /_search/pipeline', 'GET /_search/pipeline/{id}', 'PUT 
 global_bulk = ['PUT /_bulk', 'POST /_bulk']
 global_get = ['GET /_mget', 'POST /_mget']
 global_multi = ['GET /_msearch','POST /_msearch']
-sweeps = ['POST /{index}/_delete_by_query']
-forms = ['POST /{index}/_doc/{id}']
 multi = ['GET /{index}/_msearch', 'POST /{index}/_msearch']
 parity = [
   'HEAD /', 'HEAD /{index}/_source/{id}', 'GET /{index}/_refresh', 'POST /{index}/_refresh',
@@ -150,8 +156,6 @@ register = routes.sort.map do |method, path, operation, version|
   evidence = 'benchmarks/ingest.mjs' if ingest.include?(key)
   evidence = 'benchmarks/search-pipeline.mjs' if search_pipelines.include?(key)
   evidence = 'benchmarks/msearch.mjs' if multi.include?(key)
-  evidence = 'benchmarks/delete-by-query.mjs' if sweeps.include?(key)
-  evidence = 'benchmarks/document-forms.mjs' if forms.include?(key)
   evidence = 'benchmarks/parity.mjs' if parity.include?(key)
   { route: key, operation: operation, added: version,
     status: evidence ? 'partial' : 'unverified', evidence: evidence }

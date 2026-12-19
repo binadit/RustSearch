@@ -103,4 +103,4 @@ whole and change nothing, among them an import index and a data stream, the glob
 kill and reopen. `server/tests/cluster.rs` applies 21 update items on
 the leader of three members and compares versions and sources on each.
 
-Not compared with a running OpenSearch.
+Not compared with a running OpenSearch. The [route inventory](routes.tsv) therefore keeps this route unverified.
