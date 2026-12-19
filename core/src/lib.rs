@@ -985,6 +985,15 @@ impl Index {
         Ok(self.get_revision(id)?.map(|(value, _, _)| value))
     }
 
+    /// Next unallocated sequence number and the fixed term of the committed
+    /// state. Sample only under the service's exclusive per-index write guard.
+    pub fn clock(&self) -> Revision {
+        Revision {
+            seq_no: self.next.load(Ordering::Relaxed),
+            primary_term: self.term,
+        }
+    }
+
     /// Last allocated token. Only sample after a successful single write while
     /// holding the service's exclusive per-index write guard.
     pub fn last_revision(&self) -> Option<Revision> {

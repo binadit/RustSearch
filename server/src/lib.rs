@@ -43,6 +43,8 @@ mod stats;
 mod streams;
 mod suggest;
 mod templates;
+#[cfg(unix)]
+mod translog;
 mod vectors;
 mod verify;
 mod versions;
@@ -199,7 +201,34 @@ struct Entry {
     // A read-modify-write must be serialized with bulk and replacement writes.
     writes: Mutex<()>,
     current_sync: publication::Barrier,
+    #[cfg(unix)]
+    translog: Option<Mutex<translog::Translog>>,
 }
+
+#[cfg(unix)]
+#[derive(serde::Serialize)]
+struct LoggedBatch<'a> {
+    partial: bool,
+    changes: &'a Changes,
+}
+#[cfg(unix)]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReplayedBatch {
+    partial: bool,
+    changes: Changes,
+}
+
+#[cfg(unix)]
+fn unresolved() -> ApiError {
+    ApiError(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "publication_uncertain",
+        "transaction log holds an unconfirmed batch, restart the writer to resolve it before retrying"
+            .into(),
+    )
+}
+
 impl Entry {
     fn new(index: Index, path: Option<PathBuf>) -> Self {
         Self {
@@ -208,7 +237,97 @@ impl Entry {
             generation: RwLock::new(Generation { index, path }),
             writes: Mutex::new(()),
             current_sync: Default::default(),
+            #[cfg(unix)]
+            translog: None,
         }
+    }
+
+    /// Bind the log beside a published index and resolve its unconfirmed batch.
+    /// Returns whether that batch had to be applied again.
+    #[cfg(unix)]
+    fn attach_translog(&mut self, root: &FsPath) -> Result<bool> {
+        let clock = self.read()?.index.clock();
+        let (mut log, tail) = translog::Translog::open(root, clock)?;
+        let mut replayed = false;
+        if let Some(tail) = tail {
+            let batch: ReplayedBatch =
+                serde_json::from_slice(&tail.payload).map_err(|_| ApiError::internal())?;
+            if tail.advanced > batch.changes.len() as u64 {
+                return Err(ApiError::internal());
+            }
+            // One commit publishes a whole batch. A moved clock means it landed.
+            if tail.advanced == 0 {
+                match self.apply_unlogged(batch.changes, batch.partial) {
+                    Ok(_) => replayed = true,
+                    Err(error)
+                        if error.1 != "publication_uncertain" && error.0.is_client_error() =>
+                    {
+                        log.abort(tail.record)?;
+                        self.translog = Some(Mutex::new(log));
+                        return Ok(false);
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            log.commit(tail.record, self.read()?.index.clock())?;
+        }
+        self.translog = Some(Mutex::new(log));
+        Ok(replayed)
+    }
+
+    // Called with the per-index writes mutex held.
+    fn apply(&self, changes: Changes, partial: bool) -> Result<Vec<Option<String>>> {
+        #[cfg(unix)]
+        if let Some(log) = &self.translog {
+            let mut log = log.lock().map_err(|_| ApiError::internal())?;
+            if let Some((record, saved)) = log.pending() {
+                // An earlier publication was confirmed late in this process.
+                let clock = self.read()?.index.clock();
+                if clock.seq_no == saved.seq_no {
+                    return Err(unresolved());
+                }
+                log.commit(record, clock).map_err(|_| unresolved())?;
+            }
+            let mut payload = translog::Limited::default();
+            serde_json::to_writer(
+                &mut payload,
+                &LoggedBatch {
+                    partial,
+                    changes: &changes,
+                },
+            )
+            .map_err(|_| {
+                ApiError(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "content_too_long_exception",
+                    "batch exceeds the transaction log record limit".into(),
+                )
+            })?;
+            let record = log.append(&payload.0).map_err(|_| unresolved())?;
+            drop(payload);
+            #[cfg(test)]
+            if translog::tests::interrupted(log.dir(), translog::tests::Stage::Logged) {
+                return Err(ApiError::internal());
+            }
+            return match self.apply_unlogged(changes, partial) {
+                Ok(result) => {
+                    #[cfg(test)]
+                    if translog::tests::interrupted(log.dir(), translog::tests::Stage::Committed) {
+                        return Err(ApiError::internal());
+                    }
+                    let clock = self.read()?.index.clock();
+                    log.commit(record, clock).map_err(|_| unresolved())?;
+                    Ok(result)
+                }
+                Err(error) if error.1 == "publication_uncertain" => Err(error),
+                // Every other failure precedes the commit or CURRENT switch.
+                Err(error) => {
+                    log.abort(record).map_err(|_| unresolved())?;
+                    Err(error)
+                }
+            };
+        }
+        self.apply_unlogged(changes, partial)
     }
 
     fn open(root: &FsPath) -> Result<Self> {
@@ -262,7 +381,7 @@ impl Entry {
 
     // Called with the per-index writes mutex held. Queries can read the
     // previous generation throughout the rebuild, even if the new write fails.
-    fn apply(&self, changes: Changes, partial: bool) -> Result<Vec<Option<String>>> {
+    fn apply_unlogged(&self, changes: Changes, partial: bool) -> Result<Vec<Option<String>>> {
         let current = self.read()?;
         let write = |index: &Index, changes: Changes| -> Result<Vec<Option<String>>> {
             Ok(index.write_versioned(changes, partial)?)
@@ -360,6 +479,7 @@ struct Catalog {
     aliases: aliases::Aliases,
     mirror: replication::Mirror,
     dir: PathBuf,
+    translog: bool,
     creating: Mutex<()>,
     namespace: publication::Barrier,
     indices: RwLock<HashMap<String, Entry>>,
@@ -367,6 +487,19 @@ struct Catalog {
     waiting: pressure::Waiting,
     // Struct fields drop in declaration order. Release all indexes first.
     _lock: CatalogLock,
+}
+
+impl Catalog {
+    /// Give a newly published index its log before any request can write.
+    fn logged(&self, mut entry: Entry, root: &FsPath) -> Result<Entry> {
+        #[cfg(unix)]
+        if self.translog {
+            entry.attach_translog(root)?;
+        }
+        #[cfg(not(unix))]
+        let _ = (&mut entry, root);
+        Ok(entry)
+    }
 }
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
@@ -398,6 +531,15 @@ pub fn replicated_app(
         }),
         None,
     )
+}
+
+/// Standalone Unix writer that logs each document batch before its commit
+/// and resolves an interrupted batch before serving. See docs/translog.md.
+pub fn translog_app(dir: &FsPath) -> std::result::Result<Router, Failure> {
+    if cfg!(not(unix)) {
+        return Err("the transaction log requires Unix".into());
+    }
+    Ok(router(load_catalog(dir, None, None, None, true)?))
 }
 
 /// Start or resume publication into a feed bound to this local catalog.
@@ -453,7 +595,7 @@ fn open_catalog(
     follow: Option<replication::Follower>,
     identity: Option<Vec<u8>>,
 ) -> std::result::Result<Router, Failure> {
-    Ok(router(load_catalog(dir, publish, follow, identity)?))
+    Ok(router(load_catalog(dir, publish, follow, identity, false)?))
 }
 
 fn load_catalog(
@@ -461,6 +603,7 @@ fn load_catalog(
     publish: Option<replication::Publisher>,
     follow: Option<replication::Follower>,
     identity: Option<Vec<u8>>,
+    translog: bool,
 ) -> std::result::Result<Arc<Catalog>, Failure> {
     fs::create_dir_all(dir)?;
     let config = dir.join(".failover.json");
@@ -528,7 +671,19 @@ fn load_catalog(
         if !valid_name(name) || !entry.file_type()?.is_dir() {
             return Err("invalid index directory".into());
         }
-        let opened = Entry::open(&entry.path()).map_err(|_| "failed to open index")?;
+        #[allow(unused_mut)]
+        let mut opened = Entry::open(&entry.path()).map_err(|_| "failed to open index")?;
+        #[cfg(unix)]
+        if translog {
+            let replayed = opened
+                .attach_translog(&entry.path())
+                .map_err(|_| "transaction log does not match its index or could not be resolved")?;
+            if replayed {
+                eprintln!("RustSearch applied one unconfirmed transaction log batch");
+            }
+        } else if entry.path().join(translog::DIR).symlink_metadata().is_ok() {
+            return Err("index has a transaction log, start with --translog".into());
+        }
         if opened
             .read()
             .map_err(|_| "unavailable generation")?
@@ -567,6 +722,7 @@ fn load_catalog(
         aliases,
         mirror,
         dir: dir.to_owned(),
+        translog,
         creating: Mutex::new(()),
         namespace: Default::default(),
         indices: RwLock::new(indices),
@@ -1437,10 +1593,7 @@ fn document(
     }
     let (status, result) = match method {
         Method::DELETE => {
-            entry
-                .read()?
-                .index
-                .write_versioned(vec![(id.into(), None, next)], false)?;
+            entry.apply(vec![(id.into(), None, next)], false)?;
             if previous.is_none() {
                 (StatusCode::NOT_FOUND, "not_found")
             } else {
@@ -1612,7 +1765,7 @@ fn create(
     };
     sync_directory(staging.path())?;
     fs::rename(staging.path(), &dest)?;
-    let opened = match Entry::open(&dest) {
+    let opened = match Entry::open(&dest).and_then(|entry| catalog.logged(entry, &dest)) {
         Ok(index) => index,
         Err(error) => {
             fs::rename(&dest, staging.path())?;

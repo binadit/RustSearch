@@ -65,8 +65,10 @@ The test checks the live sources, versions, active deletion markers,
 primary term and sequence counter. It repeats the checks after rebuild
 and after another reopen following a new write. Only the injected test
 knows which side of publication failed. Recovery reads the published
-Tantivy commit. There is no separate replayable transaction log and no
-hardware power-loss simulation in this test.
+Tantivy commit. This test uses no replayable transaction log and no
+hardware power-loss simulation. A standalone writer can opt in to a
+[live transaction log](translog.md) that resolves an interrupted batch
+on restart.
 
 ## Standalone journal
 

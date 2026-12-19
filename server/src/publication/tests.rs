@@ -20,9 +20,9 @@ pub(super) fn blocked(path: &Path) -> bool {
 }
 
 // Block only this fixture's post-publication sync, including retries.
-struct Fault(PathBuf);
+pub(crate) struct Fault(PathBuf);
 impl Fault {
-    fn at(path: &Path) -> Self {
+    pub(crate) fn at(path: &Path) -> Self {
         assert!(BLOCKED.lock().unwrap().insert(path.to_owned()));
         Self(path.to_owned())
     }
@@ -272,7 +272,7 @@ pub(super) fn after_sync(path: &Path) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_older_retry_cannot_clear_a_newer_publication_failure() {
     let dir = tempfile::tempdir().unwrap();
-    let catalog = crate::load_catalog(dir.path(), None, None, None).unwrap();
+    let catalog = crate::load_catalog(dir.path(), None, None, None, false).unwrap();
     let api = crate::router(catalog.clone());
     let root = dir.path().join("index-items");
     for (path, id, source) in [
@@ -463,7 +463,7 @@ fn catalog_lock_follows_last_owner_even_with_a_duplicated_descriptor() {
         );
     }
     let dir = tempfile::tempdir().unwrap();
-    let catalog = crate::load_catalog(dir.path(), None, None, None).unwrap();
+    let catalog = crate::load_catalog(dir.path(), None, None, None, false).unwrap();
     // Model a duplicate in the fork-to-exec window without relying on timing.
     let duplicate = catalog._lock.file.try_clone().unwrap();
     // A copy in another process must never unlock the live opener.

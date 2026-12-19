@@ -82,4 +82,4 @@ pub(super) fn sync(path: &Path) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

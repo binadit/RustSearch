@@ -207,7 +207,7 @@ fn run(
         .num_docs();
     if limit.is_none_or(|n| count >= n) {
         let _dirty = c.mirror.write_guard(true)?;
-        publish(
+        let published = publish(
             &c.dir,
             staging,
             &mut indices,
@@ -215,7 +215,15 @@ fn run(
             &alias,
             &fresh,
             |dir| c.namespace.confirm(dir),
-        )?;
+        );
+        // The fresh index may be registered even when confirmation failed.
+        #[cfg(unix)]
+        if c.translog
+            && let Some(entry) = indices.get_mut(&fresh)
+        {
+            entry.attach_translog(&c.dir.join(format!("index-{fresh}")))?;
+        }
+        published?;
     }
     Ok(result(count))
 }

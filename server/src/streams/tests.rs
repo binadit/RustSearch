@@ -39,7 +39,7 @@ async fn call(api: &Router, method: &str, uri: &str, body: &str, expected: u16) 
 #[tokio::test]
 async fn global_reads_reject_reserved_stream_slots() {
     let dir = tempfile::tempdir().unwrap();
-    let c = super::super::load_catalog(dir.path(), None, None, None).unwrap();
+    let c = super::super::load_catalog(dir.path(), None, None, None, false).unwrap();
     c.streams
         .entries
         .write()
@@ -57,7 +57,7 @@ async fn global_reads_reject_reserved_stream_slots() {
 #[tokio::test]
 async fn all_routes_pin_the_complete_stream() {
     let dir = tempfile::tempdir().unwrap();
-    let c = super::super::load_catalog(dir.path(), None, None, None).unwrap();
+    let c = super::super::load_catalog(dir.path(), None, None, None, false).unwrap();
     let first = backing(dir.path(), 1);
     let second = backing(dir.path(), 2);
     first

@@ -163,7 +163,7 @@ fn run(
         return Err(existing());
     }
     fs::rename(staging.path(), &path)?;
-    let opened = match Entry::open(&path) {
+    let opened = match Entry::open(&path).and_then(|entry| catalog.logged(entry, &path)) {
         Ok(entry) => entry,
         Err(error) => {
             fs::rename(&path, staging.path())?;

@@ -8,8 +8,8 @@ use std::{
 
 const MAX_RECORDS: u64 = 256;
 const MAX_PAYLOAD: usize = 64 * 1024;
-const HEADER: usize = 40;
-const OVERHEAD: usize = HEADER + 4;
+pub(crate) const HEADER: usize = 40;
+pub(crate) const OVERHEAD: usize = HEADER + 4;
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid journal state")
 }
@@ -20,10 +20,10 @@ fn name(index: u64) -> String {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Checkpoint {
-    group: [u8; 16],
-    index: u64,
-    term: u64,
-    crc: u32,
+    pub(crate) group: [u8; 16],
+    pub(crate) index: u64,
+    pub(crate) term: u64,
+    pub(crate) crc: u32,
 }
 
 impl Checkpoint {
@@ -196,7 +196,7 @@ impl Journal {
     }
 }
 
-fn frame(
+pub(crate) fn frame(
     group: [u8; 16],
     index: u64,
     term: u64,
