@@ -168,3 +168,34 @@ runtime. This sample measures the synthetic drill on temporary storage.
 Actual recovery time and potential loss depend on the workload, retained
 event log and backup interval. A missing event log would have left
 all three post-checkpoint changes unrecovered.
+
+## Restore onto an empty local write group (main only)
+
+`node benchmarks/cluster-restore.mjs target/debug/rustsearch` runs on Unix
+and starts only its own loopback processes with synthetic data.
+
+1. A standalone writer fills two explicit indexes with 1,798 live
+   documents, including a second revision, an external version 88 and two
+   deletions. It publishes one rs2 snapshot, which the script freezes.
+   Three later acknowledged writes stay outside it.
+2. Offline `--restore` rebuilds a staging directory. A standalone reader
+   serves it. Three members of a new [write group](cluster.md) start on
+   empty directories.
+3. The script copies through public requests only: the mapping of each
+   index, then every document with its version as an external version in
+   bulk requests to the leader.
+4. Each member must hold exactly the frozen state: counts, sources and
+   versions. The three later writes are absent. The script replays them
+   with fresh revision guards, kills one member, restarts it and compares
+   all members again.
+
+One run of a debug build on a shared laptop on 19 December 2026 took
+0.4 s for the offline restore, 1.6 s until the group had a leader and
+2.8 s to copy and confirm 1,798 documents on three members. This is a
+functional drill, not a capacity measurement.
+
+The copy keeps sources and versions. It does not keep revision tokens or
+the deletion history, and it needs the staging copy next to the group.
+The group must be empty and must not take other writes during the copy.
+Remote storage, incremental restore, several hosts and large catalogs
+remain untested.

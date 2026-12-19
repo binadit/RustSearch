@@ -95,6 +95,8 @@ Adoption removes every local index, including ones the leader no longer has. Ope
 
 The transfer holds one stream of the complete catalog on the receiver's disk next to the staged copy and the current indexes. It is not incremental and not resumable. A leader sends to one peer at a time per member and retries after a second.
 
+To fill an empty group from a snapshot, see the [group restore drill](restore-drill.md#restore-onto-an-empty-local-write-group-main-only).
+
 ## Limits
 
 - Membership is fixed. Members cannot be added, removed or replaced.
