@@ -34,7 +34,7 @@ rustsearch --data data-1 --bind 127.0.0.1:19201 --cluster member-1.json
 - A group has 1, 3, 5 or 7 members. Every `peer` and `http` address is a distinct loopback address with a fixed port.
 - `--bind` must equal the member's own `http` address.
 - Optional `retain` sets how many applied log entries a member keeps for peers that fall behind. The default is 4096. Allowed values are 1 to 1000000.
-- `--cluster` excludes `--translog`, `--failover`, `--publish`, `--follow` and `--restore`. `--auth-file` works as usual. Give every member the same tokens.
+- `--cluster` excludes `--translog`, `--failover`, `--publish`, `--follow` and `--restore`. `--auth-file` works as on a standalone server. Give every member the same file.
 
 A new member needs a data directory without indexes. It creates `.consensus` for its term, vote and log and `.cluster-applied` for its position. Afterwards the directory opens only with `--cluster`, the same group and the same member ID.
 
@@ -111,7 +111,7 @@ The transfer holds one stream of the complete catalog on the receiver's disk nex
 
 Unit tests send a real stream and then replay it with a changed byte at every seventh offset and cut at every eleventh. Each one is refused and leaves no file. They also interrupt the directory replacement after each step and require the same final state.
 
-`node benchmarks/cluster-partition.mjs target/debug/rustsearch` starts three processes on fresh loopback data and reaches every peer through a local relay. With four concurrent writers it isolates a follower, isolates the leader, cuts links in one direction, kills the leader, kills two members and kills all three with SIGKILL. After each fault it requires that all members hold identical documents and revisions, that every acknowledged write is present, that no refused write was applied and that an uncertain write was applied on all members or on none. The probe sets `retain` to 6. One round keeps a member down for 20 acknowledged writes and requires that it adopts the leader's state. Another kills that member six times at random moments within 600 ms of its start, during transfer and replacement. Every member must keep a bounded log.
+`node benchmarks/cluster-partition.mjs target/debug/rustsearch` starts three processes on fresh loopback data and reaches every peer through a local relay. Every member runs with the same `--auth-file`, and a missing token, a reader's write and a reader's status request are refused on each. With four concurrent writers it isolates a follower, isolates the leader, cuts links in one direction, kills the leader, kills two members and kills all three with SIGKILL. After each fault it requires that all members hold identical documents and revisions, that every acknowledged write is present, that no refused write was applied and that an uncertain write was applied on all members or on none. The probe sets `retain` to 6. One round keeps a member down for 20 acknowledged writes and requires that it adopts the leader's state. Another kills that member six times at random moments within 600 ms of its start, during transfer and replacement. Every member must keep a bounded log.
 
 Deliberate defects in a scratch build made the probe fail: applying a replayed batch twice, reporting an unconfirmed write as refused and recording the position before applying. Four more made the transfer tests fail: keeping indexes the adopted state lacks, swapping version and sequence number, not recording the adopted position and accepting a damaged stream.
 

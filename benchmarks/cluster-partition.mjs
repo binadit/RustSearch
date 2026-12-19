@@ -4,6 +4,7 @@
 // script, so a link can be cut in one direction without privileges.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
 import {chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {connect, createServer} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -108,11 +109,18 @@ for (const member of members) {
   chmodSync(file, 0o600);
 }
 
+// Every member loads the same fresh grants. They exist only in this run.
+const tokens = {admin: randomBytes(32).toString('hex'), reader: randomBytes(32).toString('hex')};
+const grants = join(root, 'tokens');
+writeFileSync(grants, `${tokens.admin} admin\n${tokens.reader} read:items\n`, {mode: 0o600});
+chmodSync(grants, 0o600);
+
 const running = members.map(() => null);
 async function start(member) {
   assert.equal(running[member], null);
   const child = spawn(resolve(binary), ['--data', join(root, `data-${member}`),
-    '--bind', `127.0.0.1:${http[member]}`, '--cluster', join(root, `member-${member}.json`)],
+    '--bind', `127.0.0.1:${http[member]}`, '--cluster', join(root, `member-${member}.json`),
+    '--auth-file', grants],
   {stdio: ['ignore', 'pipe', 'pipe']});
   const stopped = new Promise(done => {
     child.once('error', () => done({code: -1}));
@@ -141,15 +149,17 @@ async function kill(member) {
   await state.stopped;
 }
 
-async function call(member, method, path, body) {
+async function call(member, method, path, body, token = tokens.admin) {
   const bulk = typeof body === 'string';
   try {
     const response = await fetch(`http://127.0.0.1:${http[member]}${path}`, {
       method, body: body === undefined ? undefined : bulk ? body : JSON.stringify(body),
       redirect: 'error', signal: AbortSignal.timeout(remaining(25000)),
-      headers: {'content-type': bulk ? 'application/x-ndjson' : 'application/json'}
+      headers: {'content-type': bulk ? 'application/x-ndjson' : 'application/json',
+        ...(token ? {authorization: `Bearer ${token}`} : {})}
     });
-    return {status: response.status, body: await response.json()};
+    const text = await response.text();
+    return {status: response.status, body: text ? JSON.parse(text) : null};
   } catch (error) {
     // A refused connection never reached a member. Anything else might have.
     return {status: error?.cause?.code === 'ECONNREFUSED' ? -1 : 0, body: null};
@@ -323,6 +333,20 @@ try {
   let lead = await leader();
   const mapping = {mappings: {properties: {n: {type: 'long'}, label: {type: 'text'}}}};
   assert.equal((await call(lead, 'PUT', '/items', mapping)).status, 200);
+
+  // Grants hold on every member, leader or not.
+  assert.equal((await call(lead, 'PUT', '/items/_doc/grant', {n: 0})).status, 201);
+  assert.equal((await call(lead, 'DELETE', '/items/_doc/grant')).status, 200);
+  await converge('grants');
+  for (const member of members) {
+    assert.equal((await call(member, 'GET', '/items/_count', undefined, null)).status, 401);
+    assert.equal((await call(member, 'GET', '/items/_count', undefined, tokens.reader)).status, 200);
+    assert.equal((await call(member, 'PUT', '/items/_doc/denied', {n: 1}, tokens.reader)).status, 403);
+    assert.equal((await call(member, 'GET', '/_rustsearch/replication', undefined, tokens.reader)).status, 403);
+    assert.equal((await call(member, 'PUT', '/other', mapping, tokens.reader)).status, 403);
+  }
+  model.set('denied', {row: null, maybe: null});
+  model.set('grant', {row: null, maybe: null});
 
   // A member that was down replays index removal and re-creation in order.
   {
