@@ -157,8 +157,52 @@ Limits that remain:
   matters.
 - Response time and the 400 error for an invalid query are the same as
   for any reader and are not hidden.
-- One exact value per token. No ranges, lists, templates per user, field
-  masking or external identity provider. The grant does not configure the
+- One exact value per token. No ranges, lists, templates per user or
+  external identity provider. The grant does not configure the
   embedded API, the MCP adapter or the OpenSearch Security plugin.
 - A document whose field changes moves between tokens at the next
   refresh. Revoke a token by removing it and restarting, as above.
+
+### Show only selected fields to a filtered token
+
+A filter grant takes an optional list of fields after it.
+
+```text
+filter:tickets:team:west fields:subject,opened,owner.name
+```
+
+The token sees the same documents as without the list. For those
+documents it sees and names only the listed fields.
+
+- Every hit keeps `_index`, `_id`, a null `_score`, its `sort` values and
+  the listed parts of `_source`. A listed name keeps its whole value. An
+  object on the way to a listed name keeps only what leads there, also
+  inside arrays of objects. Asking for another field with `_source`
+  returns the hit without it.
+- A query may name only listed fields, their `.keyword` form and `_id`.
+  `multi_match` needs an explicit `fields` list. A sort may also use
+  `_score` and `_doc`. A request that names any other field returns an
+  empty 403, in a `bool` clause as well. A term or range query on a
+  hidden field would tell its value by what matches, and a sort would
+  return it.
+- The field of the condition itself is hidden unless listed.
+- The list holds 1 to 32 distinct names with the same characters as the
+  condition's field. List leaf fields. A query on `owner.name` is refused
+  when only `owner` is listed.
+- Document IDs stay visible. Do not put hidden values in an ID.
+- The server does not check the names against the mapping. A name that
+  matches nothing shows nothing.
+
+The isolation check above also runs a token with a field list. It gets
+the five documents of its team with exactly the three listed fields,
+finds them through listed fields only and is refused 17 requests that
+name a hidden field in a query, a sort, an aggregation or a highlight.
+None of its responses contains a hidden value. Nine deliberate defects in
+the list each make this check or its unit test fail.
+
+What a list does not hide:
+
+- Whether a document exists and how many match.
+- The order of hits without an explicit sort, as above.
+- Values through other routes. A `read:INDEX` or `source:` grant on the
+  same index is a separate token with its own limits.

@@ -27,6 +27,18 @@ struct Filter {
     index: String,
     field: String,
     value: String,
+    // With a list, hits show only these fields and a query or sort may
+    // name no other. Without one, every field is visible.
+    visible: Option<Vec<String>>,
+}
+
+fn plain_field(text: &str) -> bool {
+    (1..=64).contains(&text.len())
+        && text
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_.".contains(&c))
+        && !text.starts_with(['_', '.'])
+        && !text.ends_with('.')
 }
 
 impl Filter {
@@ -39,16 +51,88 @@ impl Filter {
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
         };
-        (valid_index(index)
-            && plain(field, b"_.")
-            && !field.starts_with(['_', '.'])
-            && !field.ends_with('.')
-            && plain(value, b"_.-"))
-        .then(|| Self {
+        (valid_index(index) && plain_field(field) && plain(value, b"_.-")).then(|| Self {
             index: index.into(),
             field: field.into(),
             value: value.into(),
+            visible: None,
         })
+    }
+
+    /// Limit the grant to a comma-separated list of 1 to 32 distinct fields.
+    fn show(mut self, list: &str) -> Option<Self> {
+        let names: Vec<String> = list.split(',').map(str::to_owned).collect();
+        let distinct = names
+            .iter()
+            .enumerate()
+            .all(|(at, name)| !names[..at].contains(name));
+        (names.len() <= 32 && distinct && names.iter().all(|name| plain_field(name))).then(|| {
+            self.visible = Some(names);
+            self
+        })
+    }
+
+    /// Whether a query or a sort may name this field.
+    fn names(&self, field: &str) -> bool {
+        self.visible.as_ref().is_none_or(|visible| {
+            let base = field.strip_suffix(".keyword").unwrap_or(field);
+            field == "_id" || visible.iter().any(|name| name == field || name == base)
+        })
+    }
+
+    /// A query on a hidden field would tell its value by what matches, and
+    /// a sort on one would return it.
+    fn within(&self, asked: &serde_json::Value, sort: Option<&serde_json::Value>) -> bool {
+        use serde_json::Value;
+        if self.visible.is_none() {
+            return true;
+        }
+        let clause = |clause: &Value| -> bool {
+            let Some((kind, body)) = clause.as_object().and_then(|c| c.iter().next()) else {
+                return false;
+            };
+            match (kind.as_str(), body) {
+                ("match_all", _) => true,
+                ("multi_match", body) => {
+                    body.get("fields")
+                        .and_then(Value::as_array)
+                        .is_some_and(|fields| {
+                            !fields.is_empty()
+                                && fields.iter().all(|field| {
+                                    field.as_str().is_some_and(|field| {
+                                        self.names(field.split('^').next().unwrap_or(field))
+                                    })
+                                })
+                        })
+                }
+                (_, Value::Object(fields)) => fields.keys().all(|field| self.names(field)),
+                _ => false,
+            }
+        };
+        let queried = match asked.get("bool") {
+            Some(Value::Object(groups)) => groups
+                .iter()
+                .filter(|(name, _)| *name != "minimum_should_match")
+                .all(|(_, clauses)| match clauses {
+                    Value::Array(list) => list.iter().all(&clause),
+                    one => clause(one),
+                }),
+            Some(_) => false,
+            None => clause(asked),
+        };
+        let key = |entry: &Value| match entry {
+            Value::String(name) => matches!(name.as_str(), "_score" | "_doc") || self.names(name),
+            Value::Object(entry) if entry.len() == 1 => entry
+                .keys()
+                .all(|name| matches!(name.as_str(), "_score" | "_doc") || self.names(name)),
+            _ => false,
+        };
+        queried
+            && match sort {
+                None => true,
+                Some(Value::Array(keys)) => keys.iter().all(key),
+                Some(one) => key(one),
+            }
     }
 
     fn route(&self, method: &Method, path: &str) -> Option<&'static [&'static str]> {
@@ -90,6 +174,9 @@ impl Filter {
         let asked = request
             .remove("query")
             .unwrap_or_else(|| json!({"match_all": {}}));
+        if !self.within(&asked, request.get("sort")) {
+            return None;
+        }
         let term = json!({"term": {(self.field.as_str()): self.value}});
         // The parser accepts one flat boolean query, so the condition joins
         // the caller's own filters instead of wrapping them.
@@ -172,16 +259,63 @@ fn plain_clause(clause: &serde_json::Value) -> bool {
     }) && !expands(clause)
 }
 
+/// Keep the visible fields of a stored document. A listed name keeps its
+/// whole value, and objects on the way to one keep only what leads there.
+fn project(source: &mut serde_json::Value, prefix: &str, visible: &[String]) {
+    use serde_json::Value;
+    let Value::Object(fields) = source else {
+        return;
+    };
+    fields.retain(|key, value| {
+        let path = format!("{prefix}{key}");
+        if visible.contains(&path) {
+            return true;
+        }
+        let deeper = format!("{path}.");
+        if !visible.iter().any(|name| name.starts_with(&deeper)) {
+            return false;
+        }
+        let kept = |value: &mut Value| {
+            project(value, &deeper, visible);
+            value.as_object().is_some_and(|fields| !fields.is_empty())
+        };
+        match value {
+            Value::Object(_) => kept(value),
+            Value::Array(items) => {
+                items.retain_mut(kept);
+                !items.is_empty()
+            }
+            _ => false,
+        }
+    });
+}
+
 /// Relevance scores depend on how often a term occurs in the whole index.
-fn unscored(body: &[u8]) -> Option<Vec<u8>> {
+/// With a list of visible fields, hits also lose every other field.
+fn unscored(body: &[u8], visible: Option<&[String]>) -> Option<Vec<u8>> {
     let mut reply: serde_json::Value = serde_json::from_slice(body).ok()?;
     if let Some(hits) = reply.get_mut("hits").and_then(|hits| hits.as_object_mut()) {
         if hits.contains_key("max_score") {
             hits.insert("max_score".into(), serde_json::Value::Null);
         }
         for hit in hits.get_mut("hits")?.as_array_mut()? {
-            hit.as_object_mut()?
-                .insert("_score".into(), serde_json::Value::Null);
+            let hit = hit.as_object_mut()?;
+            hit.insert("_score".into(), serde_json::Value::Null);
+            if let Some(visible) = visible {
+                // Only a search for stored documents is expected here.
+                hit.retain(|key, _| {
+                    matches!(
+                        key.as_str(),
+                        "_index" | "_id" | "_score" | "_source" | "sort"
+                    )
+                });
+                if let Some(source) = hit.get_mut("_source") {
+                    if !source.is_object() {
+                        return None;
+                    }
+                    project(source, "", visible);
+                }
+            }
         }
     }
     serde_json::to_vec(&reply).ok()
@@ -207,7 +341,7 @@ impl Access {
         };
         let text = read_private_file(path)?;
         let mut keys: Vec<Key> = Vec::new();
-        const INVALID: &str = "invalid auth file, expected unique 64-character lowercase hex tokens followed by admin, monitor, source:INDEX:ID:FIELDS, filter:INDEX:FIELD:VALUE or read:INDEX / write:INDEX grants and an optional unique name:LABEL";
+        const INVALID: &str = "invalid auth file, expected unique 64-character lowercase hex tokens followed by admin, monitor, source:INDEX:ID:FIELDS, filter:INDEX:FIELD:VALUE with optional fields:LIST or read:INDEX / write:INDEX grants and an optional unique name:LABEL";
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let mut fields = line.split_ascii_whitespace();
             let token: [u8; 64] = fields
@@ -248,10 +382,18 @@ impl Access {
             let first = fields.next().ok_or(INVALID)?;
             let role = match first {
                 value if value.starts_with("filter:") => {
+                    let filter = Filter::parse(&value[7..]).ok_or(INVALID)?;
+                    let filter = match fields.next() {
+                        None => filter,
+                        Some(list) => list
+                            .strip_prefix("fields:")
+                            .and_then(|list| filter.show(list))
+                            .ok_or(INVALID)?,
+                    };
                     if fields.next().is_some() {
                         return Err(INVALID);
                     }
-                    Role::Filtered(Filter::parse(&value[7..]).ok_or(INVALID)?)
+                    Role::Filtered(filter)
                 }
                 value if value.starts_with("source:") => {
                     if fields.next().is_some() {
@@ -552,7 +694,7 @@ async fn authorize_request(
             path,
             "/_dashboard" | "/_dashboard/app.css" | "/_dashboard/app.js"
         );
-    let (mut projected, mut filtered) = (false, false);
+    let (mut projected, mut filtered) = (false, None);
     let physical = req.headers().contains_key(physical::HEADER);
     if physical && (access.0.is_none() || public) {
         return StatusCode::FORBIDDEN.into_response();
@@ -622,7 +764,7 @@ async fn authorize_request(
             req.extensions_mut()
                 .insert(rustsearch_server::PitOwner(ordinal));
             req.extensions_mut().insert(rustsearch_server::ScopedGrant);
-            filtered = true;
+            filtered = Some(filter.visible.clone());
         } else if let Role::Source(grant) = &key.role {
             if req.uri().query().is_some() {
                 return StatusCode::FORBIDDEN.into_response();
@@ -656,10 +798,12 @@ async fn authorize_request(
         audit.record.request = Some(seq);
     }
     let mut response = next.run(req).await;
-    if filtered && response.status() == StatusCode::OK {
+    if let Some(visible) = filtered
+        && response.status() == StatusCode::OK
+    {
         let (mut parts, body) = response.into_parts();
         let rewritten = match axum::body::to_bytes(body, 32 * 1024 * 1024).await {
-            Ok(bytes) => unscored(&bytes),
+            Ok(bytes) => unscored(&bytes, visible.as_deref()),
             Err(_) => None,
         };
         let Some(rewritten) = rewritten else {
@@ -832,7 +976,7 @@ mod filter_tests {
         assert_eq!(twice.as_object().unwrap().len(), 1);
         // Scores would report term statistics of the whole index.
         let reply = br#"{"hits":{"total":{"value":1,"relation":"eq"},"max_score":1.5,"hits":[{"_id":"a","_score":1.5,"_source":{"n":1}}]},"took":1}"#;
-        let plain: Value = serde_json::from_slice(&unscored(reply).unwrap()).unwrap();
+        let plain: Value = serde_json::from_slice(&unscored(reply, None).unwrap()).unwrap();
         assert_eq!(plain["hits"]["max_score"], Value::Null);
         assert_eq!(
             plain["hits"]["hits"][0],
@@ -840,9 +984,134 @@ mod filter_tests {
         );
         assert_eq!(plain["hits"]["total"]["value"], 1);
         assert_eq!(
-            serde_json::from_slice::<Value>(&unscored(br#"{"count":3}"#).unwrap()).unwrap(),
+            serde_json::from_slice::<Value>(&unscored(br#"{"count":3}"#, None).unwrap()).unwrap(),
             json!({"count": 3})
         );
-        assert!(unscored(b"not json").is_none());
+        assert!(unscored(b"not json", None).is_none());
+    }
+
+    #[test]
+    fn a_field_list_limits_what_a_filter_grant_names_and_sees() {
+        let grant = |list: &str| Filter::parse("tickets:team:west").unwrap().show(list);
+        for bad in [
+            "",
+            "subject,",
+            ",subject",
+            "subject,subject",
+            "_id",
+            "subject,.n",
+            "owner.",
+            "sub ject",
+            "subject^2",
+            "sub*",
+        ] {
+            assert!(grant(bad).is_none(), "{bad}");
+        }
+        let many = (0..33).map(|n| format!("f{n}")).collect::<Vec<_>>();
+        assert!(grant(&many.join(",")).is_none());
+        assert!(grant(&many[..32].join(",")).is_some());
+        let filter = grant("subject,n,owner.name").unwrap();
+        let search = filter.route(&Method::POST, "/tickets/_search").unwrap();
+        let count = filter.route(&Method::POST, "/tickets/_count").unwrap();
+        let accepted = |body: &str, allowed| filter.confine(body.as_bytes(), allowed).is_some();
+        for body in [
+            "",
+            r#"{"query":{"match_all":{}}}"#,
+            r#"{"query":{"match":{"subject":"printer"}}}"#,
+            r#"{"query":{"match":{"subject":{"query":"printer offline","operator":"and"}}}}"#,
+            r#"{"query":{"term":{"subject.keyword":"printer"}}}"#,
+            r#"{"query":{"term":{"owner.name":"ann"}}}"#,
+            r#"{"query":{"term":{"_id":"w1"}}}"#,
+            r#"{"query":{"range":{"n":{"gte":1}}}}"#,
+            r#"{"query":{"multi_match":{"query":"printer","fields":["subject^3","owner.name"]}}}"#,
+            r#"{"query":{"bool":{"must":[{"match":{"subject":"a"}}],"filter":{"range":{"n":{"lt":9}}},"must_not":[{"term":{"owner.name":"x"}}],"should":[{"match_all":{}}],"minimum_should_match":1}}}"#,
+        ] {
+            assert!(accepted(body, count), "{body}");
+        }
+        for body in [
+            r#"{"sort":[{"n":"asc"},{"_id":"asc"}]}"#,
+            r#"{"sort":["_score",{"n":{"order":"desc"}},"_doc"]}"#,
+            r#"{"sort":"n"}"#,
+            r#"{"_source":["code"],"size":1}"#,
+        ] {
+            assert!(accepted(body, search), "{body}");
+        }
+        // A hidden field in any position refuses the whole request.
+        for body in [
+            r#"{"query":{"term":{"code":"WEST-1"}}}"#,
+            r#"{"query":{"term":{"team":"west"}}}"#,
+            r#"{"query":{"term":{"code.keyword":"WEST-1"}}}"#,
+            r#"{"query":{"term":{"owner":"ann"}}}"#,
+            r#"{"query":{"term":{"owner.phone":"1"}}}"#,
+            r#"{"query":{"term":{"owner.name.first":"ann"}}}"#,
+            r#"{"query":{"term":{"subject":"a","code":"b"}}}"#,
+            r#"{"query":{"terms":{"code":["a"]}}}"#,
+            r#"{"query":{"range":{"code":{"gte":"A"}}}}"#,
+            r#"{"query":{"match":{"code":"x"}}}"#,
+            r#"{"query":{"match_phrase":{"code":"x"}}}"#,
+            r#"{"query":{"multi_match":{"query":"x"}}}"#,
+            r#"{"query":{"multi_match":{"query":"x","fields":[]}}}"#,
+            r#"{"query":{"multi_match":{"query":"x","fields":"subject"}}}"#,
+            r#"{"query":{"multi_match":{"query":"x","fields":["subject","code^2"]}}}"#,
+            r#"{"query":{"multi_match":{"query":"x","fields":["*"]}}}"#,
+            r#"{"query":{"multi_match":{"query":"x","fields":["subject",7]}}}"#,
+            r#"{"query":{"bool":{"must":[{"match":{"subject":"a"}}],"filter":[{"term":{"code":"b"}}]}}}"#,
+            r#"{"query":{"bool":{"must_not":{"term":{"code":"b"}}}}}"#,
+            r#"{"query":{"bool":{"should":[{"match_all":{}},{"range":{"secret":{"gt":1}}}]}}}"#,
+            r#"{"query":{"term":"code"}}"#,
+        ] {
+            assert!(!accepted(body, count), "{body}");
+        }
+        for body in [
+            r#"{"sort":[{"code":"asc"}]}"#,
+            r#"{"sort":"code"}"#,
+            r#"{"sort":[{"n":"asc"},"team"]}"#,
+            r#"{"sort":[{"n":"asc","code":"asc"}]}"#,
+            r#"{"sort":[["n"]]}"#,
+            r#"{"sort":{"code.keyword":{"order":"asc"}}}"#,
+            r#"{"sort":[7]}"#,
+        ] {
+            assert!(!accepted(body, search), "{body}");
+        }
+        // Without a list every one of these names stays available.
+        let open = Filter::parse("tickets:team:west").unwrap();
+        assert!(
+            open.confine(
+                br#"{"query":{"term":{"code":"WEST-1"}},"sort":[{"code":"asc"}]}"#,
+                search
+            )
+            .is_some()
+        );
+        // Hits keep the listed fields and lose everything else.
+        let reply = json!({"took": 1, "hits": {"total": {"value": 2, "relation": "eq"}, "max_score": 2.0, "hits": [
+            {"_index": "tickets", "_id": "w1", "_score": 2.0, "sort": [3, "w1"], "highlight": {"code": ["x"]},
+             "fields": {"code": ["x"]}, "inner_hits": {"x": {}},
+             "_source": {"subject": "printer", "n": 3, "code": "WEST-1", "team": "west", "subjects": "no", "n.extra": 1,
+                "owner": {"name": "ann", "phone": "555", "name2": "no"},
+                "owner.name": "flat", "owner.phone": "flat",
+                "nested": {"owner": {"name": "deeper"}}, "empty": {}}},
+            {"_id": "w2", "_score": 1.0, "_source": {"code": "WEST-2",
+                "owner": [{"name": "bob", "phone": "1"}, {"phone": "2"}, "loose", [{"name": "inner"}], {"name": ["c", "d"]}]}},
+            {"_id": "w3", "_score": 1.0},
+            {"_id": "w4", "_score": 1.0, "_source": {"owner": {"phone": "3"}, "n": null}}
+        ]}});
+        let bytes = serde_json::to_vec(&reply).unwrap();
+        let masked: Value =
+            serde_json::from_slice(&unscored(&bytes, filter.visible.as_deref()).unwrap()).unwrap();
+        assert_eq!(
+            masked["hits"]["hits"],
+            json!([
+                {"_index": "tickets", "_id": "w1", "_score": null, "sort": [3, "w1"],
+                 "_source": {"subject": "printer", "n": 3, "owner": {"name": "ann"}, "owner.name": "flat"}},
+                {"_id": "w2", "_score": null, "_source": {"owner": [{"name": "bob"}, {"name": ["c", "d"]}]}},
+                {"_id": "w3", "_score": null},
+                {"_id": "w4", "_score": null, "_source": {"n": null}}
+            ])
+        );
+        assert_eq!(masked["hits"]["total"]["value"], 2);
+        // A source that is no object is not passed on.
+        let odd = br#"{"hits":{"hits":[{"_id":"a","_source":"text"}]}}"#;
+        assert!(unscored(odd, filter.visible.as_deref()).is_none());
+        assert!(unscored(odd, None).is_some());
     }
 }
