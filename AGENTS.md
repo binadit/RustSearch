@@ -88,7 +88,7 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | Create exactly once | PUT /{index}/_create/{id} | Use a stable ID. A 409 means the document exists. Compare its source before deciding what to do. |
 | [Change a counter](docs/increment.md) on main | POST /{index}/_update/{id} | Read the revision first. Never automatically repeat an unguarded increment. |
 | Change selected fields | POST /{index}/_update/{id} with `{"doc":{"open":false}}` | Objects merge and lists replace. Re-read the affected document. |
-| Create or change in one request (main only) | [Upsert](docs/document-forms.md) with doc_as_upsert or upsert | Needs explicit write intent. HTTP 201 means the document was created. A script never creates a document. |
+| Create or change in one request (main only) | [Upsert](docs/document-forms.md) with doc_as_upsert or upsert, also as a bulk update action | Needs explicit write intent. HTTP 201 means the document was created. A script never creates a document. In a bulk reply a missing document is a 404 item. |
 | Replace the entire document | PUT /{index}/_doc/{id} | Requires explicit write intent. Omitting fields removes them. |
 | Delete matching documents (main only) | POST [/{index}/_delete_by_query](docs/delete-by-query.md) | Needs explicit delete intent and both read and write grants. Count with the same query first. At most 10000 per request. After an error, count again before repeating. |
 | Write across existing indexes (main only) | PUT or POST [/_bulk](docs/global-bulk.md) | Explicit admin authority only. Supply _index per action. Reconcile every target separately after a failure. |

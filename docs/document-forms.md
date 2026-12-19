@@ -55,7 +55,36 @@ options the `doc` is stored.
 - `doc_as_upsert` must be a JSON boolean and `upsert` an object.
 - No `detect_noop`, `retry_on_conflict` or `_source` in the response. A
   merge that changes nothing still writes a new version.
-- Bulk requests have no `update` action.
+
+## Update actions in a bulk request
+
+A bulk request on `/{index}/_bulk` or the global `/_bulk` accepts an
+`update` action. Its metadata line needs an `_id`. The next line holds
+the same `doc`, `doc_as_upsert` and `upsert` as the single request.
+
+```
+{"update":{"_id":"17"}}
+{"doc":{"open":false},"doc_as_upsert":true}
+{"update":{"_id":"18","if_seq_no":41,"if_primary_term":4}}
+{"doc":{"owner":{"team":"IT West"}}}
+```
+
+- Each item answers under `update` with status 200 and `updated`, 201
+  and `created`, 404 `document_missing_exception` when the document is
+  missing and nothing creates it, 409 for a stale revision pair or 400
+  when the merged document does not fit the mapping. Other items in the
+  batch are unaffected. Check `errors` and every item.
+- An ID can appear once per batch, also across different actions.
+- `if_seq_no` with `if_primary_term` is accepted. `version`,
+  `version_type`, `retry_on_conflict`, `script`, `detect_noop` and
+  `_source` return 400 for the whole request.
+- A request with `pipeline` and an update action returns 400. A
+  processor would see the `doc`, not the document it becomes.
+- An update never creates an index. A batch with an update action on a
+  missing index returns 404, including its other actions.
+- Data streams and indexes of a resumable import refuse update actions.
+- In a [local write group](cluster.md) the leader merges and every member
+  stores the same resulting documents.
 
 ## Evidence
 
@@ -64,5 +93,14 @@ disposable loopback server with fresh tokens and sends 75 requests. It
 checks statuses, results, versions and the stored source after each
 form, malformed and unauthorized requests that must change nothing, and
 that the scripted increment keeps its rules.
+
+`node benchmarks/bulk-update.mjs target/debug/rustsearch` sends 65
+requests to its own disposable server. One batch mixes all four actions
+and is compared item by item and document by document. It also checks
+guarded items, a deleted ID that returns, 22 requests that are refused
+whole and change nothing, among them an import index and a data stream, the global route over two indexes, a batch of
+400 updates of which half create a document, and the same state after a
+kill and reopen. `server/tests/cluster.rs` applies 21 update items on
+the leader of three members and compares versions and sources on each.
 
 Not compared with a running OpenSearch.

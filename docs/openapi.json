@@ -1678,9 +1678,9 @@
       ],
       "put": {
         "operationId": "putBulk",
-        "summary": "Apply index, create and delete actions",
+        "summary": "Apply index, create, update and delete actions",
         "x-required-grant": "write:{index}",
-        "description": "First import is atomic. Later imports report validation failures per action. Index and create can omit _id to generate one. Delete requires _id. Required grant when authentication is enabled: write:{index}.",
+        "description": "First import is atomic. Later imports report validation failures per action. Index and create can omit _id to generate one. Delete and update require _id. On main, update merges a doc into an existing document or creates one with doc_as_upsert or upsert. Required grant when authentication is enabled: write:{index}.",
         "responses": {
           "200": {
             "description": "Success",
@@ -1773,9 +1773,9 @@
       },
       "post": {
         "operationId": "postBulk",
-        "summary": "Apply index, create and delete actions",
+        "summary": "Apply index, create, update and delete actions",
         "x-required-grant": "write:{index}",
-        "description": "First import is atomic. Later imports report validation failures per action. Index and create can omit _id to generate one. Delete requires _id. Required grant when authentication is enabled: write:{index}.",
+        "description": "First import is atomic. Later imports report validation failures per action. Index and create can omit _id to generate one. Delete and update require _id. On main, update merges a doc into an existing document or creates one with doc_as_upsert or upsert. Required grant when authentication is enabled: write:{index}.",
         "responses": {
           "200": {
             "description": "Success",
@@ -10642,7 +10642,7 @@
       },
       "BulkRequest": {
         "type": "string",
-        "description": "Up to 10000 NDJSON actions. An index or create action requires a source line. A delete action takes only a metadata line. Use each ID once and target one index. Malformed batches fail together. Inspect errors and each item on HTTP 200. On main, index and delete with explicit _id accept both if_seq_no and if_primary_term as integer metadata fields. A stale item returns 409 and does not block unrelated actions. Omit both for unconditional writes. Alternatively, supply version and version_type (external or external_gte) together on index or delete actions with stable IDs. Do not combine with revision conditions."
+        "description": "Up to 10000 NDJSON actions. An index or create action requires a source line. A delete action takes only a metadata line. Use each ID once and target one index. Malformed batches fail together. Inspect errors and each item on HTTP 200. On main, index and delete with explicit _id accept both if_seq_no and if_primary_term as integer metadata fields. A stale item returns 409 and does not block unrelated actions. Omit both for unconditional writes. Alternatively, supply version and version_type (external or external_gte) together on index or delete actions with stable IDs. Do not combine with revision conditions. On main, an update action with an explicit _id takes one line holding a doc object and optionally doc_as_upsert or upsert, as on the single-document update. A missing document without either is a 404 item. An update accepts only the revision conditions, cannot be combined with a pipeline and never creates an index."
       },
       "BulkItem": {
         "type": "object",
@@ -10725,6 +10725,9 @@
                   "$ref": "#/components/schemas/BulkItem"
                 },
                 "delete": {
+                  "$ref": "#/components/schemas/BulkItem"
+                },
+                "update": {
                   "$ref": "#/components/schemas/BulkItem"
                 }
               },

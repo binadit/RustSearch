@@ -995,3 +995,68 @@ async fn delete_by_query_removes_the_same_documents_on_every_member() {
     .await;
     assert_eq!((none.0, &none.1["deleted"]), (200, &json!(0)));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bulk_updates_store_the_same_merged_documents_on_every_member() {
+    let mut group = Group::new(3, 4096);
+    for member in 0..3 {
+        group.start(member);
+    }
+    let lead = group.leader().await;
+    assert_eq!(call(group.api(lead), "PUT", "/items", MAPPING).await.0, 200);
+    let mut lines = String::new();
+    for n in 0..20 {
+        lines += &format!("{{\"index\":{{\"_id\":\"d{n}\"}}}}\n");
+        lines += &json!({"n": n, "label": "old"}).to_string();
+        lines.push('\n');
+    }
+    let loaded = call(group.api(lead), "POST", "/items/_bulk", &lines).await;
+    assert_eq!((loaded.0, &loaded.1["errors"]), (200, &json!(false)));
+    // Merge every second document, create ten more and miss one.
+    let mut lines = String::new();
+    for n in (0..40).step_by(2) {
+        lines += &format!("{{\"update\":{{\"_id\":\"d{n}\"}}}}\n");
+        lines += &json!({"doc": {"label": "new"}, "upsert": {"n": n, "label": "made"}}).to_string();
+        lines.push('\n');
+    }
+    lines += "{\"update\":{\"_id\":\"absent\"}}\n{\"doc\":{\"n\":1}}\n";
+    let other = (0..3).find(|member| *member != lead).unwrap();
+    let refused = call(group.api(other), "POST", "/items/_bulk", &lines).await;
+    assert_eq!(
+        (refused.0, &refused.1["error"]["type"]),
+        (503, &json!("cluster_not_leader"))
+    );
+    let patched = call(group.api(lead), "POST", "/items/_bulk", &lines).await;
+    assert_eq!(
+        (patched.0, &patched.1["errors"]),
+        (200, &json!(true)),
+        "{}",
+        patched.1
+    );
+    let items = patched.1["items"].as_array().unwrap();
+    assert_eq!(items.len(), 21);
+    assert_eq!(items[0]["update"]["result"], "updated");
+    assert_eq!(items[10]["update"]["result"], "created");
+    assert_eq!(items[20]["update"]["status"], 404);
+    group.settled().await;
+    for member in 0..3 {
+        let api = group.api(member);
+        assert_eq!(call(api, "GET", "/items/_count", "").await.1["count"], 30);
+        for (id, version, source) in [
+            ("d0", 2, json!({"n": 0, "label": "new"})),
+            ("d1", 1, json!({"n": 1, "label": "old"})),
+            ("d18", 2, json!({"n": 18, "label": "new"})),
+            ("d20", 1, json!({"n": 20, "label": "made"})),
+            ("d38", 1, json!({"n": 38, "label": "made"})),
+        ] {
+            let doc = call(api, "GET", &format!("/items/_doc/{id}"), "").await;
+            assert_eq!(
+                (doc.0, &doc.1["_version"], &doc.1["_source"]),
+                (200, &json!(version), &source),
+                "{member} {id}"
+            );
+        }
+        let path = "/items/_doc/absent";
+        assert_eq!(call(api, "GET", path, "").await.0, 404, "{member}");
+    }
+}

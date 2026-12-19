@@ -1447,7 +1447,10 @@ async fn handle(
                     }
                     "_bulk" => {
                         let changes = parse_bulk(name, &bytes)?;
-                        if changes.iter().all(|item| item.value.is_none()) {
+                        // Deletes and updates never create an index.
+                        if changes.iter().all(|item| item.value.is_none())
+                            || changes.iter().any(|item| item.patch.is_some())
+                        {
                             return Err(missing());
                         }
                         Initial::Batch(changes)
@@ -1497,10 +1500,15 @@ async fn handle(
             .into_response());
         }
         if action == "_bulk" {
+            let batch = parse_bulk(logical, &bytes)?;
+            // A resumable import replays whole documents only.
+            if entry.import_id.is_some() && batch.iter().any(|item| item.patch.is_some()) {
+                return Err(invalid("an import index accepts no update actions"));
+            }
             return Ok(Json(bulk(
                 entry,
                 name,
-                parse_bulk(logical, &bytes)?,
+                batch,
                 start,
                 false,
                 bulk_pipeline.as_deref(),
@@ -1805,7 +1813,7 @@ fn document(
                     "missing document".into(),
                 )
             };
-            let mut body = parse_json(bytes)?;
+            let body = parse_json(bytes)?;
             if let Some(script) = body.get("script") {
                 // The increment reads an existing value. It never creates.
                 let mut value = previous.ok_or_else(missing)?;
@@ -1813,38 +1821,14 @@ fn document(
                 entry.put(id, value, next)?;
                 (StatusCode::OK, "updated")
             } else {
-                let fields = query::object(&body, &["doc", "doc_as_upsert", "upsert"])?;
-                let as_upsert = match fields.get("doc_as_upsert") {
-                    None => false,
-                    Some(Value::Bool(flag)) => *flag,
-                    Some(_) => return Err(invalid("expected boolean doc_as_upsert")),
-                };
-                if !body["doc"].is_object()
-                    || fields
-                        .get("upsert")
-                        .is_some_and(|upsert| !upsert.is_object())
-                {
-                    return Err(invalid("expected doc object and, if given, upsert object"));
-                }
-                match previous {
-                    Some(mut value) => {
-                        merge_document(&mut value, body["doc"].take());
-                        entry.put(id, value, next)?;
-                        (StatusCode::OK, "updated")
-                    }
-                    // The document to create is the doc itself or the
-                    // separate upsert, which is stored without the doc.
-                    None => {
-                        let value = if as_upsert {
-                            body["doc"].take()
-                        } else {
-                            body.get_mut("upsert")
-                                .map(Value::take)
-                                .ok_or_else(missing)?
-                        };
-                        entry.put(id, value, next)?;
-                        (StatusCode::CREATED, "created")
-                    }
+                let (doc, patch) = Patch::parse(body)?;
+                let existed = previous.is_some();
+                let value = patch.settle(previous, doc).ok_or_else(missing)?;
+                entry.put(id, value, next)?;
+                if existed {
+                    (StatusCode::OK, "updated")
+                } else {
+                    (StatusCode::CREATED, "created")
                 }
             }
         }
@@ -1881,6 +1865,49 @@ struct BulkItem {
     create_only: bool,
     generated: bool,
     guard: Guard,
+    /// Set for an update action. The value is then the doc to merge.
+    patch: Option<Patch>,
+}
+
+/// What an update action does when its document is missing.
+struct Patch {
+    as_upsert: bool,
+    upsert: Option<Value>,
+}
+
+impl Patch {
+    /// Split the body of an update into the doc and the upsert rules.
+    fn parse(mut body: Value) -> Result<(Value, Self)> {
+        let fields = query::object(&body, &["doc", "doc_as_upsert", "upsert"])?;
+        let as_upsert = match fields.get("doc_as_upsert") {
+            None => false,
+            Some(Value::Bool(flag)) => *flag,
+            Some(_) => return Err(invalid("expected boolean doc_as_upsert")),
+        };
+        if !body["doc"].is_object()
+            || fields
+                .get("upsert")
+                .is_some_and(|upsert| !upsert.is_object())
+        {
+            return Err(invalid("expected doc object and, if given, upsert object"));
+        }
+        let upsert = body.get_mut("upsert").map(Value::take);
+        Ok((body["doc"].take(), Self { as_upsert, upsert }))
+    }
+
+    /// The document to store, or nothing when it is missing and the
+    /// request does not create it. The separate upsert is stored without
+    /// the doc.
+    fn settle(self, previous: Option<Value>, doc: Value) -> Option<Value> {
+        match previous {
+            Some(mut value) => {
+                merge_document(&mut value, doc);
+                Some(value)
+            }
+            None if self.as_upsert => Some(doc),
+            None => self.upsert,
+        }
+    }
 }
 
 enum Initial<'a> {
@@ -2061,11 +2088,14 @@ fn parse_bulk_items(
             info.get("version_type").map(query::string).transpose()?,
         )?;
         if !matches!(guard, Guard::None)
-            && (!info.contains_key("_id") || !matches!(op, "index" | "delete"))
+            && (!info.contains_key("_id") || !matches!(op, "index" | "delete" | "update"))
         {
             return Err(invalid(
-                "bulk conditions require index or delete with a stable _id",
+                "bulk conditions require index, update or delete with a stable _id",
             ));
+        }
+        if op == "update" && matches!(guard, Guard::External(..)) {
+            return Err(invalid("a bulk update accepts only a revision condition"));
         }
         let target = info.get("_index").map(query::string).transpose()?;
         let id = match info.get("_id") {
@@ -2082,7 +2112,20 @@ fn parse_bulk_items(
                     .as_bytes(),
             )?),
             "delete" => None,
-            _ => return Err(invalid("expected index, create or delete action")),
+            "update" => None,
+            _ => return Err(invalid("expected index, create, update or delete action")),
+        };
+        let (value, patch) = if op == "update" {
+            let body = parse_json(
+                lines
+                    .next()
+                    .ok_or_else(|| invalid("missing update body"))?
+                    .as_bytes(),
+            )?;
+            let (doc, patch) = Patch::parse(body)?;
+            (Some(doc), Some(patch))
+        } else {
+            (value, None)
         };
         append(
             target,
@@ -2092,6 +2135,7 @@ fn parse_bulk_items(
                 create_only: op == "create",
                 generated: !info.contains_key("_id"),
                 guard,
+                patch,
             },
         )?;
     }
@@ -2238,6 +2282,7 @@ fn delete_by_query(
                 create_only: false,
                 generated: false,
                 guard: Guard::None,
+                patch: None,
             })
             .collect();
         if batch.is_empty() {
@@ -2297,6 +2342,10 @@ impl BulkItem {
         pipeline: &ingest::Pipeline,
         remaining: &mut usize,
     ) -> Result<Prepared> {
+        if self.patch.is_some() {
+            // A processor would see the doc, not the document it becomes.
+            return Err(invalid("bulk pipelines do not apply to update actions"));
+        }
         if let Some(source) = self.value.take() {
             match pipeline.bulk_source(source, remaining) {
                 Ok(doc) => self.value = Some(doc),
@@ -2350,6 +2399,7 @@ fn bulk_items(
             create_only,
             generated,
             guard,
+            patch,
         } = item;
         if entry.stream && !value.as_ref().is_some_and(streams::timestamp) {
             errors = true;
@@ -2366,19 +2416,43 @@ fn bulk_items(
             Some(row) => Some(row.2),
             None => active.index.deleted_version(&id)?,
         };
-        let next = match guard.next(observed.and_then(|(_, rev, _)| rev), current) {
+        let patched = patch.is_some();
+        let (source, revision) = match observed {
+            Some((source, rev, _)) => (Some(source), rev),
+            None => (None, None),
+        };
+        let next = match guard.next(revision, current) {
             Ok(next) => next,
             Err(error) if error.0 == StatusCode::CONFLICT => {
                 errors = true;
+                let op = match (patched, value.is_some()) {
+                    (true, _) => "update",
+                    (false, true) => "index",
+                    (false, false) => "delete",
+                };
                 items.push(bulk_conflict(
                     name,
                     &id,
-                    if value.is_some() { "index" } else { "delete" },
+                    op,
                     "document revision does not match",
                 ));
                 continue;
             }
             Err(error) => return Err(error),
+        };
+        // An update becomes the merged document, or the document its
+        // upsert rules create.
+        let value = match (patch, value) {
+            (Some(patch), Some(doc)) => match patch.settle(source, doc) {
+                Some(value) => Some(value),
+                None => {
+                    errors = true;
+                    items.push(json!({"update":{"_index":name,"_id":id,"status":404,
+                        "error":{"type":"document_missing_exception","reason":"missing document"}}}));
+                    continue;
+                }
+            },
+            (_, value) => value,
         };
         if previous && (create_only || generated) {
             errors = true;
@@ -2387,6 +2461,8 @@ fn bulk_items(
             continue;
         }
         let (op, status, result) = match (value.is_some(), previous) {
+            (true, true) if patched => ("update", 200, "updated"),
+            (true, false) if patched => ("update", 201, "created"),
             (true, true) => ("index", 200, "updated"),
             (true, false) if create_only => ("create", 201, "created"),
             (true, false) => ("index", 201, "created"),

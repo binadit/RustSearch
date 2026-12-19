@@ -300,3 +300,25 @@ fn a_dropped_prefix_and_an_adopted_base_survive_reopen() {
     };
     assert_eq!(open().unwrap(), (term, last, vec![entry(2, "after")]));
 }
+
+/// A child process holds a duplicate of every descriptor between fork and
+/// exec. Closing the directory then leaves the lock in place, so the owner
+/// releases it explicitly.
+#[test]
+fn a_closed_store_is_free_while_a_duplicate_of_its_lock_is_open() {
+    let root = tempdir().unwrap();
+    let dir = root.path();
+    let (store, node) = seeded(dir);
+    let inherited = store._lock.file.try_clone().unwrap();
+    assert!(Store::open(dir, GROUP, 2).is_err(), "second owner");
+    drop(store);
+    let (reopened, hard, _, log) = Store::open(dir, GROUP, 2).unwrap();
+    assert_eq!((hard, &log[..]), (node.hard(), node.log()));
+    // The new owner holds the directory as before.
+    assert!(
+        Store::open(dir, GROUP, 2).is_err(),
+        "second owner after reopen"
+    );
+    drop((reopened, inherited));
+    assert!(Store::open(dir, GROUP, 2).is_ok());
+}

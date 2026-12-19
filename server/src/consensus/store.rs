@@ -129,9 +129,26 @@ impl Extent {
     }
 }
 
+/// The advisory lock on the directory. Closing the file alone can leave
+/// the lock held by a duplicate that a child process inherited between
+/// fork and exec, so the process that took it releases it explicitly.
+struct DirLock {
+    file: File,
+    owner: u32,
+}
+
+impl Drop for DirLock {
+    fn drop(&mut self) {
+        if self.owner == std::process::id() {
+            // Closing the file still releases an unshared lock.
+            let _ = self.file.unlock();
+        }
+    }
+}
+
 pub struct Store {
     dir: PathBuf,
-    _lock: File,
+    _lock: DirLock,
     group: [u8; 16],
     id: NodeId,
     hard: Hard,
@@ -148,14 +165,20 @@ pub struct Store {
 }
 
 impl Store {
-    fn lock(path: &Path, group: [u8; 16], id: NodeId) -> io::Result<(PathBuf, File)> {
+    fn lock(path: &Path, group: [u8; 16], id: NodeId) -> io::Result<(PathBuf, DirLock)> {
         if group == [0; 16] || id == 0 || !path.symlink_metadata()?.is_dir() {
             return Err(invalid());
         }
         let dir = path.canonicalize()?;
         let lock = File::open(&dir)?;
         lock.try_lock().map_err(io::Error::from)?;
-        Ok((dir, lock))
+        Ok((
+            dir,
+            DirLock {
+                file: lock,
+                owner: std::process::id(),
+            },
+        ))
     }
 
     fn write_state(&self, hard: Hard, initial: bool) -> io::Result<()> {
