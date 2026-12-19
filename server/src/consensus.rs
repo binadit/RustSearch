@@ -498,5 +498,8 @@ impl Node {
     }
 }
 
+#[cfg(unix)]
+pub mod store;
+
 #[cfg(test)]
 mod tests;

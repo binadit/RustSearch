@@ -130,7 +130,7 @@ durable and exactly after the index commit, then reopen the catalog.
 They also cover a rejected batch, a failed log directory sync and the
 late generation confirmation. The integration tests cover mapping
 growth, mixed bulk results, adoption, reindex, rollover, index
-deletion, the pinned mode and every single-bit change of `applied`.
+deletion, the pinned mode and a changed bit in every byte of `applied`.
 
 The [probe](../benchmarks/translog-crash.mjs) sends SIGKILL to a
 private child during a write for at least ten rounds over two

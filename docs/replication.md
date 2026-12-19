@@ -466,11 +466,60 @@ twice in a term, committing beyond the confirmed prefix and keeping a
 conflicting entry.
 
 This is a model, not a cluster. The simulation is single-threaded and
-persists synchronously. It does not test real storage, a network,
-clocks, concurrent application to an index or process loss. Membership
-cannot change. There is no snapshot transfer or log compaction, so the
-log grows without bound. There is no pre-vote, leader lease, read
-barrier or check that a leader still reaches a majority. A leader cut
-off from the others keeps its role and accepts proposals that never
-commit. Durable storage, authenticated transport, a write path and
-fencing of index commits by term remain open.
+persists synchronously. It does not test a network, clocks, concurrent
+application to an index or process loss. Membership cannot change.
+There is no snapshot transfer or log compaction, so the log grows
+without bound. There is no pre-vote, leader lease, read barrier or
+check that a leader still reaches a majority. A leader cut off from the
+others keeps its role and accepts proposals that never commit.
+Authenticated transport, a write path and fencing of index commits by
+term remain open.
+
+### Keep a member's term, vote and log on disk
+
+On Unix, `consensus::store::Store` keeps one member's state in a
+private directory that already exists. Use a trusted local filesystem
+with working locks and sync, and keep the path stable.
+
+1. Call `Store::initialize` once per member with the group's nonzero
+   16-byte ID and the member ID. The directory must be empty. Never
+   initialize a replacement for a lost member. It would vote again in
+   terms where the lost member already voted.
+2. After every `Ready`, call `persist` before sending its messages. A
+   changed term or vote replaces the 34-byte `state` file through a
+   synchronized rename. Changed entries are written to `log` and
+   synchronized. A checksummed record of the new end follows in its own
+   sync. The term goes first because an entry can carry it.
+3. After any error drop the node and the store. `Store::open` returns
+   the term, vote and entries for `Node::restore`. Supply the last
+   applied index from the state machine's own durable record.
+
+Each entry is one frame with its index, term, the CRC of the previous
+frame and a CRC32 over the whole frame. Two alternating records hold
+the confirmed end, the entry count and the last CRC. Reopening treats
+the two parts of the file differently.
+
+| Found | Result |
+| --- | --- |
+| A damaged, missing or reordered frame inside the recorded extent | Refuse to open |
+| Complete frames that continue the chain past the recorded end | Keep them and record the new end |
+| Any other bytes past the last such frame | Remove them |
+| One unreadable record of the end | Use the other, then apply the rules above |
+| Both records unreadable, a damaged state file, another group or member | Refuse to open |
+
+An interrupted append therefore never looks like damage, and a single
+flipped bit in an acknowledged entry never looks like an interrupted
+append. Replacing a conflicting suffix first records the shorter end,
+then writes, then records the new end.
+
+`cargo test --locked -p rustsearch-server --lib consensus::store`
+changes one bit in every byte of both files, cuts an append at every length
+and tears a record of the end at every length. The randomized
+simulation also runs four schedules against real directories and
+compares the reopened state with its model at each restart.
+
+The store detects accidental damage only. It cannot notice a file
+replaced by an older valid copy or a removed final frame together with
+its record. Entries are limited to 64 MiB and are all held in memory.
+An ordinary append costs two file syncs. These tests interrupt nothing
+at the device level, so power loss remains untested here too.

@@ -36,7 +36,13 @@ struct Cluster {
     acknowledged: BTreeSet<Vec<u8>>,
     serial: u64,
     restarts: u64,
+    // Optional real storage, checked against the model at every restart.
+    #[cfg(unix)]
+    stores: Vec<(tempfile::TempDir, Option<store::Store>)>,
 }
+
+#[cfg(unix)]
+const GROUP: [u8; 16] = [4; 16];
 
 impl Cluster {
     fn new(size: u8, seed: u64) -> Self {
@@ -58,7 +64,22 @@ impl Cluster {
             acknowledged: BTreeSet::new(),
             serial: 0,
             restarts: 0,
+            #[cfg(unix)]
+            stores: Vec::new(),
         }
+    }
+
+    #[cfg(unix)]
+    fn on_disk(size: u8, seed: u64) -> Self {
+        let mut cluster = Self::new(size, seed);
+        cluster.stores = (1..=size)
+            .map(|id| {
+                let dir = tempfile::tempdir().unwrap();
+                let store = store::Store::initialize(dir.path(), GROUP, id).unwrap();
+                (dir, Some(store))
+            })
+            .collect();
+        cluster
     }
 
     fn slot(id: NodeId) -> usize {
@@ -81,6 +102,10 @@ impl Cluster {
             );
             self.disks[at].log.truncate(keep);
             self.disks[at].log.extend_from_slice(&node.log()[keep..]);
+        }
+        #[cfg(unix)]
+        if let Some((_, store)) = self.stores.get_mut(at) {
+            store.as_mut().unwrap().persist(node, &ready).unwrap();
         }
         assert_eq!(
             self.disks[at].log,
@@ -189,6 +214,18 @@ impl Cluster {
         let at = Self::slot(id);
         let disk = self.disks[at].clone();
         self.restarts += 1;
+        #[cfg(unix)]
+        if let Some((dir, store)) = self.stores.get_mut(at) {
+            // Release the directory lock before the next owner opens it.
+            drop(store.take());
+            let (opened, hard, log) = store::Store::open(dir.path(), GROUP, id).unwrap();
+            assert_eq!(
+                (hard, &log),
+                (disk.hard, &disk.log),
+                "member {id} storage drifted"
+            );
+            *store = Some(opened);
+        }
         self.nodes[at] = Node::restore(
             id,
             &self.members,
@@ -307,6 +344,23 @@ fn random_faults_never_break_agreement() {
     }
     // The schedule must really exercise elections, restarts and commits.
     assert!(acknowledged > 6000 && restarts > 10_000 && terms > 3000);
+}
+
+#[cfg(unix)]
+#[test]
+fn real_storage_matches_the_model_across_random_restarts() {
+    let mut restarts = 0;
+    for seed in 1..=4 {
+        let mut cluster = Cluster::on_disk(3, seed);
+        cluster.chaos(700);
+        cluster.settle();
+        for id in cluster.members.clone() {
+            cluster.restart(id);
+        }
+        restarts += cluster.restarts;
+        assert!(cluster.canon.len() > 3);
+    }
+    assert!(restarts > 40);
 }
 
 #[test]
