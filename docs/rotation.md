@@ -29,6 +29,9 @@ when using replication or failover. Never start without the flag as a fallback.
    known boundary. Old [PIT](pit.md) and [scroll](scroll.md) sessions disappear
    across restart even when a new admin occupies the old list position.
 
+On main, a grant line may end with `name:LABEL`. The [audit file](audit-trail.md)
+uses that label for the caller. It grants nothing.
+
 ## Rehearsal
 
 Use a trusted local binary on Unix with Node.js 22.13 or newer.

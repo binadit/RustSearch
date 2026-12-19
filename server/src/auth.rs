@@ -1,6 +1,8 @@
 //! CLI trust boundary. Grant exact paths and methods, never a URL prefix.
 #[path = "auth/physical.rs"]
 mod physical;
+#[path = "trail.rs"]
+pub mod trail;
 use axum::{
     Router,
     extract::{Request, State},
@@ -14,6 +16,8 @@ use subtle::ConstantTimeEq;
 struct Key {
     token: [u8; 64],
     role: Role,
+    /// How the audit trail names this grant: its name or its line.
+    caller: Arc<str>,
 }
 const ADMISSION: &str = "/_rustsearch/admission";
 
@@ -194,16 +198,16 @@ enum Role {
     },
 }
 
-pub struct Access(Option<Vec<Key>>);
+pub struct Access(Option<Vec<Key>>, Option<trail::Trail>);
 
 impl Access {
     pub fn load(path: Option<&Path>) -> Result<Self, &'static str> {
         let Some(path) = path else {
-            return Ok(Self(None));
+            return Ok(Self(None, None));
         };
         let text = read_private_file(path)?;
         let mut keys: Vec<Key> = Vec::new();
-        const INVALID: &str = "invalid auth file, expected unique 64-character lowercase hex tokens followed by admin, monitor, source:INDEX:ID:FIELDS, filter:INDEX:FIELD:VALUE or read:INDEX / write:INDEX grants";
+        const INVALID: &str = "invalid auth file, expected unique 64-character lowercase hex tokens followed by admin, monitor, source:INDEX:ID:FIELDS, filter:INDEX:FIELD:VALUE or read:INDEX / write:INDEX grants and an optional unique name:LABEL";
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let mut fields = line.split_ascii_whitespace();
             let token: [u8; 64] = fields
@@ -220,6 +224,27 @@ impl Access {
             {
                 return Err(INVALID);
             }
+            // An optional last field names the grant for the audit trail.
+            let mut fields: Vec<&str> = fields.collect();
+            let name = match fields.last().and_then(|last| last.strip_prefix("name:")) {
+                Some(name) => {
+                    fields.pop();
+                    let plain = (1..=32).contains(&name.len())
+                        && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+                        && name.bytes().all(|c| {
+                            c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(&c)
+                        });
+                    if !plain
+                        || name.starts_with("line-")
+                        || keys.iter().any(|k| &*k.caller == name)
+                    {
+                        return Err(INVALID);
+                    }
+                    Arc::from(name)
+                }
+                None => Arc::from(format!("line-{}", keys.len() + 1)),
+            };
+            let mut fields = fields.into_iter();
             let first = fields.next().ok_or(INVALID)?;
             let role = match first {
                 value if value.starts_with("filter:") => {
@@ -260,12 +285,21 @@ impl Access {
                     Role::Scoped { read, write }
                 }
             };
-            keys.push(Key { token, role });
+            keys.push(Key {
+                token,
+                role,
+                caller: name,
+            });
         }
         if keys.is_empty() {
             return Err(INVALID);
         }
-        Ok(Self(Some(keys)))
+        Ok(Self(Some(keys), None))
+    }
+
+    /// Record every request in a durable trail before it runs.
+    pub fn audited(self, trail: trail::Trail) -> Self {
+        Self(self.0, Some(trail))
     }
 
     pub fn protect(self, router: Router, address: SocketAddr) -> Router {
@@ -319,6 +353,16 @@ fn valid_index(index: &str) -> bool {
 }
 
 impl Role {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Monitor => "monitor",
+            Self::Filtered(_) => "filter",
+            Self::Source(_) => "source",
+            Self::Scoped { .. } => "scoped",
+        }
+    }
+
     fn permits(&self, method: &Method, path: &str, public: bool) -> bool {
         let (read, write) = match self {
             Self::Admin => return true,
@@ -407,13 +451,82 @@ fn local_request(req: &Request, address: SocketAddr) -> bool {
                     .is_some_and(valid_index)))
 }
 
+/// What the trail may say about a path: a canonical index name and a
+/// route keyword. Document IDs, parameters and unusual names stay out.
+fn target(path: &str) -> (Option<String>, Option<String>) {
+    let keyword = |segment: &str| {
+        (segment.starts_with('_')
+            && segment.len() <= 32
+            && segment.bytes().all(|c| c.is_ascii_lowercase() || c == b'_'))
+        .then(|| segment.to_owned())
+    };
+    let mut segments = path.split('/').skip(1);
+    let first = segments.next().unwrap_or_default();
+    if first.starts_with('_') {
+        return (None, keyword(first));
+    }
+    (
+        valid_index(first).then(|| first.to_owned()),
+        segments.next().and_then(keyword),
+    )
+}
+
+/// The trail and what is known about the request so far.
+struct Audit<'a> {
+    trail: &'a trail::Trail,
+    record: trail::Record,
+}
+
+fn unrecorded(kind: &str, reason: &str) -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        axum::Json(serde_json::json!({"error": {"type": kind, "reason": reason}, "status": 500})),
+    )
+        .into_response()
+}
+
 async fn authorize(
     State(state): State<Arc<(Access, SocketAddr)>>,
     req: Request,
     next: Next,
 ) -> Response {
     let (access, address) = &*state;
-    let mut response = authorize_request(access, *address, req, next).await;
+    let mut audit = access.1.as_ref().map(|trail| {
+        let (index, action) = target(req.uri().path());
+        Audit {
+            trail,
+            record: trail::Record {
+                method: trail::method(req.method()),
+                index,
+                action,
+                ..Default::default()
+            },
+        }
+    });
+    let mut response = authorize_request(access, *address, req, next, audit.as_mut()).await;
+    if let Some(Audit { trail, mut record }) = audit {
+        // The outcome is on disk before the caller learns it.
+        record.event = if record.request.is_some() {
+            "response"
+        } else {
+            "denied"
+        };
+        record.status = Some(response.status().as_u16());
+        let ran = record.request.is_some();
+        if trail.record(record).await.is_none() {
+            response = if ran {
+                unrecorded(
+                    "audit_incomplete",
+                    "the request ran but its outcome could not be recorded, read the affected state before any retry",
+                )
+            } else {
+                unrecorded(
+                    "audit_unavailable",
+                    "the audit trail could not be written, nothing ran",
+                )
+            };
+        }
+    }
     if access.0.is_some() {
         response.headers_mut().insert(
             header::CACHE_CONTROL,
@@ -428,6 +541,7 @@ async fn authorize_request(
     address: SocketAddr,
     mut req: Request,
     next: Next,
+    mut audit: Option<&mut Audit<'_>>,
 ) -> Response {
     if !local_request(&req, address) {
         return StatusCode::FORBIDDEN.into_response();
@@ -460,6 +574,10 @@ async fn authorize_request(
             )
                 .into_response();
         };
+        if let Some(audit) = audit.as_deref_mut() {
+            audit.record.caller = Some(key.caller.clone());
+            audit.record.role = Some(key.role.label());
+        }
         if !key.role.permits(req.method(), path, public)
             || (physical && !physical::allowed(&req, &key.role))
             || (!public
@@ -525,6 +643,18 @@ async fn authorize_request(
     }
     req.headers_mut().remove(header::AUTHORIZATION);
     req.headers_mut().remove(header::ORIGIN);
+    if let Some(audit) = audit {
+        // Nothing runs before the trail holds who asked for what.
+        let mut record = audit.record.clone();
+        record.event = "request";
+        let Some(seq) = audit.trail.record(record).await else {
+            return unrecorded(
+                "audit_unavailable",
+                "the audit trail could not be written, nothing ran",
+            );
+        };
+        audit.record.request = Some(seq);
+    }
     let mut response = next.run(req).await;
     if filtered && response.status() == StatusCode::OK {
         let (mut parts, body) = response.into_parts();

@@ -9371,7 +9371,7 @@
         }
       },
       "Error500": {
-        "description": "Storage or index failure. On publication_uncertain a write may already have taken effect. Resolve storage errors, reopen the writer and reconcile individual revisions before retrying.",
+        "description": "Storage or index failure. On publication_uncertain a write may already have taken effect. Resolve storage errors, reopen the writer and reconcile individual revisions before retrying. With an audit file on main, audit_unavailable means nothing ran and audit_incomplete means the request ran but its outcome could not be recorded.",
         "content": {
           "application/json": {
             "schema": {

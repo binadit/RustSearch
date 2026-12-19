@@ -300,8 +300,10 @@ async fn post_updates_by_name_and_requires_admin() {
     }
     let api = app(dir.path()).unwrap();
     ok(&api, "PUT", NAMED, template("x", 0, "long")).await;
+    let trail = dir.path().join("audit.log");
     let protected = Access::load(Some(&auth))
         .unwrap()
+        .audited(auth::trail::Trail::open(&trail).unwrap())
         .protect(api.clone(), "127.0.0.1:19264".parse().unwrap());
     for (token, method, path, expected) in [
         (&limited, "GET", "/_index_template", 403),
@@ -340,6 +342,32 @@ async fn post_updates_by_name_and_requires_admin() {
         ok(&api, "GET", NAMED, "").await["index_templates"][0]["index_template"],
         template("y", 1, "keyword")
     );
+    // The trail names each refused caller and brackets the one request that ran.
+    let report = auth::trail::verify(&trail).unwrap();
+    assert_eq!((report.records, report.last_seq, report.torn), (15, 15, 0));
+    let text = std::fs::read_to_string(&trail).unwrap();
+    assert!(!text.contains(&admin) && !text.contains(&limited) && !text.contains("keyword"));
+    let records: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(&line[9..]).unwrap())
+        .collect();
+    assert_eq!(records[0]["event"], "start");
+    for denied in &records[1..13] {
+        assert_eq!(denied["event"], "denied");
+        assert_eq!(denied["caller"], "line-2");
+        assert_eq!(denied["role"], "scoped");
+        assert_eq!(denied["status"], 403);
+        assert_eq!(denied["index"], Value::Null);
+    }
+    assert_eq!(records[1]["action"], "_index_template");
+    assert_eq!(records[7]["action"], "_component_template");
+    assert_eq!(records[13]["event"], "request");
+    assert_eq!(records[13]["caller"], "line-1");
+    assert_eq!(records[13].get("status"), None);
+    assert_eq!(records[14]["event"], "response");
+    assert_eq!(records[14]["request"], 14);
+    assert_eq!(records[14]["status"], 200);
+    assert_eq!(records[14]["role"], "admin");
 }
 
 #[tokio::test]

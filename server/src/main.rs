@@ -1,5 +1,6 @@
 mod audit;
 mod auth;
+use auth::trail;
 use std::{env, net::SocketAddr, path::PathBuf};
 use tokio::net::TcpListener;
 
@@ -8,6 +9,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut args = env::args().skip(1);
     let mut data = None;
     let mut audit_access = false;
+    let mut audit_file = None;
+    let mut verify_audit = None;
     let mut auth_file = None;
     let mut publish = None;
     let mut bound = false;
@@ -38,6 +41,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--verify-index" if verify.is_none() => verify = Some(value()?),
             "--audit-access" if !audit_access => audit_access = true,
+            "--audit-file" if audit_file.is_none() => audit_file = Some(PathBuf::from(value()?)),
+            "--verify-audit" if verify_audit.is_none() => {
+                verify_audit = Some(PathBuf::from(value()?))
+            }
             "--auth-file" if auth_file.is_none() => auth_file = Some(PathBuf::from(value()?)),
             "--expect-publisher" if expected.is_none() => expected = Some(value()?),
             "--publish" | "--publish-bound" | "--publish-identified" if publish.is_none() => {
@@ -53,12 +60,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH [--audit-access]] [--translog | --cluster FILE | --failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE [--expect-publisher ID]]\n       rustsearch --data DIRECTORY --verify-index NAME"
+                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH [--audit-access] [--audit-file PATH]] [--translog | --cluster FILE | --failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE [--expect-publisher ID]]\n       rustsearch --data DIRECTORY --verify-index NAME\n       rustsearch --verify-audit PATH"
                 );
                 return Ok(());
             }
             _ => return Err("unknown or repeated option, use --help".into()),
         }
+    }
+    if let Some(file) = verify_audit {
+        if env::args().len() != 3 {
+            return Err(
+                "verify-audit is an offline operation, use only --verify-audit PATH".into(),
+            );
+        }
+        let report = trail::verify(&file)?;
+        println!(
+            "{}",
+            serde_json::json!({"records": report.records, "last_seq": report.last_seq, "torn": report.torn})
+        );
+        return Ok(());
+    }
+    if audit_file.is_some() && auth_file.is_none() {
+        return Err("--audit-file requires --auth-file".into());
     }
     if audit_access && auth_file.is_none() {
         return Err("--audit-access requires --auth-file".into());
@@ -172,6 +195,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         None if cluster.is_some() => return Err("--cluster requires Unix".into()),
         None if translog => rustsearch_server::translog_app(&path)?,
         None => rustsearch_server::replicated_app(&path, publish, follow)?,
+    };
+    let access = match audit_file {
+        Some(file) => access.audited(trail::Trail::open(&file)?),
+        None => access,
     };
     let app = access.protect(app, listener.local_addr()?);
     let (app, drain) = if audit_access {

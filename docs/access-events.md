@@ -40,7 +40,8 @@ counter `dropped` samples rejected enqueues and failed writes when formatting
 each line. A blocked or broken collector may never see a final count.
 On graceful shutdown the CLI waits up to one second for the event
 worker. Crashes can lose queued records. This best-effort stream cannot
-serve as a durable or attributable compliance audit trail.
+serve as a durable or attributable audit trail. Use the separate
+[audit file](audit-trail.md) for that.
 
 Run `node benchmarks/access-audit.mjs target/debug/rustsearch` for two
 private launches, scoped access, denied requests, invalid flags and
