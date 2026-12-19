@@ -26,7 +26,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexT
 createIndex getIndex indexExists getMapping getFieldMapping getMappings globalMapping globalMappings getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists listNamedIndices getSegments getGlobalSegments postFlush getFlush postGlobalFlush getGlobalFlush postRefresh getRefresh postGlobalRefresh getGlobalRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch catCount catIndexCount openPit getPitPage postPitPage closePit getScrollPage postScrollPage clearScroll getMultiSearch postMultiSearch getCount postCount getGlobalCount postGlobalCount postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
+getSearch postSearch catCount catIndexCount openPit getPitPage postPitPage closePit getScrollPage postScrollPage clearScroll getMultiSearch postMultiSearch getCount postCount getGlobalCount postGlobalCount deleteByQuery postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
 """.split()
 
 
@@ -36,7 +36,8 @@ def local_server(binary):
         root = Path(directory)
         auth = root / "tokens"
         tokens = {grant: secrets.token_hex(32) for grant in
-                  ("admin", "monitor", "read:{index}", "write:{index}", "read:other", "write:other")}
+                  ("admin", "monitor", "read:{index}", "write:{index}", "read:other", "write:other",
+                   "read:{index} write:{index}")}
         auth.touch(mode=0o600)
         auth.write_text("".join(
             f"{token} {grant.format(index='tickets')}\n" for grant, token in tokens.items()
@@ -206,7 +207,8 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
 
     required = operation["x-required-grant"]
     for grant in [None, *tokens]:
-        if grant in ("admin", required):
+        # A token with more grants than the operation needs passes as well.
+        if grant in ("admin", required) or (grant and required in grant.split()):
             continue
         status, _ = call(port, method, url, body, media, tokens.get(grant), compress)
         expected = 403 if grant else 401

@@ -933,3 +933,65 @@ async fn a_member_that_lost_its_directory_cannot_return_as_itself() {
         200
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn delete_by_query_removes_the_same_documents_on_every_member() {
+    let mut group = Group::new(3, 4096);
+    for member in 0..3 {
+        group.start(member);
+    }
+    let lead = group.leader().await;
+    assert_eq!(call(group.api(lead), "PUT", "/items", MAPPING).await.0, 200);
+    let mut lines = String::new();
+    for n in 0..40 {
+        lines += &format!("{{\"index\":{{\"_id\":\"d{n}\"}}}}\n");
+        lines += &json!({"n": n, "label": if n % 3 == 0 { "third" } else { "plain" }}).to_string();
+        lines.push('\n');
+    }
+    let loaded = call(group.api(lead), "POST", "/items/_bulk", &lines).await;
+    assert_eq!((loaded.0, &loaded.1["errors"]), (200, &json!(false)));
+    group.settled().await;
+    let body = json!({"query": {"range": {"n": {"gte": 10, "lt": 30}}}}).to_string();
+    let path = "/items/_delete_by_query?scroll_size=7";
+    // Only the leader deletes.
+    let other = (0..3).find(|member| *member != lead).unwrap();
+    let refused = call(group.api(other), "POST", path, &body).await;
+    assert_eq!(
+        (refused.0, &refused.1["error"]["type"]),
+        (503, &json!("cluster_not_leader"))
+    );
+    let swept = call(group.api(lead), "POST", path, &body).await;
+    assert_eq!(swept.0, 200, "{}", swept.1);
+    assert_eq!(
+        (&swept.1["total"], &swept.1["deleted"], &swept.1["batches"]),
+        (&json!(20), &json!(20), &json!(3))
+    );
+    group.settled().await;
+    for member in 0..3 {
+        let api = group.api(member);
+        assert_eq!(call(api, "GET", "/items/_count", "").await.1["count"], 20);
+        for (id, status) in [("d9", 200), ("d10", 404), ("d29", 404), ("d30", 200)] {
+            let path = format!("/items/_doc/{id}");
+            assert_eq!(call(api, "GET", &path, "").await.0, status, "{member} {id}");
+        }
+    }
+    // A deleted ID continues its version on the next leader as well.
+    group.apps[lead] = None;
+    let next = group.leader().await;
+    let again = call(
+        group.api(next),
+        "PUT",
+        "/items/_doc/d10",
+        r#"{"n":10,"label":"back"}"#,
+    )
+    .await;
+    assert_eq!((again.0, &again.1["_version"]), (201, &json!(3)));
+    let none = call(
+        group.api(next),
+        "POST",
+        "/items/_delete_by_query",
+        r#"{"query":{"term":{"n":999}}}"#,
+    )
+    .await;
+    assert_eq!((none.0, &none.1["deleted"]), (200, &json!(0)));
+}

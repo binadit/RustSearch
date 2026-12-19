@@ -960,6 +960,7 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .route("/{index}/_doc/{id}", put(handle).get(handle).delete(handle))
         .route("/{index}/_update/{id}", post(handle))
         .route("/{index}/_bulk", post(handle).put(handle))
+        .route("/{index}/_delete_by_query", post(handle))
         .route("/{index}/_search", post(handle).get(handle))
         .route(
             "/_count",
@@ -1030,8 +1031,10 @@ async fn handle(
         }
         return pit::scroll::open(catalog, name.clone(), owner.map(|x| x.0), ttl, bytes).await;
     }
-    let writing = matches!(route, Some("_doc" | "_bulk" | "_update" | "_create"))
-        && !matches!(method, Method::GET | Method::HEAD);
+    let writing = matches!(
+        route,
+        Some("_doc" | "_bulk" | "_update" | "_create" | "_delete_by_query")
+    ) && !matches!(method, Method::GET | Method::HEAD);
     let slot = if writing {
         pressure::indexing(&catalog)?
     } else {
@@ -1135,6 +1138,11 @@ async fn handle(
                 (options, bytes)
             };
         let mut options = options;
+        let sweep = if action == "_delete_by_query" {
+            Some(Sweep::take(&mut options)?)
+        } else {
+            None
+        };
         let require_alias = aliases::require_alias(
             &mut options,
             writing && matches!(method, Method::PUT | Method::POST),
@@ -1269,6 +1277,16 @@ async fn handle(
         }
         let logical = name;
         let stream = catalog.streams.get(name)?;
+        if sweep.is_some() && !indices.contains_key(name) {
+            // A logical name can read more indexes than it writes to.
+            return Err(
+                if stream.is_some() || catalog.aliases.resolve(name)?.is_some() {
+                    invalid("delete by query requires a physical index")
+                } else {
+                    missing()
+                },
+            );
+        }
         if writing && stream.as_ref().map(|s| s.uuid()) != observed_stream.as_deref() {
             return Err(conflict());
         }
@@ -1448,6 +1466,12 @@ async fn handle(
                 create_only,
                 guard,
             );
+        }
+        if let Some(sweep) = sweep {
+            return Ok(Json(delete_by_query(
+                entry, name, &bytes, sweep, start, cancelled,
+            )?)
+            .into_response());
         }
         if action == "_bulk" {
             return Ok(Json(bulk(
@@ -2039,6 +2063,163 @@ fn bulk(
 ) -> Result<Value> {
     let (errors, items) = bulk_items(entry, name, batch, initial, pipeline)?;
     Ok(bulk_result(start, errors, items))
+}
+
+/// The most documents one delete by query removes. An index remembers at
+/// most 32,768 deletions of the last minute, so larger sweeps cannot pass.
+const SWEEP_LIMIT: usize = 10_000;
+
+/// URL options of a delete by query.
+struct Sweep {
+    max_docs: Option<usize>,
+    batch: usize,
+}
+
+impl Sweep {
+    /// Take the options this route knows. What is left is checked like on
+    /// any other write.
+    fn take(options: &mut Vec<(String, String)>) -> Result<Self> {
+        let mut sweep = Self {
+            max_docs: None,
+            batch: 1000,
+        };
+        let mut seen = Vec::new();
+        let mut rest = Vec::new();
+        for (name, value) in options.drain(..) {
+            let number = |highest: usize| {
+                value
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| (1..=highest).contains(n))
+                    .ok_or_else(|| invalid("delete by query option out of range"))
+            };
+            let known = matches!(
+                name.as_str(),
+                "max_docs" | "scroll_size" | "conflicts" | "wait_for_completion"
+            );
+            if known && seen.contains(&name) {
+                return Err(invalid("repeated query parameter"));
+            }
+            match name.as_str() {
+                "max_docs" => sweep.max_docs = Some(number(SWEEP_LIMIT)?),
+                "scroll_size" => sweep.batch = number(10_000)?,
+                // The request holds the write guard, so nothing conflicts.
+                "conflicts" if matches!(value.as_str(), "abort" | "proceed") => {}
+                "wait_for_completion" if value == "true" => {}
+                "conflicts" | "wait_for_completion" => {
+                    return Err(invalid("unsupported delete by query option"));
+                }
+                _ => {
+                    rest.push((name, value));
+                    continue;
+                }
+            }
+            seen.push(name);
+        }
+        *options = rest;
+        Ok(sweep)
+    }
+}
+
+/// Delete every document that matches, in batches, under the write guard
+/// of the index. No other write runs in between, so the documents found
+/// are the documents deleted.
+fn delete_by_query(
+    entry: &Entry,
+    name: &str,
+    bytes: &[u8],
+    sweep: Sweep,
+    start: Instant,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value> {
+    let body = parse_json(bytes)?;
+    let fields = query::object(&body, &["query", "max_docs"])?;
+    let asked = fields
+        .get("query")
+        .ok_or_else(|| invalid("delete by query requires a query"))?;
+    let max_docs = match (fields.get("max_docs"), sweep.max_docs) {
+        (Some(_), Some(_)) => return Err(invalid("max_docs given twice")),
+        (Some(value), None) => Some(
+            value
+                .as_u64()
+                .filter(|n| (1..=SWEEP_LIMIT as u64).contains(n))
+                .ok_or_else(|| invalid("max_docs must be 1 to 10000"))? as usize,
+        ),
+        (None, given) => given,
+    };
+    let mut total = None;
+    let (mut deleted, mut batches) = (0, 0);
+    loop {
+        let size = total.map_or(sweep.batch, |total: usize| {
+            (total - deleted).min(sweep.batch)
+        });
+        if size == 0 {
+            break;
+        }
+        let (search, _) = query::parse(&json!({"query": asked, "size": size}), false)?;
+        let found = entry.read()?.index.search_checked(&search, cancelled)?;
+        let planned = match total {
+            Some(planned) => planned,
+            None => {
+                let planned = match max_docs {
+                    Some(most) => found.total.min(most),
+                    // Refuse instead of deleting an arbitrary part.
+                    None if found.total > SWEEP_LIMIT => {
+                        return Err(invalid(
+                            "more than 10000 documents match, narrow the query or pass max_docs",
+                        ));
+                    }
+                    None => found.total,
+                };
+                total = Some(planned);
+                planned
+            }
+        };
+        let batch: Vec<BulkItem> = found
+            .hits
+            .into_iter()
+            .take(planned - deleted)
+            .map(|hit| BulkItem {
+                id: hit.id,
+                value: None,
+                create_only: false,
+                generated: false,
+                guard: Guard::None,
+            })
+            .collect();
+        if batch.is_empty() {
+            break;
+        }
+        let expected = batch.len();
+        let (errors, items) = bulk_items(entry, name, batch, false, None)?;
+        let removed = items
+            .iter()
+            .filter(|item| item["delete"]["status"] == 200)
+            .count();
+        if errors || removed != expected {
+            return Err(ApiError::internal());
+        }
+        deleted += removed;
+        batches += 1;
+    }
+    let total = total.unwrap_or(0);
+    if deleted != total {
+        return Err(ApiError::internal());
+    }
+    Ok(json!({
+        "took": start.elapsed().as_millis() as u64,
+        "timed_out": false,
+        "total": total,
+        "deleted": deleted,
+        "batches": batches,
+        "version_conflicts": 0,
+        "noops": 0,
+        "retries": {"bulk": 0, "search": 0},
+        "throttled_millis": 0,
+        "requests_per_second": -1.0,
+        "throttled_until_millis": 0,
+        "failures": [],
+    }))
 }
 
 fn bulk_result(start: Instant, errors: bool, items: Vec<Value>) -> Value {

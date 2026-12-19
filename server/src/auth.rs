@@ -529,6 +529,16 @@ impl Role {
         if segments.next().is_some() {
             return false;
         }
+        // Reporting how many documents match a query is a read, and
+        // removing them is a write.
+        if matches!(
+            (method, route),
+            (&Method::POST, (Some("_delete_by_query"), None, None))
+        ) {
+            return [read, write]
+                .iter()
+                .all(|grants| grants.iter().any(|name| name == index));
+        }
         let grants = match (method, route) {
             (&Method::GET, (Some("_mapping"), Some("field"), Some(_))) => read,
             (&Method::GET | &Method::HEAD, (None | Some("_mapping" | "_mappings"), None, None))

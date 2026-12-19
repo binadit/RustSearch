@@ -198,6 +198,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Collapse](docs/collapse.md) (main only) | Single-valued keyword, long sort and ascending ID | Up to 1,000 groups including skipped groups. Optional inner IDs and sort keys. |
 | [Nested aggregation](docs/nested-aggregation.md) (main only) | Count child objects and group by keyword | Repeated values count once per child. |
 | [Composite](docs/composite.md) (main only) | One keyword source with after_key | Ascending pages of up to 1,000 groups. |
+| [Delete by query](docs/delete-by-query.md) (main only) | POST /{index}/_delete_by_query on one physical index | Up to 10,000 documents per request under the index write guard. Needs read and write grants. No tasks, slices or update by query. |
 | [Filtered metrics](docs/filter-aggregation.md) (main only) | One exact keyword term | Count matching documents and compute numeric metrics before pagination. |
 | [Date histograms](docs/date-histogram.md) (main only) | UTC, fixed offsets or local days in five named zones | Up to 1,024 positions. Named zones track daylight saving for calendar days in 1970 through 2099. |
 | [Bucket pipelines](docs/bucket-pipeline.md) (main only) | Numeric histogram summaries, running totals and differences, plus sums, averages, statistics and tied extrema over date histogram counts | Includes empty buckets when present and returns all tied extrema. |

@@ -89,6 +89,7 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | [Change a counter](docs/increment.md) on main | POST /{index}/_update/{id} | Read the revision first. Never automatically repeat an unguarded increment. |
 | Change selected fields | POST /{index}/_update/{id} with `{"doc":{"open":false}}` | Objects merge and lists replace. Re-read the affected document. |
 | Replace the entire document | PUT /{index}/_doc/{id} | Requires explicit write intent. Omitting fields removes them. |
+| Delete matching documents (main only) | POST [/{index}/_delete_by_query](docs/delete-by-query.md) | Needs explicit delete intent and both read and write grants. Count with the same query first. At most 10000 per request. After an error, count again before repeating. |
 | Write across existing indexes (main only) | PUT or POST [/_bulk](docs/global-bulk.md) | Explicit admin authority only. Supply _index per action. Reconcile every target separately after a failure. |
 | Import documents | POST /{index}/_bulk | Send newline-terminated NDJSON. Only an admin can explicitly select a [pipeline](docs/ingest.md) for a pre-existing index. Check both errors and every item status even on HTTP 200. |
 
