@@ -23,6 +23,8 @@ const REPLAY='RustSearch applied one unconfirmed transaction log batch';
 // Every child still alive. A failed or interrupted run must not leave one.
 const children=new Set();
 function reap() { for(const child of children) child.kill('SIGKILL'); }
+// An error outside the main block must not leave a child either.
+process.on('exit',reap);
 for(const signal of ['SIGINT','SIGTERM','SIGHUP']) process.once(signal,()=>{ reap(); process.exit(1); });
 
 async function start(root,flags=['--translog']) {

@@ -9184,6 +9184,63 @@
           }
         }
       }
+    },
+    "/_rustsearch/cluster/members": {
+      "post": {
+        "operationId": "changeClusterMembers",
+        "summary": "Add or remove one member of a local write group (main only)",
+        "x-required-grant": "admin",
+        "description": "Required grant when authentication is enabled: admin. Only on the leader of a group started with --cluster. One request adds one member or removes one. The change is acknowledged after a majority of the changed group has logged it. A member id is never used twice. The leader cannot remove itself. Start an added member on an empty directory with join set in its cluster file. A server outside a write group returns 400. On 500 with publication_uncertain read GET /_rustsearch/replication on the leader before any retry.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClusterMemberChange"
+              },
+              "example": {
+                "remove": 3
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The changed membership is committed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -9421,7 +9478,7 @@
         }
       },
       "Error503Cluster": {
-        "description": "Only with --cluster. The write was not applied: cluster_not_leader names the leader when known, cluster_write_pending means an earlier entry for this index is unresolved and cluster_member_failed requires a restart.",
+        "description": "Only with --cluster. The write was not applied: cluster_not_leader names the leader when known, cluster_write_pending means an earlier entry for this index or an earlier membership change is unresolved and cluster_member_failed requires a restart.",
         "content": {
           "application/json": {
             "schema": {
@@ -9768,6 +9825,46 @@
               "error": {
                 "type": "boolean",
                 "description": "True after the member stopped applying its log."
+              },
+              "members": {
+                "type": "array",
+                "description": "The members as this one knows them, including a change that is logged but not committed yet.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 255
+                    },
+                    "http": {
+                      "type": "string"
+                    },
+                    "seated": {
+                      "type": "boolean",
+                      "description": "True once the group logged the identity of this member's directory. Every member then ignores a process that presents another identity under this id."
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "http",
+                    "seated"
+                  ]
+                }
+              },
+              "voter": {
+                "type": "boolean",
+                "description": "False on a member that was removed, or that joined and has not adopted the group's state yet."
+              },
+              "rejected": {
+                "type": "array",
+                "description": "Members whose latest connection to this one presented a wrong identity. Such a member lost its directory and must be replaced under a new id.",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 255
+                }
               }
             },
             "additionalProperties": false,
@@ -9781,6 +9878,9 @@
               "last",
               "base",
               "adopted",
+              "members",
+              "voter",
+              "rejected",
               "error"
             ]
           }
@@ -16310,6 +16410,63 @@
             },
             "required": [
               "has_child"
+            ]
+          }
+        ]
+      },
+      "ClusterMember": {
+        "type": "object",
+        "description": "One member of a local write group. Both addresses are loopback and unused by any other member.",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 255,
+            "description": "Higher than every id the group has ever used."
+          },
+          "peer": {
+            "type": "string",
+            "description": "Loopback address for member traffic, such as 127.0.0.1:19304."
+          },
+          "http": {
+            "type": "string",
+            "description": "Loopback address of the member's HTTP API."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "peer",
+          "http"
+        ]
+      },
+      "ClusterMemberChange": {
+        "description": "Exactly one step: add one member or remove one.",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "add": {
+                "$ref": "#/components/schemas/ClusterMember"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "add"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "remove": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 255
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "remove"
             ]
           }
         ]

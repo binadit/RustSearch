@@ -39,6 +39,7 @@ node benchmarks/commit-crash.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/commit-crash.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch" --rebuild
 node benchmarks/translog-crash.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/cluster-partition.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
+node benchmarks/cluster-replace.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/cluster-restore.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 if [[ "${RUSTSEARCH_TEST_COMMIT_CRASH:-0}" == 1 ]]; then
   node benchmarks/publisher-loss.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"

@@ -24,6 +24,10 @@ writeFileSync(grants, [
 chmodSync(grants, 0o600);
 
 const children = new Set();
+// An error outside the main block must not leave a child either.
+process.on('exit', () => {
+  for (const child of children) child.kill('SIGKILL');
+});
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.once(signal, () => {
     for (const child of children) child.kill('SIGKILL');

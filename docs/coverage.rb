@@ -32,7 +32,8 @@ def check_contract(register)
   end
   expected.concat([
     'GET /healthz', 'GET /_rustsearch/admission', 'HEAD /_rustsearch/admission',
-    'GET /_rustsearch/replication', 'POST /_rustsearch/streams/{name}/retention'
+    'GET /_rustsearch/replication', 'POST /_rustsearch/cluster/members',
+    'POST /_rustsearch/streams/{name}/retention'
   ])
   paths = JSON.parse(File.read(File.join(__dir__, 'openapi.json'))).fetch('paths')
   actual = paths.flat_map do |path, item|

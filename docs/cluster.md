@@ -2,9 +2,9 @@
 
 RustSearch is designed as an alternative to OpenSearch for local full-text search.
 
-`--cluster FILE` starts one member of a fixed group of RustSearch processes on Unix. Every member keeps a full copy of every index. One member leads. It applies a write only after a majority of members stored it in their [consensus log](replication.md#keep-a-members-term-vote-and-log-on-disk), and every member applies the same writes in the same order.
+`--cluster FILE` starts one member of a group of RustSearch processes on Unix. Every member keeps a full copy of every index. One member leads. It applies a write only after a majority of members stored it in their [consensus log](replication.md#keep-a-members-term-vote-and-log-on-disk), and every member applies the same writes in the same order.
 
-This is an experimental building block for loopback tests. It has no shards, no membership changes and no TLS. Do not use it for data you cannot rebuild.
+This is an experimental building block for loopback tests. It has no shards and no TLS. Members change one at a time, through the leader. Do not use it for data you cannot rebuild.
 
 ## Start three members
 
@@ -31,21 +31,31 @@ rustsearch --data data-1 --bind 127.0.0.1:19201 --cluster member-1.json
 - The file must be a regular file with mode 0600 of at most 64 KiB.
 - `group` is 32 hexadecimal digits and not all zero. Generate a new value per group.
 - `secret` has 32 to 1024 bytes. Peers send it in clear text over loopback and compare it in constant time.
-- A group has 1, 3, 5 or 7 members. Every `peer` and `http` address is a distinct loopback address with a fixed port.
+- A new group has 1, 3, 5 or 7 members. Every `peer` and `http` address is a distinct loopback address with a fixed port.
 - `--bind` must equal the member's own `http` address.
 - Optional `retain` sets how many applied log entries a member keeps for peers that fall behind. The default is 4096. Allowed values are 1 to 1000000.
 - `--cluster` excludes `--translog`, `--failover`, `--publish`, `--follow` and `--restore`. `--auth-file` works as on a standalone server. Give every member the same file.
 
-A new member needs a data directory without indexes. It creates `.consensus` for its term, vote and log and `.cluster-applied` for its position. Afterwards the directory opens only with `--cluster`, the same group and the same member ID.
+A new member needs a data directory without indexes. It creates `.consensus` for its term, vote and log, `.cluster-applied` for its position and `.cluster-identity` with a random value. Afterwards the directory opens only with `--cluster`, the same group and the same member ID. Once members change, `.cluster-members` holds the current list.
 
-Never start a member on an empty directory to replace one that lost its disk. That member forgot its vote and its log, so the group can elect a leader that lacks acknowledged writes. There is no supported way to replace a member yet.
+The file names the founders. After a change the log decides who is a member. A member reaches every member that its own file lists at the address in that file, and any other member at the address given when it was added.
+
+## A member is its directory
+
+The leader logs the identity of the first process it hears under each member ID. `GET /_rustsearch/replication` shows `"seated":true` for that member. From then on every member ignores a process that presents another identity under that ID: its votes, its confirmations and its requests for the group's state.
+
+This matters when a member loses its disk. Started again on an empty directory it has forgotten its vote and its log. If its vote counted, it could help elect a leader that lacks acknowledged writes. The group ignores it instead and lists it under `rejected`. [Replace it](#replace-a-lost-member) by a member with a new ID.
+
+- Never start a member on an empty directory to get it back under its old ID. Do not rely on the group to refuse it: before a member is seated, nothing tells its first process from a second one.
+- A directory restored from an older copy keeps its identity. The group cannot tell that it lost entries it confirmed. Never restore a member's directory from a copy.
+- Deleting `.cluster-identity` makes the member a stranger to its own group.
 
 ## What a group accepts
 
 Send writes to the leader. `GET /_rustsearch/replication` on any member reports it.
 
 ```json
-{"role":"member","member":2,"term":4,"leader":"http://127.0.0.1:19201","commit":18,"applied":18,"last":18,"base":0,"adopted":0,"error":false}
+{"role":"member","member":2,"term":4,"leader":"http://127.0.0.1:19201","commit":21,"applied":21,"last":21,"base":0,"adopted":0,"members":[{"id":1,"http":"http://127.0.0.1:19201","seated":true},{"id":2,"http":"http://127.0.0.1:19202","seated":true},{"id":3,"http":"http://127.0.0.1:19203","seated":true}],"voter":true,"rejected":[],"error":false}
 ```
 
 | Field | Meaning |
@@ -55,6 +65,9 @@ Send writes to the leader. `GET /_rustsearch/replication` on any member reports 
 | commit, applied, last | Log positions: confirmed by a majority, applied to the local indexes and stored locally. |
 | base | Position of the last log entry this member dropped. |
 | adopted | How often this process replaced its indexes by a peer's state. |
+| members | The members as this one knows them, including a change that is logged but not confirmed. `seated` tells whether the group recorded the member's identity. |
+| voter | False on a member that was removed, and on a new one until it adopted the group's state. |
+| rejected | Members whose latest connection to this one presented a wrong identity. Each member reports only what it saw itself. |
 | error | True after the member stopped applying its log. Restart it. |
 
 The leader accepts:
@@ -71,7 +84,7 @@ Every other change returns HTTP 400: automatic index creation, templates, aliase
 | Response | Outcome | Action |
 | --- | --- | --- |
 | 503 `cluster_not_leader` | Not applied. | Use the leader named in the reason. There is no redirect. |
-| 503 `cluster_write_pending` | Not applied. An earlier entry for this index is unresolved. | Wait for a majority, then retry. |
+| 503 `cluster_write_pending` | Not applied. An earlier entry for this index or a change of members is unresolved. | Wait for a majority, then retry. |
 | 503 `cluster_member_failed` | Not applied here. | Restart the member and inspect its storage. |
 | 500 `publication_uncertain` | Unknown. The entry is logged but no majority confirmed it within 10 seconds. | Once a leader has a majority again, read the affected IDs and revisions from it before any retry. |
 | 409 | Not applied. The revision or the index changed first. | Read again and reconcile. |
@@ -79,6 +92,70 @@ Every other change returns HTTP 400: automatic index creation, templates, aliase
 A leader without a majority never acknowledges a write. Its logged entry either commits after the majority returns or is replaced by the new leader's entries. Until then it blocks further writes to that index on that member.
 
 A group of three keeps accepting writes with one member down or isolated. With two down, nothing is acknowledged until a majority is back. A returning member receives the missing entries and replays them in order, including index removal and re-creation.
+
+## Replace a lost member
+
+`POST /_rustsearch/cluster/members` on the leader adds one member or removes one. It needs the admin grant when authentication is on. The change is a log entry. It is acknowledged once a majority of the changed group stored it, and it decides who votes from the moment a member logs it.
+
+To replace member 3 of three after it lost its disk:
+
+1. Stop what is left of member 3. Find the leader with `GET /_rustsearch/replication`.
+2. Remove the lost member on the leader.
+
+   ```sh
+   curl -sS -X POST http://127.0.0.1:19201/_rustsearch/cluster/members \
+     -H 'Content-Type: application/json' -d '{"remove":3}'
+   ```
+
+   The group now has two members and needs both for every write.
+3. Add the new member under an ID that the group never used, with addresses no member uses.
+
+   ```sh
+   curl -sS -X POST http://127.0.0.1:19201/_rustsearch/cluster/members \
+     -H 'Content-Type: application/json' \
+     -d '{"add":{"id":4,"peer":"127.0.0.1:19304","http":"127.0.0.1:19204"}}'
+   ```
+
+4. Give the new member a private file with `"join": true`, the same `group` and `secret`, its own entry and the current members.
+
+   ```json
+   {
+     "group": "5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e",
+     "id": 4,
+     "join": true,
+     "secret": "replace with at least 32 random characters",
+     "members": [
+       {"id": 1, "peer": "127.0.0.1:19301", "http": "127.0.0.1:19201"},
+       {"id": 2, "peer": "127.0.0.1:19302", "http": "127.0.0.1:19202"},
+       {"id": 4, "peer": "127.0.0.1:19304", "http": "127.0.0.1:19204"}
+     ]
+   }
+   ```
+
+5. Start it on an empty directory with `--bind` set to its `http` address. It asks for no vote and confirms no write until the leader has logged its identity and sent it the state of the group. Wait until its status shows `"voter":true` and `applied` equal to the leader's `last`.
+
+Keep the files of the other members as they are, and keep `join` in the new member's file. After a restart every member reads the current list from its directory.
+
+Rules the leader enforces with HTTP 400:
+
+- One request adds one member or removes one.
+- A member ID is used once. A new ID is higher than every ID the group ever had, including removed ones. IDs end at 255.
+- A group has 1 to 7 members with distinct loopback addresses.
+- The leader cannot remove itself. Stop it, wait for the next leader and ask that one.
+
+Other answers:
+
+| Response | Outcome | Action |
+| --- | --- | --- |
+| 503 `cluster_not_leader` | Not applied. | Ask the leader. |
+| 503 `cluster_write_pending` | Not applied. An earlier change, or the first entry of a new leader, is not confirmed yet. | Retry after a moment. |
+| 500 `publication_uncertain` | Unknown. The change is logged but no majority of the changed group confirmed it within 10 seconds. | Read `members` from the leader before any retry. The change can still take effect. |
+
+While a change is logged but not confirmed, the leader refuses every write with `cluster_write_pending`.
+
+Remove first, then add. Adding first makes a group of four that needs three members, and the lost one cannot confirm anything. An even group tolerates no more failures than the odd group one smaller.
+
+A removed member that still runs shows `"voter":false`. The others ignore its requests for votes while they hear a leader. Stop it. Its ID is spent, so its directory cannot join again.
 
 ## Log length and members that fall far behind
 
@@ -99,8 +176,9 @@ To fill an empty group from a snapshot, see the [group restore drill](restore-dr
 
 ## Limits
 
-- Membership is fixed. Members cannot be added, removed or replaced. The consensus model underneath can change one voting member at a time, but the write group does not use that yet.
-- A member still cannot be replaced. State transfer serves a member that kept its own vote and log.
+- Members change one at a time and only through a leader with a majority. A group that lost its majority for good cannot be repaired. There is no forced change.
+- A member that returns from an older copy of its directory is not detected.
+- A new member is a voter from the moment the change is logged, before it holds any data. Until it caught up, the group tolerates one failure less than its size suggests.
 - State transfer copies the whole catalog and needs free disk for it twice on the receiver.
 - All addresses are loopback. Peer traffic is neither encrypted nor authenticated beyond the shared secret.
 - No shards, rebalancing, rolling upgrade, snapshot transfer or cross-cluster search.
@@ -117,6 +195,14 @@ Unit tests send a real stream and then replay it with a changed byte at every se
 
 Deliberate defects in a scratch build made the probe fail: applying a replayed batch twice, reporting an unconfirmed write as refused and recording the position before applying. Four more made the transfer tests fail: keeping indexes the adopted state lacks, swapping version and sequence number, not recording the adopted position and accepting a damaged stream.
 
-The consensus model also covers membership change, which the write group does not use yet. `cargo test --locked -p rustsearch-server --lib consensus::` runs 300 seeded schedules that add and remove voting members among message loss, duplication, partitions, restarts and dropped log prefixes. A new member starts with nothing and adopts a snapshot that names the voters. The schedules require one leader per term, one history, every acknowledged entry and convergence of the final voters. Removed members keep asking for votes and must not depose the leader. A directed test replaces a lost member by a new identity and then loses the old leader as well. Ten deliberate rule breaks each made a test fail. Allowing two uncommitted changes at once made members disagree on an entry.
+The consensus model underneath covers membership change. `cargo test --locked -p rustsearch-server --lib consensus::` runs 300 seeded schedules that add and remove voting members among message loss, duplication, partitions, restarts and dropped log prefixes. A new member starts with nothing and adopts a snapshot that names the voters. The schedules require one leader per term, one history, every acknowledged entry and convergence of the final voters. Removed members keep asking for votes and must not depose the leader. A directed test replaces a lost member by a new identity and then loses the old leader as well. Ten deliberate rule breaks each made a test fail. Allowing two uncommitted changes at once made members disagree on an entry.
 
-Not tested: separate hosts, real networks, power loss, disk faults, a full disk during a transfer, clock steps, large catalogs, groups of five or seven processes and mixed versions.
+The same file replaces a lost member in a running group. The leader refuses a change that names two steps, its own removal, a spent ID or a non-loopback address, and a non-leader refuses every change. After the removal two members still commit. Member 4 starts empty, adopts the state, shows the same documents and elects a leader together with one founder once the old leader stops. Its membership survives a restart. The lost member then returns with its old directory and neither raises the term nor accepts a write.
+
+A second test loses a member's directory after a write that only this member and the leader confirmed. Started again on an empty directory with its old file, it and the member that missed the write stay without a leader for four seconds and refuse writes. With the old leader back the write is still there. Asking to join under the old ID gets no state either, also once the leader has dropped the entries it would need.
+
+`node benchmarks/cluster-replace.mjs target/debug/rustsearch` runs the replacement between processes with three concurrent writers. It deletes a follower's directory, removes that member, adds member 4 and kills it four times at random moments while it joins. It then stops the leader, removes it, adds member 5 and starts the removed leader again next to the group. At the end the three members hold identical documents and revisions, every acknowledged write and no refused one, before and after a restart of all three.
+
+Deliberate defects in a scratch build: accepting a wrong identity, sending state to a member with a wrong identity, forgetting seats on a change of members, letting a later identity replace a seat, allowing a spent ID, not storing the identity, not storing the adopted members and ignoring the file's addresses each made a test or a probe fail. Not storing an applied change made the replacement probe fail after the restart. Two more went unnoticed, because another rule covers them: a leader that tries to remove itself is also refused by the consensus model, and remembering an earlier identity after a rejection only matters to a leader process that heard both.
+
+Not tested: separate hosts, real networks, power loss, disk faults, a full disk during a transfer, clock steps, large catalogs, groups of five or seven processes, mixed versions, a change of members during a partition between processes and a member restored from a copy of its directory.

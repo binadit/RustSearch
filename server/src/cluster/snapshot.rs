@@ -2,7 +2,7 @@
 //! The sender streams frozen views of every index. The receiver spools and
 //! checks the stream, builds exact copies in a staging directory and hands
 //! them to its member thread, which decides whether to adopt them.
-use super::{Config, Event, Failure, Member, hello, welcome, write_cursor};
+use super::{Config, Event, Failure, Member, Roster, hello, welcome, write_cursor, write_roster};
 use crate::{
     consensus::{NodeId, Position},
     query::Schema,
@@ -29,6 +29,9 @@ const END: u8 = 0;
 const INDEX: u8 = 1;
 const ROW: u8 = 2;
 const HISTORY: u8 = 3;
+/// The voting members as of the position, first in every stream.
+const MEMBERS: u8 = 4;
+const ROSTER: &str = "members";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,6 +68,7 @@ pub(super) fn send(
     peer: Member,
     term: u64,
     last: Position,
+    members: &[u8],
     views: Vec<(String, Frozen)>,
 ) -> Result<(), Failure> {
     let mut stream = TcpStream::connect_timeout(&peer.peer, Duration::from_secs(2))?;
@@ -83,6 +87,7 @@ pub(super) fn send(
     start[16..].copy_from_slice(&last.term.to_be_bytes());
     out.0.write_all(&start)?;
     out.1.update(&start);
+    out.record(MEMBERS, &[members])?;
     for (name, view) in views {
         let head = Head {
             name,
@@ -138,6 +143,7 @@ pub(super) struct Offer {
     pub last: Position,
     pub staging: tempfile::TempDir,
     pub names: Vec<String>,
+    pub roster: Roster,
 }
 
 /// Receive one stream after the handshake and offer it to the member.
@@ -187,7 +193,7 @@ pub(super) fn receive(
     }
     let staging = tempfile::Builder::new().prefix(STAGING).tempdir_in(dir)?;
     spool.as_file_mut().seek(SeekFrom::Start(0))?;
-    let names = build(&mut BufReader::new(spool.as_file_mut()), staging.path())?;
+    let (names, roster) = build(&mut BufReader::new(spool.as_file_mut()), staging.path())?;
     drop(spool);
     stream.write_all(&welcome(from))?;
     let offer = Offer {
@@ -196,6 +202,7 @@ pub(super) fn receive(
         last,
         staging,
         names,
+        roster,
     };
     events
         .try_send(Event::Snapshot(offer))
@@ -204,10 +211,17 @@ pub(super) fn receive(
 }
 
 /// Build one exact index copy per section of a checked spool file.
-fn build(input: &mut impl Read, staging: &Path) -> Result<Vec<String>, Failure> {
+fn build(input: &mut impl Read, staging: &Path) -> Result<(Vec<String>, Roster), Failure> {
     let mut names = Vec::new();
     let mut body = Vec::new();
     let mut current: Option<rustsearch_core::Exact> = None;
+    // The members travel with the state and are installed with it.
+    if read_record(input, &mut body)? != MEMBERS {
+        return Err("a snapshot starts with its members".into());
+    }
+    let roster = Roster::parse(&body).ok_or("invalid snapshot members")?;
+    fs::write(staging.join(ROSTER), &body)?;
+    fs::File::open(staging.join(ROSTER))?.sync_all()?;
     loop {
         match (read_record(input, &mut body)?, &mut current) {
             (END, None) => break,
@@ -250,7 +264,7 @@ fn build(input: &mut impl Read, staging: &Path) -> Result<Vec<String>, Failure> 
         }
     }
     crate::sync_directory(staging)?;
-    Ok(names)
+    Ok((names, roster))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -319,6 +333,11 @@ pub(super) fn complete(dir: &Path, staging: &Path, names: &[String], last: u64) 
         }
     }
     crate::publication::sync(dir)?;
+    // Who votes as of the position, durable before the position itself.
+    if let Ok(body) = fs::read(staging.join(ROSTER)) {
+        let roster = Roster::parse(&body).ok_or_else(|| invalid("staged members"))?;
+        write_roster(dir, &roster)?;
+    }
     write_cursor(dir, last, true)?;
     fs::remove_dir_all(staging)?;
     fs::remove_file(dir.join(MARKER))?;
@@ -351,6 +370,9 @@ pub(super) fn recover(dir: &Path, base: Position) -> Result<(), Failure> {
         if (marker.index, marker.term) == (base.index, base.term) {
             if staging.symlink_metadata().is_ok() {
                 complete(dir, &staging, &marker.names, marker.index)?;
+            } else if super::read_cursor(&dir.join(super::CURSOR)).ok() == Some(marker.index) {
+                // Everything was installed. Only the marker was left.
+                fs::remove_file(&path)?;
             } else {
                 return Err("an interrupted installation lost its staged indexes".into());
             }
@@ -395,8 +417,23 @@ mod tests {
             secret: vec![b's'; 32],
             members: members.clone(),
             retain: 4,
+            join: false,
+            identity: "0123456789abcdef0123456789abcdef".into(),
         };
         (config, members[1])
+    }
+
+    fn roster() -> Roster {
+        let member = |id, port: u16| Member {
+            id,
+            peer: format!("127.0.0.1:{port}").parse().unwrap(),
+            http: format!("127.0.0.1:{}", port + 1).parse().unwrap(),
+        };
+        Roster {
+            members: vec![member(1, 10), member(2, 20), member(6, 30)],
+            highest: 9,
+            seats: [(6, "00112233445566778899aabbccddeeff".to_owned())].into(),
+        }
     }
 
     fn origin(dir: &Path) -> Index {
@@ -417,6 +454,10 @@ mod tests {
 
     /// Run `send` against a listener that records the stream after the greeting.
     fn recorded(index: &Index, last: Position) -> Vec<u8> {
+        recorded_with(index, last, &serde_json::to_vec(&roster()).unwrap())
+    }
+
+    fn recorded_with(index: &Index, last: Position, members: &[u8]) -> Vec<u8> {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let (config, peer) = config(listener.local_addr().unwrap());
         let greeting = hello(&config, 2, MAGIC).len();
@@ -443,7 +484,7 @@ mod tests {
             bytes
         });
         let views = vec![("items".to_owned(), index.freeze().unwrap())];
-        send(&config, peer, 5, last, views).unwrap();
+        send(&config, peer, 5, last, members, views).unwrap();
         reader.join().unwrap()
     }
 
@@ -481,6 +522,17 @@ mod tests {
         let offer = offered(&target, &bytes).expect("intact stream");
         assert_eq!((offer.from, offer.term, offer.last), (1, 5, last));
         assert_eq!(offer.names, ["items"]);
+        assert_eq!(offer.roster, roster());
+        // A state without valid members is refused like a damaged one.
+        let mut nobody = roster();
+        nobody.highest = 2;
+        for members in [serde_json::to_vec(&nobody).unwrap(), b"{}".to_vec()] {
+            let bad = recorded_with(&index, last, &members);
+            let other = root.path().join(format!("refused-{}", members.len()));
+            fs::create_dir(&other).unwrap();
+            assert!(offered(&other, &bad).is_none());
+            assert!(fs::read_dir(&other).unwrap().next().is_none());
+        }
         let copy = Index::open(offer.staging.path().join("index-items")).unwrap();
         assert_eq!(copy.clock(), index.clock());
         for id in ["a", "b", "c"] {
@@ -532,12 +584,18 @@ mod tests {
             fs::create_dir(staging.path().join(name)).unwrap();
             fs::write(staging.path().join(name).join("data"), "adopted").unwrap();
         }
+        fs::write(
+            staging.path().join(ROSTER),
+            serde_json::to_vec(&roster()).unwrap(),
+        )
+        .unwrap();
         let offer = Offer {
             from: 1,
             term: 9,
             last,
             staging,
             names: vec!["kept".into(), "new".into()],
+            roster: roster(),
         };
         intend(dir, offer).unwrap().0
     }
@@ -545,7 +603,12 @@ mod tests {
     #[test]
     fn an_interrupted_installation_is_finished_or_discarded_at_startup() {
         let last = Position { term: 2, index: 40 };
-        let adopted = [".cluster-applied", "index-kept", "index-new"];
+        let adopted = [
+            ".cluster-applied",
+            ".cluster-members",
+            "index-kept",
+            "index-new",
+        ];
         let read =
             |dir: &Path, name: &str| fs::read_to_string(dir.join(name).join("data")).unwrap();
         // Stored log replacement, nothing moved yet.
@@ -561,10 +624,11 @@ mod tests {
             ("adopted".into(), "adopted".into())
         );
         assert_eq!(read_cursor(&dir.join(".cluster-applied")).unwrap(), 40);
+        assert_eq!(crate::cluster::read_roster(dir).unwrap(), Some(roster()));
         recover(dir, last).unwrap();
         assert_eq!(tree(dir), adopted);
         // Interrupted after each step of the replacement.
-        for step in 0..4 {
+        for step in 0..5 {
             let root = tempfile::tempdir().unwrap();
             let dir = root.path();
             let staging = staged(dir, last);
@@ -577,13 +641,27 @@ mod tests {
             }
             if step >= 3 {
                 fs::remove_dir_all(dir.join("index-gone")).unwrap();
+                write_roster(dir, &roster()).unwrap();
                 write_cursor(dir, 40, true).unwrap();
+            }
+            if step >= 4 {
+                // Everything is installed. Only the marker is left.
+                fs::remove_dir_all(&staging).unwrap();
             }
             recover(dir, last).unwrap();
             assert_eq!(tree(dir), adopted, "step {step}");
             assert_eq!(read(dir, "index-kept"), "adopted");
             assert_eq!(read_cursor(&dir.join(".cluster-applied")).unwrap(), 40);
+            assert_eq!(crate::cluster::read_roster(dir).unwrap(), Some(roster()));
         }
+        // Staged indexes that vanish before the position is recorded are a
+        // loss, not a finished installation.
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let staging = staged(dir, last);
+        fs::remove_dir_all(&staging).unwrap();
+        assert!(recover(dir, last).is_err());
+        assert_eq!(read_cursor(&dir.join(".cluster-applied")).unwrap(), 3);
         // The log replacement was never stored. The old state stands.
         let root = tempfile::tempdir().unwrap();
         let dir = root.path();

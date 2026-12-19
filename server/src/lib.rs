@@ -872,6 +872,10 @@ fn router(catalog: Arc<Catalog>) -> Router {
         )
         .route("/_rustsearch/replication", get(replication::status))
         .route(
+            "/_rustsearch/cluster/members",
+            post(replication::members).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
             "/",
             get(|| async {
                 Json(json!({"name":"RustSearch","version":{"number":env!("CARGO_PKG_VERSION")}}))
@@ -1378,6 +1382,8 @@ async fn handle(
                 #[cfg(unix)]
                 if let Some(group) = &cluster {
                     if !explicit {
+                        // A member that is behind may not hold the index yet.
+                        group.leading()?;
                         return Err(invalid(
                             "create the index with explicit mappings before writing in cluster mode",
                         ));

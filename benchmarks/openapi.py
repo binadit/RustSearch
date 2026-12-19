@@ -18,7 +18,7 @@ from openapi_spec_validator import validate
 SPEC = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
 # Examples share the tickets index. Read after creating, before deleting.
 ORDER = """
-getServer ping health clusterHealth listIndices nodes localNode replicationStatus getAdmission headAdmission
+getServer ping health clusterHealth listIndices nodes localNode replicationStatus changeClusterMembers getAdmission headAdmission
 putSearchPipeline getSearchPipeline listSearchPipelines deleteSearchPipeline
 putPipeline getPipeline listPipelines getInlineSimulation postInlineSimulation getIngestSimulation postIngestSimulation deletePipeline
 putComponentTemplate postComponentTemplate componentTemplateExists getComponentTemplate listComponentTemplates
@@ -213,6 +213,18 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         if status != expected or str(status) not in operation["responses"]:
             raise AssertionError(f"{name} with grant {grant}: expected {expected}, got {status}")
 
+    if name == "changeClusterMembers":
+        # Outside a write group the route only explains itself. The cluster
+        # tests and the replacement probe exercise the change.
+        check({"$ref":"#/components/schemas/ClusterMemberChange"}, {"add":{"id":4,"peer":"127.0.0.1:19304","http":"127.0.0.1:19204"}})
+        for invalid in ({"add":{"id":4}}, {"remove":0}, {"add":{"id":4,"peer":"a","http":"b"},"remove":3}, {}):
+            if Draft202012Validator({"components": spec["components"], "$ref":"#/components/schemas/ClusterMemberChange"}).is_valid(invalid):
+                raise AssertionError("Invalid member change accepted by schema")
+        status, data = call(port, method, url, body, media, tokens[required], compress)
+        if status != 400 or "400" not in operation["responses"]:
+            raise AssertionError(f"{name} outside a write group: unexpected HTTP {status}")
+        check({"$ref":"#/components/schemas/ApiError"}, json.loads(data))
+        return
     extra = None
     if name == "deleteDataStream":
         def backing_ids():

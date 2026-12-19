@@ -170,6 +170,43 @@ pub(super) async fn status(State(c): State<Arc<Catalog>>) -> Json<Value> {
         json!({"role":if f.primary{"primary"}else{"replica"},"generation":f.generation.lock().ok().map(|g|g.clone()),"error":f.error.load(Ordering::Acquire)}),
     )
 }
+/// Add or remove one member of a local write group, on its leader.
+pub(super) async fn members(
+    State(c): State<Arc<Catalog>>,
+    body: axum::body::Bytes,
+) -> Result<Json<Value>> {
+    #[cfg(unix)]
+    if c.cluster.is_some() {
+        use crate::{cluster::Change, invalid, query};
+        let request: Value =
+            serde_json::from_slice(&body).map_err(|_| invalid("expected a JSON object"))?;
+        let change = match query::single(&request)? {
+            ("remove", id) => Change::Remove(
+                id.as_u64()
+                    .and_then(|id| u8::try_from(id).ok())
+                    .filter(|id| *id != 0)
+                    .ok_or_else(|| invalid("expected a member id from 1 to 255"))?,
+            ),
+            ("add", member) => Change::Add(
+                serde_json::from_value(member.clone())
+                    .map_err(|_| invalid("expected id, peer and http of the new member"))?,
+            ),
+            _ => return Err(invalid("expected add or remove")),
+        };
+        // Waits for a majority, so it must not hold an async worker.
+        return tokio::task::spawn_blocking(move || match &c.cluster {
+            Some(owner) => owner.0.reconfigure(change),
+            None => Err(ApiError::internal()),
+        })
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map(|()| Json(json!({"acknowledged": true})));
+    }
+    let _ = (c, body);
+    Err(crate::invalid(
+        "this server is not a member of a local write group",
+    ))
+}
 pub(super) fn start(c: &Arc<Catalog>) -> Outcome<()> {
     let Some(feed) = &c.mirror.0 else {
         return Ok(());

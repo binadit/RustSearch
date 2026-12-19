@@ -69,6 +69,39 @@ impl Group {
         group
     }
 
+    /// Reserve addresses and a cluster file for a member that joins later.
+    /// Returns its slot and the member as the leader must be told.
+    fn joiner(&mut self, id: u8, seeds: &[usize]) -> (usize, Value) {
+        let sockets: Vec<_> = (0..2)
+            .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
+            .collect();
+        let ports: Vec<u16> = sockets
+            .iter()
+            .map(|socket| socket.local_addr().unwrap().port())
+            .collect();
+        drop(sockets);
+        let own = json!({"id":id,"peer":format!("127.0.0.1:{}",ports[0]),"http":format!("127.0.0.1:{}",ports[1])});
+        let mut members = vec![own.clone()];
+        for seed in seeds {
+            let file: Value = serde_json::from_slice(&fs::read(self.file(*seed)).unwrap()).unwrap();
+            let known = file["members"].as_array().unwrap();
+            members.push(
+                known
+                    .iter()
+                    .find(|m| m["id"] == json!(seed + 1))
+                    .unwrap()
+                    .clone(),
+            );
+        }
+        let slot = self.apps.len();
+        self.http.push(ports[1]);
+        self.apps.push(None);
+        let config = json!({"group":"00112233445566778899aabbccddeeff","id":id,"join":true,
+            "secret":"a shared secret of at least thirty-two bytes","members":members});
+        write_private(&self.file(slot), &config.to_string());
+        (slot, own)
+    }
+
     fn start(&mut self, member: usize) {
         // The previous owner releases its peer port asynchronously.
         for attempt in 0.. {
@@ -118,6 +151,24 @@ impl Group {
             seen.push(self.status(member).await.to_string());
         }
         panic!("no stable leader: {seen:?}");
+    }
+
+    /// Wait until every running member recorded the identity of every member.
+    async fn seated(&self) {
+        for _ in 0..200 {
+            let mut all = true;
+            for member in (0..self.apps.len()).filter(|m| self.apps[*m].is_some()) {
+                let status = self.status(member).await;
+                all &= status["members"]
+                    .as_array()
+                    .is_some_and(|members| members.iter().all(|m| m["seated"] == true));
+            }
+            if all {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("members were not seated");
     }
 
     /// Wait until every running member applied what the leader committed.
@@ -529,6 +580,8 @@ async fn a_member_behind_the_retained_log_adopts_the_leaders_state() {
             [
                 "index-items",
                 "index-late",
+                ".cluster-identity",
+                ".cluster-members",
                 ".consensus",
                 ".cluster-applied"
             ]
@@ -544,4 +597,339 @@ async fn a_member_behind_the_retained_log_adopts_the_leaders_state() {
     group.start(behind);
     group.settled().await;
     compare(&group).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lost_member_is_replaced_by_a_new_one_that_votes() {
+    let mut group = Group::new(3, 4096);
+    for member in 0..3 {
+        group.start(member);
+    }
+    let lead = group.leader().await;
+    assert_eq!(call(group.api(lead), "PUT", "/items", MAPPING).await.0, 200);
+    for n in 0..12 {
+        let body = json!({"n": n, "label": "before"}).to_string();
+        let path = format!("/items/_doc/d{n}");
+        assert_eq!(call(group.api(lead), "PUT", &path, &body).await.0, 201);
+    }
+    assert_eq!(
+        call(group.api(lead), "DELETE", "/items/_doc/d3", "")
+            .await
+            .0,
+        200
+    );
+    group.settled().await;
+    let status = group.status(lead).await;
+    assert_eq!(status["members"].as_array().unwrap().len(), 3);
+    assert_eq!(status["voter"], true);
+    // One member is lost for good, with its directory.
+    let lost = (0..3).find(|member| *member != lead).unwrap();
+    let kept = (0..3)
+        .find(|member| *member != lead && *member != lost)
+        .unwrap();
+    group.apps[lost] = None;
+    let members = "/_rustsearch/cluster/members";
+    let change = |body: Value| body.to_string();
+    let (slot, own) = group.joiner(4, &[lead, kept]);
+    // Only the leader changes members, one at a time, with a fresh identity.
+    let refused = call(
+        group.api(kept),
+        "POST",
+        members,
+        &change(json!({"remove": lost + 1})),
+    )
+    .await;
+    assert_eq!(
+        (refused.0, &refused.1["error"]["type"]),
+        (503, &json!("cluster_not_leader"))
+    );
+    let mut reused = own.clone();
+    reused["id"] = json!(lost + 1);
+    let spent = reused.clone();
+    for body in [
+        json!({"remove": lead + 1}),
+        json!({"remove": 9}),
+        json!({"remove": 0}),
+        json!({"add": reused}),
+        json!({"add": {"id": 4, "peer": own["peer"], "http": own["peer"]}}),
+        json!({"add": {"id": 4, "peer": "192.0.2.1:9300", "http": own["http"]}}),
+        json!({"add": own, "remove": lost + 1}),
+        json!({"replace": 3}),
+        json!([]),
+    ] {
+        let reply = call(group.api(lead), "POST", members, &change(body.clone())).await;
+        assert_eq!(reply.0, 400, "{body} {}", reply.1);
+    }
+    let removed = call(
+        group.api(lead),
+        "POST",
+        members,
+        &change(json!({"remove": lost + 1})),
+    )
+    .await;
+    assert_eq!(removed, (200, json!({"acknowledged": true})));
+    assert_eq!(
+        group.status(lead).await["members"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    // The identity of the removed member is spent.
+    let spent = call(
+        group.api(lead),
+        "POST",
+        members,
+        &change(json!({"add": spent})),
+    )
+    .await;
+    assert_eq!(spent.0, 400, "{}", spent.1);
+    // Two of two still commit while the replacement is prepared.
+    let body = json!({"n": 100, "label": "between"}).to_string();
+    assert_eq!(
+        call(group.api(lead), "PUT", "/items/_doc/between", &body)
+            .await
+            .0,
+        201
+    );
+    let added = call(
+        group.api(lead),
+        "POST",
+        members,
+        &change(json!({"add": own})),
+    )
+    .await;
+    assert_eq!(added, (200, json!({"acknowledged": true})));
+    // An identity is used once. The same member cannot be added again.
+    let again = call(
+        group.api(lead),
+        "POST",
+        members,
+        &change(json!({"add": own})),
+    )
+    .await;
+    assert_eq!(again.0, 400);
+    // The new member starts with nothing and adopts the group's state.
+    group.start(slot);
+    group.settled().await;
+    let new = group.status(slot).await;
+    assert_eq!(
+        (&new["voter"], &new["adopted"], &new["member"]),
+        (&json!(true), &json!(1), &json!(4))
+    );
+    let ids: Vec<_> = new["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].clone())
+        .collect();
+    let mut expected = vec![json!(lead + 1), json!(kept + 1), json!(4)];
+    expected.sort_by_key(|id| id.as_u64());
+    assert_eq!(ids, expected);
+    for id in ["d0", "d11", "between"] {
+        let path = format!("/items/_doc/{id}");
+        let (theirs, ours) = (
+            call(group.api(lead), "GET", &path, "").await,
+            call(group.api(slot), "GET", &path, "").await,
+        );
+        assert_eq!(theirs.0, 200);
+        assert_eq!(theirs, ours, "{id}");
+    }
+    assert_eq!(
+        call(group.api(slot), "GET", "/items/_doc/d3", "").await.0,
+        404
+    );
+    assert_eq!(
+        call(group.api(slot), "GET", "/items/_count", "").await.1["count"],
+        12
+    );
+    // It is a full voter: without the old leader, it and the remaining
+    // founder elect a leader and commit a write.
+    group.apps[lead] = None;
+    let next = group.leader().await;
+    assert!(next == kept || next == slot);
+    let body = json!({"n": 200, "label": "after"}).to_string();
+    assert_eq!(
+        call(group.api(next), "PUT", "/items/_doc/after", &body)
+            .await
+            .0,
+        201
+    );
+    group.settled().await;
+    // What it learned survives a restart of the new member.
+    group.apps[slot] = None;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    group.start(slot);
+    group.start(lead);
+    group.settled().await;
+    let lead = group.leader().await;
+    for member in [kept, slot] {
+        assert_eq!(
+            call(group.api(member), "GET", "/items/_count", "").await.1["count"],
+            13
+        );
+        assert_eq!(
+            group.status(member).await["members"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+    // The lost member comes back after all, with its old directory. It was
+    // removed, so it cannot vote, lead or disturb the group.
+    let term = group.status(lead).await["term"].clone();
+    group.start(lost);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let after = group.status(lead).await;
+    assert_eq!((&after["role"], &after["term"]), (&json!("leader"), &term));
+    let stale = group.status(lost).await;
+    assert_eq!(stale["role"], "member");
+    let body = json!({"n": 300, "label": "stale"}).to_string();
+    assert_eq!(
+        call(group.api(lost), "PUT", "/items/_doc/stale", &body)
+            .await
+            .0,
+        503
+    );
+    assert_eq!(
+        call(group.api(lead), "PUT", "/items/_doc/last", &body)
+            .await
+            .0,
+        201
+    );
+    // An identity stays spent after its member is gone, also when it was
+    // the highest one.
+    let (_, extra) = group.joiner(5, &[lead, kept]);
+    for (body, expected) in [
+        (json!({"add": extra}), 200),
+        (json!({"remove": 5}), 200),
+        (json!({"add": extra}), 400),
+    ] {
+        let reply = call(group.api(lead), "POST", members, &body.to_string()).await;
+        assert_eq!(reply.0, expected, "{body} {}", reply.1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_member_that_lost_its_directory_cannot_return_as_itself() {
+    // A short log, so that a member that is far behind is offered the state.
+    let mut group = Group::new(3, 4);
+    for member in 0..3 {
+        group.start(member);
+    }
+    let lead = group.leader().await;
+    assert_eq!(call(group.api(lead), "PUT", "/items", MAPPING).await.0, 200);
+    group.seated().await;
+    group.settled().await;
+    let behind = (0..3).find(|member| *member != lead).unwrap();
+    let lost = (0..3)
+        .find(|member| *member != lead && *member != behind)
+        .unwrap();
+    // One write is acknowledged by the leader and the member that is lost
+    // afterwards. The third member never saw it.
+    group.apps[behind] = None;
+    let body = json!({"n": 1, "label": "acknowledged"}).to_string();
+    assert_eq!(
+        call(group.api(lead), "PUT", "/items/_doc/kept", &body)
+            .await
+            .0,
+        201
+    );
+    group.settled().await;
+    group.apps[lost] = None;
+    group.apps[lead] = None;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    fs::remove_dir_all(group.data(lost)).unwrap();
+    // It returns with its old file on an empty directory. It forgot its
+    // vote and its log. Together with the member that is behind it would
+    // form a majority that lacks the acknowledged write.
+    group.start(behind);
+    group.start(lost);
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_ne!(group.status(behind).await["role"], "leader");
+        assert_ne!(group.status(lost).await["role"], "leader");
+    }
+    assert_eq!(group.status(behind).await["rejected"], json!([lost + 1]));
+    let body = json!({"n": 2, "label": "refused"}).to_string();
+    assert_eq!(
+        call(group.api(behind), "PUT", "/items/_doc/other", &body)
+            .await
+            .0,
+        503
+    );
+    assert_eq!(
+        call(group.api(behind), "GET", "/items/_doc/kept", "")
+            .await
+            .0,
+        404
+    );
+    // With the old leader back, the two members that kept their state form
+    // the majority and the write is still there.
+    group.apps[lost] = None;
+    group.start(lead);
+    let next = group.leader().await;
+    group.settled().await;
+    for member in [lead, behind] {
+        assert_eq!(
+            call(group.api(member), "GET", "/items/_doc/kept", "")
+                .await
+                .0,
+            200
+        );
+    }
+    // Asking to join under the old identity does not help either. The
+    // group hands its state only to the process it recorded.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    fs::remove_dir_all(group.data(lost)).unwrap();
+    let mut file: Value = serde_json::from_slice(&fs::read(group.file(lost)).unwrap()).unwrap();
+    file["join"] = json!(true);
+    write_private(&group.file(lost), &file.to_string());
+    group.start(lost);
+    for n in 0..24 {
+        let body = json!({"n": n, "label": "later"}).to_string();
+        let path = format!("/items/_doc/later-{n}");
+        assert_eq!(call(group.api(next), "PUT", &path, &body).await.0, 201);
+    }
+    assert!(group.status(next).await["base"].as_u64().unwrap() > 0);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let stale = group.status(lost).await;
+    assert_eq!(
+        (&stale["applied"], &stale["voter"], &stale["adopted"]),
+        (&json!(0), &json!(false), &json!(0))
+    );
+    assert_eq!(group.status(next).await["rejected"], json!([lost + 1]));
+    assert_eq!(
+        call(group.api(lost), "GET", "/items/_doc/kept", "").await.0,
+        404
+    );
+    // The way back is a removal and a new identity.
+    group.apps[lost] = None;
+    let members = "/_rustsearch/cluster/members";
+    let removed = call(
+        group.api(next),
+        "POST",
+        members,
+        &json!({"remove": lost + 1}).to_string(),
+    )
+    .await;
+    assert_eq!(removed.0, 200, "{}", removed.1);
+    assert_eq!(group.status(next).await["rejected"], json!([]));
+    let (slot, own) = group.joiner(4, &[lead, behind]);
+    let added = call(
+        group.api(next),
+        "POST",
+        members,
+        &json!({"add": own}).to_string(),
+    )
+    .await;
+    assert_eq!(added.0, 200, "{}", added.1);
+    group.start(slot);
+    group.settled().await;
+    group.seated().await;
+    assert_eq!(
+        call(group.api(slot), "GET", "/items/_doc/kept", "").await.0,
+        200
+    );
 }
