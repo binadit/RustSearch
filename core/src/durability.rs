@@ -321,3 +321,37 @@ fn explicit_flush_syncs_without_publishing_a_new_commit() {
 
 #[cfg(unix)]
 mod automatic;
+
+#[test]
+fn chosen_term_survives_reopen_and_matches_between_copies() {
+    let types = || [("n".to_owned(), FieldType::Long)].into_iter().collect();
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    for dir in &dirs {
+        for term in [0, (1 << 52) + 1] {
+            assert!(matches!(
+                Index::create_with_term(dir.path(), types(), term),
+                Err(Error::Invalid(_))
+            ));
+        }
+        let start = Revision {
+            seq_no: 0,
+            primary_term: 77,
+        };
+        let index = Index::create_with_term(dir.path(), types(), 77).unwrap();
+        assert_eq!(index.clock(), start);
+        drop(index);
+        // Without the committed clock an empty index draws a new term here.
+        let index = Index::open(dir.path()).unwrap();
+        assert_eq!(index.clock(), start);
+        index
+            .write_versioned(vec![("a".into(), Some(json!({"n": 1})), 1)], false)
+            .unwrap();
+        assert_eq!(
+            index.last_revision(),
+            Some(Revision {
+                seq_no: 0,
+                primary_term: 77
+            })
+        );
+    }
+}

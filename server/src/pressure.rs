@@ -216,7 +216,7 @@ mod tests {
     #[tokio::test]
     async fn readable_during_saturation_and_after_recovery() {
         let dir = tempfile::tempdir().unwrap();
-        let c = load_catalog(dir.path(), None, None, None, false).unwrap();
+        let c = load_catalog(dir.path(), None, None, None, false, None).unwrap();
         let app = router(c.clone());
         let seed = Request::builder()
             .method("PUT")
@@ -259,7 +259,7 @@ mod tests {
     #[tokio::test]
     async fn last_slot_stays_available_to_search_during_indexing() {
         let dir = tempfile::tempdir().unwrap();
-        let c = load_catalog(dir.path(), None, None, None, false).unwrap();
+        let c = load_catalog(dir.path(), None, None, None, false, None).unwrap();
         let app = router(c.clone());
         let send = |method: &str, uri: &str, body: &'static str| {
             let req = Request::builder()
@@ -328,7 +328,7 @@ mod tests {
     #[tokio::test]
     async fn body_budget_refuses_before_dispatch_and_recovers() {
         let dir = tempfile::tempdir().unwrap();
-        let c = load_catalog(dir.path(), None, None, None, false).unwrap();
+        let c = load_catalog(dir.path(), None, None, None, false, None).unwrap();
         let app = router(c.clone());
         let send = |method: &str, uri: &str, body: &'static str| {
             let req = Request::builder()
@@ -385,7 +385,7 @@ mod tests {
         use flate2::{Compression, write::GzEncoder};
         use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
-        let c = load_catalog(dir.path(), None, None, None, false).unwrap();
+        let c = load_catalog(dir.path(), None, None, None, false, None).unwrap();
         let app = router(c.clone());
         let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
         let mut decoded = br#"{"title":"one"}"#.to_vec();
@@ -441,7 +441,7 @@ mod tests {
     #[tokio::test]
     async fn charges_survive_disconnect_until_the_worker_finishes() {
         let dir = tempfile::tempdir().unwrap();
-        let c = load_catalog(dir.path(), None, None, None, false).unwrap();
+        let c = load_catalog(dir.path(), None, None, None, false, None).unwrap();
         let app = router(c.clone());
         let slot = indexing(&c).unwrap_or_else(|_| panic!("missing capacity"));
         let first = c.waiting.charge(111).ok().unwrap();

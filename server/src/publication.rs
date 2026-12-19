@@ -66,6 +66,12 @@ impl Entry {
     pub(super) fn writer(&self) -> Result<MutexGuard<'_, ()>> {
         let guard = self.writes.lock().map_err(|_| ApiError::internal())?;
         self.confirm_current()?;
+        // Only a leader with nothing unresolved for this index may read
+        // the state it is about to derive a write from.
+        #[cfg(unix)]
+        if let Some(binding) = &self.cluster {
+            binding.admit()?;
+        }
         Ok(guard)
     }
 }

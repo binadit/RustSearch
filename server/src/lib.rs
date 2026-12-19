@@ -4,6 +4,8 @@ mod analyze;
 #[cfg(unix)]
 pub mod ballot;
 mod cat;
+#[cfg(unix)]
+mod cluster;
 mod compression;
 pub mod consensus;
 mod dashboard;
@@ -74,6 +76,7 @@ pub use verify::verify_index;
 use versions::Guard;
 
 type Result<T> = std::result::Result<T, ApiError>;
+#[derive(Debug)]
 struct ApiError(StatusCode, &'static str, String);
 fn invalid(message: &str) -> ApiError {
     ApiError(
@@ -204,6 +207,8 @@ struct Entry {
     current_sync: publication::Barrier,
     #[cfg(unix)]
     translog: Option<Mutex<translog::Translog>>,
+    #[cfg(unix)]
+    cluster: Option<cluster::Binding>,
 }
 
 #[cfg(unix)]
@@ -240,6 +245,8 @@ impl Entry {
             current_sync: Default::default(),
             #[cfg(unix)]
             translog: None,
+            #[cfg(unix)]
+            cluster: None,
         }
     }
 
@@ -278,6 +285,12 @@ impl Entry {
 
     // Called with the per-index writes mutex held.
     fn apply(&self, changes: Changes, partial: bool) -> Result<Vec<Option<String>>> {
+        // In a group the batch is applied by the member thread, here and
+        // on every other member, once a majority has logged it.
+        #[cfg(unix)]
+        if let Some(binding) = &self.cluster {
+            return binding.apply(self, &changes, partial);
+        }
         #[cfg(unix)]
         if let Some(log) = &self.translog {
             let mut log = log.lock().map_err(|_| ApiError::internal())?;
@@ -472,6 +485,9 @@ impl Drop for CatalogLock {
 }
 
 struct Catalog {
+    // Declared first so the member thread stops before any index closes.
+    #[cfg(unix)]
+    cluster: Option<cluster::Owner>,
     streams: streams::Registry,
     pits: pit::Registry,
     ingest: ingest::Pipelines,
@@ -540,7 +556,26 @@ pub fn translog_app(dir: &FsPath) -> std::result::Result<Router, Failure> {
     if cfg!(not(unix)) {
         return Err("the transaction log requires Unix".into());
     }
-    Ok(router(load_catalog(dir, None, None, None, true)?))
+    Ok(router(load_catalog(dir, None, None, None, true, None)?))
+}
+
+/// One member of a fixed local group that applies a write only after a
+/// majority logged it. Call inside a Tokio runtime. See docs/cluster.md.
+#[cfg(unix)]
+pub fn cluster_app(
+    dir: &FsPath,
+    file: &FsPath,
+    bind: Option<std::net::SocketAddr>,
+) -> std::result::Result<Router, Failure> {
+    let config = (cluster::Config::load(file)?, bind);
+    Ok(router(load_catalog(
+        dir,
+        None,
+        None,
+        None,
+        false,
+        Some(config),
+    )?))
 }
 
 /// Start or resume publication into a feed bound to this local catalog.
@@ -596,7 +631,9 @@ fn open_catalog(
     follow: Option<replication::Follower>,
     identity: Option<Vec<u8>>,
 ) -> std::result::Result<Router, Failure> {
-    Ok(router(load_catalog(dir, publish, follow, identity, false)?))
+    Ok(router(load_catalog(
+        dir, publish, follow, identity, false, None,
+    )?))
 }
 
 fn load_catalog(
@@ -605,6 +642,8 @@ fn load_catalog(
     follow: Option<replication::Follower>,
     identity: Option<Vec<u8>>,
     translog: bool,
+    #[cfg(unix)] cluster: Option<(cluster::Config, Option<std::net::SocketAddr>)>,
+    #[cfg(not(unix))] cluster: Option<()>,
 ) -> std::result::Result<Arc<Catalog>, Failure> {
     fs::create_dir_all(dir)?;
     let config = dir.join(".failover.json");
@@ -659,6 +698,25 @@ fn load_catalog(
     }
     // An earlier process may have stopped after a rename but before sync.
     publication::sync(dir)?;
+    #[cfg(not(unix))]
+    let _ = cluster;
+    #[cfg(unix)]
+    let member = match cluster {
+        Some((config, bind)) => {
+            let mut empty = true;
+            for entry in fs::read_dir(dir)? {
+                empty &= !entry?.file_name().to_string_lossy().starts_with("index-");
+            }
+            if !standalone || translog || !stream_paths.is_empty() {
+                return Err("--cluster excludes every other mode and data streams".into());
+            }
+            Some(cluster::prepare(dir, config, empty, bind)?)
+        }
+        None if dir.join(".consensus").symlink_metadata().is_ok() => {
+            return Err("directory belongs to a cluster member, start with --cluster".into());
+        }
+        None => None,
+    };
     let mut indices = HashMap::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -693,6 +751,10 @@ fn load_catalog(
         {
             publication::sync(&entry.path())?;
         }
+        #[cfg(unix)]
+        if let Some((handle, _)) = &member {
+            opened.cluster = Some(cluster::Binding::new(handle, name));
+        }
         indices.insert(name.to_owned(), opened);
     }
     if indices.len() + stream_paths.len() > 32 {
@@ -713,8 +775,16 @@ fn load_catalog(
             return Err("invalid stream binding or matching template".into());
         }
     }
-    let mirror = replication::Mirror::open(dir, publish, follow, !indices.is_empty())?;
+    let mut mirror = replication::Mirror::open(dir, publish, follow, !indices.is_empty())?;
+    #[cfg(unix)]
+    if member.is_some() {
+        mirror.restrict();
+    }
     let catalog = Arc::new(Catalog {
+        #[cfg(unix)]
+        cluster: member
+            .as_ref()
+            .map(|(handle, _)| cluster::Owner(handle.clone())),
         pits: Default::default(),
         ingest: ingest::Pipelines::load(dir)?,
         search_pipelines: search_pipeline::Pipelines::load(dir)?,
@@ -732,6 +802,10 @@ fn load_catalog(
         _lock: lock,
     });
     replication::start(&catalog)?;
+    #[cfg(unix)]
+    if let Some((handle, pending)) = member {
+        cluster::start(&catalog, &handle, pending)?;
+    }
     if let Some(marker) = mark_follower {
         replication::mark_follower(dir, &marker)?;
     }
@@ -995,6 +1069,38 @@ async fn handle(
                 action,
                 "_search" | "_count" | "_mget" | "_refresh" | "_explain"
             );
+        // A group orders index creation and deletion against every write.
+        let structural = action.is_empty() && matches!(method, Method::PUT | Method::DELETE);
+        #[cfg(unix)]
+        let cluster = catalog.cluster.as_ref().map(|owner| owner.0.clone());
+        #[cfg(unix)]
+        let (_shared_order, _exclusive_order) = match &cluster {
+            Some(_) if modifying && !(writing || structural) => {
+                return Err(cluster::unsupported());
+            }
+            Some(_) if headers.contains_key("x-rustsearch-import-id") => {
+                return Err(cluster::unsupported());
+            }
+            Some(group) if structural => (
+                None,
+                Some(group.order.write().map_err(|_| ApiError::internal())?),
+            ),
+            Some(group) if writing => (
+                Some(group.order.read().map_err(|_| ApiError::internal())?),
+                None,
+            ),
+            _ => (None, None),
+        };
+        #[cfg(not(unix))]
+        let _ = structural;
+        // The match above already limited a member to replicated writes.
+        #[cfg(unix)]
+        let _mark = if cluster.is_some() {
+            None
+        } else {
+            catalog.mirror.write_guard(modifying)?
+        };
+        #[cfg(not(unix))]
         let _mark = catalog.mirror.write_guard(modifying)?;
         // Ingest may take time. A deleted and recreated stream is a different target.
         let observed_stream = if writing {
@@ -1082,6 +1188,25 @@ async fn handle(
                 cancelled,
             )?)
             .into_response());
+        }
+        #[cfg(unix)]
+        if let Some(group) = &cluster
+            && action.is_empty()
+            && method == Method::DELETE
+        {
+            // The member thread removes the index on every member.
+            let term = catalog
+                .indices
+                .read()
+                .map_err(|_| ApiError::internal())?
+                .get(name)
+                .ok_or_else(missing)?
+                .read()?
+                .index
+                .clock()
+                .primary_term;
+            group.delete(name, term)?;
+            return Ok(Json(json!({"acknowledged":true})).into_response());
         }
         if action.is_empty() && method == Method::DELETE {
             let _creator = catalog.creating.lock().map_err(|_| ApiError::internal())?;
@@ -1250,6 +1375,24 @@ async fn handle(
                     return Err(invalid("this server supports up to 32 open indexes"));
                 }
                 drop(indices);
+                #[cfg(unix)]
+                if let Some(group) = &cluster {
+                    if !explicit {
+                        return Err(invalid(
+                            "create the index with explicit mappings before writing in cluster mode",
+                        ));
+                    }
+                    let Initial::Empty(schema, None) = initial_mapping(&bytes, None)? else {
+                        return Err(cluster::unsupported());
+                    };
+                    // The member thread takes the creation lock to apply it.
+                    drop(_creator);
+                    group.create(name, schema)?;
+                    return Ok(Json(
+                        json!({"acknowledged":true,"shards_acknowledged":true,"index":name}),
+                    )
+                    .into_response());
+                }
                 let mut template = catalog.templates.resolve(name)?;
                 let initial = match action {
                     "_doc" | "_create" => {

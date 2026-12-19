@@ -422,6 +422,33 @@ impl Index {
         Self::attach(tantivy::Index::open_in_dir(path)?, false)
     }
 
+    /// Create an empty index whose revision term the caller chose, and commit
+    /// that clock at once. Every reopen and every copy created from the same
+    /// term then reports identical revision tokens for identical writes.
+    pub fn create_with_term(
+        path: impl AsRef<Path>,
+        types: BTreeMap<String, FieldType>,
+        term: u64,
+    ) -> Result<Self> {
+        if !(1..=(1_u64 << 52)).contains(&term) {
+            return Err(Error::Invalid("term out of range".into()));
+        }
+        let mut index = Self::create(path, types)?;
+        index.term = term;
+        {
+            let mut guard = index.writer.lock().map_err(|_| Error::WriterUnavailable)?;
+            let writer = guard.as_mut().ok_or(Error::WriterUnavailable)?;
+            let payload = deletes::payload(index.clock(), &writer.deleted)?;
+            Self::commit_clock(&mut writer.inner, &payload)?;
+            writer.can_restore = false;
+        }
+        index
+            .reader
+            .reload()
+            .map_err(|_| Error::PublicationUncertain)?;
+        Ok(index)
+    }
+
     // Derive the mapping from Tantivy's committed schema, avoiding a second metadata file.
     fn attach(engine: tantivy::Index, can_restore: bool) -> Result<Self> {
         use tantivy::schema::FieldType as Kind;

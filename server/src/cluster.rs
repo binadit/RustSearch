@@ -1,0 +1,1107 @@
+//! Replicated writes for a fixed group of local server processes on Unix.
+//! Every member keeps a full copy. A write is applied, on every member and
+//! in one order, only after a majority made it durable in the consensus log.
+//! Peers talk over loopback TCP with a shared secret. There is no TLS.
+use crate::{
+    ApiError, Catalog, Changes, Entry, Result,
+    consensus::{self, Hard, Message, Node, NodeId, Position, store::Store},
+    invalid,
+    query::Schema,
+};
+use axum::http::StatusCode;
+use rustsearch_core::Index;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    io::{self, Write},
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, RwLock, Weak,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+type Failure = Box<dyn std::error::Error + Send + Sync>;
+
+const STORE: &str = ".consensus";
+const CURSOR: &str = ".cluster-applied";
+const TICK: Duration = Duration::from_millis(100);
+const COMMIT_WAIT: Duration = Duration::from_secs(10);
+/// One encoded command. A larger request is refused before it is proposed.
+pub(crate) const MAX_COMMAND: usize = 32 * 1024 * 1024;
+const MAX_FRAME: usize = MAX_COMMAND + 8 * 1024 * 1024;
+const BATCH: u8 = 1;
+const CREATE: u8 = 2;
+const DELETE: u8 = 3;
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Member {
+    id: NodeId,
+    peer: SocketAddr,
+    http: SocketAddr,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    group: String,
+    id: NodeId,
+    secret: String,
+    members: Vec<Member>,
+}
+
+pub struct Config {
+    group: [u8; 16],
+    id: NodeId,
+    secret: Vec<u8>,
+    members: Vec<Member>,
+}
+
+impl Config {
+    /// Read a private JSON file. Every address must be loopback.
+    pub fn load(path: &Path) -> std::result::Result<Self, Failure> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = path.symlink_metadata()?;
+        if !meta.is_file() || meta.mode() & 0o7777 != 0o600 || meta.len() > 65536 {
+            return Err("cluster file must be a regular file with mode 0600".into());
+        }
+        let file: File =
+            serde_json::from_slice(&fs::read(path)?).map_err(|_| "invalid cluster file")?;
+        let mut group = [0; 16];
+        if file.group.len() != 32 || !file.group.is_ascii() {
+            return Err("cluster group must be 32 hexadecimal digits".into());
+        }
+        for (byte, pair) in group.iter_mut().zip(file.group.as_bytes().chunks(2)) {
+            let text = std::str::from_utf8(pair)?;
+            *byte = u8::from_str_radix(text, 16).map_err(|_| "invalid cluster group")?;
+        }
+        let ids: Vec<_> = file.members.iter().map(|member| member.id).collect();
+        let mut addresses: Vec<_> = file
+            .members
+            .iter()
+            .flat_map(|member| [member.peer, member.http])
+            .collect();
+        addresses.sort();
+        addresses.dedup();
+        if group == [0; 16]
+            || file.secret.len() < 32
+            || file.secret.len() > 1024
+            || addresses.len() != 2 * ids.len()
+            || addresses
+                .iter()
+                .any(|a| !a.ip().is_loopback() || a.port() == 0)
+            || Node::restore(file.id, &ids, Hard::default(), Vec::new(), 0, 0).is_none()
+        {
+            return Err(
+                "cluster file needs a nonzero group, a secret of 32 to 1024 bytes and 1, 3, 5 or 7 members with distinct loopback addresses"
+                    .into(),
+            );
+        }
+        Ok(Self {
+            group,
+            id: file.id,
+            secret: file.secret.into_bytes(),
+            members: file.members,
+        })
+    }
+}
+
+fn unavailable(kind: &'static str, reason: String) -> ApiError {
+    ApiError(StatusCode::SERVICE_UNAVAILABLE, kind, reason)
+}
+
+fn uncertain() -> ApiError {
+    ApiError(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "publication_uncertain",
+        "the group has not confirmed this write, read the stored result from the leader before retrying"
+            .into(),
+    )
+}
+
+pub(crate) fn unsupported() -> ApiError {
+    invalid("this operation is not available in cluster mode")
+}
+
+#[derive(Serialize)]
+struct BatchRef<'a> {
+    term: u64,
+    before: u64,
+    partial: bool,
+    changes: &'a Changes,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Batch {
+    term: u64,
+    before: u64,
+    partial: bool,
+    changes: Changes,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Create {
+    term: u64,
+    schema: Schema,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Delete {
+    term: u64,
+}
+
+fn command(kind: u8, index: &str, body: &impl Serialize) -> Result<Vec<u8>> {
+    struct Limited(Vec<u8>);
+    impl Write for Limited {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            if data.len() > MAX_COMMAND - self.0.len() {
+                return Err(io::Error::other("command too large"));
+            }
+            self.0.extend_from_slice(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let name = u8::try_from(index.len()).map_err(|_| ApiError::internal())?;
+    let mut out = Limited(vec![kind, name]);
+    out.0.extend_from_slice(index.as_bytes());
+    serde_json::to_writer(&mut out, body).map_err(|_| {
+        ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "content_too_long_exception",
+            "request exceeds the replicated command limit".into(),
+        )
+    })?;
+    Ok(out.0)
+}
+
+/// Kind, index name and JSON body of a logged command.
+fn header(payload: &[u8]) -> Option<(u8, &str, &[u8])> {
+    let (&kind, rest) = payload.split_first()?;
+    let (&length, rest) = rest.split_first()?;
+    let (name, body) = rest.split_at_checked(usize::from(length))?;
+    Some((kind, std::str::from_utf8(name).ok()?, body))
+}
+
+enum Outcome {
+    Batch(Vec<Option<String>>),
+    Done,
+    Refused(ApiError),
+    /// Never logged, or another entry took its position. It cannot apply.
+    Lost,
+}
+
+enum Event {
+    Message(NodeId, Message),
+    Propose {
+        term: u64,
+        payload: Vec<u8>,
+        reply: mpsc::Sender<Outcome>,
+    },
+    Stop,
+}
+
+#[derive(Default)]
+struct Shared {
+    term: u64,
+    leading: bool,
+    leader: Option<NodeId>,
+    commit: u64,
+    applied: u64,
+    last: u64,
+    // Logged commands not yet applied, by index name. Empty names count
+    // commands that change the set of indexes and block every write.
+    pending: HashMap<String, usize>,
+    failed: bool,
+}
+
+pub(crate) struct Handle {
+    id: NodeId,
+    members: Vec<Member>,
+    events: mpsc::SyncSender<Event>,
+    shared: Mutex<Shared>,
+    /// Document writes share this lock. Index creation and deletion take it
+    /// exclusively, before any catalog lock, for the whole request.
+    pub(crate) order: RwLock<()>,
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+}
+
+/// Stops the member when the catalog that owns it goes away.
+pub(crate) struct Owner(pub(crate) Arc<Handle>);
+impl Drop for Owner {
+    fn drop(&mut self) {
+        for task in self
+            .0
+            .tasks
+            .lock()
+            .map(|mut t| std::mem::take(&mut *t))
+            .unwrap_or_default()
+        {
+            task.abort();
+        }
+        let _ = self.0.events.send(Event::Stop);
+        let thread = self.0.thread.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(thread) = thread
+            && thread.thread().id() != std::thread::current().id()
+        {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// What an index needs to route its writes through the group.
+pub(crate) struct Binding {
+    handle: Arc<Handle>,
+    name: String,
+    // Leader term observed when the writer took the per-index guard.
+    term: AtomicU64,
+}
+
+impl Binding {
+    pub(crate) fn new(handle: &Arc<Handle>, name: &str) -> Self {
+        Self {
+            handle: handle.clone(),
+            name: name.to_owned(),
+            term: AtomicU64::new(0),
+        }
+    }
+
+    /// Called with the per-index write guard held, before reading any state.
+    pub(crate) fn admit(&self) -> Result<()> {
+        self.term
+            .store(self.handle.gate(&self.name)?, Ordering::Release);
+        Ok(())
+    }
+
+    pub(crate) fn apply(
+        &self,
+        entry: &Entry,
+        changes: &Changes,
+        partial: bool,
+    ) -> Result<Vec<Option<String>>> {
+        let clock = entry.read()?.index.clock();
+        let body = BatchRef {
+            term: clock.primary_term,
+            before: clock.seq_no,
+            partial,
+            changes,
+        };
+        let payload = command(BATCH, &self.name, &body)?;
+        match self
+            .handle
+            .submit(self.term.load(Ordering::Acquire), payload)?
+        {
+            Outcome::Batch(result) => Ok(result),
+            _ => Err(ApiError::internal()),
+        }
+    }
+}
+
+impl Handle {
+    fn address(&self, id: NodeId) -> Option<SocketAddr> {
+        self.members
+            .iter()
+            .find(|member| member.id == id)
+            .map(|member| member.http)
+    }
+
+    /// Admit a write to this index only on a leader with nothing unresolved
+    /// for it. Returns the term the proposal must still hold.
+    fn gate(&self, index: &str) -> Result<u64> {
+        let shared = self.shared.lock().map_err(|_| ApiError::internal())?;
+        if shared.failed {
+            return Err(unavailable(
+                "cluster_member_failed",
+                "this member stopped applying the log, restart it".into(),
+            ));
+        }
+        if !shared.leading {
+            let hint = shared
+                .leader
+                .and_then(|id| self.address(id))
+                .map_or("no leader is known yet".into(), |address| {
+                    format!("send writes to the leader at http://{address}")
+                });
+            return Err(unavailable("cluster_not_leader", hint));
+        }
+        if shared.pending.contains_key(index) || shared.pending.contains_key("") {
+            return Err(unavailable(
+                "cluster_write_pending",
+                "an earlier write to this index is not resolved yet".into(),
+            ));
+        }
+        Ok(shared.term)
+    }
+
+    fn submit(&self, term: u64, payload: Vec<u8>) -> Result<Outcome> {
+        let (reply, outcome) = mpsc::channel();
+        let event = Event::Propose {
+            term,
+            payload,
+            reply,
+        };
+        self.events.try_send(event).map_err(|_| {
+            ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                "busy",
+                "the member is busy".into(),
+            )
+        })?;
+        match outcome.recv_timeout(COMMIT_WAIT) {
+            Ok(Outcome::Refused(error)) => Err(error),
+            Ok(Outcome::Lost) => Err(unavailable(
+                "cluster_not_leader",
+                "leadership changed before the write was confirmed, it was not applied".into(),
+            )),
+            Ok(done) => Ok(done),
+            // Still waiting for a majority, or this member stopped with
+            // the command in its log. Another leader may yet commit it.
+            Err(_) => Err(uncertain()),
+        }
+    }
+
+    pub(crate) fn create(&self, index: &str, schema: Schema) -> Result<()> {
+        let term = (getrandom::u64().map_err(|_| ApiError::internal())? >> 12) + 1;
+        let payload = command(CREATE, index, &Create { term, schema })?;
+        self.submit(self.gate(index)?, payload).map(|_| ())
+    }
+
+    pub(crate) fn delete(&self, index: &str, term: u64) -> Result<()> {
+        let payload = command(DELETE, index, &Delete { term })?;
+        self.submit(self.gate(index)?, payload).map(|_| ())
+    }
+
+    pub(crate) fn status(&self) -> serde_json::Value {
+        let Ok(shared) = self.shared.lock() else {
+            return serde_json::json!({"role":"member","error":true});
+        };
+        let leader = shared.leader.and_then(|id| self.address(id));
+        serde_json::json!({
+            "role": if shared.leading { "leader" } else { "member" },
+            "member": self.id,
+            "term": shared.term,
+            "leader": leader.map(|address| format!("http://{address}")),
+            "commit": shared.commit,
+            "applied": shared.applied,
+            "last": shared.last,
+            "error": shared.failed,
+        })
+    }
+}
+
+fn read_cursor(path: &Path) -> io::Result<u64> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let valid = bytes.len() == 12 && crc32fast::hash(&bytes[..8]).to_be_bytes() == bytes[8..];
+    let index: [u8; 8] = bytes
+        .get(..8)
+        .filter(|_| valid)
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid apply cursor"))?;
+    Ok(u64::from_be_bytes(index))
+}
+
+/// The cursor may trail the catalog. It must never run ahead of it.
+fn write_cursor(dir: &Path, index: u64, publish: bool) -> io::Result<()> {
+    let mut file = tempfile::Builder::new()
+        .prefix(".pending-")
+        .tempfile_in(dir)?;
+    file.write_all(&index.to_be_bytes())?;
+    file.write_all(&crc32fast::hash(&index.to_be_bytes()).to_be_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist(dir.join(CURSOR))?;
+    if publish {
+        crate::publication::sync(dir)?;
+    }
+    Ok(())
+}
+
+/// Everything the member thread owns.
+pub(crate) struct Pending {
+    node: Node,
+    store: Store,
+    inbox: mpsc::Receiver<Event>,
+    listener: std::net::TcpListener,
+    config: Config,
+}
+
+/// Open or bootstrap the durable member state before any index is loaded.
+pub(crate) fn prepare(
+    dir: &Path,
+    config: Config,
+    empty: bool,
+    bind: Option<SocketAddr>,
+) -> std::result::Result<(Arc<Handle>, Pending), Failure> {
+    let own = config.members.iter().find(|member| member.id == config.id);
+    if bind.is_some_and(|bind| own.is_none_or(|member| member.http != bind)) {
+        return Err("--bind must equal this member's http address in the cluster file".into());
+    }
+    let path = dir.join(STORE);
+    let (store, hard, log) = if path.symlink_metadata().is_ok() {
+        Store::open(&path, config.group, config.id)
+            .map_err(|_| "consensus state is damaged, in use or belongs to another member")?
+    } else {
+        // Copies must start equal. Only an empty catalog can join a new group.
+        if !empty || dir.join(CURSOR).symlink_metadata().is_ok() {
+            return Err("a new cluster member needs an empty data directory".into());
+        }
+        let staging = tempfile::Builder::new()
+            .prefix(".consensus-")
+            .tempdir_in(dir)?;
+        drop(Store::initialize(staging.path(), config.group, config.id)?);
+        fs::rename(staging.path(), &path)?;
+        drop(staging.keep());
+        crate::publication::sync(dir)?;
+        Store::open(&path, config.group, config.id)?
+    };
+    let applied = read_cursor(&dir.join(CURSOR))?;
+    let ids: Vec<_> = config.members.iter().map(|member| member.id).collect();
+    let seed = getrandom::u64().map_err(|_| "entropy unavailable")?;
+    let node = Node::restore(config.id, &ids, hard, log, applied, seed)
+        .ok_or("consensus state does not match the cluster file or the apply cursor")?;
+    let own = config
+        .members
+        .iter()
+        .find(|member| member.id == config.id)
+        .ok_or("missing own member")?;
+    let listener = std::net::TcpListener::bind(own.peer)?;
+    listener.set_nonblocking(true)?;
+    let (events, inbox) = mpsc::sync_channel(4096);
+    let handle = Arc::new(Handle {
+        id: config.id,
+        members: config.members.clone(),
+        events,
+        shared: Mutex::new(Shared {
+            term: hard.term,
+            applied,
+            commit: applied,
+            ..Shared::default()
+        }),
+        order: RwLock::new(()),
+        thread: Mutex::new(None),
+        tasks: Mutex::new(Vec::new()),
+    });
+    Ok((
+        handle,
+        Pending {
+            node,
+            store,
+            inbox,
+            listener,
+            config,
+        },
+    ))
+}
+
+/// Start the member once the catalog exists. Requires a Tokio runtime.
+pub(crate) fn start(
+    catalog: &Arc<Catalog>,
+    handle: &Arc<Handle>,
+    pending: Pending,
+) -> std::result::Result<(), Failure> {
+    let Pending {
+        node,
+        store,
+        inbox,
+        listener,
+        config,
+    } = pending;
+    let config = Arc::new(config);
+    let mut tasks = Vec::new();
+    let mut outbound = BTreeMap::new();
+    for member in config
+        .members
+        .iter()
+        .filter(|member| member.id != config.id)
+    {
+        let (sender, queue) = tokio::sync::mpsc::channel(256);
+        outbound.insert(member.id, sender);
+        tasks.push(tokio::spawn(dial(config.clone(), *member, queue)));
+    }
+    let listener = tokio::net::TcpListener::from_std(listener)?;
+    tasks.push(tokio::spawn(accept(
+        config.clone(),
+        listener,
+        handle.events.clone(),
+    )));
+    *handle.tasks.lock().map_err(|_| "task registry")? = tasks;
+    let member = Runner {
+        node,
+        store,
+        catalog: Arc::downgrade(catalog),
+        handle: handle.clone(),
+        outbound,
+        waiting: BTreeMap::new(),
+        dir: catalog.dir.clone(),
+    };
+    let thread = std::thread::Builder::new()
+        .name("consensus".into())
+        .spawn(move || member.run(inbox))?;
+    *handle.thread.lock().map_err(|_| "thread registry")? = Some(thread);
+    Ok(())
+}
+
+fn hello(config: &Config, to: NodeId) -> Vec<u8> {
+    let mut bytes = b"RSP1".to_vec();
+    bytes.extend_from_slice(&config.group);
+    bytes.push(config.id);
+    bytes.push(to);
+    bytes.extend_from_slice(&(config.secret.len() as u16).to_be_bytes());
+    bytes.extend_from_slice(&config.secret);
+    bytes
+}
+
+fn welcome(id: NodeId) -> [u8; 5] {
+    [b'R', b'S', b'W', b'1', id]
+}
+
+async fn dial(
+    config: Arc<Config>,
+    member: Member,
+    mut queue: tokio::sync::mpsc::Receiver<Vec<u8>>,
+) {
+    loop {
+        let connected = tokio::time::timeout(
+            Duration::from_secs(1),
+            tokio::net::TcpStream::connect(member.peer),
+        )
+        .await;
+        let Ok(Ok(mut stream)) = connected else {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            // Election messages go stale quickly. Do not replay a backlog.
+            while queue.try_recv().is_ok() {}
+            continue;
+        };
+        let _ = stream.set_nodelay(true);
+        // Dialing a loopback port nobody listens on can connect a socket to
+        // itself. Require the answer only the intended member gives.
+        let mut answer = [0; 5];
+        let greeted = stream.write_all(&hello(&config, member.id)).await.is_ok()
+            && matches!(
+                tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut answer)).await,
+                Ok(Ok(_))
+            )
+            && answer == welcome(member.id);
+        if !greeted {
+            drop(stream);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            continue;
+        }
+        while let Some(frame) = queue.recv().await {
+            let length = (frame.len() as u32).to_be_bytes();
+            if stream.write_all(&length).await.is_err() || stream.write_all(&frame).await.is_err() {
+                break;
+            }
+        }
+        if queue.is_closed() {
+            return;
+        }
+    }
+}
+
+async fn accept(
+    config: Arc<Config>,
+    listener: tokio::net::TcpListener,
+    events: mpsc::SyncSender<Event>,
+) {
+    let mut connections = tokio::task::JoinSet::new();
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            continue;
+        };
+        // Dropping the set with this task closes every accepted connection.
+        while connections.try_join_next().is_some() {}
+        if connections.len() < 64 {
+            connections.spawn(receive(config.clone(), stream, events.clone()));
+        }
+    }
+}
+
+async fn receive(
+    config: Arc<Config>,
+    mut stream: tokio::net::TcpStream,
+    events: mpsc::SyncSender<Event>,
+) {
+    use subtle::ConstantTimeEq;
+    let expected = hello(&config, config.id);
+    let mut greeting = vec![0; expected.len()];
+    let read = tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut greeting));
+    if !matches!(read.await, Ok(Ok(_))) {
+        return;
+    }
+    // Everything but the sender must match, compared without early exit.
+    let from = greeting[20];
+    greeting[20] = config.id;
+    let known = config.members.iter().any(|m| m.id == from) && from != config.id;
+    if !bool::from(greeting.ct_eq(&expected)) || !known {
+        return;
+    }
+    if stream.write_all(&welcome(config.id)).await.is_err() {
+        return;
+    }
+    loop {
+        let mut length = [0; 4];
+        if stream.read_exact(&mut length).await.is_err() {
+            return;
+        }
+        let length = u32::from_be_bytes(length) as usize;
+        if length > MAX_FRAME {
+            return;
+        }
+        let mut frame = vec![0; length];
+        if stream.read_exact(&mut frame).await.is_err() {
+            return;
+        }
+        let Some(message) = decode(&frame) else {
+            return;
+        };
+        // A full inbox drops the message. The protocol tolerates loss.
+        if let Err(mpsc::TrySendError::Disconnected(_)) =
+            events.try_send(Event::Message(from, message))
+        {
+            return;
+        }
+    }
+}
+
+fn encode(message: &Message) -> Vec<u8> {
+    let mut out = Vec::new();
+    let number = |out: &mut Vec<u8>, value: u64| out.extend_from_slice(&value.to_be_bytes());
+    match message {
+        Message::RequestVote { term, last } => {
+            out.push(1);
+            number(&mut out, *term);
+            number(&mut out, last.term);
+            number(&mut out, last.index);
+        }
+        Message::Vote { term, granted } => {
+            out.push(2);
+            number(&mut out, *term);
+            out.push(u8::from(*granted));
+        }
+        Message::Append {
+            term,
+            previous,
+            entries,
+            commit,
+        } => {
+            out.push(3);
+            number(&mut out, *term);
+            number(&mut out, previous.term);
+            number(&mut out, previous.index);
+            number(&mut out, *commit);
+            number(&mut out, entries.len() as u64);
+            for entry in entries {
+                number(&mut out, entry.term);
+                number(&mut out, entry.payload.len() as u64);
+                out.extend_from_slice(&entry.payload);
+            }
+        }
+        Message::Appended {
+            term,
+            matched,
+            hint,
+        } => {
+            out.push(4);
+            number(&mut out, *term);
+            out.push(u8::from(matched.is_some()));
+            number(&mut out, matched.unwrap_or(0));
+            number(&mut out, *hint);
+        }
+    }
+    out
+}
+
+fn decode(frame: &[u8]) -> Option<Message> {
+    struct Reader<'a>(&'a [u8]);
+    impl<'a> Reader<'a> {
+        fn take(&mut self, count: usize) -> Option<&'a [u8]> {
+            let (head, tail) = self.0.split_at_checked(count)?;
+            self.0 = tail;
+            Some(head)
+        }
+        fn number(&mut self) -> Option<u64> {
+            Some(u64::from_be_bytes(self.take(8)?.try_into().ok()?))
+        }
+        fn flag(&mut self) -> Option<bool> {
+            match self.take(1)? {
+                [0] => Some(false),
+                [1] => Some(true),
+                _ => None,
+            }
+        }
+    }
+    let (&kind, rest) = frame.split_first()?;
+    let mut input = Reader(rest);
+    let term = input.number()?;
+    let message = match kind {
+        1 => Message::RequestVote {
+            term,
+            last: Position {
+                term: input.number()?,
+                index: input.number()?,
+            },
+        },
+        2 => Message::Vote {
+            term,
+            granted: input.flag()?,
+        },
+        3 => {
+            let previous = Position {
+                term: input.number()?,
+                index: input.number()?,
+            };
+            let commit = input.number()?;
+            let count = input.number()?;
+            let mut entries = Vec::new();
+            for _ in 0..count {
+                let term = input.number()?;
+                let length = usize::try_from(input.number()?).ok()?;
+                entries.push(consensus::Entry {
+                    term,
+                    payload: input.take(length)?.to_vec(),
+                });
+            }
+            Message::Append {
+                term,
+                previous,
+                entries,
+                commit,
+            }
+        }
+        4 => {
+            let matched = input.flag()?;
+            let index = input.number()?;
+            Message::Appended {
+                term,
+                matched: matched.then_some(index),
+                hint: input.number()?,
+            }
+        }
+        _ => return None,
+    };
+    input.0.is_empty().then_some(message)
+}
+
+struct Runner {
+    node: Node,
+    store: Store,
+    catalog: Weak<Catalog>,
+    handle: Arc<Handle>,
+    outbound: BTreeMap<NodeId, tokio::sync::mpsc::Sender<Vec<u8>>>,
+    // Proposals made here, by log index, with the term they were given.
+    waiting: BTreeMap<u64, (u64, mpsc::Sender<Outcome>)>,
+    dir: PathBuf,
+}
+
+/// The member cannot continue. Its copy may no longer follow the log.
+struct Fatal;
+
+impl Runner {
+    fn run(mut self, inbox: mpsc::Receiver<Event>) {
+        let mut next_tick = Instant::now() + TICK;
+        let mut applied = self.node.commit();
+        loop {
+            let now = Instant::now();
+            let ready = if now >= next_tick {
+                next_tick = now + TICK;
+                self.node.tick()
+            } else {
+                match inbox.recv_timeout(next_tick - now) {
+                    Ok(Event::Message(from, message)) => self.node.step(from, message),
+                    Ok(Event::Propose {
+                        term,
+                        payload,
+                        reply,
+                    }) => {
+                        // The caller read its state under another term.
+                        if self.node.hard().term != term {
+                            let _ = reply.send(Outcome::Lost);
+                            continue;
+                        }
+                        let Ok((position, ready)) = self.node.propose(payload) else {
+                            let _ = reply.send(Outcome::Lost);
+                            continue;
+                        };
+                        self.waiting.insert(position.index, (position.term, reply));
+                        ready
+                    }
+                    Ok(Event::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                }
+            };
+            if self.store.persist(&self.node, &ready).is_err() {
+                eprintln!("RustSearch cluster member could not persist its log and stopped");
+                return self.fail();
+            }
+            for (to, message) in &ready.messages {
+                if let Some(queue) = self.outbound.get(to) {
+                    let _ = queue.try_send(encode(message));
+                }
+            }
+            // Release callers whose position was replaced before anything
+            // that may need the locks they hold is applied.
+            let log = self.node.log();
+            self.waiting.retain(|index, (term, reply)| {
+                let kept = log.get(*index as usize - 1).map(|entry| entry.term) == Some(*term);
+                if !kept {
+                    let _ = reply.send(Outcome::Lost);
+                }
+                kept
+            });
+            for (index, entry) in ready.committed {
+                let Some(catalog) = self.catalog.upgrade() else {
+                    return;
+                };
+                let Ok(outcome) = apply(&catalog, &self.handle, &entry.payload) else {
+                    eprintln!(
+                        "RustSearch cluster member could not apply a committed entry and stopped"
+                    );
+                    return self.fail();
+                };
+                let structural = header(&entry.payload).is_some_and(|(kind, ..)| kind != BATCH);
+                if write_cursor(&self.dir, index, structural).is_err() {
+                    return self.fail();
+                }
+                applied = index;
+                if let Some((_, reply)) = self.waiting.remove(&index) {
+                    let _ = reply.send(outcome);
+                }
+            }
+            self.publish(applied);
+        }
+    }
+
+    fn fail(&mut self) {
+        if let Ok(mut shared) = self.handle.shared.lock() {
+            shared.failed = true;
+            shared.leading = false;
+        }
+        self.waiting.clear();
+    }
+
+    fn publish(&self, applied: u64) {
+        let mut pending = HashMap::new();
+        for entry in &self.node.log()[applied as usize..] {
+            if let Some((kind, name, _)) = header(&entry.payload) {
+                let key = if kind == BATCH { name } else { "" };
+                *pending.entry(key.to_owned()).or_insert(0) += 1;
+                if kind != BATCH {
+                    *pending.entry(name.to_owned()).or_insert(0) += 1;
+                }
+            }
+        }
+        if let Ok(mut shared) = self.handle.shared.lock() {
+            shared.term = self.node.hard().term;
+            shared.leading = self.node.is_leader();
+            shared.leader = self.node.leader();
+            shared.commit = self.node.commit();
+            shared.applied = applied;
+            shared.last = self.node.log().len() as u64;
+            shared.pending = pending;
+        }
+    }
+}
+
+fn apply(
+    catalog: &Arc<Catalog>,
+    handle: &Arc<Handle>,
+    payload: &[u8],
+) -> std::result::Result<Outcome, Fatal> {
+    if payload.is_empty() {
+        return Ok(Outcome::Done);
+    }
+    let (kind, name, body) = header(payload).ok_or(Fatal)?;
+    if !crate::valid_name(name) {
+        return Err(Fatal);
+    }
+    let refused = |error: ApiError| Ok(Outcome::Refused(error));
+    let changed = || crate::conflict();
+    match kind {
+        BATCH => {
+            let batch: Batch = serde_json::from_slice(body).map_err(|_| Fatal)?;
+            let indices = catalog.indices.read().map_err(|_| Fatal)?;
+            let Some(entry) = indices.get(name) else {
+                return refused(changed());
+            };
+            let clock = entry.read().map_err(|_| Fatal)?.index.clock();
+            if clock.primary_term != batch.term || clock.seq_no > batch.before {
+                // Another incarnation of the name, or a batch already applied
+                // before this member restarted.
+                return refused(changed());
+            }
+            if clock.seq_no < batch.before {
+                return Err(Fatal);
+            }
+            let mut attempts = 0;
+            loop {
+                match entry.apply_unlogged(batch.changes.clone(), batch.partial) {
+                    Ok(result) => return Ok(Outcome::Batch(result)),
+                    // Deletion history expires by local time. Wait it out so
+                    // every member reaches the same result.
+                    Err(error) if error.0 == StatusCode::TOO_MANY_REQUESTS && attempts < 90 => {
+                        attempts += 1;
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                    Err(error) if error.0 == StatusCode::BAD_REQUEST => return refused(error),
+                    Err(_) => return Err(Fatal),
+                }
+            }
+        }
+        CREATE => {
+            let create: Create = serde_json::from_slice(body).map_err(|_| Fatal)?;
+            let _creator = catalog.creating.lock().map_err(|_| Fatal)?;
+            let mut indices = catalog.indices.write().map_err(|_| Fatal)?;
+            if indices.contains_key(name) {
+                return refused(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "resource_already_exists_exception",
+                    "index already exists".into(),
+                ));
+            }
+            if indices.len() >= 32 {
+                return refused(invalid("this server supports up to 32 open indexes"));
+            }
+            let dest = catalog.dir.join(format!("index-{name}"));
+            let build = || -> Result<Entry> {
+                let staging = tempfile::Builder::new()
+                    .prefix(".creating-")
+                    .tempdir_in(&catalog.dir)?;
+                drop(Index::create_with_term(
+                    staging.path(),
+                    create.schema.clone(),
+                    create.term,
+                )?);
+                crate::sync_directory(staging.path())?;
+                fs::rename(staging.path(), &dest)?;
+                let mut entry = Entry::open(&dest)?;
+                entry.cluster = Some(Binding::new(handle, name));
+                Ok(entry)
+            };
+            match build() {
+                Ok(entry) => {
+                    indices.insert(name.to_owned(), entry);
+                    catalog.namespace.confirm(&catalog.dir).map_err(|_| Fatal)?;
+                    Ok(Outcome::Done)
+                }
+                Err(error) if error.0 == StatusCode::BAD_REQUEST => refused(error),
+                Err(_) => Err(Fatal),
+            }
+        }
+        DELETE => {
+            let delete: Delete = serde_json::from_slice(body).map_err(|_| Fatal)?;
+            let _creator = catalog.creating.lock().map_err(|_| Fatal)?;
+            let mut indices = catalog.indices.write().map_err(|_| Fatal)?;
+            let current = match indices.get(name) {
+                Some(entry) => entry.read().map_err(|_| Fatal)?.index.clock().primary_term,
+                None => return refused(changed()),
+            };
+            if current != delete.term {
+                return refused(changed());
+            }
+            let trash = tempfile::Builder::new()
+                .prefix(".deleted-")
+                .tempdir_in(&catalog.dir)
+                .map_err(|_| Fatal)?;
+            fs::rename(catalog.dir.join(format!("index-{name}")), trash.path())
+                .map_err(|_| Fatal)?;
+            catalog.pits.invalidate(name);
+            indices.remove(name);
+            catalog.namespace.confirm(&catalog.dir).map_err(|_| Fatal)?;
+            drop(indices);
+            if trash.close().is_err() {
+                eprintln!("unable to reclaim a deleted index directory");
+            }
+            Ok(Outcome::Done)
+        }
+        _ => Err(Fatal),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::consensus::Entry;
+
+    #[test]
+    fn peer_messages_round_trip_and_reject_trailing_or_short_input() {
+        let entry = |term, text: &str| Entry {
+            term,
+            payload: text.as_bytes().to_vec(),
+        };
+        let last = Position { term: 3, index: 9 };
+        let messages = [
+            Message::RequestVote { term: 4, last },
+            Message::Vote {
+                term: 4,
+                granted: true,
+            },
+            Message::Append {
+                term: 5,
+                previous: last,
+                entries: vec![entry(4, "one"), entry(5, ""), entry(5, "three")],
+                commit: 8,
+            },
+            Message::Appended {
+                term: 5,
+                matched: Some(12),
+                hint: 0,
+            },
+            Message::Appended {
+                term: 5,
+                matched: None,
+                hint: 7,
+            },
+        ];
+        for message in messages {
+            let bytes = encode(&message);
+            assert_eq!(decode(&bytes), Some(message));
+            for cut in 0..bytes.len() {
+                assert_eq!(decode(&bytes[..cut]), None);
+            }
+            let mut longer = bytes.clone();
+            longer.push(0);
+            assert_eq!(decode(&longer), None);
+        }
+        assert_eq!(decode(&[9, 0, 0, 0, 0, 0, 0, 0, 1]), None);
+        assert_eq!(decode(&[2, 0, 0, 0, 0, 0, 0, 0, 1, 2]), None);
+    }
+
+    #[test]
+    fn commands_carry_their_index_and_respect_the_limit() {
+        let payload = command(DELETE, "items", &Delete { term: 7 }).unwrap();
+        let (kind, name, body) = header(&payload).unwrap();
+        assert_eq!((kind, name), (DELETE, "items"));
+        assert_eq!(serde_json::from_slice::<Delete>(body).unwrap().term, 7);
+        assert!(header(&[BATCH]).is_none());
+        assert!(header(&[BATCH, 4, b'a']).is_none());
+        let large = vec![(
+            "a".to_owned(),
+            Some(serde_json::json!("x".repeat(MAX_COMMAND))),
+            1,
+        )];
+        let body = BatchRef {
+            term: 1,
+            before: 0,
+            partial: false,
+            changes: &large,
+        };
+        assert_eq!(
+            command(BATCH, "items", &body).unwrap_err().0,
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+    }
+}

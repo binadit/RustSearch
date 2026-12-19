@@ -70,7 +70,7 @@ struct Feed {
     error: AtomicBool,
     writes: AtomicU64,
 }
-pub(super) struct Mirror(Option<Feed>);
+pub(super) struct Mirror(Option<Feed>, bool);
 pub(super) struct Dirty<'a>(&'a AtomicU64);
 impl Drop for Dirty<'_> {
     fn drop(&mut self) {
@@ -87,7 +87,7 @@ impl Mirror {
         let identified = matches!(publish, Some(Publisher::Identified(_)));
         let mut publisher_id = None;
         let (dir, primary, bound) = match (publish, follow) {
-            (None, None) => return Ok(Self(None)),
+            (None, None) => return Ok(Self(None, false)),
             (Some(Publisher::Legacy(d)), None) => (d, true, false),
             (Some(Publisher::Bound(d) | Publisher::Identified(d)), None) => (d, true, true),
             (None, Some(f)) if !existing => {
@@ -115,18 +115,30 @@ impl Mirror {
         } else {
             None
         };
-        Ok(Self(Some(Feed {
-            dir,
-            primary,
-            _lock: lock,
-            publisher_id,
-            generation: Mutex::default(),
-            storage: Mutex::default(),
-            error: AtomicBool::new(false),
-            writes: AtomicU64::new(1),
-        })))
+        Ok(Self(
+            Some(Feed {
+                dir,
+                primary,
+                _lock: lock,
+                publisher_id,
+                generation: Mutex::default(),
+                storage: Mutex::default(),
+                error: AtomicBool::new(false),
+                writes: AtomicU64::new(1),
+            }),
+            false,
+        ))
+    }
+    /// A cluster member accepts only the writes its group can order.
+    #[cfg(unix)]
+    pub fn restrict(&mut self) {
+        self.1 = true;
     }
     pub fn require_writer(&self) -> Result<()> {
+        #[cfg(unix)]
+        if self.1 {
+            return Err(crate::cluster::unsupported());
+        }
         match &self.0 {
             Some(f) if !f.primary => Err(ApiError(
                 StatusCode::FORBIDDEN,
@@ -147,6 +159,10 @@ impl Mirror {
     }
 }
 pub(super) async fn status(State(c): State<Arc<Catalog>>) -> Json<Value> {
+    #[cfg(unix)]
+    if let Some(owner) = &c.cluster {
+        return Json(owner.0.status());
+    }
     let Some(f) = &c.mirror.0 else {
         return Json(json!({"role":"standalone"}));
     };

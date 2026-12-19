@@ -305,7 +305,7 @@
     "/_rustsearch/replication": {
       "get": {
         "operationId": "replicationStatus",
-        "summary": "Read replication role and latest snapshot status",
+        "summary": "Read replication role and latest snapshot or write group status",
         "x-required-grant": "admin",
         "description": "Required grant when authentication is enabled: admin.",
         "responses": {
@@ -359,8 +359,17 @@
           "403": {
             "$ref": "#/components/responses/Error403"
           },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
           "413": {
             "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -368,14 +377,8 @@
           "500": {
             "$ref": "#/components/responses/Error500"
           },
-          "408": {
-            "$ref": "#/components/responses/Error408"
-          },
-          "415": {
-            "$ref": "#/components/responses/Error415"
-          },
-          "406": {
-            "$ref": "#/components/responses/Error406"
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
           }
         },
         "requestBody": {
@@ -453,14 +456,17 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
           "429": {
             "$ref": "#/components/responses/Error429"
           },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
-          "406": {
-            "$ref": "#/components/responses/Error406"
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
           }
         },
         "parameters": [
@@ -924,6 +930,9 @@
               }
             }
           },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
           "409": {
             "$ref": "#/components/responses/RevisionConflict"
           },
@@ -933,8 +942,8 @@
           "500": {
             "$ref": "#/components/responses/Error500"
           },
-          "406": {
-            "$ref": "#/components/responses/Error406"
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
           }
         },
         "parameters": [
@@ -996,11 +1005,20 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
           "409": {
             "$ref": "#/components/responses/RevisionConflict"
           },
           "413": {
             "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -1008,14 +1026,8 @@
           "500": {
             "$ref": "#/components/responses/Error500"
           },
-          "408": {
-            "$ref": "#/components/responses/Error408"
-          },
-          "415": {
-            "$ref": "#/components/responses/Error415"
-          },
-          "406": {
-            "$ref": "#/components/responses/Error406"
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
           }
         },
         "parameters": [
@@ -1112,8 +1124,17 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
           "413": {
             "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -1121,14 +1142,8 @@
           "500": {
             "$ref": "#/components/responses/Error500"
           },
-          "408": {
-            "$ref": "#/components/responses/Error408"
-          },
-          "415": {
-            "$ref": "#/components/responses/Error415"
-          },
-          "406": {
-            "$ref": "#/components/responses/Error406"
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
           }
         },
         "parameters": [
@@ -1216,11 +1231,20 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
           "409": {
             "$ref": "#/components/responses/RevisionConflict"
           },
           "413": {
             "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -1228,14 +1252,8 @@
           "500": {
             "$ref": "#/components/responses/Error500"
           },
-          "408": {
-            "$ref": "#/components/responses/Error408"
-          },
-          "415": {
-            "$ref": "#/components/responses/Error415"
-          },
-          "406": {
-            "$ref": "#/components/responses/Error406"
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
           }
         },
         "parameters": [
@@ -1317,11 +1335,20 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
           "409": {
             "$ref": "#/components/responses/Error409"
           },
           "413": {
             "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -1329,14 +1356,8 @@
           "500": {
             "$ref": "#/components/responses/Error500"
           },
-          "408": {
-            "$ref": "#/components/responses/Error408"
-          },
-          "415": {
-            "$ref": "#/components/responses/Error415"
-          },
-          "406": {
-            "$ref": "#/components/responses/Error406"
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
           }
         },
         "parameters": [
@@ -1417,11 +1438,20 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
           "409": {
             "$ref": "#/components/responses/Error409"
           },
           "413": {
             "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -1429,14 +1459,8 @@
           "500": {
             "$ref": "#/components/responses/Error500"
           },
-          "408": {
-            "$ref": "#/components/responses/Error408"
-          },
-          "415": {
-            "$ref": "#/components/responses/Error415"
-          },
-          "406": {
-            "$ref": "#/components/responses/Error406"
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
           }
         },
         "parameters": [
@@ -1524,8 +1548,20 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
           "413": {
             "description": "Request or aggregate transformed source limit exceeded."
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -1533,17 +1569,8 @@
           "500": {
             "$ref": "#/components/responses/Error500"
           },
-          "409": {
-            "$ref": "#/components/responses/Error409"
-          },
-          "408": {
-            "$ref": "#/components/responses/Error408"
-          },
-          "415": {
-            "$ref": "#/components/responses/Error415"
-          },
-          "406": {
-            "$ref": "#/components/responses/Error406"
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
           }
         },
         "parameters": [
@@ -1616,8 +1643,20 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
           "413": {
             "description": "Request or aggregate transformed source limit exceeded."
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -1625,17 +1664,8 @@
           "500": {
             "$ref": "#/components/responses/Error500"
           },
-          "409": {
-            "$ref": "#/components/responses/Error409"
-          },
-          "408": {
-            "$ref": "#/components/responses/Error408"
-          },
-          "415": {
-            "$ref": "#/components/responses/Error415"
-          },
-          "406": {
-            "$ref": "#/components/responses/Error406"
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
           }
         },
         "parameters": [
@@ -9385,6 +9415,16 @@
             }
           }
         }
+      },
+      "Error503Cluster": {
+        "description": "Only with --cluster. The write was not applied: cluster_not_leader names the leader when known, cluster_write_pending means an earlier entry for this index is unresolved and cluster_member_failed requires a restart.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
       }
     },
     "schemas": {
@@ -9669,6 +9709,62 @@
             "required": [
               "role",
               "generation",
+              "error"
+            ]
+          },
+          {
+            "type": "object",
+            "description": "Member of a local write group started with --cluster. Positions count consensus log entries.",
+            "properties": {
+              "role": {
+                "type": "string",
+                "enum": [
+                  "leader",
+                  "member"
+                ]
+              },
+              "member": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 255
+              },
+              "term": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "leader": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "HTTP address of the leader this member last accepted, or null while unknown."
+              },
+              "commit": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "applied": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "last": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "error": {
+                "type": "boolean",
+                "description": "True after the member stopped applying its log."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "role",
+              "member",
+              "term",
+              "leader",
+              "commit",
+              "applied",
+              "last",
               "error"
             ]
           }

@@ -16,6 +16,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut follow = None;
     let mut failover = false;
     let mut translog = false;
+    let mut cluster = None;
     let mut restore = None;
     let mut verify = None;
     let mut bind_set = false;
@@ -29,6 +30,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         match arg.as_str() {
             "--failover" if !failover => failover = true,
             "--translog" if !translog => translog = true,
+            "--cluster" if cluster.is_none() => cluster = Some(PathBuf::from(value()?)),
             "--data" if data.is_none() => data = Some(PathBuf::from(value()?)),
             "--bind" => {
                 bind = value()?.parse()?;
@@ -51,7 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH [--audit-access]] [--translog | --failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE [--expect-publisher ID]]\n       rustsearch --data DIRECTORY --verify-index NAME"
+                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH [--audit-access]] [--translog | --cluster FILE | --failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE [--expect-publisher ID]]\n       rustsearch --data DIRECTORY --verify-index NAME"
                 );
                 return Ok(());
             }
@@ -82,6 +84,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         if bind_set
             || failover
             || translog
+            || cluster.is_some()
             || restore.is_some()
             || publish.is_some()
             || follow.is_some()
@@ -109,6 +112,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
     if translog && (failover || publish.is_some() || follow.is_some() || restore.is_some()) {
         return Err("--translog requires a standalone writer on Unix".into());
+    }
+    if cluster.is_some()
+        && (translog
+            || failover
+            || bind.port() == 0
+            || publish.is_some()
+            || follow.is_some()
+            || restore.is_some())
+    {
+        return Err("--cluster requires a fixed port and excludes every other mode".into());
     }
     if let Some(snapshot) = restore {
         if publish.is_some() || follow.is_some() || auth_file.is_some() {
@@ -149,6 +162,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         None if bound => {
             rustsearch_server::bound_publisher_app(&path, publish.ok_or("missing bound feed")?)?
         }
+        #[cfg(unix)]
+        None if cluster.is_some() => rustsearch_server::cluster_app(
+            &path,
+            &cluster.ok_or("missing cluster file")?,
+            Some(bind),
+        )?,
+        #[cfg(not(unix))]
+        None if cluster.is_some() => return Err("--cluster requires Unix".into()),
         None if translog => rustsearch_server::translog_app(&path)?,
         None => rustsearch_server::replicated_app(&path, publish, follow)?,
     };

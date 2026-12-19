@@ -17,6 +17,7 @@ pub const MAX_MEMBERS: usize = 7;
 // Tests split catch-up into small batches, where a follower confirms a
 // prefix of earlier terms without the entry of the current term.
 const MAX_BATCH: usize = if cfg!(test) { 2 } else { 64 };
+const MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;
 
 /// An empty payload is the marker a new leader commits to learn its prefix.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,6 +170,11 @@ impl Node {
         self.commit
     }
 
+    /// The member whose entries this one last accepted in the current term.
+    pub fn leader(&self) -> Option<NodeId> {
+        self.leader
+    }
+
     pub fn is_leader(&self) -> bool {
         matches!(self.role, Role::Leader { .. })
     }
@@ -294,7 +300,16 @@ impl Node {
     fn append_for(&self, progress: Progress) -> Message {
         let previous = progress.next - 1;
         let start = previous as usize;
-        let end = self.log.len().min(start + MAX_BATCH);
+        let mut end = self.log.len().min(start + MAX_BATCH);
+        // Keep one message within the transport frame. Always send one entry.
+        let mut bytes = 0;
+        for (offset, entry) in self.log[start..end].iter().enumerate() {
+            bytes += entry.payload.len();
+            if bytes > MAX_BATCH_BYTES && offset > 0 {
+                end = start + offset;
+                break;
+            }
+        }
         Message::Append {
             term: self.hard.term,
             previous: Position {

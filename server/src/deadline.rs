@@ -62,7 +62,7 @@ mod tests {
     #[tokio::test]
     async fn search_deadline_limits_waiting_and_recovers() {
         let dir = tempfile::tempdir().unwrap();
-        let c = load_catalog(dir.path(), None, None, None, false).unwrap();
+        let c = load_catalog(dir.path(), None, None, None, false, None).unwrap();
         let app = router(c.clone());
         let search = |values: &[&str], path: &str| {
             let mut req = Request::post(path);
