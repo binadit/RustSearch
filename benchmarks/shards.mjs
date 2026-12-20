@@ -123,7 +123,7 @@ async function call(node, method, path, body, raw) {
         ...(node.token ? {authorization: `Bearer ${node.token}`} : {})}
     });
     const text = await response.text();
-    return {status: response.status, body: text ? JSON.parse(text) : null};
+    return {status: response.status, text, body: text ? JSON.parse(text) : null};
   } catch (error) {
     return {status: 0, body: null};
   }
@@ -168,10 +168,11 @@ async function leader(members, label, rest = true) {
   }
 }
 
-const mappings = {properties: {n: {type: 'long'}, label: {type: 'text'}, kind: {type: 'keyword'}, price: {type: 'double'}, at: {type: 'date'}}};
+const mappings = {properties: {n: {type: 'long'}, label: {type: 'text'}, kind: {type: 'keyword'}, price: {type: 'double'}, at: {type: 'date'}, band: {type: 'long'}}};
 const words = ['printer', 'scanner', 'offline', 'paper', 'toner', 'network', 'cable', 'driver'];
 const source = n => ({n, label: `${words[n % words.length]} ${words[(n * 7 + 3) % words.length]} unit`,
   kind: ['a', 'b', 'c'][n % 3], ...(n % 5 === 0 ? {} : {price: (n % 40) / 4 - 3}),
+  ...(n % 6 === 0 ? {} : {band: n % 11 - 5}),
   ...(n % 7 === 0 ? {} : {at: new Date(Date.UTC(2026, 0, 1) + (n % 90) * 3600000 * 7 - (n % 2) * 86400000 * 400).toISOString()})});
 
 // Everything one member holds, with revisions.
@@ -407,6 +408,32 @@ try {
     const scores = scored.body.hits.hits.map(hit => hit._score);
     assert.deepEqual(scores, [...scores].sort((a, b) => b - a), 'merged scores descend');
   }
+  // A cursor walks the whole index in the unsharded order. Many documents
+  // share a band and some have none, so pages end inside ties.
+  let walked = 0;
+  for (const direction of ['asc', 'desc']) {
+    for (const size of [1, 37, 250]) {
+      const query = size === 1 ? {term: {band: 3}} : {match_all: {}};
+      const walk = async node => {
+        const found = [];
+        for (let after; ;) {
+          const page = await call(node, 'POST', '/items/_search', {query, size, _source: false, sort: [{band: direction}, {_id: 'asc'}],
+            ...(after ? {search_after: after} : {})});
+          assert.equal(page.status, 200, page.text?.slice(0, 300));
+          if (page.body.hits.hits.length === 0) return found;
+          found.push(...page.body.hits.hits.map(hit => [hit._id, hit.sort, page.body.hits.total.value]));
+          // The text of the key, because a missing value is the largest or
+          // smallest 64-bit integer.
+          after = [JSON.rawJSON(/"sort":\[(-?\d+),[^\[]*$/.exec(page.text)[1]), page.body.hits.hits.at(-1).sort[1]];
+        }
+      };
+      const [sharded, plain] = [await walk(router), await walk(single)];
+      assert.ok(plain.length > 20);
+      assert.deepEqual(sharded, plain, `cursor ${direction} in pages of ${size}`);
+      walked += sharded.length;
+    }
+  }
+
   // Aggregations equal the unsharded answer. Sums of price are multiples of
   // a quarter, so the order of adding cannot change them.
   const metrics = field => Object.fromEntries(['min', 'max', 'sum', 'avg', 'stats', 'value_count'].map(type => [`${type}_${field}`, {[type]: {field}}]));
@@ -473,6 +500,11 @@ try {
     ['POST', '/items/_search', {aggs: {s: {sum: {field: 'n'}}}, aggregations: {s: {sum: {field: 'n'}}}}, 400],
     ['POST', '/items/_search', {aggs: {s: {sum: {field: 'absent'}}}}, 400],
     ['POST', '/items/_search', {query: {match_all: {}}, search_after: [1]}, 400],
+    ['POST', '/items/_search', {sort: [{n: 'asc'}], search_after: [1, 'a']}, 400],
+    ['POST', '/items/_search', {sort: [{n: 'asc'}, {_id: 'asc'}], search_after: [1]}, 400],
+    ['POST', '/items/_search', {sort: [{kind: 'asc'}, {_id: 'asc'}], search_after: ['a', 'a']}, 400],
+    ['POST', '/items/_search', {sort: [{n: 'asc'}, {_id: 'asc'}], search_after: [1, 'a'], from: 1}, 400],
+    ['POST', '/items/_search', {sort: [{n: 'asc'}, {_id: 'asc'}], from: 1}, 400],
     ['POST', '/items/_search', {size: 5000, from: 5001}, 400],
     ['POST', '/items/_search?size=1', {}, 400],
     ['POST', '/items/_count', {query: {match_all: {}}, size: 1}, 400],
@@ -649,7 +681,7 @@ try {
   assert.equal(packed.status, 415);
 
   console.log(`Shard checks passed: ${SHARDS} shards of 3 members, ${stored.size} documents placed by ID (${perShard.join(' and ')} before the writers), `
-    + `${pages} sorted pages, ${queries.length} counts and ${groupings} aggregations equal to one unsharded server, ${totals.acknowledged} writes acknowledged, `
+    + `${pages} sorted pages, ${queries.length} counts, ${groupings} aggregations and ${walked} hits behind cursors equal to one unsharded server, ${totals.acknowledged} writes acknowledged, `
     + `${totals.unavailable} refused and ${totals.unknown} without an answer (${landed} of them stored) across a lost leader and a lost majority, ${requests} requests`);
 } finally {
   for (const child of children) child.kill('SIGKILL');

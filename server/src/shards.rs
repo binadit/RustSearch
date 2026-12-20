@@ -871,6 +871,7 @@ async fn search(
             "size",
             "from",
             "sort",
+            "search_after",
             "_source",
             "aggs",
             "aggregations",
@@ -885,6 +886,15 @@ async fn search(
     let (size, from) = (number("size", 10)?, number("from", 0)?);
     if from.saturating_add(size) > WINDOW {
         return Err(invalid("from plus size must not exceed 10000"));
+    }
+    // A shard sees from=0, so the rule of its cursors is checked here. Every
+    // shard continues behind the same key and ID.
+    let keyed = fields
+        .get("sort")
+        .and_then(Value::as_array)
+        .is_some_and(|keys| keys.len() > 1);
+    if from != 0 && (keyed || fields.contains_key("search_after")) {
+        return Err(invalid("cursor requires a long field and from=0"));
     }
     let order = order(fields)?;
     // Every shard returns its own first from+size hits.

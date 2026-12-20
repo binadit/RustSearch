@@ -45,19 +45,20 @@ A write without an ID (`POST /{index}/_doc`) receives its ID from the router, wh
 | `/{index}/_doc/{id}`, `_create/{id}`, `_update/{id}`, `_source/{id}` | Passes the request with its URL options to the shard of the ID and returns that answer unchanged. |
 | `POST /{index}/_doc` | Chooses an ID, then as above. |
 | `POST /{index}/_bulk` | Splits the actions by shard, keeps their order per shard and returns the items in request order. Every action needs an `_id`. |
-| `POST /{index}/_search` | Accepts `query`, `size`, `from`, `sort`, `_source` and some [aggregations](#merged-aggregations). Asks every shard for its first `from + size` hits and merges them. |
+| `POST /{index}/_search` | Accepts `query`, `size`, `from`, `sort`, `search_after`, `_source` and some [aggregations](#merged-aggregations). Asks every shard for its first `from + size` hits and merges them. |
 | `POST /{index}/_count` | Accepts `query`. Adds the counts. |
 | `POST /{index}/_mget` | Accepts `ids`. Asks each shard for its own IDs and answers in request order. |
 | `POST /{index}/_refresh` | Sends the request to every shard. |
 | `POST /{index}/_delete_by_query` | Sends the request to every shard and adds the results. `max_docs` is refused, because it would count per shard. |
 
-Every other route answers 404 or 400 on the router. That includes `search_after`, point in time, scroll, multi-search, explain, aliases, templates and all global routes. Ask a member of one shard directly when a per-shard answer is what you need, and never read a router's refusal as an empty result.
+Every other route answers 404 or 400 on the router. That includes point in time, scroll, multi-search, explain, aliases, templates and all global routes. Ask a member of one shard directly when a per-shard answer is what you need, and never read a router's refusal as an empty result.
 
 Request bodies are limited to 8 MiB. A request with `Content-Encoding` is refused with 415.
 
 ## Merged searches
 
 - With a sort, hits are ordered by the first sort key and then by ascending `_id`, as on one server. Documents without a value come last in both directions. Members return the value they sorted by in `sort` for long, double, keyword and date fields, a date as milliseconds since 1970.
+- [`search_after`](search-after.md) works as on one server: one long field and `_id` ascending, with `from` at zero. A cursor passes the window of 10000 hits. Writes between pages can appear in a later page.
 - Without a sort, hits are ordered by descending `_score` and then by ascending `_id`. Every shard scores with its own term statistics, so the order can differ from one unsharded index. The set of matching documents does not.
 - `hits.total` is the sum of the exact totals. `from + size` is at most 10000.
 - An answer is complete or it is an error. When one shard refuses or cannot be reached, the router returns no partial hits.
@@ -122,7 +123,7 @@ Exit code 1 means that the copy is not accepted. The message names the reason wi
 - Shards are loopback write groups. The router speaks plain HTTP to loopback addresses only.
 - After creation the router does not check that all shards still hold the same mapping. Create and change indexes only through the router.
 - The router discovers neither members nor leaders by itself. It learns the leader of a shard from the first write.
-- No distinct counts, pipelines, cursors, scores from shared statistics, custom routing or cross-shard transactions.
+- No distinct counts, pipelines, point in time, scroll, scores from shared statistics, custom routing or cross-shard transactions.
 - The hash was written from the published algorithm and checked against its published test values. Placement was not compared with a running OpenSearch.
 
 ## Evidence
@@ -132,7 +133,7 @@ Unit tests check the hash against published values of MurmurHash3, the spread of
 `node benchmarks/shards.mjs target/debug/rustsearch` starts two shards of three members, one router and one unsharded server on fresh loopback data. Every member runs with the same `--auth-file`. It writes the same documents to both sides through single-document routes, generated IDs, updates, upserts, guarded writes, deletes and a bulk request of 300 actions. It then requires:
 
 - every member holds exactly the IDs that an independent implementation of the rule assigns to its shard, with equal revisions inside a shard,
-- sorted pages over long, double, keyword and date fields, counts, reads of known IDs and aggregations equal the unsharded server, including IDs with spaces, slashes, non-ASCII letters and URL characters,
+- sorted pages over long, double, keyword and date fields, cursors over a long field with equal and missing values, counts, reads of known IDs and aggregations equal the unsharded server, including IDs with spaces, slashes, non-ASCII letters and URL characters,
 - scored searches return the same set of documents in descending score order,
 - a missing token, a reader's write and a reader's search get the member's answer through the router,
 - with four concurrent writers, a killed leader in one shard and a lost majority in the other: every acknowledged write is on the shard of its ID with the revision that was answered, every refused write is absent and the other shard keeps accepting writes,
