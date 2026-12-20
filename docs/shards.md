@@ -45,13 +45,13 @@ A write without an ID (`POST /{index}/_doc`) receives its ID from the router, wh
 | `/{index}/_doc/{id}`, `_create/{id}`, `_update/{id}`, `_source/{id}` | Passes the request with its URL options to the shard of the ID and returns that answer unchanged. |
 | `POST /{index}/_doc` | Chooses an ID, then as above. |
 | `POST /{index}/_bulk` | Splits the actions by shard, keeps their order per shard and returns the items in request order. Every action needs an `_id`. |
-| `POST /{index}/_search` | Accepts `query`, `size`, `from`, `sort` and `_source`. Asks every shard for its first `from + size` hits and merges them. |
+| `POST /{index}/_search` | Accepts `query`, `size`, `from`, `sort`, `_source` and some [aggregations](#merged-aggregations). Asks every shard for its first `from + size` hits and merges them. |
 | `POST /{index}/_count` | Accepts `query`. Adds the counts. |
 | `POST /{index}/_mget` | Accepts `ids`. Asks each shard for its own IDs and answers in request order. |
 | `POST /{index}/_refresh` | Sends the request to every shard. |
 | `POST /{index}/_delete_by_query` | Sends the request to every shard and adds the results. `max_docs` is refused, because it would count per shard. |
 
-Every other route answers 404 or 400 on the router. That includes aggregations, `search_after`, point in time, scroll, multi-search, explain, aliases, templates and all global routes. Ask a member of one shard directly when a per-shard answer is what you need, and never read a router's refusal as an empty result.
+Every other route answers 404 or 400 on the router. That includes `search_after`, point in time, scroll, multi-search, explain, aliases, templates and all global routes. Ask a member of one shard directly when a per-shard answer is what you need, and never read a router's refusal as an empty result.
 
 Request bodies are limited to 8 MiB. A request with `Content-Encoding` is refused with 415.
 
@@ -61,6 +61,17 @@ Request bodies are limited to 8 MiB. A request with `Content-Encoding` is refuse
 - Without a sort, hits are ordered by descending `_score` and then by ascending `_id`. Every shard scores with its own term statistics, so the order can differ from one unsharded index. The set of matching documents does not.
 - `hits.total` is the sum of the exact totals. `from + size` is at most 10000.
 - An answer is complete or it is an error. When one shard refuses or cannot be reached, the router returns no partial hits.
+
+## Merged aggregations
+
+The router merges `terms`, `histogram`, `date_histogram`, `min`, `max`, `sum`, `avg`, `stats` and `value_count`, and `filter` with these metrics as children. The answer is the one a single index gives, not an estimate:
+
+- For `terms` the router asks every shard for up to 10000 buckets, adds the counts and then applies `size`. A shard with more than 10000 different terms makes the request fail with 400. Narrow the query instead.
+- For `avg` it asks the shards for the sum and the count.
+- A histogram needs `min_doc_count` of at least 1. The threshold applies to the added counts. Empty buckets are not filled in.
+- Sums of long values are exact. Sums of double values are added per shard first, so the last digits can differ from one index.
+
+`cardinality`, children under `terms`, pipelines, `nested` and `composite` are refused with 400. A member's own limits, such as 100000 matches for aggregations, apply per shard.
 
 ## Which member answers
 
@@ -88,17 +99,17 @@ Any member answers a read. A read through the router can therefore miss a write 
 - Shards are loopback write groups. The router speaks plain HTTP to loopback addresses only.
 - After creation the router does not check that all shards still hold the same mapping. Create and change indexes only through the router.
 - The router discovers neither members nor leaders by itself. It learns the leader of a shard from the first write.
-- No aggregations, cursors, scores from shared statistics, custom routing or cross-shard transactions.
+- No distinct counts, pipelines, cursors, scores from shared statistics, custom routing or cross-shard transactions.
 - The hash was written from the published algorithm and checked against its published test values. Placement was not compared with a running OpenSearch.
 
 ## Evidence
 
-Unit tests check the hash against published values of MurmurHash3, the spread of 20000 IDs over 1 to 64 shards, refused route files and the order of sort values.
+Unit tests check the hash against published values of MurmurHash3, the spread of 20000 IDs over 1 to 64 shards, refused route files, the order of sort values and the merging of aggregations, including exact long sums, shards without values and every refused form.
 
 `node benchmarks/shards.mjs target/debug/rustsearch` starts two shards of three members, one router and one unsharded server on fresh loopback data. Every member runs with the same `--auth-file`. It writes the same documents to both sides through single-document routes, generated IDs, updates, upserts, guarded writes, deletes and a bulk request of 300 actions. It then requires:
 
 - every member holds exactly the IDs that an independent implementation of the rule assigns to its shard, with equal revisions inside a shard,
-- sorted pages over long, double, keyword and date fields, counts and reads of known IDs equal the unsharded server, including IDs with spaces, slashes, non-ASCII letters and URL characters,
+- sorted pages over long, double, keyword and date fields, counts, reads of known IDs and aggregations equal the unsharded server, including IDs with spaces, slashes, non-ASCII letters and URL characters,
 - scored searches return the same set of documents in descending score order,
 - a missing token, a reader's write and a reader's search get the member's answer through the router,
 - with four concurrent writers, a killed leader in one shard and a lost majority in the other: every acknowledged write is on the shard of its ID with the revision that was answered, every refused write is absent and the other shard keeps accepting writes,

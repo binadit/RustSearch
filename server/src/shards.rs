@@ -3,6 +3,8 @@
 //! its ID names and gathers searches from all of them. It keeps no data and
 //! no credentials: the caller's Authorization header travels to the members,
 //! which decide. Nothing a request carries is logged.
+mod aggs;
+
 use axum::{
     Router,
     body::Bytes,
@@ -862,7 +864,18 @@ async fn search(
 ) -> Result<Response, Response> {
     request.no_query()?;
     let body = request.json()?;
-    let fields = object(&body, &["query", "size", "from", "sort", "_source"])?;
+    let fields = object(
+        &body,
+        &[
+            "query",
+            "size",
+            "from",
+            "sort",
+            "_source",
+            "aggs",
+            "aggregations",
+        ],
+    )?;
     let number = |name: &str, default: u64| -> Result<u64, Response> {
         match fields.get(name) {
             None => Ok(default),
@@ -878,6 +891,23 @@ async fn search(
     let mut part = fields.clone();
     part.insert("from".into(), json!(0));
     part.insert("size".into(), json!(from + size));
+    let fault = |fault| match fault {
+        aggs::Fault::Refused(reason) => invalid(reason),
+        aggs::Fault::Unreadable => lost(Lost::Unknown),
+    };
+    let wanted = match (fields.get("aggs"), fields.get("aggregations")) {
+        (Some(_), Some(_)) => return Err(invalid("duplicate aggregations")),
+        (short, long) => short.or(long),
+    };
+    let merge = match wanted {
+        None => None,
+        Some(wanted) => {
+            let (asked, merge) = aggs::prepare(wanted).map_err(fault)?;
+            part.remove("aggregations");
+            part.insert("aggs".into(), asked);
+            Some(merge)
+        }
+    };
     let part = serde_json::to_vec(&part).map_err(|_| lost(Lost::Unsent))?;
     let target = format!("/{index}/_search");
     let replies = all(fan_out(
@@ -893,8 +923,10 @@ async fn search(
     uniform(&replies, &[200])?;
     let mut total = 0u64;
     let mut hits = Vec::new();
+    let mut groups = Vec::new();
     for reply in &replies {
         let mut body = parsed(reply)?;
+        groups.push(body["aggregations"].take());
         total += body["hits"]["total"]["value"]
             .as_u64()
             .ok_or_else(|| lost(Lost::Unknown))?;
@@ -927,13 +959,16 @@ async fn search(
         .take(size as usize)
         .collect();
     let count = plan.shards.len();
-    Ok(axum::Json(json!({
+    let mut out = json!({
         "took": start.elapsed().as_millis() as u64,
         "timed_out": false,
         "_shards": {"total": count, "successful": count, "failed": 0},
         "hits": {"total": {"value": total, "relation": "eq"}, "hits": page},
-    }))
-    .into_response())
+    });
+    if let Some(merge) = merge {
+        out["aggregations"] = aggs::merge(&merge, &groups).map_err(fault)?;
+    }
+    Ok(axum::Json(out).into_response())
 }
 
 async fn collection(

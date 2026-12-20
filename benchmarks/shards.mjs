@@ -407,6 +407,36 @@ try {
     const scores = scored.body.hits.hits.map(hit => hit._score);
     assert.deepEqual(scores, [...scores].sort((a, b) => b - a), 'merged scores descend');
   }
+  // Aggregations equal the unsharded answer. Sums of price are multiples of
+  // a quarter, so the order of adding cannot change them.
+  const metrics = field => Object.fromEntries(['min', 'max', 'sum', 'avg', 'stats', 'value_count'].map(type => [`${type}_${field}`, {[type]: {field}}]));
+  const buckets = {
+    kinds: {terms: {field: 'kind'}}, top: {terms: {field: 'kind', size: 2}}, one: {terms: {field: 'kind', size: 1}},
+    steps: {histogram: {field: 'n', interval: 7, min_doc_count: 1}}, full: {histogram: {field: 'n', interval: 25, min_doc_count: 25}},
+    prices: {histogram: {field: 'price', interval: 0.5, min_doc_count: 3}},
+    weeks: {date_histogram: {field: 'at', calendar_interval: 'week', min_doc_count: 1}},
+    months: {date_histogram: {field: 'at', calendar_interval: 'month', time_zone: '+02:00', min_doc_count: 2}},
+    days: {date_histogram: {field: 'at', calendar_interval: 'day', time_zone: 'Europe/Amsterdam', min_doc_count: 1}},
+    onlyA: {filter: {term: {kind: 'a'}}, aggs: {...metrics('price'), low: {min: {field: 'n'}}}},
+    none: {filter: {term: {kind: 'nothing'}}, aggs: {mean: {avg: {field: 'n'}}, all: {stats: {field: 'price'}}}},
+  };
+  let groupings = 0;
+  for (const query of queries) {
+    for (const aggs of [buckets, {...metrics('n'), ...metrics('price')}]) {
+      for (const [key, size] of [['aggs', 0], ['aggregations', 5]]) {
+        const body = {query, size, sort: 'n', [key]: aggs};
+        const sharded = await both('POST', '/items/_search', body, 200);
+        const plain = await call(single, 'POST', '/items/_search', body);
+        assert.deepEqual(sharded.body.aggregations, plain.body.aggregations, JSON.stringify(query));
+        assert.deepEqual(sharded.body.hits.hits.map(hit => hit._id), plain.body.hits.hits.map(hit => hit._id));
+        groupings += Object.keys(aggs).length;
+      }
+    }
+  }
+  const spread = (await call(single, 'POST', '/items/_search', {size: 0, aggs: buckets})).body.aggregations;
+  assert.ok(spread.steps.buckets.length > 20 && spread.days.buckets.length > 20 && spread.full.buckets.length > 0
+    && spread.full.buckets.length < 16 && spread.one.sum_other_doc_count > 0 && spread.onlyA.avg_price.value !== null, 'the aggregations have content');
+
   // Known IDs, in request order, across shards, with duplicates and misses.
   const wanted = ['bulk-150', 'absent', 'plain', 'bulk-151', 'bulk-150', 'caf\u00e9', 'single-13', ...[...chosen].slice(0, 5)];
   const fetched = await call(router, 'POST', '/items/_mget', {ids: wanted});
@@ -437,7 +467,11 @@ try {
 
   // What the router does not merge, it refuses.
   for (const [method, path, body, code] of [
-    ['POST', '/items/_search', {query: {match_all: {}}, aggs: {kinds: {terms: {field: 'kind'}}}}, 400],
+    ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {cardinality: {field: 'kind'}}}}}}, 400],
+    ['POST', '/items/_search', {aggs: {h: {histogram: {field: 'n', interval: 10}}}}, 400],
+    ['POST', '/items/_search', {aggs: {c: {composite: {size: 5, sources: [{k: {terms: {field: 'kind'}}}]}}}}, 400],
+    ['POST', '/items/_search', {aggs: {s: {sum: {field: 'n'}}}, aggregations: {s: {sum: {field: 'n'}}}}, 400],
+    ['POST', '/items/_search', {aggs: {s: {sum: {field: 'absent'}}}}, 400],
     ['POST', '/items/_search', {query: {match_all: {}}, search_after: [1]}, 400],
     ['POST', '/items/_search', {size: 5000, from: 5001}, 400],
     ['POST', '/items/_search?size=1', {}, 400],
@@ -615,7 +649,7 @@ try {
   assert.equal(packed.status, 415);
 
   console.log(`Shard checks passed: ${SHARDS} shards of 3 members, ${stored.size} documents placed by ID (${perShard.join(' and ')} before the writers), `
-    + `${pages} sorted pages and ${queries.length} counts equal to one unsharded server, ${totals.acknowledged} writes acknowledged, `
+    + `${pages} sorted pages, ${queries.length} counts and ${groupings} aggregations equal to one unsharded server, ${totals.acknowledged} writes acknowledged, `
     + `${totals.unavailable} refused and ${totals.unknown} without an answer (${landed} of them stored) across a lost leader and a lost majority, ${requests} requests`);
 } finally {
   for (const child of children) child.kill('SIGKILL');
