@@ -725,6 +725,7 @@ impl Index {
                         (SortByStaticFastValue::<i64>::for_field(name), order),
                         by_id,
                     )),
+                    |_| None,
                 )?,
                 FieldType::Double => sorted(
                     cancel,
@@ -734,6 +735,7 @@ impl Index {
                         (SortByStaticFastValue::<f64>::for_field(name), order),
                         by_id,
                     )),
+                    |(value, _)| Some(value.map_or(Value::Null, Value::from)),
                 )?,
                 FieldType::Date => sorted(
                     cancel,
@@ -746,12 +748,18 @@ impl Index {
                         ),
                         by_id,
                     )),
+                    |(value, _)| {
+                        Some(
+                            value.map_or(Value::Null, |at| Value::from(at.into_timestamp_millis())),
+                        )
+                    },
                 )?,
                 FieldType::Keyword => sorted(
                     cancel,
                     searcher,
                     query,
                     top.order_by(((SortByString::for_field(name), order), by_id)),
+                    |(value, _)| Some(value.map_or(Value::Null, Value::from)),
                 )?,
                 _ => return Err(Error::Invalid(format!("cannot sort by {name}"))),
             }
@@ -761,7 +769,7 @@ impl Index {
             (
                 total,
                 docs.into_iter()
-                    .map(|((score, _), addr)| (score, addr))
+                    .map(|((score, _), addr)| (score, addr, None))
                     .collect(),
             )
         };
@@ -769,9 +777,11 @@ impl Index {
         let hits = addresses
             .into_iter()
             .take(request.size)
-            .map(|(score, addr)| {
+            .map(|(score, addr, value)| {
                 cancel.check()?;
-                self.hit(searcher, addr, score, Some(&mut source_budget))
+                let mut hit = self.hit(searcher, addr, score, Some(&mut source_budget))?;
+                hit.sort_value = value;
+                Ok(hit)
             })
             .collect::<Result<_>>()?;
         Ok((total, hits))
@@ -980,18 +990,24 @@ fn explain_match(
     }
 }
 
+/// A hit's score and address, with the value a sort ordered it by.
+type Ranked = (f32, DocAddress, Option<Value>);
+
 fn sorted<T>(
     cancel: Cancellation<'_>,
     searcher: &Searcher,
     query: &dyn Query,
     collector: impl Collector<Fruit = Vec<(T, DocAddress)>>,
-) -> Result<(usize, Vec<(f32, DocAddress)>)>
+    value: impl Fn(T) -> Option<Value>,
+) -> Result<(usize, Vec<Ranked>)>
 where
     T: Send + 'static,
 {
     let (total, docs) = cancel.collect(searcher, query, &(Count, collector))?;
     Ok((
         total,
-        docs.into_iter().map(|(_, addr)| (0.0, addr)).collect(),
+        docs.into_iter()
+            .map(|(key, addr)| (0.0, addr, value(key)))
+            .collect(),
     ))
 }

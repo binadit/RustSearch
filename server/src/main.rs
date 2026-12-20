@@ -20,6 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut failover = false;
     let mut translog = false;
     let mut cluster = None;
+    let mut route = None;
     let mut restore = None;
     let mut verify = None;
     let mut bind_set = false;
@@ -34,6 +35,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "--failover" if !failover => failover = true,
             "--translog" if !translog => translog = true,
             "--cluster" if cluster.is_none() => cluster = Some(PathBuf::from(value()?)),
+            "--route" if route.is_none() => route = Some(PathBuf::from(value()?)),
             "--data" if data.is_none() => data = Some(PathBuf::from(value()?)),
             "--bind" => {
                 bind = value()?.parse()?;
@@ -60,7 +62,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH [--audit-access] [--audit-file PATH]] [--translog | --cluster FILE | --failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE [--expect-publisher ID]]\n       rustsearch --data DIRECTORY --verify-index NAME\n       rustsearch --verify-audit PATH"
+                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH [--audit-access] [--audit-file PATH]] [--translog | --cluster FILE | --failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE [--expect-publisher ID]]\n       rustsearch --route FILE [--bind 127.0.0.1:9200]\n       rustsearch --data DIRECTORY --verify-index NAME\n       rustsearch --verify-audit PATH"
                 );
                 return Ok(());
             }
@@ -101,6 +103,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
     if !bind.ip().is_loopback() {
         return Err("only loopback addresses are supported".into());
+    }
+    if let Some(file) = route {
+        // A router holds no data and no credentials of its own.
+        if env::args().len() != if bind_set { 5 } else { 3 } {
+            return Err("a router takes only --route FILE and --bind ADDRESS".into());
+        }
+        let app = rustsearch_server::router_app(&file)?;
+        let listener = TcpListener::bind(bind).await?;
+        println!(
+            "RustSearch router listening on http://{}",
+            listener.local_addr()?
+        );
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async {
+                let _ = tokio::signal::ctrl_c().await;
+            })
+            .await?;
+        return Ok(());
     }
     let path = data.ok_or("specify --data DIRECTORY")?;
     if let Some(name) = verify {

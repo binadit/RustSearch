@@ -308,6 +308,10 @@ pub struct Hit {
     pub score: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sort: Option<(i64, String)>,
+    /// The value a keyword, double or date sort ordered this hit by. Null
+    /// when the document has none. Dates are milliseconds since 1970.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort_value: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collapse_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1305,6 +1309,7 @@ impl Index {
             id,
             source,
             score,
+            sort_value: None,
             collapse_key: None,
             members: None,
             sort: None,

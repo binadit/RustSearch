@@ -4,7 +4,7 @@ RustSearch is designed as an alternative to OpenSearch for local full-text searc
 
 `--cluster FILE` starts one member of a group of RustSearch processes on Unix. Every member keeps a full copy of every index. One member leads. It applies a write only after a majority of members stored it in their [consensus log](replication.md#keep-a-members-term-vote-and-log-on-disk), and every member applies the same writes in the same order.
 
-This is an experimental building block for loopback tests. It has no shards and no TLS. Members change one at a time, through the leader. Do not use it for data you cannot rebuild.
+This is an experimental building block for loopback tests. It has no TLS. A [router](shards.md) can spread an index over several groups. Members change one at a time, through the leader. Do not use it for data you cannot rebuild.
 
 ## Start three members
 
@@ -182,7 +182,7 @@ To fill an empty group from a snapshot, see the [group restore drill](restore-dr
 - A new member is a voter from the moment the change is logged, before it holds any data. Until it caught up, the group tolerates one failure less than its size suggests.
 - State transfer copies the whole catalog and needs free disk for it twice on the receiver.
 - All addresses are loopback. Peer traffic is neither encrypted nor authenticated beyond the shared secret.
-- No shards, rebalancing, rolling upgrade, snapshot transfer or cross-cluster search.
+- One group holds every document of its indexes. A [router](shards.md) can place documents over several groups with a fixed shard count. No rebalancing, rolling upgrade, snapshot transfer or cross-cluster search.
 - A burst of more than 32,768 deletions inside the deletion history window delays every member until the history expires.
 - One unresolved entry blocks writes per index, so throughput is one confirmed request at a time per index.
 

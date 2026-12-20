@@ -40,6 +40,8 @@ mod reindex;
 mod replication;
 mod search_pipeline;
 mod segments;
+mod shards;
+pub use shards::router_app;
 mod source_filter;
 mod source_grant;
 pub use source_grant::{ProjectedSource, SourceGrant};

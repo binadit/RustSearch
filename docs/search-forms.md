@@ -51,6 +51,13 @@ Without the option OpenSearch stops counting at 10000 and reports
 same window of 10000. An option given in the URL and in the body returns
 400, where OpenSearch accepts the combination.
 
+## Sort values on hits
+
+A search sorted by one long, double, keyword or date field returns the
+value it ordered each hit by as `"sort": [value]`. A date is given as
+milliseconds since 1970. A document without a double, keyword or date
+value has `null` and comes last in both directions.
+
 ## A sort given as a string
 
 `"sort": "minutes"` and `"sort": ["minutes", "_id"]` sort ascending, like

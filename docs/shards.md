@@ -1,0 +1,110 @@
+# Spread an index over several write groups (main only)
+
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
+`--route FILE` starts a router. Behind it stand several [local write groups](cluster.md). Each group holds one shard of every index. The router sends a document to the shard that its ID names and merges searches, counts and reads of known IDs from all shards.
+
+This is an experimental building block for loopback tests. The number of shards is fixed when the first document is written. There is no rebalancing, no TLS and no test across hosts. Do not use it for data you cannot rebuild.
+
+## Start a router
+
+Start every shard as its own write group, with its own `group` value and `secret`. Then name the HTTP addresses of the members per shard in a route file.
+
+```text
+# shard NUMBER ADDRESS...
+shard 0 127.0.0.1:19201 127.0.0.1:19202 127.0.0.1:19203
+shard 1 127.0.0.1:19211 127.0.0.1:19212 127.0.0.1:19213
+```
+
+```sh
+rustsearch --route route.txt --bind 127.0.0.1:19200
+```
+
+- A file names 1 to 64 shards, numbered from 0 without gaps, each with 1 to 7 members.
+- Every address is a distinct loopback address with a fixed port.
+- `--route` takes only `--bind`. A router has no data directory and no auth file.
+- The file is read once at start. Restart the router after a member was [replaced](cluster.md#replace-a-lost-member).
+- Several routers can serve the same shards. They share nothing.
+
+The router keeps no documents, no credentials and no log. It passes the caller's `Authorization` header to the members, and the members decide. Give every member of every shard the same auth file. `GET /` and `GET /healthz` on the router answer without a token and name only the number of shards and members.
+
+## Where a document goes
+
+The shard of an ID is the MurmurHash3 value of 32 bits with seed 0 over the UTF-16 little-endian code units of the ID, read as a signed number, modulo the number of shards and never negative.
+
+Changing the number of shards changes where existing IDs belong. The router does not detect that. Load a new set of groups through a router with the new file instead.
+
+A write without an ID (`POST /{index}/_doc`) receives its ID from the router, which then creates the document on the shard of that ID. The `routing` parameter is not interpreted. A member refuses it.
+
+## Routes
+
+| Request | What the router does |
+| --- | --- |
+| `PUT /{index}` and `DELETE /{index}` | Sends the request to every shard. |
+| `GET` and `HEAD /{index}`, `GET /{index}/_mapping` | Asks shard 0. |
+| `/{index}/_doc/{id}`, `_create/{id}`, `_update/{id}`, `_source/{id}` | Passes the request with its URL options to the shard of the ID and returns that answer unchanged. |
+| `POST /{index}/_doc` | Chooses an ID, then as above. |
+| `POST /{index}/_bulk` | Splits the actions by shard, keeps their order per shard and returns the items in request order. Every action needs an `_id`. |
+| `POST /{index}/_search` | Accepts `query`, `size`, `from`, `sort` and `_source`. Asks every shard for its first `from + size` hits and merges them. |
+| `POST /{index}/_count` | Accepts `query`. Adds the counts. |
+| `POST /{index}/_mget` | Accepts `ids`. Asks each shard for its own IDs and answers in request order. |
+| `POST /{index}/_refresh` | Sends the request to every shard. |
+| `POST /{index}/_delete_by_query` | Sends the request to every shard and adds the results. `max_docs` is refused, because it would count per shard. |
+
+Every other route answers 404 or 400 on the router. That includes aggregations, `search_after`, point in time, scroll, multi-search, explain, aliases, templates and all global routes. Ask a member of one shard directly when a per-shard answer is what you need, and never read a router's refusal as an empty result.
+
+Request bodies are limited to 8 MiB. A request with `Content-Encoding` is refused with 415.
+
+## Merged searches
+
+- With a sort, hits are ordered by the first sort key and then by ascending `_id`, as on one server. Documents without a value come last in both directions. Members return the value they sorted by in `sort` for long, double, keyword and date fields, a date as milliseconds since 1970.
+- Without a sort, hits are ordered by descending `_score` and then by ascending `_id`. Every shard scores with its own term statistics, so the order can differ from one unsharded index. The set of matching documents does not.
+- `hits.total` is the sum of the exact totals. `from + size` is at most 10000.
+- An answer is complete or it is an error. When one shard refuses or cannot be reached, the router returns no partial hits.
+
+## Which member answers
+
+A router asks the members of a shard in turn, starting with the one that last answered a write. A member that is not the leader refuses a write without applying it, and the router asks the next one for up to ten seconds.
+
+Any member answers a read. A read through the router can therefore miss a write that was acknowledged a moment earlier, as on a [member of a group](cluster.md#what-a-group-accepts). After a write through the same router the leader is asked first.
+
+## Failures
+
+| Answer | Meaning |
+| --- | --- |
+| 503 `shard_unavailable` | No member of a shard accepted the request. It was not applied on that shard. |
+| 504 `shard_outcome_unknown` | A member received a write and did not answer in time. Read the affected documents before any retry. |
+| 502 `shards_disagree` | Shards gave different answers to one request for all of them, with `shard_statuses` in shard order. Part of it may be applied. |
+| 500 `publication_uncertain` | Passed on from a member. See [the write group](cluster.md#failures). |
+
+- A bulk request answers 200 with one item per action. The items of a shard that failed carry status 503 or 504 and one of the error types above. Items of other shards are applied. Check `errors` and every item.
+- `PUT /{index}` on a set of shards where some already hold the index creates it on the others and compares the mappings of all shards. Equal mappings answer 200, so that a repeat finishes a partial creation. Different mappings answer 502 `shards_disagree`: delete the index through the router and create it again. A repeated `DELETE /{index}` finishes a partial removal in the same way.
+- A write is one shard's write. There is no transaction across shards: a bulk request or a delete by query can succeed on one shard and fail on another.
+- The router never repeats a write that a member received.
+
+## Limits
+
+- The number of shards is fixed. There is no split, no move of a shard and no rebalancing.
+- Shards are loopback write groups. The router speaks plain HTTP to loopback addresses only.
+- After creation the router does not check that all shards still hold the same mapping. Create and change indexes only through the router.
+- The router discovers neither members nor leaders by itself. It learns the leader of a shard from the first write.
+- No aggregations, cursors, scores from shared statistics, custom routing or cross-shard transactions.
+- The hash was written from the published algorithm and checked against its published test values. Placement was not compared with a running OpenSearch.
+
+## Evidence
+
+Unit tests check the hash against published values of MurmurHash3, the spread of 20000 IDs over 1 to 64 shards, refused route files and the order of sort values.
+
+`node benchmarks/shards.mjs target/debug/rustsearch` starts two shards of three members, one router and one unsharded server on fresh loopback data. Every member runs with the same `--auth-file`. It writes the same documents to both sides through single-document routes, generated IDs, updates, upserts, guarded writes, deletes and a bulk request of 300 actions. It then requires:
+
+- every member holds exactly the IDs that an independent implementation of the rule assigns to its shard, with equal revisions inside a shard,
+- sorted pages over long, double, keyword and date fields, counts and reads of known IDs equal the unsharded server, including IDs with spaces, slashes, non-ASCII letters and URL characters,
+- scored searches return the same set of documents in descending score order,
+- a missing token, a reader's write and a reader's search get the member's answer through the router,
+- with four concurrent writers, a killed leader in one shard and a lost majority in the other: every acknowledged write is on the shard of its ID with the revision that was answered, every refused write is absent and the other shard keeps accepting writes,
+- a creation or removal that reached one shard is finished by a repeat, and a shard with another mapping is reported,
+- with no member of a shard left, searches, counts and reads of its IDs answer 503 instead of a partial result.
+
+Deliberate defects in a scratch build made the probe fail, among them a hash over UTF-8 bytes, a missing tie-break, a shard page of `size` instead of `from + size`, totals of one shard and a write repeated after an unanswered attempt. An unsigned modulo passed the probe, because it gives the same shard when the count is a power of two. A unit test with three and five shards catches it.
+
+Not covered: more than two shards under faults, routers on other hosts, load, and a comparison of placement with OpenSearch.

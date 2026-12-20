@@ -12045,14 +12045,17 @@
           },
           "sort": {
             "type": "array",
-            "description": "One long key for ordinary offset pages or a long and explicit ID for cursor pages.",
+            "description": "One sort key for ordinary offset pages or a long and explicit ID for cursor pages. The key of a long sort is an integer, of a double sort a number, of a keyword sort a string and of a date sort milliseconds since 1970. It is null when the document has no double, keyword or date value.",
             "minItems": 1,
             "maxItems": 2,
             "prefixItems": [
               {
-                "type": "integer",
-                "minimum": -9223372036854775808,
-                "maximum": 9223372036854775807
+                "type": [
+                  "integer",
+                  "number",
+                  "string",
+                  "null"
+                ]
               },
               {
                 "type": "string",

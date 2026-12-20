@@ -173,6 +173,7 @@ impl Snapshot {
                 id: id.into(),
                 source: serde_json::from_slice(source).map_err(|_| Error::Corrupt)?,
                 sort: Some((order(key), id.into())),
+                sort_value: None,
                 collapse_key: None,
                 members: None,
                 score: 0.,

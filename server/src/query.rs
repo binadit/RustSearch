@@ -1180,6 +1180,10 @@ pub fn output(
                 })).collect();
                 row["inner_hits"]=json!({(name):{"hits":{"total":{"value":group.total,"relation":"eq"},"max_score":null,"hits":inner}}});
             }
+            if let Some(value) = h.sort_value {
+                row["sort"] = json!([value]);
+                row["_score"] = Value::Null;
+            }
             if let Some(keys) = h.sort {
                 row["sort"] = if request.sort.is_some() && request.cursor.is_none() {
                     json!([keys.0])
