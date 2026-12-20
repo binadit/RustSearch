@@ -5,8 +5,8 @@ use tantivy::{
     DocAddress, DocSet, Order, Searcher, Term,
     collector::{Collector, Count, DocSetCollector, TopDocs},
     query::{
-        AllQuery, BooleanQuery, ConstScoreQuery, EmptyQuery, EnableScoring, Occur, PhraseQuery,
-        Query, RangeQuery, TermQuery,
+        AllQuery, BooleanQuery, ConstScoreQuery, EmptyQuery, EnableScoring, ExistsQuery, Occur,
+        PhraseQuery, Query, RangeQuery, TermQuery,
     },
     schema::{Field, IndexRecordOption},
 };
@@ -257,6 +257,17 @@ impl Index {
             Clause::Fuzzy(name, spec) => self.fuzzy_query(name, spec, searcher, cancel),
             Clause::All => Ok(Box::new(AllQuery)),
             Clause::None => Ok(Box::new(EmptyQuery)),
+            Clause::Exists(name) => {
+                let (field, kind) = self.field(name)?;
+                // Presence is read from the column of a field. Text has none.
+                if kind.is_text() {
+                    return Err(Error::Invalid(
+                        "exists requires a keyword, long, double, boolean or date field".into(),
+                    ));
+                }
+                let column = self.engine.schema().get_field_name(field).to_owned();
+                Ok(Box::new(ExistsQuery::new(column, false)))
+            }
             Clause::Bool(inner) => Ok(Box::new(self.boolean(inner, searcher, cancel)?)),
             Clause::MatchBoolPrefix { field, query, all } => {
                 self.autocomplete_query(field, query, *all, searcher, cancel)

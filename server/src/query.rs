@@ -175,6 +175,10 @@ fn leaf(clause: &Value) -> Result<Clause> {
         object(body, &[])?;
         return Ok(Clause::None);
     }
+    if kind == "exists" {
+        object(body, &["field"])?;
+        return Ok(Clause::Exists(string(&body["field"])?.to_owned()));
+    }
     if kind == "function_score" {
         object(body, &["query", "boost_mode", "weight"])?;
         if body["boost_mode"] != "replace" {
@@ -890,6 +894,13 @@ fn histogram(options: &Value) -> Result<MetricKind> {
 }
 
 fn sort_field(item: &Value) -> Result<Sort> {
+    // A bare field name sorts ascending.
+    if let Value::String(field) = item {
+        return Ok(Sort {
+            field: field.clone(),
+            desc: false,
+        });
+    }
     let (field, direction) = single(item)?;
     let order = if direction.is_object() {
         object(direction, &["order"])?;

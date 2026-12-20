@@ -2230,6 +2230,18 @@
               "pattern": "^([1-9]|[1-5][0-9]|60)s$"
             },
             "description": "Admin only. Start a bounded physical match-all scroll with a long sort followed by ascending _id. Use size 1 to 1000 and from 0. No other search options."
+          },
+          {
+            "$ref": "#/components/parameters/SearchSize"
+          },
+          {
+            "$ref": "#/components/parameters/SearchFrom"
+          },
+          {
+            "$ref": "#/components/parameters/TrackTotalHits"
+          },
+          {
+            "$ref": "#/components/parameters/RestTotalHitsAsInt"
           }
         ],
         "x-filtered-grant": "filter:{index}:FIELD:VALUE"
@@ -2517,6 +2529,18 @@
               "pattern": "^([1-9]|[1-5][0-9]|60)s$"
             },
             "description": "Admin only. Start a bounded physical match-all scroll with a long sort followed by ascending _id. Use size 1 to 1000 and from 0. No other search options."
+          },
+          {
+            "$ref": "#/components/parameters/SearchSize"
+          },
+          {
+            "$ref": "#/components/parameters/SearchFrom"
+          },
+          {
+            "$ref": "#/components/parameters/TrackTotalHits"
+          },
+          {
+            "$ref": "#/components/parameters/RestTotalHitsAsInt"
           }
         ],
         "x-filtered-grant": "filter:{index}:FIELD:VALUE"
@@ -9665,6 +9689,55 @@
           "type": "string"
         },
         "example": "gzip"
+      },
+      "SearchSize": {
+        "name": "size",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "description": "On main. As size in the body. Giving both returns 400. Not for multi-index, stream, vector or suggest searches, and not with a filter grant."
+      },
+      "SearchFrom": {
+        "name": "from",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "description": "On main. As from in the body. Giving both returns 400."
+      },
+      "TrackTotalHits": {
+        "name": "track_total_hits",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          ]
+        },
+        "description": "On main. As track_total_hits in the body. Giving both returns 400."
+      },
+      "RestTotalHitsAsInt": {
+        "name": "rest_total_hits_as_int",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "boolean"
+        },
+        "description": "On main. True reports hits.total as an integer. Requires an exact total, so track_total_hits false or a count returns 400."
       }
     },
     "responses": {
@@ -11216,6 +11289,21 @@
             "properties": {},
             "additionalProperties": false,
             "description": "On main. Matches no document."
+          },
+          "exists": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "field"
+            ],
+            "description": "On main. Documents that hold a value other than null for a keyword, long, double, boolean or date field. An empty string is a value, an empty list is not. Text, object, nested and vector fields return 400. Scores 1. Accepted inside an inner bool. A filter grant cannot send it."
           }
         },
         "additionalProperties": false,
@@ -11343,36 +11431,46 @@
         ]
       },
       "SortKey": {
-        "type": "object",
-        "minProperties": 1,
-        "maxProperties": 1,
-        "additionalProperties": {
-          "oneOf": [
-            {
-              "type": "string",
-              "enum": [
-                "asc",
-                "desc"
-              ]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "order": {
+        "oneOf": [
+          {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "oneOf": [
+                {
                   "type": "string",
                   "enum": [
                     "asc",
                     "desc"
                   ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "order": {
+                      "type": "string",
+                      "enum": [
+                        "asc",
+                        "desc"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "order"
+                  ]
                 }
-              },
-              "additionalProperties": false,
-              "required": [
-                "order"
               ]
             }
-          ]
-        }
+          },
+          {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "On main. A bare field name sorts ascending."
+          }
+        ]
       },
       "Cardinality": {
         "type": "object",
@@ -11637,9 +11735,16 @@
                     "$ref": "#/components/schemas/SortKey"
                   },
                   {
-                    "const": {
-                      "_id": "asc"
-                    }
+                    "oneOf": [
+                      {
+                        "const": {
+                          "_id": "asc"
+                        }
+                      },
+                      {
+                        "const": "_id"
+                      }
+                    ]
                   }
                 ],
                 "description": "First field must be a mapped long. Cursor pages require from=0."
@@ -11759,6 +11864,19 @@
               "field"
             ],
             "description": "One single-valued keyword per document. Group missing values together. The total counts documents before grouping. Use a long sort with ascending _id as the tie-breaker. The page must end within 1000 groups."
+          },
+          "track_total_hits": {
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              }
+            ],
+            "description": "On main. The total is always counted exactly. True reports it, false leaves hits.total out, and a count reports at most that many with relation gte when there are more. Not for multi-index, stream, vector or suggest searches."
           }
         },
         "additionalProperties": false,
@@ -12111,24 +12229,36 @@
             "type": "object",
             "properties": {
               "total": {
-                "type": "object",
-                "properties": {
-                  "value": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  "relation": {
-                    "type": "string",
-                    "enum": [
-                      "eq"
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "value": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "relation": {
+                        "type": "string",
+                        "enum": [
+                          "eq",
+                          "gte"
+                        ],
+                        "description": "gte only when track_total_hits named a lower count than the exact total."
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "value",
+                      "relation"
                     ]
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "With rest_total_hits_as_int=true."
                   }
-                },
-                "additionalProperties": false,
-                "required": [
-                  "value",
-                  "relation"
-                ]
+                ],
+                "description": "The exact total by default. Absent with track_total_hits false."
               },
               "hits": {
                 "type": "array",
@@ -12139,7 +12269,6 @@
             },
             "additionalProperties": false,
             "required": [
-              "total",
               "hits"
             ]
           },
@@ -16909,7 +17038,7 @@
         "required": [
           "bool"
         ],
-        "description": "On main. A bool inside a bool, at most 5 levels with the outermost one and 32 clauses and 256 match fields over all levels, each inner bool counted as a clause. Below the outermost level only match without rustsearch_bm25 or fuzziness, multi_match, match_phrase without slop, term, terms, range, ids, match_all, match_none and bool are accepted. A token with a filter grant cannot send one."
+        "description": "On main. A bool inside a bool, at most 5 levels with the outermost one and 32 clauses and 256 match fields over all levels, each inner bool counted as a clause. Below the outermost level only match without rustsearch_bm25 or fuzziness, multi_match, match_phrase without slop, term, terms, range, ids, exists, match_all, match_none and bool are accepted. A token with a filter grant cannot send one."
       }
     }
   }

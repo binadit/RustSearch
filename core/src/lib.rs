@@ -142,7 +142,11 @@ impl Boolean {
                     Clause::Bool(inner) => walk(inner, depth + 1, clauses, fields)?,
                     Clause::Match(names, _) => *fields += names.len(),
                     Clause::MatchMinimum(..) | Clause::MatchOperator { .. } => *fields += 1,
-                    Clause::All | Clause::None | Clause::Condition(..) | Clause::Phrase(..) => {}
+                    Clause::All
+                    | Clause::None
+                    | Clause::Exists(_)
+                    | Clause::Condition(..)
+                    | Clause::Phrase(..) => {}
                     _ if depth == 1 => {}
                     _ => {
                         return Err(Error::Invalid(
@@ -174,6 +178,9 @@ pub enum Clause {
     Bool(Box<Boolean>),
     /// Matches no document.
     None,
+    /// Documents that hold a value for a keyword, long, double, boolean
+    /// or date field.
+    Exists(String),
     GeoDistance(GeoDistance),
     Related {
         child_query: bool,

@@ -51,14 +51,15 @@ hour or more, except scanner tickets under five minutes.
 - At most 32 clauses and 256 match fields over all levels. Every inner
   `bool` counts as one clause.
 - Below the outermost level only `match`, `multi_match`, `match_phrase`
-  without slop, `term`, `terms`, `range`, `ids`, `match_all`, `match_none`
+  without slop, `term`, `terms`, `range`, `ids`, `exists`, `match_all`, `match_none`
   and `bool` are accepted. Prefix, wildcard, regexp, fuzziness,
   `match_bool_prefix`, `rustsearch_bm25`, positive slop, `function_score`,
   `nested`, `geo_distance` and relation clauses stay on the outermost
   level, where their own limits are counted. Each returns 400 inside an
   inner `bool`.
 - No `boost`, `_name` or `adjust_pure_negative`. No `constant_score`,
-  `dis_max`, `boosting` or `exists` query.
+  `dis_max` or `boosting` query. [exists](search-forms.md) is accepted
+  on every level.
 - A token with a [filter grant](rotation.md#restrict-one-token-to-documents-with-one-field-value)
   can send one flat `bool` only. An inner `bool` and `match_none` return
   403 for it.

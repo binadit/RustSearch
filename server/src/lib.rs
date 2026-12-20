@@ -26,6 +26,7 @@ mod msearch;
 mod multi_count;
 mod multi_read;
 mod multi_search;
+mod page;
 mod pipelines;
 mod pit;
 mod pressure;
@@ -1169,6 +1170,11 @@ async fn handle(
             writing && matches!(method, Method::PUT | Method::POST),
         )?;
         let pipeline = catalog.search_pipelines.select(action, &mut options)?;
+        let mut page = if action == "_search" {
+            page::Page::take(&mut options)?
+        } else {
+            page::Page::default()
+        };
         let typed_keys =
             if action == "_search" && options.len() == 1 && options[0].0 == "typed_keys" {
                 Some(
@@ -1211,7 +1217,7 @@ async fn handle(
             })
             .transpose()?;
         if multi {
-            if typed_keys.is_some() || pipeline.is_some() {
+            if typed_keys.is_some() || pipeline.is_some() || page.any() {
                 return Err(invalid("multi-index search does not support URL options"));
             }
             return Ok(Json(multi_count::run(
@@ -1545,6 +1551,7 @@ async fn handle(
                 if body.get("suggest").is_some() {
                     if bytes.len() > 4096
                         || typed_keys.is_some()
+                        || page.any()
                         || pipeline.is_some()
                         || stream.is_some()
                         || resolved.is_some()
@@ -1565,7 +1572,7 @@ async fn handle(
                         })
                         || body["sort"].get("@timestamp").is_some()
                 }) {
-                    if typed_keys.is_some() || pipeline.is_some() {
+                    if typed_keys.is_some() || pipeline.is_some() || page.any() {
                         return Err(invalid("backing index search does not support URL options"));
                     }
                     drop(active);
@@ -1580,8 +1587,10 @@ async fn handle(
                 }
                 let fusion = body["query"].get("rustsearch_rrf").is_some();
                 if fusion || body["query"].get("knn").is_some() {
-                    if pipeline.is_some() {
-                        return Err(invalid("search pipelines do not support knn"));
+                    if pipeline.is_some() || page.any() {
+                        return Err(invalid(
+                            "knn does not support a search pipeline or URL options",
+                        ));
                     }
                     let result = if fusion {
                         let (req, text) = vectors::rrf(&body)?;
@@ -1598,6 +1607,7 @@ async fn handle(
                     )?)
                     .into_response());
                 }
+                page.prepare(&mut body)?;
                 let source = source_filter::Filter::take(&mut body)?;
                 let highlight = highlight::take(index, &mut body)?;
                 let (mut query, mut terms) = query::parse(&body, false)?;
@@ -1614,6 +1624,7 @@ async fn handle(
                     highlight.apply(index, &mut out, cancelled)?;
                 }
                 source.apply(&mut out)?;
+                page.apply(&mut out)?;
                 out["took"] = json!(start.elapsed().as_millis());
                 out
             }

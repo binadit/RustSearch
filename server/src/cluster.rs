@@ -1672,6 +1672,7 @@ fn apply(
                 return refused(changed());
             }
             if clock.seq_no < batch.before {
+                eprintln!("RustSearch cluster batch does not follow the local index position");
                 return Err(Fatal);
             }
             let mut attempts = 0;
@@ -1685,7 +1686,15 @@ fn apply(
                         std::thread::sleep(Duration::from_secs(1));
                     }
                     Err(error) if error.0 == StatusCode::BAD_REQUEST => return refused(error),
-                    Err(_) => return Err(Fatal),
+                    Err(error) => {
+                        // The status and type name no document or query.
+                        eprintln!(
+                            "RustSearch cluster batch failed with {} {}",
+                            error.0.as_u16(),
+                            error.1
+                        );
+                        return Err(Fatal);
+                    }
                 }
             }
         }
