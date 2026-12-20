@@ -158,6 +158,18 @@ Remove first, then add. Adding first makes a group of four that needs three memb
 
 A removed member that still runs shows `"voter":false`. The others ignore its requests for votes while they hear a leader. Stop it. Its ID is spent, so its directory cannot join again.
 
+## Change the version of a group
+
+Restart one member at a time with the new binary, the leader last. Before each step require that `GET /_rustsearch/replication` on every member names the same leader, reports no error and shows `applied` equal to `last` once writes pause. Writes stop briefly when the leader restarts.
+
+The format of peer messages carries a version, but members do not negotiate one. Test the exact pair of revisions on disposable data first:
+
+```sh
+node benchmarks/cluster-upgrade.mjs OLD_BINARY NEW_BINARY
+```
+
+The check moves three members to the new binary, back to the old one and forward again, with three writers and with SIGKILL instead of an orderly stop. It requires that each version led a group with both versions, that all members end with equal documents and revisions, that every acknowledged write is present and that no refused write is. On 20 December 2026 it passed for debug builds of 7c2555f and ad8c051 on one host. Both revisions use the same peer and log format, so this does not show that a change of format works. It writes documents one at a time to one index. It does not cover index creation or removal in a mixed group, and it is not part of `check.sh`, because it needs a second binary.
+
 ## Log length and members that fall far behind
 
 Once a member has applied twice `retain` entries beyond its base, it drops all but the last `retain` of them. Memory and the log file stay bounded by that window plus whatever is not applied yet.
@@ -182,7 +194,7 @@ To fill an empty group from a snapshot, see the [group restore drill](restore-dr
 - A new member is a voter from the moment the change is logged, before it holds any data. Until it caught up, the group tolerates one failure less than its size suggests.
 - State transfer copies the whole catalog and needs free disk for it twice on the receiver.
 - All addresses are loopback. Peer traffic is neither encrypted nor authenticated beyond the shared secret.
-- One group holds every document of its indexes. A [router](shards.md) can place documents over several groups with a fixed shard count. No rebalancing, rolling upgrade, snapshot transfer or cross-cluster search.
+- One group holds every document of its indexes. A [router](shards.md) can place documents over several groups with a fixed shard count. No online rebalancing, snapshot transfer or cross-cluster search. Upgrades between different peer formats are not supported.
 - A burst of more than 32,768 deletions inside the deletion history window delays every member until the history expires.
 - One unresolved entry blocks writes per index, so throughput is one confirmed request at a time per index.
 
