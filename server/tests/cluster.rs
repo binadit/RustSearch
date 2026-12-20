@@ -11,6 +11,7 @@ use std::{
     net::TcpListener,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 use tower::ServiceExt;
@@ -27,10 +28,17 @@ async fn call(api: &Router, method: &str, path: &str, body: &str) -> (u16, Value
     (status, serde_json::from_slice(&data).unwrap_or(Value::Null))
 }
 
+/// One group at a time. Elections run on short timers, and several groups
+/// on a busy machine take the lead from each other's members. A write then
+/// gets the 503 that the contract allows and these tests do not expect.
+static TURN: Mutex<()> = Mutex::new(());
+
 struct Group {
-    root: tempfile::TempDir,
-    http: Vec<u16>,
+    // Fields drop in this order: members stop before their directories go.
     apps: Vec<Option<Router>>,
+    http: Vec<u16>,
+    root: tempfile::TempDir,
+    _turn: MutexGuard<'static, ()>,
 }
 
 impl Group {
@@ -42,6 +50,8 @@ impl Group {
     }
 
     fn new(size: usize, retain: u64) -> Self {
+        // A failed test must not fail the ones after it.
+        let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         // Reserve distinct loopback ports, then release them for the members.
         let sockets: Vec<_> = (0..2 * size)
             .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
@@ -60,6 +70,7 @@ impl Group {
             root: tempfile::tempdir().unwrap(),
             http: (0..size).map(|i| ports[2 * i + 1]).collect(),
             apps: (0..size).map(|_| None).collect(),
+            _turn: turn,
         };
         for member in 0..size {
             let config = json!({"group":"00112233445566778899aabbccddeeff","id":member+1,
