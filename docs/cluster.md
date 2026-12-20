@@ -189,13 +189,14 @@ To fill an empty group from a snapshot, see the [group restore drill](restore-dr
 
 ## Limits
 
-- Members change one at a time and only through a leader with a majority. A group that lost its majority for good cannot be repaired. There is no forced change.
+- Members change one at a time and only through a leader with a majority. A group that lost its majority for good cannot be repaired in place. There is no forced change. What a remaining member holds can be [copied into a new group](shards.md#rescue-an-index-from-a-group-without-a-majority), possibly without the last acknowledged writes.
 - A member that returns from an older copy of its directory is not detected.
 - A new member is a voter from the moment the change is logged, before it holds any data. Until it caught up, the group tolerates one failure less than its size suggests.
 - State transfer copies the whole catalog and needs free disk for it twice on the receiver.
 - All addresses are loopback. Peer traffic is neither encrypted nor authenticated beyond the shared secret.
 - One group holds every document of its indexes. A [router](shards.md) can place documents over several groups with a fixed shard count. No online rebalancing, snapshot transfer or cross-cluster search. Upgrades between different peer formats are not supported.
 - A burst of more than 32,768 deletions inside the deletion history window delays every member until the history expires.
+- Elections run on short fixed timers. On an overloaded machine the lead can change without a fault, and writes then get 503 `cluster_not_leader` more often. Offer such a write again to the new leader.
 - One unresolved entry blocks writes per index, so throughput is one confirmed request at a time per index.
 
 ## Evidence

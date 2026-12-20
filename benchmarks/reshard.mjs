@@ -40,6 +40,8 @@ async function launch(args) {
   const child = spawn(resolve(binary), args, {stdio: ['ignore', 'pipe', 'inherit']});
   children.add(child);
   child.once('close', () => children.delete(child));
+  const bind = args[args.indexOf('--bind') + 1];
+  running.set(Number(bind.split(':')[1]), child);
   await new Promise((done, fail) => {
     child.stdout.once('data', done);
     child.once('close', () => fail(new Error('process did not start')));
@@ -53,6 +55,7 @@ async function call(port, method, path, body) {
 }
 let sets = 0;
 // Groups of one member. The shard probe covers loss of members.
+const running = new Map();
 async function cluster(shards) {
   const set = sets++, members = [];
   for (let shard = 0; shard < shards; shard++) {
@@ -67,8 +70,8 @@ async function cluster(shards) {
   await launch(['--route', route, '--bind', `127.0.0.1:${port}`]);
   return {route, port, members};
 }
-function tool(from, to, {field = 'n', index = 'items', auth = token, port = to.port, killAfter} = {}) {
-  const child = spawn(process.execPath, [resolve('tools/reshard.mjs'), from.route, to.route, String(port), index, field],
+function tool(from, to, {field = 'n', index = 'items', auth = token, port = to.port, killAfter, flags = []} = {}) {
+  const child = spawn(process.execPath, [resolve('tools/reshard.mjs'), from.route, to.route, String(port), index, field, ...flags],
     {env: {PATH: process.env.PATH, RUSTSEARCH_TOKEN: auth}, stdio: ['ignore', 'pipe', 'pipe']});
   children.add(child);
   let out = '', err = '';
@@ -189,5 +192,63 @@ const astray = ids.find(id => shardOf(id, 2) === 0);
 assert.equal((await call(from.members[1], 'PUT', `/items/_doc/${encodeURIComponent(astray)}`, {n: 1})).status, 201);
 const fresh = await cluster(1);
 refused(await tool(from, fresh), /document of another shard/);
-console.log(`Reshard checks passed: ${report.documents} documents from 2 to 3 shards (${expected.join(', ')}), killed at ${partial} and continued, versions and exact integers kept, 11 refusals`);
+// A group of three that loses two members for good. Its last member serves
+// the copy into a new group only when the operator asks for that.
+const http = [], peer = [];
+for (let n = 0; n < 3; n++) { http.push(await freePort()); peer.push(await freePort()); }
+const start = async n => {
+  const file = join(root, `triple-${n}.json`);
+  writeFileSync(file, JSON.stringify({group: 'ab'.repeat(16), id: n + 1, secret: 'disposable probe secret, never used again',
+    members: http.map((port, at) => ({id: at + 1, peer: `127.0.0.1:${peer[at]}`, http: `127.0.0.1:${port}`}))}), {mode: 0o600});
+  await launch(['--data', join(root, `triple-data-${n}`), '--bind', `127.0.0.1:${http[n]}`, '--cluster', file, '--auth-file', grants]);
+};
+for (let n = 0; n < 3; n++) await start(n);
+const triple = {route: join(root, 'triple-route.txt'), port: await freePort()};
+writeFileSync(triple.route, `shard 0 ${http.map(port => `127.0.0.1:${port}`).join(' ')}\n`);
+await launch(['--route', triple.route, '--bind', `127.0.0.1:${triple.port}`]);
+assert.equal((await call(triple.port, 'PUT', '/items', {mappings})).status, 200);
+const rows = Array.from({length: 300}, (_, n) => `${JSON.stringify({index: {_id: `row-${n}`}})}\n{"n":${n % 20}}\n`);
+assert.equal((await call(triple.port, 'POST', '/items/_bulk', rows.join(''))).body.errors, false);
+const state = async n => (await call(http[n], 'GET', '/_rustsearch/replication')).body;
+for (;;) {
+  const states = await Promise.all([0, 1, 2].map(state));
+  if (states.every(one => one.applied === states[0].last && one.last === states[0].last)) break;
+  await new Promise(done => setTimeout(done, 50));
+}
+// Member 3 misses the last document.
+const kill = async n => {
+  const child = running.get(http[n]);
+  const closed = new Promise(done => child.once('close', done));
+  child.kill('SIGKILL');
+  await closed;
+};
+await kill(2);
+assert.equal((await call(triple.port, 'PUT', '/items/_doc/late', {n: 1})).status, 201);
+for (;;) {
+  const states = await Promise.all([0, 1].map(state));
+  if (states.every(one => one.applied === states[0].last && one.last === states[0].last)) break;
+  await new Promise(done => setTimeout(done, 50));
+}
+await kill(0);
+await kill(1);
+await start(2);
+const rescue = await cluster(1), salvage = ['--without-majority'];
+refused(await tool(triple, rescue), /has no leader at rest/);
+assert.equal((await call(rescue.port, 'HEAD', '/items')).status, 404);
+const poor = await tool(triple, rescue, {flags: salvage});
+assert.equal(poor.code, 0, poor.err);
+assert.equal(JSON.parse(poor.out).documents, 300);
+assert.equal((await call(rescue.port, 'GET', '/items/_doc/late')).status, 404);
+assert.equal(JSON.parse(poor.out).salvaged.length, 1);
+assert.equal((await call(rescue.port, 'PUT', '/items/_doc/new', {n: 3})).status, 201, 'the new group accepts writes');
+// With member 2 back, the copy has the document that member 3 missed.
+await start(1);
+const better = await cluster(1);
+const whole = await tool(triple, better, {flags: salvage});
+assert.equal(whole.code, 0, whole.err);
+assert.equal(JSON.parse(whole.out).documents, 301);
+assert.equal((await call(better.port, 'GET', '/items/_doc/late')).status, 200);
+refused(await tool(triple, better, {flags: ['--force']}), /usage/);
+
+console.log(`Reshard checks passed: ${report.documents} documents from 2 to 3 shards (${expected.join(', ')}), killed at ${partial} and continued, versions and exact integers kept, 13 refusals, one survivor of three copied into a new group`);
 process.exit(0);

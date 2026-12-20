@@ -103,6 +103,20 @@ Exit code 1 means that the copy is not accepted. The message names the reason wi
 
 `_seq_no` and `_primary_term` are new after the copy, so clients must read a document again before a guarded write. The versions of deleted documents are not copied. An index without a `long` field cannot be copied this way.
 
+## Rescue an index from a group without a majority
+
+A group that lost most of its members for good elects no leader and accepts no writes. Its remaining members still answer reads. Add `--without-majority` to copy from them into new groups:
+
+```sh
+node tools/reshard.mjs old-route.txt new-route.txt 19210 items n --without-majority
+```
+
+The two route files may name the same number of shards. Where a shard has a leader the tool uses it. Otherwise it reads the reachable member that applied the most entries.
+
+**This can lose acknowledged writes.** An acknowledged write is on a majority, and the members that held it may be the ones that are gone. The comparison after the copy proves only that the new shards equal the member that was read. The result lists `applied` and `logged` per rescued shard. A higher `logged` means that the member stored entries that it never applied and that are not in the copy. Compare with your own source of the data.
+
+Use it only when the missing members cannot return. Stop what is left of them first, because a majority that is merely unreachable can still accept writes. When a majority can return, start those members instead.
+
 ## Failures
 
 | Answer | Meaning |
@@ -143,6 +157,8 @@ Unit tests check the hash against published values of MurmurHash3, the spread of
 Deliberate defects in a scratch build made the probe fail, among them a hash over UTF-8 bytes, a missing tie-break, a shard page of `size` instead of `from + size`, totals of one shard and a write repeated after an unanswered attempt. An unsigned modulo passed the probe, because it gives the same shard when the count is a power of two. A unit test with three and five shards catches it.
 
 `node benchmarks/reshard.mjs target/debug/rustsearch` copies 3017 documents from two shards to three, each a group of one member. It kills the tool halfway and continues it. It then compares the stored text and version of every ID and the shard it is on, including integers that a double cannot hold, equal and missing paging values, and more than one response of large documents. The tool must refuse a reader's token, a text field for paging, a missing index, shared members, the wrong router, another mapping, an extra document, a document that differs only in its source or only in its version, and an old shard with a document of another shard.
+
+It also kills two of three members of a group, after a write that the third one missed. The copy from the survivor is refused without the option, holds every document the survivor had with it, and accepts new writes.
 
 Ten deliberate defects in the tool each made this check fail, among them numbers read as doubles, dropped versions and each skipped comparison.
 

@@ -1,7 +1,7 @@
 // Copy one index from the shards of one route file to the shards of another.
 // The source must not receive writes while this runs. The copy keeps IDs,
 // sources and versions. Running it again continues an interrupted copy.
-// Usage: node tools/reshard.mjs OLD_ROUTE_FILE NEW_ROUTE_FILE NEW_ROUTER_PORT INDEX LONG_FIELD
+// Usage: node tools/reshard.mjs OLD_ROUTE_FILE NEW_ROUTE_FILE NEW_ROUTER_PORT INDEX LONG_FIELD [--without-majority]
 // An admin token, when needed, is read from RUSTSEARCH_TOKEN.
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
@@ -58,7 +58,7 @@ function canonical(value) {
 }
 const integer = value => JSON.isRawJSON(value) && /^-?\d+$/.test(value.rawJSON) ? Number(value.rawJSON) : undefined;
 
-export async function reshard({oldShards, newShards, port, index, field, token, log = () => {}}) {
+export async function reshard({oldShards, newShards, port, index, field, token, salvage = false, log = () => {}}) {
   const old = new Set(oldShards.flat());
   if (newShards.flat().some(member => old.has(member))) stop('the new shards must not use members of the old ones');
   async function call(address, method, path, body, type = 'application/json') {
@@ -81,8 +81,25 @@ export async function reshard({oldShards, newShards, port, index, field, token, 
     }
     stop(`${label} has no leader at rest`);
   }
+  // A shard whose group lost its majority for good. The member that applied
+  // most is read. What it lacks is lost, also when it was acknowledged.
+  const salvaged = [];
+  async function survivor(members, shard) {
+    let best = null;
+    for (const member of members) {
+      const state = await call(member, 'GET', '/_rustsearch/replication').catch(() => null);
+      if (state?.status === 401 || state?.status === 403) stop('an admin token is required');
+      if (state?.status !== 200 || state.body.error !== false) continue;
+      if (state.body.role === 'leader') return leader(members, `old shard ${shard}`);
+      const found = {member, applied: integer(state.body.applied), last: integer(state.body.last)};
+      if (!best || found.applied > best.applied) best = found;
+    }
+    if (!best) stop(`old shard ${shard} has no member left`);
+    salvaged.push({shard, applied: best.applied, logged: best.last});
+    return best.member;
+  }
   const leaders = (shards, label) => Promise.all(shards.map((members, n) => leader(members, `${label} shard ${n}`)));
-  const sources = await leaders(oldShards, 'old');
+  const sources = salvage ? await Promise.all(oldShards.map(survivor)) : await leaders(oldShards, 'old');
   const targets = await leaders(newShards, 'new');
   const router = `127.0.0.1:${port}`;
   const identity = await call(router, 'GET', '/');
@@ -203,17 +220,18 @@ export async function reshard({oldShards, newShards, port, index, field, token, 
   const counts = await Promise.all(settled.map(async address => integer((await call(address, 'POST', `/${index}/_count`, {})).body?.count)));
   const total = counts.reduce((sum, count) => sum + count, 0);
   if (copied !== checked || total !== checked) stop('the totals differ, the source changed or the new shards hold other documents');
-  return {index, documents: checked, written, present, shards: counts};
+  return {index, documents: checked, written, present, shards: counts,
+    ...(salvage ? {salvaged: salvaged.sort((a, b) => a.shard - b.shard)} : {})};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [oldFile, newFile, port, index, field, ...extra] = process.argv.slice(2);
+  const [oldFile, newFile, port, index, field, flag, ...extra] = process.argv.slice(2);
   try {
-    if (!field || extra.length || !/^[1-9]\d{0,4}$/.test(port) || !/^[a-z0-9][a-z0-9._-]*$/.test(index)) {
-      stop('usage: node tools/reshard.mjs OLD_ROUTE_FILE NEW_ROUTE_FILE NEW_ROUTER_PORT INDEX LONG_FIELD');
+    if (!field || extra.length || (flag !== undefined && flag !== '--without-majority') || !/^[1-9]\d{0,4}$/.test(port) || !/^[a-z0-9][a-z0-9._-]*$/.test(index)) {
+      stop('usage: node tools/reshard.mjs OLD_ROUTE_FILE NEW_ROUTE_FILE NEW_ROUTER_PORT INDEX LONG_FIELD [--without-majority]');
     }
     console.log(JSON.stringify(await reshard({oldShards: parseRoute(readFileSync(oldFile, 'utf8')), newShards: parseRoute(readFileSync(newFile, 'utf8')),
-      port, index, field, token: process.env.RUSTSEARCH_TOKEN, log: text => console.error(text)})));
+      port, index, field, token: process.env.RUSTSEARCH_TOKEN, salvage: flag !== undefined, log: text => console.error(text)})));
   } catch (error) {
     // Other errors can quote a document or an address.
     console.error(error instanceof Refused ? `Copy stopped: ${error.message}` : 'Copy stopped: a member or router did not answer, run the same command again');
