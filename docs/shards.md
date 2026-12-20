@@ -4,7 +4,7 @@ RustSearch is designed as an alternative to OpenSearch for local full-text searc
 
 `--route FILE` starts a router. Behind it stand several [local write groups](cluster.md). Each group holds one shard of every index. The router sends a document to the shard that its ID names and merges searches, counts and reads of known IDs from all shards.
 
-This is an experimental building block for loopback tests. The number of shards is fixed when the first document is written. There is no rebalancing, no TLS and no test across hosts. Do not use it for data you cannot rebuild.
+This is an experimental building block for loopback tests. The number of shards is fixed when the first document is written. A change takes a copy while writes are stopped. There is no online rebalancing, no TLS and no test across hosts. Do not use it for data you cannot rebuild.
 
 ## Start a router
 
@@ -32,7 +32,7 @@ The router keeps no documents, no credentials and no log. It passes the caller's
 
 The shard of an ID is the MurmurHash3 value of 32 bits with seed 0 over the UTF-16 little-endian code units of the ID, read as a signed number, modulo the number of shards and never negative.
 
-Changing the number of shards changes where existing IDs belong. The router does not detect that. Load a new set of groups through a router with the new file instead.
+Changing the number of shards changes where existing IDs belong. The router does not detect that. [Copy the index](#change-the-number-of-shards) to a new set of groups instead.
 
 A write without an ID (`POST /{index}/_doc`) receives its ID from the router, which then creates the document on the shard of that ID. The `routing` parameter is not interpreted. A member refuses it.
 
@@ -79,6 +79,29 @@ A router asks the members of a shard in turn, starting with the one that last an
 
 Any member answers a read. A read through the router can therefore miss a write that was acknowledged a moment earlier, as on a [member of a group](cluster.md#what-a-group-accepts). After a write through the same router the leader is asked first.
 
+## Change the number of shards
+
+[tools/reshard.mjs](../tools/reshard.mjs) copies one index from the shards of one route file to those of another. It needs Node.js 22.13 or newer.
+
+1. Start the new write groups and a router for them, with a new route file. No member may be in both files.
+2. Stop all writes to the index, through every router and directly. The tool cannot enforce this.
+3. Run the copy. Put an admin token in `RUSTSEARCH_TOKEN` when authentication is on.
+
+   ```sh
+   node tools/reshard.mjs old-route.txt new-route.txt 19210 items n
+   ```
+
+   `19210` is the port of the new router, `items` the index and `n` a field mapped as `long`. The tool pages by that field and the ID. Documents without a value are included.
+4. Send clients to the new router only after exit code 0. Keep the old groups until you accepted the result.
+
+The tool creates the index with the same mapping and writes every document with its version. Afterwards it reads the source again, compares each source and version with the new shard where the document belongs, and requires equal totals. It prints one JSON line with the number of documents per new shard.
+
+After an interruption run the same command again. Documents that arrived are recognized by their version. A finished copy can be checked the same way.
+
+Exit code 1 means that the copy is not accepted. The message names the reason without IDs or contents. When a copied document differs or the totals differ, start again with new empty shards. The tool deletes nothing.
+
+`_seq_no` and `_primary_term` are new after the copy, so clients must read a document again before a guarded write. The versions of deleted documents are not copied. An index without a `long` field cannot be copied this way.
+
 ## Failures
 
 | Answer | Meaning |
@@ -95,7 +118,7 @@ Any member answers a read. A read through the router can therefore miss a write 
 
 ## Limits
 
-- The number of shards is fixed. There is no split, no move of a shard and no rebalancing.
+- The number of shards is fixed. A change needs a full copy with stopped writes. There is no split in place, no move of a live shard and no automatic rebalancing.
 - Shards are loopback write groups. The router speaks plain HTTP to loopback addresses only.
 - After creation the router does not check that all shards still hold the same mapping. Create and change indexes only through the router.
 - The router discovers neither members nor leaders by itself. It learns the leader of a shard from the first write.
@@ -118,4 +141,8 @@ Unit tests check the hash against published values of MurmurHash3, the spread of
 
 Deliberate defects in a scratch build made the probe fail, among them a hash over UTF-8 bytes, a missing tie-break, a shard page of `size` instead of `from + size`, totals of one shard and a write repeated after an unanswered attempt. An unsigned modulo passed the probe, because it gives the same shard when the count is a power of two. A unit test with three and five shards catches it.
 
-Not covered: more than two shards under faults, routers on other hosts, load, and a comparison of placement with OpenSearch.
+`node benchmarks/reshard.mjs target/debug/rustsearch` copies 3017 documents from two shards to three, each a group of one member. It kills the tool halfway and continues it. It then compares the stored text and version of every ID and the shard it is on, including integers that a double cannot hold, equal and missing paging values, and more than one response of large documents. The tool must refuse a reader's token, a text field for paging, a missing index, shared members, the wrong router, another mapping, an extra document, a document that differs only in its source or only in its version, and an old shard with a document of another shard.
+
+Ten deliberate defects in the tool each made this check fail, among them numbers read as doubles, dropped versions and each skipped comparison.
+
+Not covered: writes during a copy, a leader change during a copy, more than two shards under faults, routers on other hosts, load, and a comparison of placement with OpenSearch.

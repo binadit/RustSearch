@@ -1,0 +1,193 @@
+// Unix. Copy an index from two shards to three with tools/reshard.mjs, kill
+// the tool halfway, continue it, and check that it reports every kind of
+// difference. Starts only its own processes on fresh loopback data.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
+import {chmodSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {createServer} from 'node:net';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {shardOf} from '../tools/reshard.mjs';
+
+const [binary, ...extra] = process.argv.slice(2);
+assert.ok(binary && extra.length === 0 && process.platform !== 'win32', 'Usage: node benchmarks/reshard.mjs BINARY (Unix only)');
+const root = mkdtempSync(join(tmpdir(), 'rustsearch-reshard-'));
+const children = new Set();
+process.on('exit', () => {
+  for (const child of children) child.kill('SIGKILL');
+  rmSync(root, {recursive: true, force: true});
+});
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => process.exit(1));
+setTimeout(() => { console.error('overall deadline exceeded'); process.exit(1); }, 400000).unref();
+
+// Computed with a separate implementation, see server/src/shards.rs.
+for (const [id, three, five] of [['item-0', 0, 4], ['item-1', 0, 3], ['item-5', 1, 4], ['item-10', 2, 2], ['caf\u00e9', 1, 2], ['\u{1f600}', 0, 3]]) {
+  assert.deepEqual([shardOf(id, 3), shardOf(id, 5)], [three, five], id);
+}
+
+async function freePort() {
+  const server = createServer();
+  const port = await new Promise(done => server.listen(0, '127.0.0.1', () => done(server.address().port)));
+  await new Promise(done => server.close(done));
+  return port;
+}
+const token = randomBytes(32).toString('hex'), reader = randomBytes(32).toString('hex');
+const grants = join(root, 'tokens');
+writeFileSync(grants, `${token} admin\n${reader} read:items\n`, {mode: 0o600});
+chmodSync(grants, 0o600);
+async function launch(args) {
+  const child = spawn(resolve(binary), args, {stdio: ['ignore', 'pipe', 'inherit']});
+  children.add(child);
+  child.once('close', () => children.delete(child));
+  await new Promise((done, fail) => {
+    child.stdout.once('data', done);
+    child.once('close', () => fail(new Error('process did not start')));
+  });
+}
+async function call(port, method, path, body) {
+  const response = await fetch(`http://127.0.0.1:${port}${path}`, {method, body: typeof body === 'string' ? body : JSON.stringify(body),
+    headers: {authorization: `Bearer ${token}`, 'content-type': typeof body === 'string' ? 'application/x-ndjson' : 'application/json'}});
+  const text = await response.text();
+  return {status: response.status, text, body: text ? JSON.parse(text) : null};
+}
+let sets = 0;
+// Groups of one member. The shard probe covers loss of members.
+async function cluster(shards) {
+  const set = sets++, members = [];
+  for (let shard = 0; shard < shards; shard++) {
+    const http = await freePort(), peer = await freePort(), file = join(root, `member-${set}-${shard}.json`);
+    writeFileSync(file, JSON.stringify({group: randomBytes(16).toString('hex'), id: 1, secret: randomBytes(32).toString('hex'),
+      members: [{id: 1, peer: `127.0.0.1:${peer}`, http: `127.0.0.1:${http}`}]}), {mode: 0o600});
+    await launch(['--data', join(root, `data-${set}-${shard}`), '--bind', `127.0.0.1:${http}`, '--cluster', file, '--auth-file', grants]);
+    members.push(http);
+  }
+  const route = join(root, `route-${set}.txt`), port = await freePort();
+  writeFileSync(route, members.map((http, shard) => `shard ${shard} 127.0.0.1:${http}\n`).join(''));
+  await launch(['--route', route, '--bind', `127.0.0.1:${port}`]);
+  return {route, port, members};
+}
+function tool(from, to, {field = 'n', index = 'items', auth = token, port = to.port, killAfter} = {}) {
+  const child = spawn(process.execPath, [resolve('tools/reshard.mjs'), from.route, to.route, String(port), index, field],
+    {env: {PATH: process.env.PATH, RUSTSEARCH_TOKEN: auth}, stdio: ['ignore', 'pipe', 'pipe']});
+  children.add(child);
+  let out = '', err = '';
+  child.stdout.on('data', data => { out += data; });
+  child.stderr.on('data', data => {
+    err += data;
+    if (killAfter && err.split('\n').length > killAfter) child.kill('SIGKILL');
+  });
+  return new Promise(done => child.once('close', (code, signal) => { children.delete(child); done({code, signal, out, err}); }));
+}
+const refused = (result, reason) => {
+  assert.equal(result.code, 1, JSON.stringify(result));
+  assert.equal(result.out, '');
+  assert.match(result.err, reason);
+  assert.doesNotMatch(result.err, /printer|doc-\d/, 'an error quotes a document');
+};
+
+const from = await cluster(2), to = await cluster(3);
+const mappings = {properties: {n: {type: 'long'}, big: {type: 'long'}, label: {type: 'text'}, code: {type: 'keyword'}, price: {type: 'double'},
+  10: {type: 'keyword'}, 2: {type: 'keyword'}, blob: {type: 'text'}}};
+assert.equal((await call(from.port, 'PUT', '/items', {mappings})).status, 200);
+const TOTAL = 3000;
+const ids = Array.from({length: TOTAL}, (_, n) => n % 50 === 0 ? `caf\u00e9 ${n}/\ud83d\ude00` : `doc-${n}`);
+for (let at = 0; at < TOTAL; at += 500) {
+  // Many equal paging values, some missing, and integers a double cannot hold.
+  const lines = ids.slice(at, at + 500).map((id, n) => `${JSON.stringify({index: {_id: id}})}\n{"label":"printer ${at + n}","big":${9007199254740993n + BigInt(at + n)},"10":"x","2":"y","price":1.0${(at + n) % 9 ? `,"n":${(at + n) % 40}` : ''}}\n`);
+  const reply = await call(from.port, 'POST', '/items/_bulk', lines.join(''));
+  assert.equal(reply.body.errors, false, JSON.stringify(reply.body.items.find(item => item.index.error)));
+}
+// Large documents force smaller pages: one shard holds more of them than
+// one response of 16 MiB may carry.
+const large = Array.from({length: 100}, (_, n) => `large-${n}`).filter(id => shardOf(id, 2) === 0).slice(0, 20);
+for (const id of large) {
+  ids.push(id);
+  assert.equal((await call(from.port, 'PUT', `/items/_doc/${id}`, {n: 7, code: 'x', blob: 'b b b b b '.repeat(90000)})).status, 201);
+}
+// Higher versions, and deleted documents that must stay away.
+for (let n = 1; n < 20; n++) for (let round = 0; round < n % 4; round++) {
+  assert.equal((await call(from.port, 'POST', `/items/_update/doc-${n}`, {doc: {code: `r${round}`}})).status, 200);
+}
+for (const id of ['doc-30', 'doc-31', 'doc-32']) {
+  assert.equal((await call(from.port, 'DELETE', `/items/_doc/${id}`)).status, 200);
+  ids.splice(ids.indexOf(id), 1);
+}
+assert.equal((await call(from.port, 'POST', '/items/_refresh')).status, 200);
+
+// Refusals that come before any write.
+refused(await tool(from, to, {field: 'code'}), /must be mapped as long/);
+refused(await tool(from, to, {index: 'absent'}), /do not have this index/);
+refused(await tool(from, to, {auth: reader}), /admin token is required/);
+refused(await tool(from, from), /must not use members of the old ones/);
+refused(await tool(from, to, {port: from.port}), /does not serve a router for the new route file/);
+assert.equal((await call(to.port, 'HEAD', '/items')).status, 404);
+
+// Killed halfway, then continued by the same command.
+const killed = await tool(from, to, {killAfter: 4});
+assert.equal(killed.signal, 'SIGKILL', JSON.stringify(killed));
+await call(to.port, 'POST', '/items/_refresh');
+const partial = (await call(to.port, 'POST', '/items/_count', {})).body.count;
+assert.ok(partial > 0 && partial < ids.length, `the interrupted copy holds ${partial}`);
+const done = await tool(from, to);
+assert.equal(done.code, 0, done.err);
+const report = JSON.parse(done.out);
+assert.equal(report.documents, ids.length);
+assert.equal(report.written + report.present, ids.length);
+assert.ok(report.present >= partial, JSON.stringify(report));
+
+// Judge the result without the tool: text, version and shard of every ID.
+const expected = [0, 1, 2].map(shard => ids.filter(id => shardOf(id, 3) === shard).length);
+assert.deepEqual(report.shards, expected);
+for (let at = 0; at < ids.length; at += 10) {
+  const part = {ids: ids.slice(at, at + 10)};
+  const strip = text => text.replace(/"_(seq_no|primary_term)":\d+,?/g, '').replace(/,}/g, '}');
+  const [before, after] = [await call(from.port, 'POST', '/items/_mget', part), await call(to.port, 'POST', '/items/_mget', part)];
+  assert.equal(before.status, 200);
+  assert.equal(strip(after.text), strip(before.text));
+}
+const one = await call(to.port, 'GET', '/items/_source/doc-1');
+assert.match(one.text, /"big":9007199254740994[,}]/);
+assert.equal((await call(to.port, 'GET', '/items/_doc/doc-3')).body._version, 4);
+assert.equal((await call(to.port, 'GET', '/items/_doc/doc-30')).status, 404);
+
+// The large documents made their point. Without them the rest is quick.
+ids.splice(0, ids.length, ...ids.filter(id => !large.includes(id)));
+for (const side of [from, to]) {
+  const reply = await call(side.port, 'POST', '/items/_bulk', large.map(id => `${JSON.stringify({delete: {_id: id}})}\n`).join(''));
+  assert.equal(reply.body.errors, false);
+  assert.equal((await call(side.port, 'POST', '/items/_refresh')).status, 200);
+}
+
+// Repeating a finished copy writes nothing.
+const again = JSON.parse((await tool(from, to)).out);
+assert.deepEqual([again.written, again.present, again.documents], [0, ids.length, ids.length]);
+
+// A document that only the new shards have.
+assert.equal((await call(to.port, 'PUT', '/items/_doc/extra', {n: 1})).status, 201);
+refused(await tool(from, to), /totals differ/);
+assert.equal((await call(to.port, 'DELETE', '/items/_doc/extra')).status, 200);
+assert.equal((await tool(from, to)).code, 0);
+// The same version with another source, and the same source with another
+// version. Each must be noticed by itself.
+const kept = await call(from.port, 'GET', '/items/_doc/doc-5');
+const put = (source, version, type) => call(to.port, 'PUT', `/items/_doc/doc-5?version=${version}&version_type=${type}`, source);
+assert.equal((await put({...kept.body._source, code: 'changed'}, kept.body._version, 'external_gte')).status, 200);
+refused(await tool(from, to), /differs from its source/);
+assert.equal((await call(from.port, 'PUT', '/items/_doc/doc-5', {n: 5})).status, 200);
+assert.equal((await put({n: 5}, kept.body._version + 1, 'external')).status, 200);
+assert.equal((await tool(from, to)).code, 0);
+assert.equal((await put({n: 5}, kept.body._version + 2, 'external')).status, 200);
+refused(await tool(from, to), /differs from its source/);
+
+// An index with another mapping on the new shards, and an old shard that
+// holds a document of another shard.
+const other = await cluster(1);
+assert.equal((await call(other.port, 'PUT', '/items', {mappings: {properties: {n: {type: 'long'}}}})).status, 200);
+refused(await tool(from, other), /another mapping/);
+const astray = ids.find(id => shardOf(id, 2) === 0);
+assert.equal((await call(from.members[1], 'PUT', `/items/_doc/${encodeURIComponent(astray)}`, {n: 1})).status, 201);
+const fresh = await cluster(1);
+refused(await tool(from, fresh), /document of another shard/);
+console.log(`Reshard checks passed: ${report.documents} documents from 2 to 3 shards (${expected.join(', ')}), killed at ${partial} and continued, versions and exact integers kept, 11 refusals`);
+process.exit(0);

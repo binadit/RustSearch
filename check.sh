@@ -47,6 +47,7 @@ node benchmarks/cluster-partition.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsea
 node benchmarks/cluster-replace.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/cluster-restore.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/shards.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
+node benchmarks/reshard.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 if [[ "${RUSTSEARCH_TEST_COMMIT_CRASH:-0}" == 1 ]]; then
   node benchmarks/publisher-loss.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
   cargo test --locked -p rustsearch-core --test merge_crash -- --ignored --exact recover_interrupted_merge
