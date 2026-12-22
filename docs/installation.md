@@ -6,7 +6,7 @@ RustSearch is a local HTTP search engine. You need Git, Rust with Cargo and a na
 
 See [local Docker images](container.md) to package a locked Linux build from main. The image listens inside its own network namespace.
 
-## Install the 0.2.0-beta.1 prerelease
+## Install the 0.2.0-beta.2 prerelease
 
 ### Homebrew on Apple Silicon
 
@@ -16,23 +16,23 @@ brew install --cask binadit/rustsearch/rustsearch-cli
 rustsearch --version
 ```
 
-This cask uses the Developer ID signed and Apple-notarized command-line binary. The original beta archive without the `-notarized` suffix is superseded. Verify the signed archive with the matching .sha256 file on the release page.
+This cask uses the Developer ID signed and Apple-notarized command-line binary. Verify the signed archive with the matching .sha256 file on the release page.
 
 The tap lives in the same repository as the code. With the tap installed, Linux and Intel macOS users can use `brew install binadit/rustsearch/rustsearch`. Choose one installation method to avoid duplicate executables. The Apple Silicon cask and Linux installer use SHA-256 checked release archives. Intel macOS uses the tagged Rust sources and requires a compiler. Intel macOS has not been tested on hardware. If you already installed with Cargo, check `command -v rustsearch` before updating.
 
 ### Linux x86-64 or ARM64
 
 ```sh
-curl -fsSL https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.1/install.sh | sh
+curl -fsSL https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.2/install.sh | sh
 ```
 
 The installer needs curl, tar, gzip, sha256sum, cmp, install and mktemp. It selects a static Linux executable, verifies its archive against a pinned digest and checks the version before replacing a file. No root privileges, system service or shell profile edits are needed. Start it with `"$HOME/.local/bin/rustsearch" --help` or add that directory to PATH.
 
-For a reviewable installation, download [the script](https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.1/install.sh) first, inspect it and run `sh install.sh`. Pick an absolute alternate path with `RUSTSEARCH_BIN_DIR=/path/to/bin sh install.sh`. To upgrade, keep the old binary and data copy before using `RUSTSEARCH_REPLACE=1 sh install.sh`. The installer refuses to overwrite symlinks. Checksums cover download integrity. They are not independent publisher signatures.
+For a reviewable installation, download [the script](https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.2/install.sh) first, inspect it and run `sh install.sh`. Pick an absolute alternate path with `RUSTSEARCH_BIN_DIR=/path/to/bin sh install.sh`. To upgrade, keep the old binary and data copy before using `RUSTSEARCH_REPLACE=1 sh install.sh`. The installer refuses to overwrite symlinks. Checksums cover download integrity. They are not independent publisher signatures.
 
 ## Build from source
 
-The example pins the published beta. To build `main` as in the README, omit the `git switch --detach` line. The development branch includes multi-search, numeric metrics and local active/passive failover. Build in the checkout to preserve any installed release. Use a separate, disposable data directory for each build.
+The example pins the published beta. To build `main` as in the README, omit the `git switch --detach` line. The development branch can contain changes after beta.2. Build in the checkout to preserve any installed release. Use a separate, disposable data directory for each build.
 
 On macOS install Apple Command Line Tools with `xcode-select --install` if missing. On Debian or Ubuntu use `sudo apt-get install build-essential git curl ca-certificates`. On other Linux distributions install the equivalent C/C++ toolchain, Git and curl.
 
@@ -43,13 +43,13 @@ export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 rustup toolchain install 1.98.1 --profile minimal
 git clone https://github.com/binadit/RustSearch.git
 cd RustSearch
-git switch --detach v0.2.0-beta.1
+git switch --detach v0.2.0-beta.2
 cargo +1.98.1 build --locked --release -p rustsearch-server --target-dir target
 ./target/release/rustsearch --version
 ./target/release/rustsearch --help
 ```
 
-Expect `rustsearch 0.2.0-beta.1` for the tag or `rustsearch 0.2.0-beta.1+main` for this checkout. Record `git rev-parse HEAD` as well. Several development revisions can share a version string. For a build from an exported source tree, start at the Cargo command and record the archive revision separately.
+Expect `rustsearch 0.2.0-beta.2` for the tag or `rustsearch 0.2.0-beta.2+main` for later main checkouts. Record `git rev-parse HEAD` as well. Several development revisions can share a version string. For a build from an exported source tree, start at the Cargo command and record the archive revision separately.
 
 ## Start a private test index
 
