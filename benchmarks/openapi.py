@@ -23,7 +23,7 @@ putSearchPipeline getSearchPipeline listSearchPipelines deleteSearchPipeline
 putPipeline getPipeline listPipelines getInlineSimulation postInlineSimulation getIngestSimulation postIngestSimulation deletePipeline
 putComponentTemplate postComponentTemplate componentTemplateExists getComponentTemplate listComponentTemplates
 putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexTemplate deleteTemplate deleteComponentTemplate
-createIndex getIndex indexExists getMapping getFieldMapping getMappings getSettings putMapping postMapping globalMapping globalMappings getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument postIndexDocument addDocument
+createIndex getIndex indexExists getMapping getFieldMapping getMappings getSettings putMapping postMapping putMappings postMappings getFieldCaps postFieldCaps globalMapping globalMappings getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument postIndexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists listNamedIndices getSegments getGlobalSegments postFlush getFlush postGlobalFlush getGlobalFlush postRefresh getRefresh postGlobalRefresh getGlobalRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
 getSearch postSearch catCount catIndexCount openPit getPitPage postPitPage closePit getScrollPage postScrollPage clearScroll getMultiSearch postMultiSearch getCount postCount getGlobalCount postGlobalCount deleteByQuery updateByQuery postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
@@ -122,6 +122,8 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         url += "?dry_run=true"
     if name == "openPit":
         url += "?keep_alive=30s"
+    if name in ("getFieldCaps","postFieldCaps"):
+        url += "?fields=open,subject"
     if name == "simulateIndexTemplate":
         url = path.format(name="orders-test")
     def check(schema, instance):
@@ -276,10 +278,10 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
     check(schema, response)
     if name == "getMapping":
         state["mapping"]=response
-    if name in ("putMapping","postMapping"):
+    if name in ("putMapping","postMapping","putMappings","postMappings"):
         code, raw = call(port,"GET","/tickets/_mapping",None,None,tokens["admin"],compress)
         current = json.loads(raw)
-        added = "priority" if name == "putMapping" else "team"
+        added = {"putMapping":"priority","postMapping":"team","putMappings":"queue","postMappings":"sla"}[name]
         if code != 200 or added not in current["tickets"]["mappings"]["properties"]:
             raise AssertionError(f"{name}: field was not added")
         state["mapping"]=current

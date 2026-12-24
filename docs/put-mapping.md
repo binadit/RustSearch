@@ -2,7 +2,7 @@
 
 RustSearch is designed as an alternative to OpenSearch for local full-text search.
 
-On main, an administrator can add fields to the strict mapping of one physical index with `PUT` or `POST /{index}/_mapping`:
+On main, an administrator can add fields to the strict mapping of one physical index with `PUT` or `POST /{index}/_mapping`, or the same on `/{index}/_mappings`:
 
 ```json
 {"properties": {"stock": {"type": "long"}, "title": {"type": "text"}}}

@@ -8790,6 +8790,166 @@
             "$ref": "#/components/parameters/AcceptEncoding"
           }
         ]
+      },
+      "put": {
+        "operationId": "putMappings",
+        "summary": "Add fields to a mapping (alias of _mapping)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Adds fields to the strict mapping of one physical index. A field given again with its type is accepted. A different type, other members than properties and a request that would change any existing field return HTTP 400 and change nothing. Stored documents and revisions are kept. The first change of an index created with explicit mappings moves it to a new generation directory and keeps the original files. Aliases, data streams, their backing indexes, import indexes, followers and write group members refuse the request.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MappingUpdate"
+              },
+              "example": {
+                "properties": {
+                  "queue": {
+                    "type": "keyword"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Fields added or already present",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "acknowledged": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "acknowledged"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "acknowledged": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postMappings",
+        "summary": "Add fields to a mapping (alias of _mapping)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Adds fields to the strict mapping of one physical index. A field given again with its type is accepted. A different type, other members than properties and a request that would change any existing field return HTTP 400 and change nothing. Stored documents and revisions are kept. The first change of an index created with explicit mappings moves it to a new generation directory and keeps the original files. Aliases, data streams, their backing indexes, import indexes, followers and write group members refuse the request.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MappingUpdate"
+              },
+              "example": {
+                "properties": {
+                  "sla": {
+                    "type": "long"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Fields added or already present",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "acknowledged": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "acknowledged"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "acknowledged": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        }
       }
     },
     "/{index}/_settings": {
@@ -9911,6 +10071,145 @@
           },
           "503": {
             "$ref": "#/components/responses/Error503Cluster"
+          }
+        }
+      }
+    },
+    "/{index}/_field_caps": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getFieldCaps",
+        "summary": "Report field capabilities (main only)",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}. One physical index. Patterns in fields select leaf fields, with * for any run of characters. Every object or nested field above a selected leaf is listed too. Metadata fields such as _id are not reported. Other options and a body are refused. Aliases are not resolved.",
+        "parameters": [
+          {
+            "name": "fields",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Comma-separated field names or patterns, at most 64.",
+            "example": "open,subject"
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "200": {
+            "description": "Capabilities of the selected fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldCaps"
+                },
+                "example": {
+                  "indices": [
+                    "tickets"
+                  ],
+                  "fields": {
+                    "open": {
+                      "boolean": {
+                        "type": "boolean",
+                        "searchable": true,
+                        "aggregatable": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postFieldCaps",
+        "summary": "Report field capabilities (main only)",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}. One physical index. Patterns in fields select leaf fields, with * for any run of characters. Every object or nested field above a selected leaf is listed too. Metadata fields such as _id are not reported. Other options and a body are refused. Aliases are not resolved.",
+        "parameters": [
+          {
+            "name": "fields",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Comma-separated field names or patterns, at most 64.",
+            "example": "open,subject"
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "200": {
+            "description": "Capabilities of the selected fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldCaps"
+                },
+                "example": {
+                  "indices": [
+                    "tickets"
+                  ],
+                  "fields": {
+                    "open": {
+                      "boolean": {
+                        "type": "boolean",
+                        "searchable": true,
+                        "aggregatable": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -17676,6 +17975,63 @@
           "throttled_until_millis",
           "failures"
         ]
+      },
+      "FieldCaps": {
+        "type": "object",
+        "properties": {
+          "indices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 1
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "minProperties": 1,
+              "maxProperties": 1,
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "keyword",
+                      "long",
+                      "double",
+                      "boolean",
+                      "date",
+                      "text",
+                      "knn_vector",
+                      "object",
+                      "nested"
+                    ]
+                  },
+                  "searchable": {
+                    "type": "boolean"
+                  },
+                  "aggregatable": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "type",
+                  "searchable",
+                  "aggregatable"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "required": [
+          "indices",
+          "fields"
+        ],
+        "additionalProperties": false
       }
     }
   }

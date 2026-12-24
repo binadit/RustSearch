@@ -402,7 +402,7 @@ GET /{index}/_analyze	indices.analyze.2	1.0	partial	benchmarks/analyze.mjs
 GET /{index}/_count	count.2	1.0	partial	benchmarks/client.cjs
 GET /{index}/_doc/{id}	get.0	1.0	partial	benchmarks/write.mjs
 GET /{index}/_explain/{id}	explain.0	1.0	partial	benchmarks/explain.mjs
-GET /{index}/_field_caps	field_caps.2	1.0	unverified	-
+GET /{index}/_field_caps	field_caps.2	1.0	partial	benchmarks/field-caps.mjs
 GET /{index}/_flush	indices.flush.2	1.0	partial	benchmarks/flush.mjs
 GET /{index}/_flush/synced	indices.synced_flush.2	1.0	unverified	-
 GET /{index}/_mapping	indices.get_mapping.1	1.0	partial	benchmarks/parity.mjs
@@ -656,12 +656,12 @@ POST /{index}/_delete_by_query	delete_by_query.0	1.0	partial	benchmarks/document
 POST /{index}/_doc	index.0	1.0	partial	benchmarks/parity.mjs
 POST /{index}/_doc/{id}	index.1	1.0	partial	benchmarks/document-reference.mjs
 POST /{index}/_explain/{id}	explain.1	1.0	partial	benchmarks/explain.mjs
-POST /{index}/_field_caps	field_caps.3	1.0	unverified	-
+POST /{index}/_field_caps	field_caps.3	1.0	partial	benchmarks/field-caps.mjs
 POST /{index}/_flush	indices.flush.3	1.0	partial	benchmarks/flush.mjs
 POST /{index}/_flush/synced	indices.synced_flush.3	1.0	unverified	-
 POST /{index}/_forcemerge	indices.forcemerge.1	1.0	unverified	-
 POST /{index}/_mapping	indices.put_mapping.0	1.0	partial	benchmarks/document-reference.mjs
-POST /{index}/_mappings	indices.put_mapping.2	1.0	unverified	-
+POST /{index}/_mappings	indices.put_mapping.2	1.0	partial	benchmarks/field-caps.mjs
 POST /{index}/_mget	mget.3	1.0	partial	benchmarks/dynamic.mjs
 POST /{index}/_msearch	msearch.3	1.0	partial	benchmarks/msearch.mjs
 POST /{index}/_msearch/template	msearch_template.3	1.0	unverified	-
@@ -778,7 +778,7 @@ PUT /{index}/_clone/{target}	indices.clone.1	1.0	unverified	-
 PUT /{index}/_create/{id}	create.1	1.0	partial	benchmarks/parity.mjs
 PUT /{index}/_doc/{id}	index.2	1.0	partial	benchmarks/dynamic.mjs
 PUT /{index}/_mapping	indices.put_mapping.1	1.0	partial	benchmarks/document-reference.mjs
-PUT /{index}/_mappings	indices.put_mapping.3	1.0	unverified	-
+PUT /{index}/_mappings	indices.put_mapping.3	1.0	partial	benchmarks/field-caps.mjs
 PUT /{index}/_settings	indices.put_settings.1	1.0	unverified	-
 PUT /{index}/_shrink/{target}	indices.shrink.1	1.0	unverified	-
 PUT /{index}/_split/{target}	indices.split.1	1.0	unverified	-

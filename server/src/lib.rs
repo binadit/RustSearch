@@ -12,6 +12,7 @@ mod dashboard;
 mod deadline;
 mod encode;
 mod explain;
+mod field_caps;
 mod field_mapping;
 mod flush;
 mod global_bulk;
@@ -1015,7 +1016,13 @@ fn router(catalog: Arc<Catalog>) -> Router {
             "/{index}/_mapping/field/{fields}",
             get(field_mapping::handle),
         )
-        .route("/{index}/_mappings", get(handle))
+        .route(
+            "/{index}/_field_caps",
+            get(field_caps::handle)
+                .post(field_caps::handle)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
+        .route("/{index}/_mappings", get(handle).put(handle).post(handle))
         .route("/{index}/_settings", get(handle))
         .route("/_cat/aliases", get(aliases::cat_aliases))
         .route("/_cat/aliases/{name}", get(aliases::cat_aliases))
@@ -1604,7 +1611,9 @@ async fn handle(
             )?)
             .into_response());
         }
-        if action == "_mapping" && matches!(method, Method::PUT | Method::POST) {
+        if matches!(action, "_mapping" | "_mappings")
+            && matches!(method, Method::PUT | Method::POST)
+        {
             if stream.is_some() {
                 return Err(invalid(
                     "change the mapping of a data stream through its template",

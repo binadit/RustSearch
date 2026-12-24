@@ -135,6 +135,18 @@ fn cli_enforces_bearer_scopes() {
         r#"{"properties":{"x":{"type":"long"}}}"#,
         403,
     );
+    send(
+        "PUT",
+        "/events/_mappings",
+        &writer,
+        "",
+        r#"{"properties":{"x":{"type":"long"}}}"#,
+        403,
+    );
+    // The grant passes; a data stream is no physical index.
+    send("GET", "/events/_field_caps?fields=*", &reader, "", "", 404);
+    send("POST", "/events/_field_caps?fields=*", &reader, "", "", 404);
+    send("GET", "/events/_field_caps?fields=*", &writer, "", "", 403);
     send("GET", "/events/_settings", &writer, "", "", 403);
     send("GET", "/other/_settings", &reader, "", "", 403);
     send("GET", "/_count", &admin, "", "", 200);

@@ -564,7 +564,8 @@ impl Role {
                 .all(|grants| grants.iter().any(|name| name == index));
         }
         let grants = match (method, route) {
-            (&Method::GET, (Some("_mapping"), Some("field"), Some(_))) => read,
+            (&Method::GET, (Some("_mapping"), Some("field"), Some(_)))
+            | (&Method::GET | &Method::POST, (Some("_field_caps"), None, None)) => read,
             (
                 &Method::GET | &Method::HEAD,
                 (None | Some("_mapping" | "_mappings" | "_settings"), None, None),

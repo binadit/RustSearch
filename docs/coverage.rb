@@ -118,6 +118,7 @@ global_get = ['GET /_mget', 'POST /_mget']
 global_multi = ['GET /_msearch','POST /_msearch']
 multi = ['GET /{index}/_msearch', 'POST /{index}/_msearch']
 reference = ['POST /{index}/_delete_by_query', 'POST /{index}/_doc/{id}', 'GET /{index}/_settings', 'PUT /{index}/_mapping', 'POST /{index}/_mapping', 'POST /{index}/_update_by_query']
+field_caps = ['GET /{index}/_field_caps', 'POST /{index}/_field_caps', 'PUT /{index}/_mappings', 'POST /{index}/_mappings']
 parity = [
   'HEAD /', 'HEAD /{index}/_source/{id}', 'GET /{index}/_refresh', 'POST /{index}/_refresh',
   'GET /', 'GET /_cluster/health', 'GET /_nodes', 'GET /_nodes/{node_id_or_metric}', 'GET /_cat/indices', 'GET /{index}',
@@ -159,6 +160,7 @@ register = routes.sort.map do |method, path, operation, version|
   evidence = 'benchmarks/msearch.mjs' if multi.include?(key)
   evidence = 'benchmarks/parity.mjs' if parity.include?(key)
   evidence = 'benchmarks/document-reference.mjs' if reference.include?(key)
+  evidence = 'benchmarks/field-caps.mjs' if field_caps.include?(key)
   { route: key, operation: operation, added: version,
     status: evidence ? 'partial' : 'unverified', evidence: evidence }
 end
