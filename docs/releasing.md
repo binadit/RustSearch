@@ -14,7 +14,7 @@ Build, test and sign locally. Hosted workflows stay disabled. Keep signing keys,
 
 On a disposable native Linux host, run the following as a regular user with
 Bash, curl, jq, tar, gzip, GNU coreutils and an executable /tmp. This
-opt-in network test downloads the public 0.2.0-beta.1 installer, verifies
+opt-in network test downloads the public 0.2.0-beta.2 installer, verifies
 its SHA-256 against the tagged script before execution and relies on its
 pinned archive digest. Review both pins before changing releases.
 
@@ -26,9 +26,15 @@ The test uses a temporary home and ephemeral loopback port. It checks the
 version and license files, starts the server twice on the same temporary
 data, and requires exact keyword search to distinguish 0001 from 1 before
 and after restart. It prints the installed file hashes for comparison with
-the release archive. The native x86-64 run matched the staged executable
-(SHA-256 `c7def111560aaafbc454356b85a1f9b82e5f7ebb7db40b53ac3108a0949dae3e`)
-and both notice files. Repeat independently for ARM64 and for future builds.
+the release archive. For beta.2 a native x86-64 run as an unprivileged user
+matched the staged executable (SHA-256
+`8898fb2b87ac813376d2d92b058c5b37604e0de9f279da9f7b54064e47d69f7c`), and an
+ARM64 run in a Fedora 44 container matched its executable (SHA-256
+`ac6d4265bda071b7e7dabce48a3f30372dc9948f4f4359988af5eb3641d4f562`). Both
+matched the license and notice files. The beta.1 x86-64 run matched
+`c7def111560aaafbc454356b85a1f9b82e5f7ebb7db40b53ac3108a0949dae3e`. Repeat
+for future builds. A minimal container may lack cmp, which the installer
+requires.
 This test does not exercise a live upgrade or the current main executable.
 
 ## Verify local release pins

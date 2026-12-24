@@ -24,14 +24,14 @@ cd "$work"
 export HOME="$work/home" CURL_HOME="$work/home" XDG_CONFIG_HOME="$work/config"
 unset RUSTSEARCH_BIN_DIR RUSTSEARCH_REPLACE XDG_DATA_HOME
 mkdir "$HOME"
-url=https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.1/install.sh
+url=https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.2/install.sh
 curl -qfsSL --max-time 45 --proto '=https' --proto-redir '=https' "$url" -o install.sh
-echo 'c2af023bda953afc297d75e6d63e48c60bb4d942b8e8a1d3c202552ecb966a6e  install.sh' | sha256sum -c -
+echo '670939f3d6ed497fdd0321fe843bfdf62efa8e3d3792bb5f7aba95b8fd8ec7af  install.sh' | sha256sum -c -
 timeout 120 sh install.sh
 bin="$HOME/.local/bin/rustsearch"
-licenses="$HOME/.local/share/rustsearch/licenses/0.2.0-beta.1"
+licenses="$HOME/.local/share/rustsearch/licenses/0.2.0-beta.2"
 [[ -s $licenses/LICENSE && -s $licenses/THIRD-PARTY-NOTICES.txt ]]
-[[ $("$bin" --version) == 'rustsearch 0.2.0-beta.1' ]]
+[[ $("$bin" --version) == 'rustsearch 0.2.0-beta.2' ]]
 uname -sm
 sha256sum "$bin" "$licenses/LICENSE" "$licenses/THIRD-PARTY-NOTICES.txt"
 start() {
