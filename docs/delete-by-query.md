@@ -104,5 +104,5 @@ the leader of three members, requires 503 on a non-leader and the same
 documents on every member, and continues a deleted ID's version on the
 next leader.
 
-Not compared with a running OpenSearch. The [route inventory](routes.tsv) therefore keeps this route unverified. Not tested: indexes above 35000
+`node benchmarks/document-reference.mjs RUSTSEARCH_PORT OPENSEARCH_PORT` runs four deletions with fixed expectations on both servers: a keyword term, `max_docs`, no match and a range. It compares the summary fields `total`, `deleted`, `batches`, `version_conflicts`, `noops`, `failures` and `timed_out`, the counts afterwards and the error for a missing index. It passed on main and on the official OpenSearch 3.9.0 container image, so the [route inventory](routes.tsv) lists partial evidence. The limit of 10000 documents and the access rules are RustSearch choices and were not compared. Not tested: indexes above 35000
 documents, nested documents and a failure between two batches.

@@ -37,7 +37,7 @@ def check_contract(register)
   ])
   # Built and locally tested, but never compared with a reference
   # installation. These reference routes stay unverified in the register.
-  uncompared = ['POST /{index}/_delete_by_query', 'POST /{index}/_doc/{id}']
+  uncompared = []
   uncompared.each do |route|
     row = register.find { |entry| entry.fetch(:route) == route }
     abort "Uncompared route is not unverified: #{route}" unless row && row.fetch(:status) == 'unverified'
@@ -117,6 +117,7 @@ global_bulk = ['PUT /_bulk', 'POST /_bulk']
 global_get = ['GET /_mget', 'POST /_mget']
 global_multi = ['GET /_msearch','POST /_msearch']
 multi = ['GET /{index}/_msearch', 'POST /{index}/_msearch']
+reference = ['POST /{index}/_delete_by_query', 'POST /{index}/_doc/{id}', 'GET /{index}/_settings']
 parity = [
   'HEAD /', 'HEAD /{index}/_source/{id}', 'GET /{index}/_refresh', 'POST /{index}/_refresh',
   'GET /', 'GET /_cluster/health', 'GET /_nodes', 'GET /_nodes/{node_id_or_metric}', 'GET /_cat/indices', 'GET /{index}',
@@ -157,10 +158,11 @@ register = routes.sort.map do |method, path, operation, version|
   evidence = 'benchmarks/search-pipeline.mjs' if search_pipelines.include?(key)
   evidence = 'benchmarks/msearch.mjs' if multi.include?(key)
   evidence = 'benchmarks/parity.mjs' if parity.include?(key)
+  evidence = 'benchmarks/document-reference.mjs' if reference.include?(key)
   { route: key, operation: operation, added: version,
     status: evidence ? 'partial' : 'unverified', evidence: evidence }
 end
-missing = (compared + writes + dynamic + client + multi + global_multi + global_get + global_bulk + ingest + search_pipelines + parity + copies + analysis + aliases + explanations + templates + components + refresh + cat_indices + global_count + global_mapping + field_mapping + segments + flush + cat_aliases + cat_count + stats + scroll + pit + rollover + direct + streams) - register.map { |row| row.fetch(:route) }
+missing = (reference + compared + writes + dynamic + client + multi + global_multi + global_get + global_bulk + ingest + search_pipelines + parity + copies + analysis + aliases + explanations + templates + components + refresh + cat_indices + global_count + global_mapping + field_mapping + segments + flush + cat_aliases + cat_count + stats + scroll + pit + rollover + direct + streams) - register.map { |row| row.fetch(:route) }
 abort "Reference routes changed: #{missing.join(', ')}" unless missing.empty?
 if tsv || ARGV[1] == '--tsv'
   output = HEADER + "\n"

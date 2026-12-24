@@ -40,6 +40,7 @@ mod reindex;
 mod replication;
 mod search_pipeline;
 mod segments;
+mod settings;
 mod shards;
 pub use shards::router_app;
 mod source_filter;
@@ -166,6 +167,7 @@ fn mapping_from_value(
     mut input: Value,
     template: Option<query::Schema>,
 ) -> Result<Initial<'static>> {
+    settings::take(&mut input)?;
     if input == json!({})
         && let Some(mapping) = template
     {
@@ -943,6 +945,7 @@ fn router(catalog: Arc<Catalog>) -> Router {
             get(field_mapping::handle),
         )
         .route("/{index}/_mappings", get(handle))
+        .route("/{index}/_settings", get(handle))
         .route("/_cat/aliases", get(aliases::cat_aliases))
         .route("/_cat/aliases/{name}", get(aliases::cat_aliases))
         .route("/_cat/count", get(stats::cat_count))
@@ -1328,7 +1331,7 @@ async fn handle(
                 || !(create_only
                     || matches!(
                         action,
-                        "_bulk" | "_search" | "_count" | "_mapping" | "_stats"
+                        "_bulk" | "_search" | "_count" | "_mapping" | "_settings" | "_stats"
                     )))
         {
             return Err(invalid(
@@ -1529,7 +1532,7 @@ async fn handle(
                 .flat_map(|s| s.targets())
                 .chain(stream.is_none().then_some((name, entry)))
         };
-        if matches!(action, "" | "_mapping" | "_stats" | "_count") {
+        if matches!(action, "" | "_mapping" | "_settings" | "_stats" | "_count") {
             return read_set(action, targets(), &bytes, cancelled);
         }
         let active = entry.read()?;
@@ -1645,6 +1648,16 @@ fn read_set<'a>(
 ) -> Result<Response> {
     if action.is_empty() || action == "_mapping" {
         return multi_read::mappings(targets, cancelled);
+    }
+    if action == "_settings" {
+        if !bytes.is_empty() {
+            return Err(invalid("settings does not accept a body"));
+        }
+        let mut out = serde_json::Map::new();
+        for (target, _) in targets {
+            out.insert(target.clone(), settings::report(target));
+        }
+        return Ok(Json(Value::Object(out)).into_response());
     }
     if action == "_stats" {
         if !bytes.is_empty() {

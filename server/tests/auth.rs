@@ -118,6 +118,9 @@ fn cli_enforces_bearer_scopes() {
     send("GET", "/events/_mappings", &writer, "", "", 403);
     send("GET", "/other/_mappings", &reader, "", "", 403);
     send("GET", "/.ds-events-000001/_mappings", &reader, "", "", 403);
+    send("GET", "/events/_settings", &reader, "", "", 200);
+    send("GET", "/events/_settings", &writer, "", "", 403);
+    send("GET", "/other/_settings", &reader, "", "", 403);
     send("GET", "/_count", &admin, "", "", 200);
     send("POST", "/_count", &admin, "", "{}", 200);
     #[cfg(unix)]

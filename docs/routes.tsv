@@ -420,7 +420,7 @@ GET /{index}/_search/template	search_template.2	1.0	unverified	-
 GET /{index}/_search_shards	search_shards.2	1.0	unverified	-
 GET /{index}/_segments	indices.segments.1	1.0	partial	benchmarks/segments.mjs
 GET /{index}/_setting/{name}	indices.get_settings.4	1.0	unverified	-
-GET /{index}/_settings	indices.get_settings.2	1.0	unverified	-
+GET /{index}/_settings	indices.get_settings.2	1.0	partial	benchmarks/document-reference.mjs
 GET /{index}/_settings/{name}	indices.get_settings.3	1.0	unverified	-
 GET /{index}/_shard_stores	indices.shard_stores.1	1.0	unverified	-
 GET /{index}/_source/{id}	get_source.0	1.0	partial	benchmarks/dynamic.mjs
@@ -652,9 +652,9 @@ POST /{index}/_clone/{target}	indices.clone.0	1.0	unverified	-
 POST /{index}/_close	indices.close.0	1.0	unverified	-
 POST /{index}/_count	count.3	1.0	partial	benchmarks/catalog.mjs
 POST /{index}/_create/{id}	create.0	1.0	partial	benchmarks/parity.mjs
-POST /{index}/_delete_by_query	delete_by_query.0	1.0	unverified	-
+POST /{index}/_delete_by_query	delete_by_query.0	1.0	partial	benchmarks/document-reference.mjs
 POST /{index}/_doc	index.0	1.0	partial	benchmarks/parity.mjs
-POST /{index}/_doc/{id}	index.1	1.0	unverified	-
+POST /{index}/_doc/{id}	index.1	1.0	partial	benchmarks/document-reference.mjs
 POST /{index}/_explain/{id}	explain.1	1.0	partial	benchmarks/explain.mjs
 POST /{index}/_field_caps	field_caps.3	1.0	unverified	-
 POST /{index}/_flush	indices.flush.3	1.0	partial	benchmarks/flush.mjs

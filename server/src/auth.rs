@@ -541,7 +541,10 @@ impl Role {
         }
         let grants = match (method, route) {
             (&Method::GET, (Some("_mapping"), Some("field"), Some(_))) => read,
-            (&Method::GET | &Method::HEAD, (None | Some("_mapping" | "_mappings"), None, None))
+            (
+                &Method::GET | &Method::HEAD,
+                (None | Some("_mapping" | "_mappings" | "_settings"), None, None),
+            )
             | (&Method::GET | &Method::HEAD, (Some("_stats"), Some("docs"), None))
             | (&Method::GET | &Method::HEAD | &Method::POST, (Some("_explain"), Some(_), None))
             | (&Method::GET | &Method::HEAD, (Some("_doc" | "_source"), Some(_), None))
@@ -876,6 +879,7 @@ mod filter_tests {
             (Method::GET, "/tickets/_source/1"),
             (Method::POST, "/tickets/_explain/1"),
             (Method::GET, "/tickets/_mapping"),
+            (Method::GET, "/tickets/_settings"),
             (Method::GET, "/tickets"),
             (Method::GET, "/tickets2/_search"),
             (Method::GET, "/other/_search"),

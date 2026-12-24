@@ -107,6 +107,7 @@ node benchmarks/explain.mjs "$port"
 node benchmarks/reindex.mjs "$port"
 node benchmarks/revisions.mjs "$port"
 node benchmarks/increment.mjs "$port"
+node benchmarks/document-reference.mjs "$port"
 node benchmarks/versions.mjs --full "$port"
 node benchmarks/compare.mjs --self-test
 node benchmarks/import.mjs

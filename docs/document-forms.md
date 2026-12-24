@@ -103,4 +103,4 @@ whole and change nothing, among them an import index and a data stream, the glob
 kill and reopen. `server/tests/cluster.rs` applies 21 update items on
 the leader of three members and compares versions and sources on each.
 
-Not compared with a running OpenSearch. The [route inventory](routes.tsv) therefore keeps this route unverified.
+`node benchmarks/document-reference.mjs RUSTSEARCH_PORT OPENSEARCH_PORT` checks POST with an ID, `op_type` with POST and PUT, both upsert forms and a missing document with fixed expectations. It passed on main and on the official OpenSearch 3.9.0 container image, so the [route inventory](routes.tsv) lists partial evidence for POST with an ID. It compares statuses, results, versions, error types and stored sources, not every response field. OpenSearch skips a write whose partial document changes nothing (`noop`). The probe does not send such an update.
