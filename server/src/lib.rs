@@ -413,9 +413,22 @@ impl Entry {
             return write(&current.index, changes);
         };
         let root = old.parent().ok_or_else(ApiError::internal)?.to_owned();
-        let staging = new_generation(&root)?;
+        self.rebuild(current, &root, schema, |index| write(index, changes))
+    }
+
+    /// Copy the active index into a new generation under `root` with a wider
+    /// schema, run `then` on it and publish it with one CURRENT switch.
+    /// Called with the per-index writes mutex held.
+    fn rebuild<T>(
+        &self,
+        current: std::sync::RwLockReadGuard<'_, Generation>,
+        root: &FsPath,
+        schema: query::Schema,
+        then: impl FnOnce(&Index) -> Result<T>,
+    ) -> Result<T> {
+        let staging = new_generation(root)?;
         let index = current.index.rebuild(staging.path(), schema)?;
-        let result = write(&index, changes)?;
+        let result = then(&index)?;
         drop(current);
         let mut active = self.generation.write().map_err(|_| ApiError::internal())?;
         let path = publish(staging)?;
@@ -426,7 +439,7 @@ impl Entry {
                 path: Some(path),
             },
         );
-        let confirmed = self.current_sync.confirm(&root);
+        let confirmed = self.current_sync.confirm(root);
         drop(active);
         drop(old.index);
         // Keep both generations if the new CURRENT could not be confirmed.
@@ -437,6 +450,63 @@ impl Entry {
             eprintln!("unable to reclaim superseded generation");
         }
         Ok(result)
+    }
+
+    /// Add fields to the mapping. Existing fields keep their type. An index
+    /// without a generation directory gets its first one under `root`; its
+    /// original files stay in place.
+    fn extend_mapping(&self, root: &FsPath, bytes: &[u8]) -> Result<()> {
+        if self.stream || self.import_id.is_some() {
+            return Err(invalid(
+                "change the mapping of a data stream through its template and of an import index by reindexing",
+            ));
+        }
+        #[cfg(unix)]
+        if self.cluster.is_some() {
+            return Err(cluster::unsupported());
+        }
+        #[cfg(unix)]
+        if let Some(log) = &self.translog
+            && log
+                .lock()
+                .map_err(|_| ApiError::internal())?
+                .pending()
+                .is_some()
+        {
+            return Err(unresolved());
+        }
+        let body = parse_json(bytes)?;
+        let fields = query::object(&body, &["properties"])?;
+        let added = match fields.get("properties") {
+            None => query::Schema::new(),
+            Some(Value::Object(map)) if map.is_empty() => query::Schema::new(),
+            Some(properties) => query::mappings(&json!({"mappings":{"properties":properties}}))?,
+        };
+        let current = self.read()?;
+        let mut schema = current.index.schema().clone();
+        let mut grew = false;
+        for (field, kind) in added {
+            match schema.get(&field) {
+                Some(existing) if *existing == kind => {}
+                Some(_) => {
+                    return Err(invalid(&format!(
+                        "mapper [{field}] cannot be changed to another type"
+                    )));
+                }
+                None => {
+                    schema.insert(field, kind);
+                    grew = true;
+                }
+            }
+        }
+        if !grew {
+            return Ok(());
+        }
+        let root = match current.path.as_ref() {
+            Some(path) => path.parent().ok_or_else(ApiError::internal)?.to_owned(),
+            None => root.to_owned(),
+        };
+        self.rebuild(current, &root, schema, |_| Ok(()))
     }
 
     fn put(&self, id: &str, value: Value, version: u64) -> Result<()> {
@@ -940,7 +1010,7 @@ fn router(catalog: Arc<Catalog>) -> Router {
             "/_mappings",
             get(multi_read::global).layer(DefaultBodyLimit::max(1024)),
         )
-        .route("/{index}/_mapping", get(handle))
+        .route("/{index}/_mapping", get(handle).put(handle).post(handle))
         .route(
             "/{index}/_mapping/field/{fields}",
             get(field_mapping::handle),
@@ -1526,6 +1596,17 @@ async fn handle(
                 bulk_pipeline.as_deref(),
             )?)
             .into_response());
+        }
+        if action == "_mapping" && matches!(method, Method::PUT | Method::POST) {
+            if stream.is_some() {
+                return Err(invalid(
+                    "change the mapping of a data stream through its template",
+                ));
+            }
+            catalog.namespace.retry(&catalog.dir)?;
+            let _writes = entry.writer()?;
+            entry.extend_mapping(&catalog.dir.join(format!("index-{name}")), &bytes)?;
+            return Ok(Json(json!({"acknowledged":true})).into_response());
         }
         let targets = || {
             stream

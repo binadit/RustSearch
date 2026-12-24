@@ -660,7 +660,7 @@ POST /{index}/_field_caps	field_caps.3	1.0	unverified	-
 POST /{index}/_flush	indices.flush.3	1.0	partial	benchmarks/flush.mjs
 POST /{index}/_flush/synced	indices.synced_flush.3	1.0	unverified	-
 POST /{index}/_forcemerge	indices.forcemerge.1	1.0	unverified	-
-POST /{index}/_mapping	indices.put_mapping.0	1.0	unverified	-
+POST /{index}/_mapping	indices.put_mapping.0	1.0	partial	benchmarks/document-reference.mjs
 POST /{index}/_mappings	indices.put_mapping.2	1.0	unverified	-
 POST /{index}/_mget	mget.3	1.0	partial	benchmarks/dynamic.mjs
 POST /{index}/_msearch	msearch.3	1.0	partial	benchmarks/msearch.mjs
@@ -777,7 +777,7 @@ PUT /{index}/_bulk/stream	bulk_stream.3	2.17	unverified	-
 PUT /{index}/_clone/{target}	indices.clone.1	1.0	unverified	-
 PUT /{index}/_create/{id}	create.1	1.0	partial	benchmarks/parity.mjs
 PUT /{index}/_doc/{id}	index.2	1.0	partial	benchmarks/dynamic.mjs
-PUT /{index}/_mapping	indices.put_mapping.1	1.0	unverified	-
+PUT /{index}/_mapping	indices.put_mapping.1	1.0	partial	benchmarks/document-reference.mjs
 PUT /{index}/_mappings	indices.put_mapping.3	1.0	unverified	-
 PUT /{index}/_settings	indices.put_settings.1	1.0	unverified	-
 PUT /{index}/_shrink/{target}	indices.shrink.1	1.0	unverified	-

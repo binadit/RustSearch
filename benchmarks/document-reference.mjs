@@ -1,5 +1,6 @@
-// Compare index settings, single-document write forms and delete by query on disposable
-// loopback servers. Every expectation is fixed here, so the same run must
+// Compare index settings, single-document write forms, delete by query and added
+// mapping fields on disposable loopback servers. Every expectation is fixed
+// here, so the same run must
 // pass on RustSearch and on the OpenSearch 3.9.0 reference.
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -101,7 +102,21 @@ for (const port of ports) {
     assert.equal(await count({match_all: {}}), 7);
     expect(await send('POST', '/_delete_by_query', {query: {match_all: {}}},
       root + '/missing-' + randomUUID()), 404, 'index_not_found_exception');
-    console.log(port, 'settings, POST with an ID, op_type, upserts and delete by query passed');
+    // Adding fields keeps documents, a repeated field is accepted, a type change is refused.
+    expect(await send('PUT', '/_mapping', {properties: {stock: {type: 'long'}, title: {type: 'text'}}}), 200);
+    expect(await send('POST', '/_mapping', {properties: {kind: {type: 'keyword'}}}), 200);
+    expect(await send('PUT', '/_mapping', {properties: {}}), 200);
+    expect(await send('PUT', '/_mapping', {properties: {kind: {type: 'long'}}}), 400, 'illegal_argument_exception');
+    expect(await send('PUT', '/_mapping', {properties: {a: {type: 'long'}}}, root + '/missing-' + randomUUID()),
+      404, 'index_not_found_exception');
+    const fields = expect(await send('GET', '/_mapping'), 200)[name].mappings.properties;
+    assert.deepEqual([fields.kind.type, fields.n.type, fields.stock.type, fields.title.type],
+      ['keyword', 'long', 'long', 'text']);
+    expect(await send('PUT', '/_doc/s', {kind: 'stocked', n: 1, stock: 4, title: 'blue boat'}), 201);
+    assert.equal(await count({range: {stock: {gte: 4}}}), 1);
+    assert.equal(await count({match: {title: 'boat'}}), 1);
+    assert.deepEqual(await source('s'), {kind: 'stocked', n: 1, stock: 4, title: 'blue boat'});
+    console.log(port, 'settings, POST with an ID, op_type, upserts, delete by query and added fields passed');
   } finally {
     expect(await send('DELETE', ''), 200);
   }

@@ -36,6 +36,7 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | Refresh all local readers (main only) | POST /_refresh | Admin only. Never use global refresh to pull a replica snapshot. |
 | Inspect physical readers (main only) | [CAT indices](docs/cat-indices.md) | Admin only. A stream can have multiple rows. |
 | Inspect individual leaf fields (main only) | [Field mappings](docs/field-mapping.md) | GET /{index}/_mapping/field/{fields} with a read grant. Use 1 to 64 unique explicit names on one physical index. |
+| Add fields to a mapping (main only) | [PUT /{index}/_mapping](docs/put-mapping.md) | Admin only. Existing fields keep their type. A 400 changes nothing. Never delete and recreate an index to change a type. |
 | Inspect index settings (main only) | [GET /{index}/_settings](docs/settings.md) | Use a read grant. Creation accepts only one shard and no replicas. Never retry a refused setting by dropping it silently. |
 | Inspect worker limits (main only) | [Admission](docs/admission.md) | Use a dedicated `monitor` grant for GET or HEAD. Admin also works. Samples can change independently. |
 | Count all readers (main only) | [Global count](docs/global-count.md) | Admin only. Each physical reader counts once. |

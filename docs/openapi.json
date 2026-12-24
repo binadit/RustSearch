@@ -602,6 +602,166 @@
             "$ref": "#/components/parameters/AcceptEncoding"
           }
         ]
+      },
+      "put": {
+        "operationId": "putMapping",
+        "summary": "Add fields to a mapping",
+        "x-required-grant": "admin",
+        "description": "Admin only. Adds fields to the strict mapping of one physical index. A field given again with its type is accepted. A different type, other members than properties and a request that would change any existing field return HTTP 400 and change nothing. Stored documents and revisions are kept. The first change of an index created with explicit mappings moves it to a new generation directory and keeps the original files. Aliases, data streams, their backing indexes, import indexes, followers and write group members refuse the request.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MappingUpdate"
+              },
+              "example": {
+                "properties": {
+                  "priority": {
+                    "type": "long"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Fields added or already present",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "acknowledged": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "acknowledged"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "acknowledged": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postMapping",
+        "summary": "Add fields to a mapping",
+        "x-required-grant": "admin",
+        "description": "Admin only. Adds fields to the strict mapping of one physical index. A field given again with its type is accepted. A different type, other members than properties and a request that would change any existing field return HTTP 400 and change nothing. Stored documents and revisions are kept. The first change of an index created with explicit mappings moves it to a new generation directory and keeps the original files. Aliases, data streams, their backing indexes, import indexes, followers and write group members refuse the request.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MappingUpdate"
+              },
+              "example": {
+                "properties": {
+                  "team": {
+                    "type": "keyword"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Fields added or already present",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "acknowledged": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "acknowledged"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "acknowledged": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        }
       }
     },
     "/{index}/_mapping/field/{fields}": {
@@ -17226,6 +17386,23 @@
           ],
           "additionalProperties": false
         }
+      },
+      "MappingUpdate": {
+        "type": "object",
+        "properties": {
+          "properties": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Properties"
+              },
+              {
+                "type": "object",
+                "maxProperties": 0
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
       }
     }
   }
