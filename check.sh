@@ -39,6 +39,7 @@ node benchmarks/commit-crash.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/commit-crash.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch" --rebuild
 node benchmarks/translog-crash.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/delete-by-query.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
+node benchmarks/update-by-query.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/document-forms.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/tls.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"
 node benchmarks/identity.mjs "${CARGO_TARGET_DIR:-target}/debug/rustsearch"

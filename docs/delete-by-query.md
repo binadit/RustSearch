@@ -54,7 +54,7 @@ stale, so `version_conflicts` is always 0.
   missing index 404. There is no `POST /_delete_by_query` across indexes.
 - No `slices`, `wait_for_completion=false`, task ID, rethrottling, `q`,
   routing, sort or script. Each returns 400.
-- There is no `_update_by_query`.
+- To change matching documents instead, use [update by query](update-by-query.md).
 
 ## Access
 

@@ -1041,6 +1041,7 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .route("/{index}/_update/{id}", post(handle))
         .route("/{index}/_bulk", post(handle).put(handle))
         .route("/{index}/_delete_by_query", post(handle))
+        .route("/{index}/_update_by_query", post(handle))
         .route("/{index}/_search", post(handle).get(handle))
         .route(
             "/_count",
@@ -1119,7 +1120,7 @@ async fn handle(
     }
     let writing = matches!(
         route,
-        Some("_doc" | "_bulk" | "_update" | "_create" | "_delete_by_query")
+        Some("_doc" | "_bulk" | "_update" | "_create" | "_delete_by_query" | "_update_by_query")
     ) && !matches!(method, Method::GET | Method::HEAD);
     let slot = if writing {
         pressure::indexing(&catalog)?
@@ -1236,7 +1237,7 @@ async fn handle(
                 _ => return Err(invalid("op_type must be index or create")),
             };
         }
-        let sweep = if action == "_delete_by_query" {
+        let sweep = if matches!(action, "_delete_by_query" | "_update_by_query") {
             Some(Sweep::take(&mut options)?)
         } else {
             None
@@ -1576,6 +1577,12 @@ async fn handle(
             );
         }
         if let Some(sweep) = sweep {
+            if action == "_update_by_query" {
+                return Ok(Json(update_by_query(
+                    entry, name, &bytes, sweep, start, cancelled,
+                )?)
+                .into_response());
+            }
             return Ok(Json(delete_by_query(
                 entry, name, &bytes, sweep, start, cancelled,
             )?)
@@ -2296,7 +2303,7 @@ impl Sweep {
                     .parse::<usize>()
                     .ok()
                     .filter(|n| (1..=highest).contains(n))
-                    .ok_or_else(|| invalid("delete by query option out of range"))
+                    .ok_or_else(|| invalid("by query option out of range"))
             };
             let known = matches!(
                 name.as_str(),
@@ -2312,7 +2319,7 @@ impl Sweep {
                 "conflicts" if matches!(value.as_str(), "abort" | "proceed") => {}
                 "wait_for_completion" if value == "true" => {}
                 "conflicts" | "wait_for_completion" => {
-                    return Err(invalid("unsupported delete by query option"));
+                    return Err(invalid("unsupported by query option"));
                 }
                 _ => {
                     rest.push((name, value));
@@ -2324,6 +2331,116 @@ impl Sweep {
         *options = rest;
         Ok(sweep)
     }
+
+    /// Combine max_docs of the body with the query parameter.
+    fn limit(&self, body: Option<&Value>) -> Result<Option<usize>> {
+        Ok(match (body, self.max_docs) {
+            (Some(_), Some(_)) => return Err(invalid("max_docs given twice")),
+            (Some(value), None) => Some(
+                value
+                    .as_u64()
+                    .filter(|n| (1..=SWEEP_LIMIT as u64).contains(n))
+                    .ok_or_else(|| invalid("max_docs must be 1 to 10000"))?
+                    as usize,
+            ),
+            (None, given) => given,
+        })
+    }
+}
+
+/// Write every matching document again, changed by an optional long
+/// increment, under the write guard of the index. All new sources are
+/// computed before the first batch, so a document the script cannot change
+/// refuses the whole request without writing.
+fn update_by_query(
+    entry: &Entry,
+    name: &str,
+    bytes: &[u8],
+    sweep: Sweep,
+    start: Instant,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value> {
+    if entry.stream {
+        return Err(invalid("a data stream accepts only new documents"));
+    }
+    let request = increment::ByQuery::parse(bytes)?;
+    let max_docs = sweep.limit(request.max_docs.as_ref())?;
+    let asked = request
+        .query
+        .clone()
+        .unwrap_or_else(|| json!({"match_all": {}}));
+    let changed = {
+        let active = entry.read()?;
+        let index = &active.index;
+        let (count, _) = query::parse(&json!({"query": asked, "size": 0}), false)?;
+        let matching = index.search_checked(&count, cancelled)?.total;
+        let planned = match max_docs {
+            Some(most) => matching.min(most),
+            // Refuse instead of changing an arbitrary part.
+            None if matching > SWEEP_LIMIT => {
+                return Err(invalid(
+                    "more than 10000 documents match, narrow the query or pass max_docs",
+                ));
+            }
+            None => matching,
+        };
+        let mut changed = Vec::with_capacity(planned);
+        if planned > 0 {
+            let (search, _) = query::parse(&json!({"query": asked, "size": planned}), false)?;
+            for hit in index.search_checked(&search, cancelled)?.hits {
+                let mut value = index.get(&hit.id)?.ok_or_else(ApiError::internal)?;
+                request.apply(index, &mut value)?;
+                changed.push((hit.id, value));
+            }
+            if changed.len() != planned {
+                return Err(ApiError::internal());
+            }
+        }
+        changed
+    };
+    let total = changed.len();
+    let (mut updated, mut batches) = (0, 0);
+    let mut rest = changed.into_iter().peekable();
+    while rest.peek().is_some() {
+        let batch: Vec<BulkItem> = rest
+            .by_ref()
+            .take(sweep.batch)
+            .map(|(id, value)| BulkItem {
+                id,
+                value: Some(value),
+                create_only: false,
+                generated: false,
+                guard: Guard::None,
+                patch: None,
+            })
+            .collect();
+        let expected = batch.len();
+        let (errors, items) = bulk_items(entry, name, batch, false, None)?;
+        let written = items
+            .iter()
+            .filter(|item| item["index"]["status"] == 200)
+            .count();
+        if errors || written != expected {
+            return Err(ApiError::internal());
+        }
+        updated += written;
+        batches += 1;
+    }
+    Ok(json!({
+        "took": start.elapsed().as_millis() as u64,
+        "timed_out": false,
+        "total": total,
+        "updated": updated,
+        "deleted": 0,
+        "batches": batches,
+        "version_conflicts": 0,
+        "noops": 0,
+        "retries": {"bulk": 0, "search": 0},
+        "throttled_millis": 0,
+        "requests_per_second": -1.0,
+        "throttled_until_millis": 0,
+        "failures": [],
+    }))
 }
 
 /// Delete every document that matches, in batches, under the write guard
@@ -2342,16 +2459,7 @@ fn delete_by_query(
     let asked = fields
         .get("query")
         .ok_or_else(|| invalid("delete by query requires a query"))?;
-    let max_docs = match (fields.get("max_docs"), sweep.max_docs) {
-        (Some(_), Some(_)) => return Err(invalid("max_docs given twice")),
-        (Some(value), None) => Some(
-            value
-                .as_u64()
-                .filter(|n| (1..=SWEEP_LIMIT as u64).contains(n))
-                .ok_or_else(|| invalid("max_docs must be 1 to 10000"))? as usize,
-        ),
-        (None, given) => given,
-    };
+    let max_docs = sweep.limit(fields.get("max_docs"))?;
     let mut total = None;
     let (mut deleted, mut batches) = (0, 0);
     loop {

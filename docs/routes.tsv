@@ -681,7 +681,7 @@ POST /{index}/_termvectors/{id}	termvectors.3	1.0	unverified	-
 POST /{index}/_tier/hot	indices.tier_hot.0	3.7	unverified	-
 POST /{index}/_tier/warm	indices.tier_warm.0	2.16	unverified	-
 POST /{index}/_update/{id}	update.0	1.0	partial	benchmarks/client.cjs
-POST /{index}/_update_by_query	update_by_query.0	1.0	unverified	-
+POST /{index}/_update_by_query	update_by_query.0	1.0	partial	benchmarks/document-reference.mjs
 POST /{index}/_upgrade	indices.upgrade.1	1.0	unverified	-
 POST /{index}/_validate/query	indices.validate_query.3	1.0	unverified	-
 POST /{index}/ingestion/_pause	ingestion.pause.0	3.1	unverified	-

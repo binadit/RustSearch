@@ -9781,6 +9781,139 @@
           }
         }
       }
+    },
+    "/{index}/_update_by_query": {
+      "parameters": [
+        {
+          "name": "index",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "not": {
+              "const": "healthz"
+            }
+          },
+          "description": "One physical index. Aliases and data streams are refused."
+        }
+      ],
+      "post": {
+        "operationId": "updateByQuery",
+        "summary": "Rewrite the documents that match a query (main only)",
+        "x-required-grant": "read:{index} write:{index}",
+        "description": "Requires both read:{index} and write:{index} on one token when authentication is enabled, because the response reports how many documents match. Without a body every document matches. Without a script every match is written again unchanged with a new version. The only script form adds params.delta to a scalar long field. The request holds the write guard of the index and computes every new source before the first batch, so a document the script cannot change, such as a missing field or an overflow, refuses the whole request without writing, and no version conflict can occur. One request rewrites at most 10000 documents. When more match and max_docs is absent, the request returns 400 and writes nothing. After a 5xx response a part of the batches can be written. Read the documents again before repeating an increment. Aliases, data streams and the shard router refuse the request.",
+        "parameters": [
+          {
+            "name": "max_docs",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            },
+            "description": "Rewrite at most this many of the matching documents."
+          },
+          {
+            "name": "scroll_size",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 1000
+            },
+            "description": "Documents per batch."
+          },
+          {
+            "name": "conflicts",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "abort",
+                "proceed"
+              ]
+            },
+            "description": "Accepted for client compatibility. No conflict can occur."
+          },
+          {
+            "name": "wait_for_completion",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "const": true
+            },
+            "description": "Only true. There is no task API."
+          },
+          {
+            "$ref": "#/components/parameters/Refresh"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateByQueryRequest"
+              },
+              "example": {
+                "query": {
+                  "term": {
+                    "open": false
+                  }
+                },
+                "max_docs": 100
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Every planned document is rewritten.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateByQueryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503Cluster"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -17403,6 +17536,146 @@
           }
         },
         "additionalProperties": false
+      },
+      "IncrementScript": {
+        "type": "object",
+        "description": "Only one statement that adds params.delta to a scalar long field. No code is evaluated.",
+        "properties": {
+          "source": {
+            "type": "string",
+            "maxLength": 256,
+            "pattern": "^\\s*ctx\\._source\\.[A-Za-z][A-Za-z0-9_]{0,63}\\s*\\+=\\s*params\\.delta\\s*;?\\s*$"
+          },
+          "lang": {
+            "const": "painless"
+          },
+          "params": {
+            "type": "object",
+            "properties": {
+              "delta": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "delta"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "source",
+          "params"
+        ],
+        "additionalProperties": false
+      },
+      "UpdateByQueryRequest": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "$ref": "#/components/schemas/Query"
+          },
+          "max_docs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "description": "Rewrite at most this many of the matching documents. Give it here or in the URL, not both."
+          },
+          "script": {
+            "$ref": "#/components/schemas/IncrementScript"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateByQueryResponse": {
+        "type": "object",
+        "properties": {
+          "took": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timed_out": {
+            "type": "boolean",
+            "const": false
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Matching documents this request set out to rewrite, after max_docs."
+          },
+          "batches": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "version_conflicts": {
+            "type": "integer",
+            "const": 0
+          },
+          "noops": {
+            "type": "integer",
+            "const": 0
+          },
+          "retries": {
+            "type": "object",
+            "properties": {
+              "bulk": {
+                "type": "integer",
+                "const": 0
+              },
+              "search": {
+                "type": "integer",
+                "const": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "bulk",
+              "search"
+            ]
+          },
+          "throttled_millis": {
+            "type": "integer",
+            "const": 0
+          },
+          "requests_per_second": {
+            "type": "number",
+            "const": -1.0
+          },
+          "throttled_until_millis": {
+            "type": "integer",
+            "const": 0
+          },
+          "failures": {
+            "type": "array",
+            "maxItems": 0
+          },
+          "updated": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Equal to total on success."
+          },
+          "deleted": {
+            "type": "integer",
+            "const": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "took",
+          "timed_out",
+          "total",
+          "updated",
+          "deleted",
+          "batches",
+          "version_conflicts",
+          "noops",
+          "retries",
+          "throttled_millis",
+          "requests_per_second",
+          "throttled_until_millis",
+          "failures"
+        ]
       }
     }
   }

@@ -1,7 +1,7 @@
-// Compare index settings, single-document write forms, delete by query and added
-// mapping fields on disposable loopback servers. Every expectation is fixed
-// here, so the same run must
-// pass on RustSearch and on the OpenSearch 3.9.0 reference.
+// Compare index settings, single-document write forms, delete by query, added
+// mapping fields and update by query on disposable loopback servers. Every
+// expectation is fixed here, so the same run must pass on RustSearch and on
+// the OpenSearch 3.9.0 reference.
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 
@@ -116,7 +116,28 @@ for (const port of ports) {
     assert.equal(await count({range: {stock: {gte: 4}}}), 1);
     assert.equal(await count({match: {title: 'boat'}}), 1);
     assert.deepEqual(await source('s'), {kind: 'stocked', n: 1, stock: 4, title: 'blue boat'});
-    console.log(port, 'settings, POST with an ID, op_type, upserts, delete by query and added fields passed');
+    // Update by query: an increment, a plain rewrite, max_docs and the reply shape.
+    expect(await send('PUT', '/_doc/u1?refresh=true', {kind: 'upd', n: 1}), 201);
+    expect(await send('PUT', '/_doc/u2?refresh=true', {kind: 'upd', n: 2}), 201);
+    const versions = async () => Promise.all(['u1', 'u2'].map(async id => expect(await send('GET', '/_doc/' + id), 200)._version));
+    const [v1, v2] = await versions();
+    const increment = {source: 'ctx._source.n += params.delta', lang: 'painless', params: {delta: 10}};
+    const updated = expect(await send('POST', '/_update_by_query?refresh=true', {query: {term: {kind: 'upd'}}, script: increment}), 200);
+    assert.deepEqual(Object.keys(updated).sort(), ['batches', 'deleted', 'failures', 'noops', 'requests_per_second', 'retries',
+      'throttled_millis', 'throttled_until_millis', 'timed_out', 'took', 'total', 'updated', 'version_conflicts']);
+    assert.deepEqual([updated.total, updated.updated, updated.deleted, updated.batches, updated.version_conflicts, updated.noops, updated.failures],
+      [2, 2, 0, 1, 0, 0, []]);
+    assert.deepEqual([await source('u1'), await source('u2')], [{kind: 'upd', n: 11}, {kind: 'upd', n: 12}]);
+    assert.deepEqual(await versions(), [v1 + 1, v2 + 1]);
+    const plain = expect(await send('POST', '/_update_by_query?refresh=true', {query: {term: {kind: 'upd'}}}), 200);
+    assert.deepEqual([plain.total, plain.updated], [2, 2]);
+    assert.deepEqual(await source('u1'), {kind: 'upd', n: 11});
+    assert.deepEqual(await versions(), [v1 + 2, v2 + 2]);
+    const capped = expect(await send('POST', '/_update_by_query?refresh=true', {query: {term: {kind: 'upd'}}, max_docs: 1, script: increment}), 200);
+    assert.deepEqual([capped.total, capped.updated], [1, 1]);
+    assert.equal(await count({range: {n: {gte: 21}}}), 1);
+    expect(await send('POST', '', {query: {term: {kind: 'upd'}}}, root + '/missing-' + randomUUID() + '/_update_by_query'), 404, 'index_not_found_exception');
+    console.log(port, 'settings, POST with an ID, op_type, upserts, delete by query, added fields and update by query passed');
   } finally {
     expect(await send('DELETE', ''), 200);
   }

@@ -551,10 +551,13 @@ impl Role {
             return false;
         }
         // Reporting how many documents match a query is a read, and
-        // removing them is a write.
+        // removing or rewriting them is a write.
         if matches!(
             (method, route),
-            (&Method::POST, (Some("_delete_by_query"), None, None))
+            (
+                &Method::POST,
+                (Some("_delete_by_query" | "_update_by_query"), None, None)
+            )
         ) {
             return [read, write]
                 .iter()

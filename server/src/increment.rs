@@ -80,6 +80,70 @@ impl<'a> AddLong<'a> {
     }
 }
 
+/// The body of an update by query. Typed decoding refuses unknown and
+/// repeated members, also inside the script.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ByQueryRequest {
+    #[serde(default)]
+    query: Option<Value>,
+    #[serde(default)]
+    max_docs: Option<Value>,
+    #[serde(default)]
+    script: Option<Script>,
+}
+
+pub(super) struct ByQuery {
+    pub(super) query: Option<Value>,
+    pub(super) max_docs: Option<Value>,
+    script: Option<Script>,
+}
+
+impl ByQuery {
+    pub(super) fn parse(bytes: &[u8]) -> Result<Self> {
+        if bytes.iter().all(u8::is_ascii_whitespace) {
+            return Ok(Self {
+                query: None,
+                max_docs: None,
+                script: None,
+            });
+        }
+        let body: Value = serde_json::from_slice(bytes).map_err(|_| invalid("malformed JSON"))?;
+        let script = &body["script"];
+        if !body.is_object()
+            || (!script.is_null()
+                && (!script.is_object()
+                    || !script["params"].is_object()
+                    || script.get("lang").is_some_and(|lang| !lang.is_string())))
+        {
+            return Err(invalid(
+                "expected an object with query, max_docs and a script with params",
+            ));
+        }
+        let request: ByQueryRequest = serde_json::from_slice(bytes).map_err(|_| {
+            invalid("update by query accepts query, max_docs and one long increment script")
+        })?;
+        if let Some(script) = &request.script {
+            AddLong::parse(&script.source, script.params.delta)?;
+        }
+        Ok(Self {
+            query: request.query,
+            max_docs: request.max_docs,
+            script: request.script,
+        })
+    }
+
+    /// Change one stored document. Without a script it stays as it is.
+    pub(super) fn apply(&self, index: &Index, document: &mut Value) -> Result<()> {
+        match &self.script {
+            Some(script) => {
+                AddLong::parse(&script.source, script.params.delta)?.apply(index, document)
+            }
+            None => Ok(()),
+        }
+    }
+}
+
 pub(super) fn apply(
     index: &Index,
     document: &mut Value,

@@ -117,7 +117,7 @@ global_bulk = ['PUT /_bulk', 'POST /_bulk']
 global_get = ['GET /_mget', 'POST /_mget']
 global_multi = ['GET /_msearch','POST /_msearch']
 multi = ['GET /{index}/_msearch', 'POST /{index}/_msearch']
-reference = ['POST /{index}/_delete_by_query', 'POST /{index}/_doc/{id}', 'GET /{index}/_settings', 'PUT /{index}/_mapping', 'POST /{index}/_mapping']
+reference = ['POST /{index}/_delete_by_query', 'POST /{index}/_doc/{id}', 'GET /{index}/_settings', 'PUT /{index}/_mapping', 'POST /{index}/_mapping', 'POST /{index}/_update_by_query']
 parity = [
   'HEAD /', 'HEAD /{index}/_source/{id}', 'GET /{index}/_refresh', 'POST /{index}/_refresh',
   'GET /', 'GET /_cluster/health', 'GET /_nodes', 'GET /_nodes/{node_id_or_metric}', 'GET /_cat/indices', 'GET /{index}',
