@@ -277,6 +277,8 @@ async fn follower_rejects_all_mutations() {
 }
 
 #[cfg(unix)]
+// Each test file uses part of the CLI access layer.
+#[allow(dead_code)]
 #[path = "../src/auth.rs"]
 mod auth;
 

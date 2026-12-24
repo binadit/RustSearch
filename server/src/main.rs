@@ -12,6 +12,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut audit_file = None;
     let mut verify_audit = None;
     let mut auth_file = None;
+    let mut identity_file = None;
     let mut publish = None;
     let mut bound = false;
     let mut identified = false;
@@ -52,6 +53,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 verify_audit = Some(PathBuf::from(value()?))
             }
             "--auth-file" if auth_file.is_none() => auth_file = Some(PathBuf::from(value()?)),
+            "--identity-file" if identity_file.is_none() => {
+                identity_file = Some(PathBuf::from(value()?))
+            }
             "--expect-publisher" if expected.is_none() => expected = Some(value()?),
             "--publish" | "--publish-bound" | "--publish-identified" if publish.is_none() => {
                 identified = arg == "--publish-identified";
@@ -66,7 +70,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--tls-cert PEM --tls-key PEM] [--auth-file PATH [--audit-access] [--audit-file PATH]] [--translog | --cluster FILE | --failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE [--expect-publisher ID]]\n       rustsearch --route FILE [--bind 127.0.0.1:9200]\n       rustsearch --data DIRECTORY --verify-index NAME\n       rustsearch --verify-audit PATH"
+                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--tls-cert PEM --tls-key PEM] [--auth-file PATH] [--identity-file PATH] [--audit-access] [--audit-file PATH] [--translog | --cluster FILE | --failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE [--expect-publisher ID]]\n       rustsearch --route FILE [--bind 127.0.0.1:9200]\n       rustsearch --data DIRECTORY --verify-index NAME\n       rustsearch --verify-audit PATH"
                 );
                 return Ok(());
             }
@@ -86,11 +90,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         );
         return Ok(());
     }
-    if audit_file.is_some() && auth_file.is_none() {
-        return Err("--audit-file requires --auth-file".into());
+    let authenticated = auth_file.is_some() || identity_file.is_some();
+    if audit_file.is_some() && !authenticated {
+        return Err("--audit-file requires --auth-file or --identity-file".into());
     }
-    if audit_access && auth_file.is_none() {
-        return Err("--audit-access requires --auth-file".into());
+    if audit_access && !authenticated {
+        return Err("--audit-access requires --auth-file or --identity-file".into());
     }
     if expected.is_some() && follow.is_none() && restore.is_none() {
         return Err("--expect-publisher requires --follow or --restore".into());
@@ -149,7 +154,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             || restore.is_some()
             || publish.is_some()
             || follow.is_some()
-            || auth_file.is_some()
+            || authenticated
         {
             return Err(
                 "verify-index is an offline operation, use only --data and --verify-index".into(),
@@ -185,7 +190,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         return Err("--cluster requires a fixed port and excludes every other mode".into());
     }
     if let Some(snapshot) = restore {
-        if publish.is_some() || follow.is_some() || auth_file.is_some() {
+        if publish.is_some() || follow.is_some() || authenticated {
             return Err("restore is an offline operation".into());
         }
         if let Some(id) = expected {
@@ -233,6 +238,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         None if cluster.is_some() => return Err("--cluster requires Unix".into()),
         None if translog => rustsearch_server::translog_app(&path)?,
         None => rustsearch_server::replicated_app(&path, publish, follow)?,
+    };
+    let access = match identity_file {
+        Some(file) => access.with_identity_file(&file)?,
+        None => access,
     };
     let access = match audit_file {
         Some(file) => access.audited(trail::Trail::open(&file)?),

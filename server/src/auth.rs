@@ -1,4 +1,6 @@
 //! CLI trust boundary. Grant exact paths and methods, never a URL prefix.
+#[path = "auth/identity.rs"]
+mod identity;
 #[path = "auth/physical.rs"]
 mod physical;
 #[path = "trail.rs"]
@@ -332,12 +334,16 @@ enum Role {
     },
 }
 
-pub struct Access(Option<Vec<Key>>, Option<trail::Trail>);
+pub struct Access(
+    Option<Vec<Key>>,
+    Option<trail::Trail>,
+    Option<identity::Provider>,
+);
 
 impl Access {
     pub fn load(path: Option<&Path>) -> Result<Self, &'static str> {
         let Some(path) = path else {
-            return Ok(Self(None, None));
+            return Ok(Self(None, None, None));
         };
         let text = read_private_file(path)?;
         let mut keys: Vec<Key> = Vec::new();
@@ -436,12 +442,26 @@ impl Access {
         if keys.is_empty() {
             return Err(INVALID);
         }
-        Ok(Self(Some(keys), None))
+        Ok(Self(Some(keys), None, None))
     }
 
     /// Record every request in a durable trail before it runs.
     pub fn audited(self, trail: trail::Trail) -> Self {
-        Self(self.0, Some(trail))
+        Self(self.0, Some(trail), self.2)
+    }
+
+    /// Also accept tokens from an external identity provider. Without an
+    /// auth file this turns authentication on with provider tokens only.
+    pub fn with_identity_file(self, path: &Path) -> Result<Self, &'static str> {
+        const INVALID: &str = "invalid identity file, expected issuer, audience, an optional claim, 1 to 16 public ES256 or RS256 keys with unique kid and 1 to 64 roles mapping a group to admin, monitor or read:INDEX / write:INDEX grants";
+        let text = read_private_file(path)?;
+        let provider = identity::Provider::parse(&text, |fields| provider_role(fields).is_some())
+            .ok_or(INVALID)?;
+        Ok(Self(
+            Some(self.0.unwrap_or_default()),
+            self.1,
+            Some(provider),
+        ))
     }
 
     /// `tls` tells whether browsers reach this listener with https.
@@ -563,6 +583,38 @@ impl Role {
         };
         grants.iter().any(|name| name == index)
     }
+}
+
+/// The grants an identity provider group can map to.
+fn provider_role(fields: &[&str]) -> Option<Role> {
+    match fields {
+        ["admin"] => Some(Role::Admin),
+        ["monitor"] => Some(Role::Monitor),
+        [] => None,
+        _ => {
+            let (mut read, mut write) = (vec![], vec![]);
+            for grant in fields {
+                let (scope, index) = grant.split_once(':')?;
+                if !valid_index(index) {
+                    return None;
+                }
+                match scope {
+                    "read" => read.push(index.into()),
+                    "write" => write.push(index.into()),
+                    _ => return None,
+                }
+            }
+            Some(Role::Scoped { read, write })
+        }
+    }
+}
+
+/// A bearer value that is not an auth file token: a provider token.
+fn web_token(headers: &HeaderMap) -> Option<&str> {
+    let mut auth = headers.get_all(header::AUTHORIZATION).iter();
+    let (scheme, token) = auth.next()?.to_str().ok()?.split_once(' ')?;
+    (auth.next().is_none() && scheme.eq_ignore_ascii_case("Bearer") && token.contains('.'))
+        .then_some(token)
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&[u8]> {
@@ -736,6 +788,37 @@ async fn authorize_request(
                 .enumerate()
                 .find(|(_, k)| bool::from(k.token.as_slice().ct_eq(token)))
         });
+        let issued;
+        let key = match (key, &access.2, web_token(req.headers())) {
+            (Some(found), _, _) => Some(found),
+            (None, Some(provider), Some(token)) => match provider.verify(token) {
+                Ok(identity) => {
+                    let mut fields: Vec<&str> =
+                        identity.grants.iter().map(String::as_str).collect();
+                    fields.sort_unstable();
+                    fields.dedup();
+                    let role = if fields.contains(&"admin") {
+                        Some(Role::Admin)
+                    } else {
+                        provider_role(&fields)
+                    };
+                    let Some(role) = role else {
+                        return StatusCode::FORBIDDEN.into_response();
+                    };
+                    issued = Key {
+                        token: [0; 64],
+                        role,
+                        caller: Arc::from(format!("idp:{}", identity.groups.join("+"))),
+                    };
+                    Some((identity.owner, &issued))
+                }
+                Err(identity::Refusal::NoGrant) => {
+                    return StatusCode::FORBIDDEN.into_response();
+                }
+                Err(identity::Refusal::Unauthenticated) => None,
+            },
+            _ => None,
+        };
         let Some((ordinal, key)) = key else {
             return (
                 StatusCode::UNAUTHORIZED,

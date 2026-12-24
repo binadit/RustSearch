@@ -28,7 +28,7 @@ Each line is an eight-digit checksum, a space and one JSON object.
 | --- | --- |
 | seq | Counts from 1 without gaps. |
 | event | start, request, response or denied. |
-| caller | The grant's name, or `line-N` for the Nth grant of the auth file. null without a valid token. |
+| caller | The grant's name, or `line-N` for the Nth grant of the auth file. For a token of an [identity provider](identity.md), `idp:` followed by the matched groups joined with `+`. null without a valid token. |
 | role | admin, monitor, scoped, filter or source. null without a valid token. |
 | method | GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS or OTHER. |
 | index | The first path segment when it is one canonical index name. Otherwise null. |

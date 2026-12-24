@@ -1158,6 +1158,7 @@ dependencies = [
  "flate2",
  "getrandom 0.4.4",
  "rcgen",
+ "ring",
  "rustls-pki-types",
  "rustsearch-core",
  "serde",

@@ -342,7 +342,7 @@ Run the matching local server and bridge from the same checkout.
 
 ## Control local access
 
-On main, serve [HTTPS](docs/tls.md) with `--tls-cert PEM --tls-key PEM`. The listener stays on loopback.
+On main, serve [HTTPS](docs/tls.md) with `--tls-cert PEM --tls-key PEM`. The listener stays on loopback. Accept [tokens of an identity provider](docs/identity.md) with `--identity-file PATH`.
 
 On main, enable [redacted local response events](docs/access-events.md) with `--audit-access` alongside `--auth-file`. Use `--audit-file PATH` for a [durable trail](docs/audit-trail.md) that names the grant behind each request.
 
