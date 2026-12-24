@@ -342,6 +342,8 @@ Run the matching local server and bridge from the same checkout.
 
 ## Control local access
 
+On main, serve [HTTPS](docs/tls.md) with `--tls-cert PEM --tls-key PEM`. The listener stays on loopback.
+
 On main, enable [redacted local response events](docs/access-events.md) with `--audit-access` alongside `--auth-file`. Use `--audit-file PATH` for a [durable trail](docs/audit-trail.md) that names the grant behind each request.
 
 On main, a dedicated `monitor` grant or administrator key can inspect [worker occupancy, queue limits and refusals](docs/admission.md) with GET /_rustsearch/admission.

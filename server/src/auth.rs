@@ -444,9 +444,10 @@ impl Access {
         Self(self.0, Some(trail))
     }
 
-    pub fn protect(self, router: Router, address: SocketAddr) -> Router {
+    /// `tls` tells whether browsers reach this listener with https.
+    pub fn protect(self, router: Router, address: SocketAddr, tls: bool) -> Router {
         router.layer(middleware::from_fn_with_state(
-            Arc::new((self, address)),
+            Arc::new((self, Listener { address, tls })),
             authorize,
         ))
     }
@@ -571,7 +572,19 @@ fn bearer(headers: &HeaderMap) -> Option<&[u8]> {
         .then_some(token.as_bytes())
 }
 
-fn local_request(req: &Request, address: SocketAddr) -> bool {
+#[derive(Clone, Copy)]
+pub struct Listener {
+    address: SocketAddr,
+    tls: bool,
+}
+
+fn local_request(req: &Request, listener: Listener) -> bool {
+    let Listener { address, tls } = listener;
+    let (scheme, default_port) = if tls {
+        ("https://", 443)
+    } else {
+        ("http://", 80)
+    };
     let mut hosts = req.headers().get_all(header::HOST).iter();
     let Some(host) = hosts.next().and_then(|v| v.to_str().ok()) else {
         return false;
@@ -585,7 +598,8 @@ fn local_request(req: &Request, address: SocketAddr) -> bool {
             .strip_prefix("localhost:")
             .and_then(|p| p.parse::<u16>().ok())
             == Some(port)
-        || (port == 80 && (host == "localhost" || host == "127.0.0.1" || host == "[::1]"));
+        || (port == default_port
+            && (host == "localhost" || host == "127.0.0.1" || host == "[::1]"));
     if !local {
         return false;
     }
@@ -594,7 +608,7 @@ fn local_request(req: &Request, address: SocketAddr) -> bool {
         return true;
     };
     origins.next().is_none()
-        && origin.to_str().ok().and_then(|s| s.strip_prefix("http://")) == Some(host)
+        && origin.to_str().ok().and_then(|s| s.strip_prefix(scheme)) == Some(host)
         && (*req.method() == Method::GET
             || *req.method() == Method::HEAD
             || (*req.method() == Method::POST
@@ -641,11 +655,11 @@ fn unrecorded(kind: &str, reason: &str) -> Response {
 }
 
 async fn authorize(
-    State(state): State<Arc<(Access, SocketAddr)>>,
+    State(state): State<Arc<(Access, Listener)>>,
     req: Request,
     next: Next,
 ) -> Response {
-    let (access, address) = &*state;
+    let (access, listener) = &*state;
     let mut audit = access.1.as_ref().map(|trail| {
         let (index, action) = target(req.uri().path());
         Audit {
@@ -658,7 +672,7 @@ async fn authorize(
             },
         }
     });
-    let mut response = authorize_request(access, *address, req, next, audit.as_mut()).await;
+    let mut response = authorize_request(access, *listener, req, next, audit.as_mut()).await;
     if let Some(Audit { trail, mut record }) = audit {
         // The outcome is on disk before the caller learns it.
         record.event = if record.request.is_some() {
@@ -693,12 +707,12 @@ async fn authorize(
 
 async fn authorize_request(
     access: &Access,
-    address: SocketAddr,
+    listener: Listener,
     mut req: Request,
     next: Next,
     mut audit: Option<&mut Audit<'_>>,
 ) -> Response {
-    if !local_request(&req, address) {
+    if !local_request(&req, listener) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let path = req.uri().path();

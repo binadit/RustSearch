@@ -182,27 +182,35 @@ mod tests {
     };
     use tower::ServiceExt;
 
+    // A blocking worker returns its slot only after its reply was sent, so
+    // a sample taken right after a response may still count it. Wait up
+    // to two seconds for the expected value, then compare the last sample.
     async fn assert_snapshot(app: &Router, busy: usize, waiting: usize, rejected: [u64; 3]) {
-        let request = Request::builder()
-            .uri("/_rustsearch/admission")
-            .extension(AdminAdmission)
-            .body(Body::empty())
-            .unwrap();
-        let response = app.clone().oneshot(request).await.unwrap();
-        assert_eq!(response.status(), 200);
-        let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
-        let mut sample = serde_json::from_slice::<Value>(&bytes).unwrap();
-        assert_eq!(sample["indexing_body_bytes"].take(), 0);
-        assert!(sample["indexing_body_peak_bytes"].take().is_u64());
-        assert_eq!(
-            sample,
-            json!({
-                "indexing_body_bytes":null,"indexing_body_peak_bytes":null,
-                "worker_limit":16,"workers_in_use":busy,
-                "queue_limit":160,"waiting":waiting,"wait_timeout_ms":250,
-                "rejected":{"nonqueueable":rejected[0],"queue_full":rejected[1],"timeout":rejected[2]}
-            })
-        );
+        let expected = json!({
+            "indexing_body_bytes":null,"indexing_body_peak_bytes":null,
+            "worker_limit":16,"workers_in_use":busy,
+            "queue_limit":160,"waiting":waiting,"wait_timeout_ms":250,
+            "rejected":{"nonqueueable":rejected[0],"queue_full":rejected[1],"timeout":rejected[2]}
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let request = Request::builder()
+                .uri("/_rustsearch/admission")
+                .extension(AdminAdmission)
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), 200);
+            let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
+            let mut sample = serde_json::from_slice::<Value>(&bytes).unwrap();
+            assert_eq!(sample["indexing_body_bytes"].take(), 0);
+            assert!(sample["indexing_body_peak_bytes"].take().is_u64());
+            if sample == expected || std::time::Instant::now() > deadline {
+                assert_eq!(sample, expected);
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
     }
 
     async fn search_status(app: &Router) -> StatusCode {
@@ -279,6 +287,8 @@ mod tests {
                 .status(),
             201
         );
+        // The write above returns its slot after its reply.
+        assert_snapshot(&app, 14, 0, [0, 0, 0]).await;
         let last_writer = indexing(&c).unwrap_or_else(|_| panic!("expected indexing capacity"));
         for (i, (method, path, data)) in [
             ("PUT", "/probe/_doc/b", "{}"),
@@ -312,10 +322,12 @@ mod tests {
             send("GET", "/probe/_doc/a", "").await.unwrap().status(),
             200
         );
+        assert_snapshot(&app, 15, 0, [7, 0, 0]).await;
         assert_eq!(
             send("GET", "/probe/_doc/b", "").await.unwrap().status(),
             404
         );
+        assert_snapshot(&app, 15, 0, [7, 0, 0]).await;
         drop(last_writer);
         assert_eq!(
             send("PUT", "/probe/_doc/b", "{}").await.unwrap().status(),

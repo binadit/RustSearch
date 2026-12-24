@@ -304,7 +304,7 @@ async fn post_updates_by_name_and_requires_admin() {
     let protected = Access::load(Some(&auth))
         .unwrap()
         .audited(auth::trail::Trail::open(&trail).unwrap())
-        .protect(api.clone(), "127.0.0.1:19264".parse().unwrap());
+        .protect(api.clone(), "127.0.0.1:19264".parse().unwrap(), false);
     for (token, method, path, expected) in [
         (&limited, "GET", "/_index_template", 403),
         (&limited, "GET", NAMED, 403),

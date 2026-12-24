@@ -50,6 +50,7 @@ mod stats;
 mod streams;
 mod suggest;
 mod templates;
+pub mod tls;
 #[cfg(unix)]
 mod translog;
 mod vectors;

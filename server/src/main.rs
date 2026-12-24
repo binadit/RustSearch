@@ -23,6 +23,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut route = None;
     let mut restore = None;
     let mut verify = None;
+    let mut tls_cert = None;
+    let mut tls_key = None;
     let mut bind_set = false;
     let mut bind: SocketAddr = "127.0.0.1:9200".parse()?;
     while let Some(arg) = args.next() {
@@ -42,6 +44,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 bind_set = true;
             }
             "--verify-index" if verify.is_none() => verify = Some(value()?),
+            "--tls-cert" if tls_cert.is_none() => tls_cert = Some(PathBuf::from(value()?)),
+            "--tls-key" if tls_key.is_none() => tls_key = Some(PathBuf::from(value()?)),
             "--audit-access" if !audit_access => audit_access = true,
             "--audit-file" if audit_file.is_none() => audit_file = Some(PathBuf::from(value()?)),
             "--verify-audit" if verify_audit.is_none() => {
@@ -62,7 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--auth-file PATH [--audit-access] [--audit-file PATH]] [--translog | --cluster FILE | --failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE [--expect-publisher ID]]\n       rustsearch --route FILE [--bind 127.0.0.1:9200]\n       rustsearch --data DIRECTORY --verify-index NAME\n       rustsearch --verify-audit PATH"
+                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--tls-cert PEM --tls-key PEM] [--auth-file PATH [--audit-access] [--audit-file PATH]] [--translog | --cluster FILE | --failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE [--expect-publisher ID]]\n       rustsearch --route FILE [--bind 127.0.0.1:9200]\n       rustsearch --data DIRECTORY --verify-index NAME\n       rustsearch --verify-audit PATH"
                 );
                 return Ok(());
             }
@@ -104,6 +108,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if !bind.ip().is_loopback() {
         return Err("only loopback addresses are supported".into());
     }
+    let tls = match (tls_cert, tls_key) {
+        (None, None) => None,
+        (Some(cert), Some(key)) => {
+            // Peers and routers talk plain HTTP to each other.
+            if route.is_some() || cluster.is_some() || failover {
+                return Err("TLS is not available with --route, --cluster or --failover".into());
+            }
+            if verify.is_some() || restore.is_some() {
+                return Err("TLS applies to a listening server only".into());
+            }
+            Some(rustsearch_server::tls::load(&cert, &key).map_err(|e| e.to_string())?)
+        }
+        _ => return Err("--tls-cert and --tls-key must be given together".into()),
+    };
     if let Some(file) = route {
         // A router holds no data and no credentials of its own.
         if env::args().len() != if bind_set { 5 } else { 3 } {
@@ -220,19 +238,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Some(file) => access.audited(trail::Trail::open(&file)?),
         None => access,
     };
-    let app = access.protect(app, listener.local_addr()?);
+    let app = access.protect(app, listener.local_addr()?, tls.is_some());
     let (app, drain) = if audit_access {
         let (app, drain) = audit::attach(app)?;
         (app, Some(drain))
     } else {
         (app, None)
     };
-    println!("RustSearch listening on http://{}", listener.local_addr()?);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    let scheme = if tls.is_some() { "https" } else { "http" };
+    println!(
+        "RustSearch listening on {scheme}://{}",
+        listener.local_addr()?
+    );
+    let stop = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    match tls {
+        Some(acceptor) => {
+            let listener = rustsearch_server::tls::Listener::new(listener, acceptor);
+            axum::serve(listener, app)
+                .with_graceful_shutdown(stop)
+                .await?
+        }
+        None => {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(stop)
+                .await?
+        }
+    }
     if let Some(drain) = drain {
         drain.finish();
     }
