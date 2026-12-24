@@ -134,14 +134,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
         let app = rustsearch_server::router_app(&file)?;
         let listener = TcpListener::bind(bind).await?;
+        let stop = interrupt()?;
         println!(
             "RustSearch router listening on http://{}",
             listener.local_addr()?
         );
         axum::serve(listener, app)
-            .with_graceful_shutdown(async {
-                let _ = tokio::signal::ctrl_c().await;
-            })
+            .with_graceful_shutdown(stop)
             .await?;
         return Ok(());
     }
@@ -255,13 +254,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         (app, None)
     };
     let scheme = if tls.is_some() { "https" } else { "http" };
+    let stop = interrupt()?;
     println!(
         "RustSearch listening on {scheme}://{}",
         listener.local_addr()?
     );
-    let stop = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
     match tls {
         Some(acceptor) => {
             let listener = rustsearch_server::tls::Listener::new(listener, acceptor);
@@ -279,4 +276,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         drain.finish();
     }
     Ok(())
+}
+
+/// Install the interrupt handler now, before the ready line is printed. A
+/// lazily polled ctrl_c future registers only once serving starts, so an
+/// interrupt right after the ready line would end the process abruptly.
+#[cfg(unix)]
+fn interrupt() -> std::io::Result<impl std::future::Future<Output = ()>> {
+    let mut signal = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    Ok(async move {
+        signal.recv().await;
+    })
+}
+
+#[cfg(not(unix))]
+fn interrupt() -> std::io::Result<impl std::future::Future<Output = ()>> {
+    let signal = tokio::signal::windows::ctrl_c()?;
+    Ok(async move {
+        let mut signal = signal;
+        signal.recv().await;
+    })
 }
