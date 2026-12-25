@@ -162,13 +162,9 @@ fn run(
     if catalog.capacity(indices.len())? >= 32 {
         return Err(invalid("this server supports up to 32 open indexes"));
     }
-    let entry = indices.get(source).ok_or_else(|| {
-        ApiError(
-            StatusCode::NOT_FOUND,
-            "index_not_found_exception",
-            "unknown source index".into(),
-        )
-    })?;
+    let entry = indices
+        .get(source)
+        .ok_or_else(|| catalog.absent(source, "unknown source index"))?;
     if clone.is_some() && !entry.block.active() {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,

@@ -15064,6 +15064,175 @@
         ]
       }
     },
+    "/{index}/_close": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "post": {
+        "operationId": "closeIndex",
+        "summary": "Close an index and keep its files (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Every later request for the index returns HTTP 400 with type index_closed_exception until it is opened. Refused for an index with an alias and outside a standalone server. Closing a closed index answers shards_acknowledged false and no index.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "acknowledged",
+                    "shards_acknowledged",
+                    "indices"
+                  ],
+                  "properties": {
+                    "acknowledged": {
+                      "const": true
+                    },
+                    "shards_acknowledged": {
+                      "type": "boolean"
+                    },
+                    "indices": {
+                      "type": "object",
+                      "maxProperties": 1,
+                      "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "closed"
+                        ],
+                        "properties": {
+                          "closed": {
+                            "const": true
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/{index}/_open": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "post": {
+        "operationId": "openIndex",
+        "summary": "Open a closed index (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. HTTP 400 when 32 indexes are open. Opening an open index changes nothing.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "acknowledged",
+                    "shards_acknowledged"
+                  ],
+                  "properties": {
+                    "acknowledged": {
+                      "const": true
+                    },
+                    "shards_acknowledged": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
     "/{index}/_clone/{target}": {
       "parameters": [
         {

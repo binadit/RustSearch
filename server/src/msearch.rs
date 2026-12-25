@@ -123,13 +123,9 @@ fn run(
                 .unwrap_or(&logical);
             let now = Instant::now();
             let result = {
-                let entry = indexes.get(name).ok_or_else(|| {
-                    ApiError(
-                        StatusCode::NOT_FOUND,
-                        "index_not_found_exception",
-                        "unknown index".into(),
-                    )
-                })?;
+                let entry = indexes
+                    .get(name)
+                    .ok_or_else(|| catalog.absent(name, "unknown index"))?;
                 entry
                     .read()?
                     .index

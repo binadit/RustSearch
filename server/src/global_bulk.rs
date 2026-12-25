@@ -8,7 +8,7 @@ use axum::{
     Json,
     body::Bytes,
     extract::{Query, State},
-    http::{HeaderMap, StatusCode},
+    http::HeaderMap,
     response::{IntoResponse, Response},
 };
 use serde_json::Value;
@@ -89,11 +89,7 @@ pub(super) async fn handle(
                 if catalog.aliases.resolve(&name)?.is_some() || catalog.is_stream(&name)? {
                     return Err(invalid("global bulk requires physical indexes"));
                 }
-                return Err(ApiError(
-                    StatusCode::NOT_FOUND,
-                    "index_not_found_exception",
-                    format!("unknown index [{name}]"),
-                ));
+                return Err(catalog.absent(&name, &format!("unknown index [{name}]")));
             };
             if entry.import_id.is_some() {
                 return Err(invalid("use scoped bulk for an import index"));

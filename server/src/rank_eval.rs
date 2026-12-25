@@ -5,7 +5,6 @@ use axum::{
     Json,
     body::Bytes,
     extract::{Path, RawQuery, State},
-    http::StatusCode,
     response::{IntoResponse, Response},
 };
 use serde_json::{Map, Value, json};
@@ -216,11 +215,7 @@ pub(super) async fn handle(
         let target = catalog.aliases.read()?.single(&name)?.cloned();
         let physical = target.as_deref().unwrap_or(&name);
         let entry = indexes.get(physical).ok_or_else(|| {
-            ApiError(
-                StatusCode::NOT_FOUND,
-                "index_not_found_exception",
-                "unknown index".into(),
-            )
+            catalog.absent(physical, "unknown index")
         })?;
         // One reader for all requests, so that they judge the same state.
         let generation = entry.read()?;

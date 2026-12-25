@@ -649,7 +649,7 @@ POST /{index}/_bulk	bulk.2	1.0	partial	benchmarks/catalog.mjs
 POST /{index}/_bulk/stream	bulk_stream.2	2.17	unverified	-
 POST /{index}/_cache/clear	indices.clear_cache.1	1.0	unverified	-
 POST /{index}/_clone/{target}	indices.clone.0	1.0	partial	benchmarks/block.mjs
-POST /{index}/_close	indices.close.0	1.0	unverified	-
+POST /{index}/_close	indices.close.0	1.0	partial	benchmarks/closed.mjs
 POST /{index}/_count	count.3	1.0	partial	benchmarks/catalog.mjs
 POST /{index}/_create/{id}	create.0	1.0	partial	benchmarks/parity.mjs
 POST /{index}/_delete_by_query	delete_by_query.0	1.0	partial	benchmarks/document-reference.mjs
@@ -666,7 +666,7 @@ POST /{index}/_mget	mget.3	1.0	partial	benchmarks/dynamic.mjs
 POST /{index}/_msearch	msearch.3	1.0	partial	benchmarks/msearch.mjs
 POST /{index}/_msearch/template	msearch_template.3	1.0	partial	benchmarks/search-template.mjs
 POST /{index}/_mtermvectors	mtermvectors.3	1.0	partial	benchmarks/term-vectors.mjs
-POST /{index}/_open	indices.open.0	1.0	unverified	-
+POST /{index}/_open	indices.open.0	1.0	partial	benchmarks/closed.mjs
 POST /{index}/_rank_eval	rank_eval.3	1.0	partial	benchmarks/rank-eval.mjs
 POST /{index}/_refresh	indices.refresh.3	1.0	partial	benchmarks/parity.mjs
 POST /{index}/_scale	indices.scale.0	3.0	unverified	-

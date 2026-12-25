@@ -6,7 +6,6 @@ use axum::{
     Json,
     body::Bytes,
     extract::{Path, Query, State},
-    http::StatusCode,
     response::{IntoResponse, Response},
 };
 use rustsearch_core::{TermVectorOptions, validate_id};
@@ -139,13 +138,9 @@ async fn run(
         let indexes = catalog.indices.read().map_err(|_| ApiError::internal())?;
         let target = catalog.aliases.read()?.single(&name)?.cloned();
         let physical = target.as_deref().unwrap_or(&name);
-        let entry = indexes.get(physical).ok_or_else(|| {
-            ApiError(
-                StatusCode::NOT_FOUND,
-                "index_not_found_exception",
-                "unknown index".into(),
-            )
-        })?;
+        let entry = indexes
+            .get(physical)
+            .ok_or_else(|| catalog.absent(physical, "unknown index"))?;
         let out = describe(entry, physical, id, supplied, chosen, start, cancelled)?;
         Ok(Json(out).into_response())
     })
@@ -302,12 +297,10 @@ async fn several(
             rows.push((physical.unwrap_or_else(|| item.index.clone()), item));
         }
         drop(aliases);
-        if name.is_some() && rows.iter().any(|(index, _)| !indexes.contains_key(index)) {
-            return Err(ApiError(
-                StatusCode::NOT_FOUND,
-                "index_not_found_exception",
-                "unknown index".into(),
-            ));
+        if name.is_some()
+            && let Some((index, _)) = rows.iter().find(|(index, _)| !indexes.contains_key(index))
+        {
+            return Err(catalog.absent(index, "unknown index"));
         }
         mget::collect(rows.into_iter().map(|(index, item)| {
             if cancelled() {
@@ -323,7 +316,7 @@ async fn several(
                     Instant::now(),
                     &cancelled,
                 ),
-                None => Ok(mget::missing(&index, item.id.as_deref())),
+                None => mget::missing(&catalog, &index, item.id.as_deref()),
             }
         }))
     })

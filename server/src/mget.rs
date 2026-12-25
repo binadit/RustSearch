@@ -61,25 +61,34 @@ fn global(catalog: &Catalog, bytes: &[u8], cancelled: impl Fn() -> bool) -> Resu
         }
         match indices.get(name) {
             Some(entry) => document(&entry.read()?.index, name, id),
-            None => Ok(missing(name, Some(id))),
+            None => missing(catalog, name, Some(id)),
         }
     }))
 }
 
-/// The row for a document whose index does not exist.
-pub(super) fn missing(name: &str, id: Option<&str>) -> Value {
+/// The row for a document whose index does not exist or is closed.
+pub(super) fn missing(catalog: &Catalog, name: &str, id: Option<&str>) -> Result<Value> {
+    let closed = catalog.closed.contains(name)?;
+    let (kind, reason) = if closed {
+        ("index_closed_exception", "closed".to_owned())
+    } else {
+        (
+            "index_not_found_exception",
+            format!("no such index [{name}]"),
+        )
+    };
     let mut row = json!({
         "_index": name,
         "error": {
-            "type": "index_not_found_exception",
-            "reason": format!("no such index [{name}]"),
+            "type": kind,
+            "reason": reason,
             "index": name
         }
     });
     if let Some(id) = id {
         row["_id"] = json!(id);
     }
-    row
+    Ok(row)
 }
 
 pub(super) fn multi_get(index: &Index, name: &str, bytes: &[u8]) -> Result<Response> {

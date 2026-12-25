@@ -87,6 +87,11 @@ pub(super) async fn handle(
             }
             indices.insert(name, row);
         }
+        // None of these has an alias.
+        let closed = catalog.closed.names()?;
+        for name in closed.iter().filter(|n| selected(&patterns, n, false)) {
+            indices.insert(name, json!({"name": name, "attributes": ["closed"]}));
+        }
         let mut found: BTreeMap<&str, Value> = BTreeMap::new();
         for stream in &streams {
             let backing: Vec<&str> = stream.targets().map(|(name, _)| name.as_str()).collect();

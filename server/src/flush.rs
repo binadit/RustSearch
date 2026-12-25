@@ -101,11 +101,7 @@ fn execute(
         }
         let stream = c.streams.get(name)?;
         if stream.is_none() && !indices.contains_key(name) {
-            return Err(ApiError(
-                StatusCode::NOT_FOUND,
-                "index_not_found_exception",
-                "unknown index".into(),
-            ));
+            return Err(c.absent(name, "unknown index"));
         }
         stream.into_iter().collect()
     } else {

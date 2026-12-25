@@ -132,11 +132,7 @@ async fn change(catalog: Arc<Catalog>, name: String, blocked: bool) -> Result<()
             if catalog.aliases.resolve(&name)?.is_some() || catalog.is_stream(&name)? {
                 return Err(invalid("block a physical index by its own name"));
             }
-            return Err(ApiError(
-                StatusCode::NOT_FOUND,
-                "index_not_found_exception",
-                "unknown index".into(),
-            ));
+            return Err(catalog.absent(&name, "unknown index"));
         };
         let _writes = entry.exclusive()?;
         #[cfg(unix)]

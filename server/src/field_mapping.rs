@@ -4,7 +4,7 @@ use axum::{
     Json,
     body::Bytes,
     extract::{Path, RawQuery, State},
-    http::{HeaderMap, Method, StatusCode},
+    http::{HeaderMap, Method},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
@@ -42,13 +42,9 @@ pub(super) async fn handle(
         }
         let mapping = {
             let indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
-            let entry = indices.get(&name).ok_or_else(|| {
-                ApiError(
-                    StatusCode::NOT_FOUND,
-                    "index_not_found_exception",
-                    "unknown physical index".into(),
-                )
-            })?;
+            let entry = indices
+                .get(&name)
+                .ok_or_else(|| catalog.absent(&name, "unknown physical index"))?;
             query::describe(entry.read()?.index.schema())
         };
         let mut out = serde_json::Map::new();

@@ -5,6 +5,7 @@ mod analyze;
 pub mod ballot;
 mod block;
 mod cat;
+mod closed;
 #[cfg(unix)]
 mod cluster;
 mod compression;
@@ -593,6 +594,7 @@ struct Catalog {
     creating: Mutex<()>,
     namespace: publication::Barrier,
     indices: RwLock<HashMap<String, Entry>>,
+    closed: closed::Closed,
     slots: Arc<Semaphore>,
     waiting: pressure::Waiting,
     // Struct fields drop in declaration order. Release all indexes first.
@@ -830,6 +832,7 @@ fn load_catalog(
         None => None,
     };
     let mut indices = HashMap::new();
+    let mut closed = std::collections::BTreeSet::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let file_name = entry.file_name();
@@ -841,6 +844,15 @@ fn load_catalog(
         }
         if !valid_name(name) || !entry.file_type()?.is_dir() {
             return Err("invalid index directory".into());
+        }
+        if closed::marked(&entry.path()).map_err(|_| "invalid mark of a closed index")? {
+            #[cfg(unix)]
+            let standalone = standalone && member.is_none();
+            if !standalone || closed.len() >= closed::MAX {
+                return Err("closed indexes need a standalone server, at most 256 of them".into());
+            }
+            closed.insert(name.to_owned());
+            continue;
         }
         #[allow(unused_mut)]
         let mut opened = Entry::open(&entry.path()).map_err(|_| "failed to open index")?;
@@ -878,6 +890,7 @@ fn load_catalog(
     for stream in streams.all().map_err(|_| "invalid data streams")? {
         let name = &stream.name;
         if indices.contains_key(name)
+            || closed.contains(name)
             || aliases
                 .resolve(name)
                 .map_err(|_| "invalid alias")?
@@ -910,6 +923,7 @@ fn load_catalog(
         creating: Mutex::new(()),
         namespace: Default::default(),
         indices: RwLock::new(indices),
+        closed: closed::Closed::new(closed),
         slots: Arc::new(Semaphore::new(pressure::WORKERS)),
         waiting: pressure::Waiting::new(pressure::QUEUE),
         _lock: lock,
@@ -1099,6 +1113,14 @@ fn router(catalog: Arc<Catalog>) -> Router {
             post(reindex::clone)
                 .put(reindex::clone)
                 .layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/{index}/_close",
+            post(closed::close).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/{index}/_open",
+            post(closed::open).layer(DefaultBodyLimit::max(1024)),
         )
         .route(
             "/{index}/_block/{block}",
@@ -1477,7 +1499,10 @@ async fn handle(
                 return Err(invalid("use the data stream administration endpoint"));
             }
             catalog.aliases.check_delete(name)?;
-            indices.get(name).ok_or_else(missing)?.confirm_current()?;
+            // A closed index has nothing open, only its directory goes.
+            if !catalog.closed.contains(name)? {
+                indices.get(name).ok_or_else(missing)?.confirm_current()?;
+            }
             let trash = tempfile::Builder::new()
                 .prefix(".deleted-")
                 .tempdir_in(&catalog.dir)?;
@@ -1490,6 +1515,7 @@ async fn handle(
             fs::rename(catalog.dir.join(format!("index-{name}")), retired)?;
             catalog.pits.invalidate(name);
             indices.remove(name);
+            catalog.closed.change(name, false)?;
             if let Err(error) = catalog.namespace.confirm(&catalog.dir) {
                 let _retained = trash.keep();
                 return Err(error);
@@ -1515,6 +1541,20 @@ async fn handle(
         let create_only = action == "_create" || auto_id || forced_create;
         let explicit = action.is_empty() && method == Method::PUT;
         let mut indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
+        if catalog.closed.contains(name)? {
+            return if action.is_empty() && method == Method::HEAD {
+                // It exists, and its name is taken.
+                Ok(StatusCode::OK.into_response())
+            } else if explicit {
+                Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "resource_already_exists_exception",
+                    "index already exists".into(),
+                ))
+            } else {
+                Err(closed::refused())
+            };
+        }
         // Check before resolving aliases or streams and keep this guard
         // through execution. No separate preflight can pin the physical name.
         if headers.contains_key("x-rustsearch-physical-read") && !indices.contains_key(name) {
@@ -1645,6 +1685,9 @@ async fn handle(
             let _creator = catalog.creating.lock().map_err(|_| ApiError::internal())?;
             indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
             if !indices.contains_key(name) {
+                if catalog.closed.contains(name)? {
+                    return Err(closed::refused());
+                }
                 if catalog.aliases.resolve(name)?.is_some() {
                     return Err(invalid("aliases are read only"));
                 }

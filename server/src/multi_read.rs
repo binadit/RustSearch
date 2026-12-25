@@ -138,13 +138,11 @@ pub(super) fn with_readers<T>(
             if let Some(group) = catalog.aliases.members(name, &entries)? {
                 readers.extend(group);
             } else {
-                readers.push(entries.get_key_value(name).ok_or_else(|| {
-                    ApiError(
-                        StatusCode::NOT_FOUND,
-                        "index_not_found_exception",
-                        "unknown index".into(),
-                    )
-                })?);
+                readers.push(
+                    entries
+                        .get_key_value(name)
+                        .ok_or_else(|| catalog.absent(name, "unknown index"))?,
+                );
             }
         }
     } else {

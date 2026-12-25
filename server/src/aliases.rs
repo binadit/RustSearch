@@ -226,6 +226,11 @@ impl Aliases {
         Ok(Some((binding.single()?.clone(), aliases)))
     }
     pub fn check_delete(&self, name: &str) -> Result<()> {
+        self.check_free(name, "deleting")
+    }
+
+    /// No alias has this name or points at it.
+    pub(super) fn check_free(&self, name: &str, doing: &str) -> Result<()> {
         let aliases = self.0.read().map_err(|_| ApiError::internal())?;
         if aliases.0.contains_key(name)
             || aliases
@@ -233,7 +238,9 @@ impl Aliases {
                 .values()
                 .any(|target| target.indices.iter().any(|key| key == name))
         {
-            return Err(invalid("remove the alias before deleting its target"));
+            return Err(invalid(&format!(
+                "remove the alias before {doing} its target"
+            )));
         }
         Ok(())
     }
@@ -319,12 +326,10 @@ pub(super) async fn lookup(
                 .map(|b| b.indices.as_slice())
                 .unwrap_or_else(|| std::slice::from_ref(key))
         });
-        if targets.is_some_and(|targets| targets.iter().any(|k| !indices.contains_key(k))) {
-            return Err(ApiError(
-                StatusCode::NOT_FOUND,
-                "index_not_found_exception",
-                "missing index".into(),
-            ));
+        if let Some(name) =
+            targets.and_then(|targets| targets.iter().find(|k| !indices.contains_key(*k)))
+        {
+            return Err(c.absent(name, "missing index"));
         }
         let name = path.remove("name");
         // Listing must also return indexes with no alias. Exact name lookups
@@ -463,7 +468,11 @@ pub(super) async fn change(
                 };
                 query::object(params, keys)?;
                 let alias = query::string(&params["alias"])?;
-                if !valid_name(alias) || indices.contains_key(alias) || c.is_stream(alias)? {
+                if !valid_name(alias)
+                    || indices.contains_key(alias)
+                    || c.closed.contains(alias)?
+                    || c.is_stream(alias)?
+                {
                     return Err(invalid("expected a free alias name"));
                 }
                 let members = Binding::group(names, &indices)?;
@@ -504,13 +513,13 @@ pub(super) async fn change(
                 return Err(invalid("aliases cannot target or shadow a data stream"));
             }
             if named && !indices.contains_key(index) {
-                return Err(ApiError(
-                    StatusCode::NOT_FOUND,
-                    "index_not_found_exception",
-                    "missing index".into(),
-                ));
+                return Err(c.absent(index, "missing index"));
             }
-            if !valid_name(alias) || indices.contains_key(alias) || !indices.contains_key(index) {
+            if !valid_name(alias)
+                || indices.contains_key(alias)
+                || c.closed.contains(alias)?
+                || !indices.contains_key(index)
+            {
                 return Err(invalid("expected a free alias and existing local index"));
             }
             match op {

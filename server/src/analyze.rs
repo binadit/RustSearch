@@ -4,7 +4,7 @@ use axum::{
     Json,
     body::Bytes,
     extract::{Path, RawQuery, State},
-    http::{HeaderMap, StatusCode},
+    http::HeaderMap,
 };
 use rustsearch_core::analyze::{Analysis, Analyzer};
 use std::sync::Arc;
@@ -110,11 +110,7 @@ async fn run(
         let entry = indexes
             .get(resolved.as_ref().unwrap_or(&name))
             .ok_or_else(|| {
-                ApiError(
-                    StatusCode::NOT_FOUND,
-                    "index_not_found_exception",
-                    "unknown index".into(),
-                )
+                catalog.absent(resolved.as_ref().unwrap_or(&name), "unknown index")
             })?;
         Ok(Json(entry.read()?.index.analyze(analyzer, text)?))
     })

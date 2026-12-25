@@ -148,6 +148,14 @@ impl Mirror {
             _ => Ok(()),
         }
     }
+    /// No other process learns the state of this catalog.
+    pub fn require_standalone(&self) -> Result<()> {
+        self.require_writer()?;
+        if self.0.is_some() {
+            return Err(crate::invalid("not available while publishing snapshots"));
+        }
+        Ok(())
+    }
     /// A point in time reads one local view and belongs to this process, so
     /// a group member can hold one. A read-only replica still refuses.
     pub fn require_sessions(&self) -> Result<()> {

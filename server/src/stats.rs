@@ -4,7 +4,7 @@ use axum::{
     Json,
     body::Bytes,
     extract::{Path, Query, RawQuery, State},
-    http::{HeaderMap, StatusCode},
+    http::HeaderMap,
     response::{IntoResponse, Response},
 };
 use serde_json::{Map, Value, json};
@@ -132,13 +132,9 @@ fn live_count(
         if let Some(members) = catalog.aliases.members(name, &entries)? {
             return members.into_iter().map(|(_, entry)| entry).try_fold(0, add);
         }
-        let entry = entries.get(name).ok_or_else(|| {
-            ApiError(
-                StatusCode::NOT_FOUND,
-                "index_not_found_exception",
-                "unknown index".into(),
-            )
-        })?;
+        let entry = entries
+            .get(name)
+            .ok_or_else(|| catalog.absent(name, "unknown index"))?;
         return add(0, entry);
     }
     let streams = catalog.streams.all()?;

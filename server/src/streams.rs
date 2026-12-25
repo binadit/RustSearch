@@ -425,7 +425,11 @@ impl Catalog {
 fn create(c: &Catalog, name: &str) -> Result<Json<Value>> {
     let _creation = c.creating.lock().map_err(|_| ApiError::internal())?;
     let indices = c.indices.read().map_err(|_| ApiError::internal())?;
-    if indices.contains_key(name) || c.aliases.resolve(name)?.is_some() || c.is_stream(name)? {
+    if indices.contains_key(name)
+        || c.closed.contains(name)?
+        || c.aliases.resolve(name)?.is_some()
+        || c.is_stream(name)?
+    {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
             "resource_already_exists_exception",

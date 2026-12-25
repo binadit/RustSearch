@@ -49,6 +49,7 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | List shards or segments as rows (main only) | [GET /_cat/shards, /_cat/segments or /_cat/health](docs/cat-shards.md) | Admin only, with format=json. Sizes are logical. Health is green while readers are open and says nothing about disks or replication. |
 | Merge segments (main only) | [POST /{index}/_forcemerge](docs/forcemerge.md) | Admin only, for an index that no longer changes. Writes to it wait. Check free disk space first. Never repeat it in a loop. |
 | Freeze or copy an index (main only) | [PUT /{index}/_block/write, POST /{index}/_clone/{target}](docs/block.md) | Admin only, with explicit authority. A 403 with type cluster_block_exception means that somebody froze the index. Never remove a block to get a write through. |
+| Close or open an index (main only) | [POST /{index}/_close, POST /{index}/_open](docs/close.md) | Admin only, with explicit authority. HTTP 400 with type index_closed_exception means that somebody closed the index. It is not zero matches. Never open it on your own to finish a read. |
 | Synchronize committed directories (main only) | [Flush](docs/flush.md) | Unix writer, admin only. A flush cannot resolve an uncertain publication. |
 | Tell what a name or pattern stands for (main only) | [GET /_resolve/index/{names}](docs/resolve-index.md) | Admin only. Unknown names are left out with HTTP 200. |
 | Inspect alias bindings as admin (main only) | [CAT aliases](docs/cat-aliases.md) | Request format=json. Treat an empty array as no binding. |

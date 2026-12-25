@@ -40,13 +40,9 @@ pub(super) fn run(
     let entries = targets
         .iter()
         .map(|name| {
-            indices.get(*name).ok_or_else(|| {
-                ApiError(
-                    StatusCode::NOT_FOUND,
-                    "index_not_found_exception",
-                    "unknown index".into(),
-                )
-            })
+            indices
+                .get(*name)
+                .ok_or_else(|| catalog.absent(name, "unknown index"))
         })
         .collect::<Result<Vec<_>>>()?;
     let (query, keys) = request;

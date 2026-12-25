@@ -235,13 +235,9 @@ fn capture(
         if c.is_stream(name)? {
             return Err(invalid("PIT requires a physical index"));
         }
-        let entry = indices.get(name).ok_or_else(|| {
-            ApiError(
-                StatusCode::NOT_FOUND,
-                "index_not_found_exception",
-                "expected physical index".into(),
-            )
-        })?;
+        let entry = indices
+            .get(name)
+            .ok_or_else(|| c.absent(name, "expected physical index"))?;
         let generation = entry.generation.try_read().map_err(|_| busy())?;
         let lease = c.pits.reserve(id, name, owner, start + lifetime)?;
         (lease, generation.index.pit_capture())
