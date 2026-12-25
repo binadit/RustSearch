@@ -39,7 +39,7 @@ fn limit(path: &str) -> usize {
     match path {
         "/_search" => 16 * 1024,
         "/_search/scroll" => 1024,
-        "/_flush" | "/_segments" => 1024,
+        "/_flush" | "/_forcemerge" | "/_segments" => 1024,
         _ if path.ends_with("/_search/point_in_time") => 1024,
         "/_analyze" | "/_count" => 65536,
         _ if path == "/_cat/indices" || path.starts_with("/_cat/indices/") => 1024,
@@ -61,7 +61,7 @@ fn limit(path: &str) -> usize {
         "/_alias" => 1024,
         _ if path.starts_with("/_alias/") => 1024,
         _ => match path.split('/').nth(2) {
-            Some("_alias" | "_aliases" | "_flush" | "_segments") => 1024,
+            Some("_alias" | "_aliases" | "_flush" | "_forcemerge" | "_segments") => 1024,
             Some("_rollover") => 128 * 1024,
             Some("_analyze") => 65536,
             Some("_msearch") => 1024 * 1024,

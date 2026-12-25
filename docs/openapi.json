@@ -9725,6 +9725,90 @@
         ]
       }
     },
+    "/_forcemerge": {
+      "post": {
+        "operationId": "postGlobalForceMerge",
+        "summary": "Merge the segments of every index (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Leaves one segment per physical index without deleted rows. Documents and revisions stay the same. Writes to an index wait while it is merged, and a started merge is not interrupted. The only option is max_num_segments=1, which is also the default.",
+        "responses": {
+          "200": {
+            "description": "Local reader totals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "_shards"
+                  ],
+                  "properties": {
+                    "_shards": {
+                      "type": "object",
+                      "required": [
+                        "total",
+                        "successful",
+                        "failed"
+                      ],
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "successful": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "failed": {
+                          "const": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          }
+        },
+        "parameters": [
+          {
+            "name": "max_num_segments",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                1
+              ]
+            },
+            "description": "Only 1 is accepted."
+          }
+        ]
+      }
+    },
     "/_flush": {
       "get": {
         "operationId": "getGlobalFlush",
@@ -9861,6 +9945,95 @@
             "$ref": "#/components/responses/Error413"
           }
         }
+      }
+    },
+    "/{index}/_forcemerge": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "post": {
+        "operationId": "postForceMerge",
+        "summary": "Merge the segments of one index or stream (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Leaves one segment per physical index without deleted rows. Documents and revisions stay the same. Writes to an index wait while it is merged, and a started merge is not interrupted. The only option is max_num_segments=1, which is also the default.",
+        "responses": {
+          "200": {
+            "description": "Local reader totals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "_shards"
+                  ],
+                  "properties": {
+                    "_shards": {
+                      "type": "object",
+                      "required": [
+                        "total",
+                        "successful",
+                        "failed"
+                      ],
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "successful": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "failed": {
+                          "const": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          }
+        },
+        "parameters": [
+          {
+            "name": "max_num_segments",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                1
+              ]
+            },
+            "description": "Only 1 is accepted."
+          }
+        ]
       }
     },
     "/{index}/_flush": {

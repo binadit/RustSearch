@@ -44,6 +44,7 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | Count all readers (main only) | [Global count](docs/global-count.md) | Admin only. Each physical reader counts once. |
 | Inspect all field definitions (main only) | [Global mappings](docs/global-mapping.md) | Admin only. Prefer the scoped mapping route for one name. |
 | Inspect searchable segments (main only) | [Segments](docs/segments.md) | Admin only. Logical bytes exclude disk overhead. |
+| Merge segments (main only) | [POST /{index}/_forcemerge](docs/forcemerge.md) | Admin only, for an index that no longer changes. Writes to it wait. Check free disk space first. Never repeat it in a loop. |
 | Synchronize committed directories (main only) | [Flush](docs/flush.md) | Unix writer, admin only. A flush cannot resolve an uncertain publication. |
 | Tell what a name or pattern stands for (main only) | [GET /_resolve/index/{names}](docs/resolve-index.md) | Admin only. Unknown names are left out with HTTP 200. |
 | Inspect alias bindings as admin (main only) | [CAT aliases](docs/cat-aliases.md) | Request format=json. Treat an empty array as no binding. |

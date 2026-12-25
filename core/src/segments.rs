@@ -11,6 +11,47 @@ pub struct SegmentStats {
 }
 
 impl Index {
+    /// Rewrite all committed segments as one without deleted rows. Documents,
+    /// versions and revisions stay the same. Writes wait until it is done and
+    /// a started merge runs to its end. Returns false when merges that were
+    /// already running in the background did not finish within `patience`.
+    pub fn force_merge(
+        &self,
+        patience: std::time::Duration,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<bool> {
+        let deadline = std::time::Instant::now() + patience;
+        let mut guard = self.writer.lock().map_err(|_| Error::WriterUnavailable)?;
+        let writer = guard.as_mut().ok_or(Error::WriterUnavailable)?;
+        loop {
+            Cancellation(Some(cancelled)).check()?;
+            let segments = self.engine.searchable_segment_metas()?;
+            let done = match segments.as_slice() {
+                [] => true,
+                [one] => one.num_deleted_docs() == 0,
+                _ => false,
+            };
+            if done {
+                self.reader.reload()?;
+                return Ok(true);
+            }
+            let ids: Vec<_> = segments.iter().map(|segment| segment.id()).collect();
+            // A segment in a background merge cannot be claimed. Its merge
+            // ends by itself, and no commit can add a segment meanwhile.
+            if let Err(error) = writer.inner.merge(&ids).wait() {
+                let current = self.engine.searchable_segment_ids()?;
+                let claimed = matches!(error, tantivy::TantivyError::InvalidArgument(_));
+                if !claimed && current == ids {
+                    return Err(error.into());
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Ok(false);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+    }
+
     /// At most 128 segment summaries, without retrieving document sources.
     pub fn segment_stats(&self, cancelled: &dyn Fn() -> bool) -> Result<Vec<SegmentStats>> {
         let cancel = Cancellation(Some(cancelled));

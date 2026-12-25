@@ -164,6 +164,7 @@ register = routes.sort.map do |method, path, operation, version|
   evidence = 'benchmarks/field-caps.mjs' if field_caps.include?(key)
   evidence = 'benchmarks/validate-query.mjs' if validation.include?(key)
   evidence = 'benchmarks/resolve-index.mjs' if key == 'GET /_resolve/index/{name}'
+  evidence = 'benchmarks/forcemerge.mjs' if ['POST /_forcemerge', 'POST /{index}/_forcemerge'].include?(key)
   { route: key, operation: operation, added: version,
     status: evidence ? 'partial' : 'unverified', evidence: evidence }
 end

@@ -1006,6 +1006,14 @@ fn router(catalog: Arc<Catalog>) -> Router {
             get(segments::handle).layer(DefaultBodyLimit::max(1024)),
         )
         .route(
+            "/_forcemerge",
+            post(flush::handle).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/{index}/_forcemerge",
+            post(flush::handle).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
             "/_flush",
             get(flush::handle)
                 .post(flush::handle)

@@ -311,6 +311,10 @@ async fn three_members_agree_and_survive_losing_the_leader() {
     assert_eq!(call(api, "POST", "/_aliases", alias).await.0, 400);
     let copy = r#"{"source":{"index":"items"},"dest":{"index":"copy"}}"#;
     assert_eq!(call(api, "POST", "/_reindex", copy).await.0, 400);
+    // A long merge would hold up the log of a member.
+    for path in ["/_forcemerge", "/items/_forcemerge", "/_flush"] {
+        assert_eq!(call(api, "POST", path, "").await.0, 400, "{path}");
+    }
     assert_eq!(call(api, "PUT", "/scratch", MAPPING).await.0, 200);
     assert_eq!(call(api, "DELETE", "/scratch", "").await.0, 200);
     assert_eq!(call(api, "DELETE", "/scratch", "").await.0, 404);

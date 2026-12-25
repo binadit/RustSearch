@@ -481,7 +481,7 @@ POST /_field_caps	field_caps.1	1.0	unverified	-
 POST /_filecache/prune	file_cache.prune.0	3.4	unverified	-
 POST /_flush	indices.flush.1	1.0	partial	benchmarks/flush.mjs
 POST /_flush/synced	indices.synced_flush.1	1.0	unverified	-
-POST /_forcemerge	indices.forcemerge.0	1.0	unverified	-
+POST /_forcemerge	indices.forcemerge.0	1.0	partial	benchmarks/forcemerge.mjs
 POST /_index_template/_simulate	indices.simulate_template.0	1.0	unverified	-
 POST /_index_template/_simulate/{name}	indices.simulate_template.1	1.0	unverified	-
 POST /_index_template/_simulate_index/{name}	indices.simulate_index_template.0	1.0	partial	benchmarks/components.mjs
@@ -659,7 +659,7 @@ POST /{index}/_explain/{id}	explain.1	1.0	partial	benchmarks/explain.mjs
 POST /{index}/_field_caps	field_caps.3	1.0	partial	benchmarks/field-caps.mjs
 POST /{index}/_flush	indices.flush.3	1.0	partial	benchmarks/flush.mjs
 POST /{index}/_flush/synced	indices.synced_flush.3	1.0	unverified	-
-POST /{index}/_forcemerge	indices.forcemerge.1	1.0	unverified	-
+POST /{index}/_forcemerge	indices.forcemerge.1	1.0	partial	benchmarks/forcemerge.mjs
 POST /{index}/_mapping	indices.put_mapping.0	1.0	partial	benchmarks/document-reference.mjs
 POST /{index}/_mappings	indices.put_mapping.2	1.0	partial	benchmarks/field-caps.mjs
 POST /{index}/_mget	mget.3	1.0	partial	benchmarks/dynamic.mjs
