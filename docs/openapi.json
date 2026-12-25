@@ -16814,6 +16814,188 @@
           }
         ]
       }
+    },
+    "/_search/point_in_time/_all": {
+      "get": {
+        "operationId": "listPits",
+        "summary": "List the points in time of the caller (main only)",
+        "x-required-grant": "admin",
+        "description": "Local admin only. Covers the points in time opened with the same credential, not those of others and no scrolls. No options or body. An empty list means that none is open.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PitList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "closeAllPits",
+        "summary": "Close every point in time of the caller (main only)",
+        "x-required-grant": "admin",
+        "description": "Local admin only. Covers the points in time opened with the same credential, not those of others and no scrolls. No options or body. An empty list means that none is open.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PitsClosed"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_mapping/field/{fields}": {
+      "get": {
+        "operationId": "getGlobalFieldMapping",
+        "summary": "Read named leaf mappings on every index (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. As for one index, with an entry for every physical index, also when it has none of the fields.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "mappings": {
+                        "type": "object",
+                        "minProperties": 0,
+                        "maxProperties": 64,
+                        "additionalProperties": {
+                          "type": "object",
+                          "properties": {
+                            "full_name": {
+                              "type": "string"
+                            },
+                            "mapping": {
+                              "type": "object",
+                              "minProperties": 1,
+                              "maxProperties": 1,
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type"
+                                ]
+                              }
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "full_name",
+                            "mapping"
+                          ]
+                        }
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "mappings"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "fields",
+            "required": true,
+            "description": "One to 64 distinct comma-separated field paths, each up to 128 UTF-8 bytes and 16 segments.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8255
+            },
+            "example": "subject,open",
+            "in": "path"
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -26499,6 +26681,75 @@
                 },
                 "minItems": 1,
                 "maxItems": 1
+              }
+            }
+          }
+        }
+      },
+      "PitList": {
+        "type": "object",
+        "required": [
+          "pits"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "pits": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "required": [
+                "pit_id",
+                "creation_time",
+                "keep_alive"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "pit_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                },
+                "creation_time": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Milliseconds since 1970."
+                },
+                "keep_alive": {
+                  "type": "integer",
+                  "minimum": 1000,
+                  "maximum": 60000,
+                  "description": "Milliseconds, counted from the opening."
+                }
+              }
+            }
+          }
+        }
+      },
+      "PitsClosed": {
+        "type": "object",
+        "required": [
+          "pits"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "pits": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "required": [
+                "successful",
+                "pit_id"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "successful": {
+                  "const": true
+                },
+                "pit_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                }
               }
             }
           }

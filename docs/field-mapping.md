@@ -23,9 +23,13 @@ For a text field with a keyword subfield and a long stock field, the response is
 
 The outer key is the full path. The inner key is the last segment. Selecting a text field includes its declared subfields. Unknown names, object containers and nested containers are omitted. If nothing matches, an existing index returns HTTP 200 with an empty mappings object.
 
+## Every index (main only)
+
+`GET /_mapping/field/{fields}` answers for all physical indexes at once and needs admin access. An index without any of the fields is listed with empty mappings. The same rules apply to the names. This form has run on RustSearch only.
+
 ## Scope
 
-- One physical index. Aliases do not resolve. An unknown physical index returns 404 after authorization. A token without read access returns 403.
+- One physical index, or all without a name. Aliases do not resolve. An unknown physical index returns 404 after authorization. A token without read access returns 403.
 - Supply 1 to 64 distinct comma-separated field paths. Each decoded path accepts at most 128 UTF-8 bytes and 16 nonempty dot-separated segments. Segments accept Unicode letters and numbers, hyphens, underscores and `@`, with no leading underscore.
 - This subset rejects duplicate selectors, wildcard patterns, metadata fields such as `_id`, query options such as `include_defaults`, and request bodies with HTTP 400. It does not expose index-level metadata.
 

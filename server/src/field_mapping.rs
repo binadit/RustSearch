@@ -1,20 +1,27 @@
-//! Select explicit leaf mappings from one physical index.
-use super::{ApiError, Catalog, Result, admission, invalid, query, valid_name, worker};
+//! Select explicit leaf mappings from one physical index or from all.
+use super::{
+    ApiError, Catalog, Result, ScopedGrant, admission, invalid, multi_read, query, valid_name,
+    worker,
+};
 use axum::{
-    Json,
+    Extension, Json,
     body::Bytes,
     extract::{Path, RawQuery, State},
-    http::{HeaderMap, Method},
+    http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
 const MAX_FIELDS: usize = 64;
 
 pub(super) async fn handle(
     State(catalog): State<Arc<Catalog>>,
-    Path((name, fields)): Path<(String, String)>,
+    Path(mut path): Path<HashMap<String, String>>,
+    scoped: Option<Extension<ScopedGrant>>,
     RawQuery(options): RawQuery,
     method: Method,
     headers: HeaderMap,
@@ -28,7 +35,17 @@ pub(super) async fn handle(
     {
         return Err(invalid("expected GET without options or body"));
     }
-    if !valid_name(&name) || fields.len() > MAX_FIELDS * 129 - 1 {
+    let name = path.remove("index");
+    let fields = path.remove("fields").unwrap_or_default();
+    if name.is_none() && scoped.is_some() {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "security_exception",
+            "fields of all indexes require admin".into(),
+        ));
+    }
+    if name.as_deref().is_some_and(|name| !valid_name(name)) || fields.len() > MAX_FIELDS * 129 - 1
+    {
         return Err(invalid("expected one physical index and 1 to 64 fields"));
     }
     let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
@@ -40,6 +57,32 @@ pub(super) async fn handle(
                 return Err(invalid("expected at most 64 unique fields"));
             }
         }
+        let select = |mapping: &Value| {
+            let mut out = serde_json::Map::new();
+            for field in &names {
+                if cancelled() {
+                    return Err(ApiError::internal());
+                }
+                if let Some((leaf, definition)) = lookup(mapping, field) {
+                    out.insert(
+                        (*field).to_owned(),
+                        json!({"full_name":field,"mapping":{(leaf):definition}}),
+                    );
+                }
+            }
+            Ok(json!({ "mappings": out }))
+        };
+        let Some(name) = name else {
+            let mut all = serde_json::Map::new();
+            multi_read::with_readers(&catalog, None, |readers| {
+                for (name, entry) in readers {
+                    let mapping = query::describe(entry.read()?.index.schema());
+                    all.insert(name.clone(), select(&mapping)?);
+                }
+                Ok(())
+            })?;
+            return Ok(Json(all).into_response());
+        };
         let mapping = {
             let indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
             let entry = indices
@@ -47,19 +90,7 @@ pub(super) async fn handle(
                 .ok_or_else(|| catalog.absent(&name, "unknown physical index"))?;
             query::describe(entry.read()?.index.schema())
         };
-        let mut out = serde_json::Map::new();
-        for field in names {
-            if cancelled() {
-                return Err(ApiError::internal());
-            }
-            if let Some((leaf, definition)) = lookup(&mapping, field) {
-                out.insert(
-                    field.to_owned(),
-                    json!({"full_name":field,"mapping":{(leaf):definition}}),
-                );
-            }
-        }
-        Ok(Json(json!({(name):{"mappings":out}})).into_response())
+        Ok(Json(json!({(name):select(&mapping)?})).into_response())
     })
     .await
 }

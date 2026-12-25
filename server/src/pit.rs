@@ -8,7 +8,7 @@ use axum::{
     Extension, Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, State},
-    http::{StatusCode, Uri},
+    http::{Method, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
@@ -32,6 +32,8 @@ struct Lease {
     owner: Option<PitOwner>,
     until: Instant,
     revoked: AtomicBool,
+    /// Milliseconds since 1970 at the opening, and the granted lifetime.
+    opened: OnceLock<(u64, Duration)>,
     snapshot: OnceLock<Snapshot>,
     scroll: OnceLock<scroll::Scroll>,
 }
@@ -124,6 +126,7 @@ impl Registry {
             owner,
             until,
             revoked: AtomicBool::new(false),
+            opened: OnceLock::new(),
             snapshot: OnceLock::new(),
             scroll: OnceLock::new(),
         });
@@ -155,6 +158,31 @@ impl Registry {
     }
 }
 
+impl Registry {
+    /// The finished points in time of one caller, oldest first. Scrolls and
+    /// sessions of other callers stay out.
+    fn own(&self, owner: Option<PitOwner>, close: bool) -> Result<Vec<(String, u64, Duration)>> {
+        let map = self.sessions.lock().map_err(|_| ApiError::internal())?;
+        let mut found = Vec::new();
+        for (id, lease) in map.iter() {
+            if lease.owner != owner
+                || lease.scroll.get().is_some()
+                || !lease.live()
+                || lease.snapshot.get().is_none()
+            {
+                continue;
+            }
+            let (created, lifetime) = *lease.opened.get().ok_or_else(ApiError::internal)?;
+            if close {
+                lease.revoke();
+            }
+            found.push((id.clone(), created, lifetime));
+        }
+        found.sort_unstable_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0)));
+        Ok(found)
+    }
+}
+
 pub(super) fn routes() -> Router<Arc<Catalog>> {
     Router::new()
         .merge(scroll::routes())
@@ -165,6 +193,10 @@ pub(super) fn routes() -> Router<Arc<Catalog>> {
         .route(
             "/_search/point_in_time",
             delete(close).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/_search/point_in_time/_all",
+            get(every).delete(every).layer(DefaultBodyLimit::max(1024)),
         )
         .route(
             "/_search",
@@ -194,11 +226,7 @@ async fn open(
     c.pits.start();
     worker(slot, move |disconnected| {
         let id = generate_id()?;
-        let created = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
-        capture(
+        let lease = capture(
             &c,
             &id,
             &name,
@@ -207,6 +235,7 @@ async fn open(
             None,
             disconnected,
         )?;
+        let (created, _) = lease.opened.get().ok_or_else(ApiError::internal)?;
         Ok(Json(json!({"pit_id":id,"creation_time":created,"_shards":shards()})).into_response())
     })
     .await
@@ -240,6 +269,15 @@ fn capture(
             .ok_or_else(|| c.absent(name, "expected physical index"))?;
         let generation = entry.generation.try_read().map_err(|_| busy())?;
         let lease = c.pits.reserve(id, name, owner, start + lifetime)?;
+        let created = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        let created = u64::try_from(created).map_err(|_| ApiError::internal())?;
+        lease
+            .opened
+            .set((created, lifetime))
+            .map_err(|_| ApiError::internal())?;
         (lease, generation.index.pit_capture())
     };
     if let Some(scroll) = scroll {
@@ -279,6 +317,34 @@ async fn close(
     let id = query::string(&ids[0])?;
     c.pits.lookup(id, owner.map(|x| x.0), Kind::Pit, true)?;
     Ok(Json(json!({"pits":[{"successful":true,"pit_id":id}]})).into_response())
+}
+
+/// List or close every point in time that the caller opened.
+async fn every(
+    State(c): State<Arc<Catalog>>,
+    owner: Option<Extension<PitOwner>>,
+    method: Method,
+    uri: Uri,
+    bytes: Bytes,
+) -> Result<Response> {
+    c.mirror.require_sessions()?;
+    if uri.query().is_some() || !bytes.is_empty() {
+        return Err(invalid("unexpected PIT options or body"));
+    }
+    let close = method == Method::DELETE;
+    let pits: Vec<Value> = c
+        .pits
+        .own(owner.map(|x| x.0), close)?
+        .into_iter()
+        .map(|(id, created, lifetime)| {
+            if close {
+                json!({"successful":true,"pit_id":id})
+            } else {
+                json!({"pit_id":id,"creation_time":created,"keep_alive":lifetime.as_millis() as u64})
+            }
+        })
+        .collect();
+    Ok(Json(json!({ "pits": pits })).into_response())
 }
 
 async fn search(

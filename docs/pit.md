@@ -23,6 +23,15 @@ On main, a point in time (PIT) keeps one small physical index stable across curs
 
 The export uses a single physical index on a standalone server or publisher. A [write group](cluster.md) member holds a point in time by itself: send every page to the member that opened it. A [shard router](shards.md#point-in-time) combines one view per shard. With CLI authentication enabled, all three routes require the same admin credential. The server stores its position in the key list and a random 128-bit PIT ID. Without authentication all local clients share an identity. Treat IDs as private. Never pass an ID in a URL.
 
+## List or close all
+
+On main `GET /_search/point_in_time/_all` lists what is open and `DELETE` on the same path closes it, both without a body. Use it to free the two places per index after a client stopped halfway.
+
+- Both cover only the points in time that the same credential opened. Another administrator sees an empty list. OpenSearch covers those of everyone. Without authentication all local clients share one identity, so a delete also ends the exports of others.
+- Every row has `pit_id`, `creation_time` and `keep_alive`, both in milliseconds. A deletion returns `successful` with each ID.
+- Scrolls are not listed. The [shard router](shards.md) does not offer these routes.
+- These two have run on RustSearch only.
+
 ## Limits and failure behavior
 
 - Keep-alive is 1 through 60 whole seconds, written with a lowercase `s`. Lifetime starts at capture and cannot be extended. A closed, expired or unknown ID, an owner mismatch, deletion of the physical index or a server restart yields HTTP 404 on subsequent page requests. Reopening captures a new view. Restart the export from the first page.

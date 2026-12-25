@@ -63,6 +63,25 @@ async fn explicit_field_mapping_has_full_path_and_leaf_name() {
         .await,
         json!({"stock":{"mappings":{}}})
     );
+    assert_eq!(
+        call(&app, "GET", "/_mapping/field/title", "", 200).await["stock"]["mappings"]["title"],
+        result["stock"]["mappings"]["title"]
+    );
+    call(
+        &app,
+        "PUT",
+        "/other",
+        r#"{"mappings":{"properties":{"n":{"type":"long"}}}}"#,
+        200,
+    )
+    .await;
+    let all = call(&app, "GET", "/_mapping/field/obj.age,absent", "", 200).await;
+    assert_eq!(
+        all,
+        json!({"stock":{"mappings":{"obj.age":result["stock"]["mappings"]["obj.age"]}},"other":{"mappings":{}}})
+    );
+    call(&app, "GET", "/_mapping/field/ti*", "", 400).await;
+    call(&app, "GET", "/_mapping/field/title?local=true", "", 400).await;
     call(&app, "PUT", "/stock/_alias/products", "", 200).await;
     call(&app, "GET", "/products/_mapping/field/title", "", 404).await;
     call(&app, "GET", "/unknown/_mapping/field/title", "", 404).await;

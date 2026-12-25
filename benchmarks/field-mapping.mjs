@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
 const ports = process.argv.slice(2);
-assert.equal(ports.length, 2, 'usage: node benchmarks/field-mapping.mjs RUST_PORT OS_PORT');
+assert.ok(ports.length, 'usage: node benchmarks/field-mapping.mjs PORT [PORT ...]');
 for (const port of ports) assert.ok(/^[1-9]\d{0,4}$/.test(port) && Number(port) <= 65535);
-assert.notEqual(ports[0], ports[1]);
+assert.equal(new Set(ports).size, ports.length);
 
 const properties = {
   tag: {type:'keyword'}, name: {type:'text', fields:{keyword:{type:'keyword'}}},
@@ -33,6 +33,9 @@ for (const port of ports) {
   }
   await request('PUT', '', {mappings:{properties}});
   try {
+    const response = await fetch('http://127.0.0.1:' + port + '/_mapping/field/name.keyword,absent', {redirect:'error', signal:AbortSignal.timeout(15000)});
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json())[index], {mappings:{'name.keyword':{full_name:'name.keyword', mapping:{keyword:{type:'keyword'}}}}});
     for (const selector of cases) {
       const mappings = {};
       for (const field of selector.split(',')) {
@@ -45,5 +48,5 @@ for (const port of ports) {
   } finally {
     await request('DELETE');
   }
-  console.log(port, cases.length, 'field mapping cases passed');
+  console.log(port, cases.length + 1, 'field mapping cases passed');
 }

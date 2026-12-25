@@ -455,6 +455,8 @@ fn cli_enforces_bearer_scopes() {
         "/_template",
         "/_stats",
         "/_nodes/stats",
+        "/_mapping/field/n",
+        "/_search/point_in_time/_all",
         "/_cluster/stats",
         "/catalog/_stats",
         "/_search_shards",

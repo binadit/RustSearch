@@ -81,9 +81,18 @@ async function probe(port) {
         }
       }
     }
+    // The list only grows by what this run opens. Other sessions stay open.
+    const listed=(await call('GET','/_search/point_in_time/_all')).pits.find(pit => pit.pit_id === id);
+    assert.deepEqual([listed.creation_time,listed.keep_alive],[opened.creation_time,60000]);
     const closed=await call('DELETE','/_search/point_in_time',{pit_id:[id]});
     id=undefined;
     assert.equal(closed.pits[0].successful,true);
+    // On a disposable server nothing else is open.
+    id=(await call('POST',index+'/_search/point_in_time?keep_alive=30s')).pit_id;
+    const {pits}=await call('DELETE','/_search/point_in_time/_all');
+    assert.deepEqual(pits,[{successful:true,pit_id:id}]);
+    id=undefined;
+    assert.deepEqual((await call('GET','/_search/point_in_time/_all')).pits,[]);
     console.log(port, pages, 'stable PIT pages across updates, deletions and inserts');
   } finally {
     try { if(id) await call('DELETE','/_search/point_in_time',{pit_id:[id]}); }

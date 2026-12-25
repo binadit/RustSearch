@@ -1089,6 +1089,7 @@ fn router(catalog: Arc<Catalog>) -> Router {
             get(multi_read::global).layer(DefaultBodyLimit::max(1024)),
         )
         .route("/{index}/_mapping", get(handle).put(handle).post(handle))
+        .route("/_mapping/field/{fields}", get(field_mapping::handle))
         .route(
             "/{index}/_mapping/field/{fields}",
             get(field_mapping::handle),

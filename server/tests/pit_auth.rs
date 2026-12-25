@@ -72,7 +72,47 @@ fn point_in_time_is_bound_to_the_opening_admin() {
         send("DELETE", "/_search/point_in_time", key, &close, code);
     }
     send("POST", "/_search", &admin, &page, 200);
+    // Everyone sees and closes only what they opened themselves.
+    let all = "/_search/point_in_time/_all";
+    let parse = |text: String| serde_json::from_str::<serde_json::Value>(&text).unwrap();
+    let none = serde_json::json!({"pits":[]});
+    for method in ["GET", "DELETE"] {
+        send(method, all, &reader, "", 403);
+        assert_eq!(parse(send(method, all, &other, "", 200)), none);
+    }
+    let pit = serde_json::json!({"pit_id":id,"creation_time":response["creation_time"],"keep_alive":30000});
+    assert_eq!(
+        parse(send("GET", all, &admin, "", 200)),
+        serde_json::json!({"pits":[pit]})
+    );
+    send("POST", "/_search", &admin, &page, 200);
+    send("DELETE", all, &admin, "{}", 400);
     send("DELETE", "/_search/point_in_time", &admin, &close, 200);
+    assert_eq!(parse(send("GET", all, &admin, "", 200)), none);
+    // A scroll is another kind of session.
+    let mut open = Vec::new();
+    for _ in 0..2 {
+        let opened = parse(send("POST", path, &admin, "", 200));
+        open.push(opened["pit_id"].as_str().unwrap().to_owned());
+    }
+    let closed = parse(send("DELETE", all, &admin, "", 200));
+    let mut ids: Vec<_> = closed["pits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pit| {
+            assert_eq!(pit["successful"], true);
+            pit["pit_id"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    ids.sort();
+    open.sort();
+    assert_eq!(ids, open);
+    for id in &open {
+        let page =
+            serde_json::json!({"pit":{"id":id},"sort":[{"n":"asc"},{"_id":"asc"}]}).to_string();
+        send("POST", "/_search", &admin, &page, 404);
+    }
 
     let start = "/catalog/_search?scroll=30s";
     let search = r#"{"sort":[{"n":"asc"},{"_id":"asc"}]}"#;
@@ -80,6 +120,7 @@ fn point_in_time_is_bound_to_the_opening_admin() {
     send("GET", "/catalog/_search?scr%6Fll=30s", &reader, search, 403);
     let response: serde_json::Value =
         serde_json::from_str(&send("POST", start, &admin, search, 200)).unwrap();
+    assert_eq!(parse(send("DELETE", all, &admin, "", 200)), none);
     let id = &response["_scroll_id"];
     let next = "/_search/scroll";
     let page = serde_json::json!({"scroll_id":id}).to_string();
