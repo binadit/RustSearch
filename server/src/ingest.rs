@@ -55,7 +55,7 @@ fn field(v: &Value) -> Result<String> {
 }
 impl Definition for Pipeline {
     const FILE: &'static str = ".ingest.json";
-    const KIND: &'static str = "ingest";
+    const KIND: &'static str = "ingest pipeline";
     fn definition(&self) -> &Value {
         &self.definition
     }

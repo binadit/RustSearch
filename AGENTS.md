@@ -174,6 +174,8 @@ For a resumable load, use the [import tool](docs/import.md) with an exclusive fr
 
 Only with explicit admin authority on main, [simulate ingest](docs/ingest.md) before passing a pipeline on an individual, index-scoped bulk or global bulk write. Inspect each document error. Processing changes the stored source. Use split only for supported literal separators and join only for string arrays. Keep EANs and other identifiers as strings. Convert only typed values such as stock counts after checking ranges and destination fields.
 
+With a read grant a [search template](docs/search-template.md) runs on one index through `/{index}/_search/template`. Put caller input in params, never in the source. A missing parameter becomes empty text, so check the search with `_render/template` as admin before trusting zero hits. Only an admin can store one.
+
 A named [search pipeline](docs/search-pipeline.md) requires admin authority. It is optional and cannot enforce access control.
 
 Inspect [index templates](docs/templates.md) with an admin grant before a recurring import. Preview the expected mapping with POST /_index_template/_simulate_index/{name} and an empty body. Check every referenced component in order via GET /_component_template/{name}. A matching template applies a strict schema on first write. Do not change global patterns to bypass an import error.

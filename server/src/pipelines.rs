@@ -1,4 +1,5 @@
-//! Shared local storage. Ingest and search use different files and processor types.
+//! Shared local storage for ingest pipelines, search pipelines and search
+//! templates. Each kind has its own file.
 //! A lookup pins one immutable definition while another request may replace it.
 use super::{
     ApiError, Catalog, Failure, Result, invalid, parse_json, query, sync_directory, valid_name,
@@ -79,9 +80,7 @@ impl<P: Definition> Store<P> {
                     }
                     map.insert(
                         id,
-                        Arc::new(
-                            P::parse(value).map_err(|_| format!("invalid {} pipeline", P::KIND))?,
-                        ),
+                        Arc::new(P::parse(value).map_err(|_| format!("invalid {}", P::KIND))?),
                     );
                 }
             }
@@ -94,7 +93,7 @@ impl<P: Definition> Store<P> {
         ApiError(
             StatusCode::NOT_FOUND,
             "resource_not_found_exception",
-            format!("missing {} pipeline", P::KIND),
+            format!("missing {}", P::KIND),
         )
     }
     pub(super) fn get(&self, id: &str) -> Result<Arc<P>> {
@@ -113,7 +112,7 @@ impl<P: Definition> Store<P> {
     pub(super) fn resolve(&self, id: &str) -> Result<Arc<P>> {
         self.get(id).map_err(|e| {
             if e.0 == StatusCode::NOT_FOUND {
-                invalid(&format!("unknown {} pipeline", P::KIND))
+                invalid(&format!("unknown {}", P::KIND))
             } else {
                 e
             }

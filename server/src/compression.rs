@@ -45,7 +45,9 @@ fn limit(path: &str) -> usize {
         _ if path == "/_cat/indices" || path.starts_with("/_cat/indices/") => 1024,
         "/_reindex" => 16 * 1024,
         _ if path.starts_with("/_search/pipeline") => 16 * 1024,
-        "/_msearch" | "/_mtermvectors" => 1024 * 1024,
+        "/_msearch" | "/_msearch/template" | "/_mtermvectors" => 1024 * 1024,
+        _ if path.starts_with("/_render/template") || path.starts_with("/_scripts/") => 65536,
+        _ if path.ends_with("/_search/template") => 65536,
         _ if path.starts_with("/_ingest/") => 1024 * 1024,
         _ if path.starts_with("/_rustsearch/streams/") => 1024,
         "/_mapping" | "/_mappings" | "/_refresh" | "/_data_stream" | "/_rustsearch/admission" => {

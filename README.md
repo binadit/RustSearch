@@ -221,6 +221,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Phrase proximity](docs/phrase.md) (main only) | Two text tokens with slop 1 to 8 | Each match must occur in a single value. Local scoring differs from Lucene. |
 | [Typo tolerance](docs/fuzzy.md) (main only) | One explicit fuzzy clause | Up to two edits. Search responses mark approximate candidates. |
 | [Cursor pagination](docs/search-after.md) (main only) | search_after with a long and _id | No shared snapshot across pages. |
+| [Search templates](docs/search-template.md) (main only) | Stored or inline Mustache templates for `_search` and `_msearch` | A bounded part of Mustache. Values are always escaped as JSON. Storing and rendering need admin access. |
 | [Search pipelines](docs/search-pipeline.md) (main only) | Admin CRUD and explicit selection | One term filter applied before counting. |
 | Bulk | PUT or POST `/_bulk` | NDJSON, up to 10,000 actions. [Global bulk](docs/global-bulk.md) on main requires admin access and existing physical indexes. Use `index`, `create` or `delete` once per ID. Only delete always requires `_id`. On main, [`update`](docs/document-forms.md#update-actions-in-a-bulk-request) merges or upserts and requires `_id` as well. |
 | Search and count | GET or POST `/_search` and `/_count` with JSON | `match_all`, `match`, `multi_match`, `match_phrase`, `prefix`, `wildcard`, `term`, `terms`, `ids`, `range` and `bool`. One sort key. |

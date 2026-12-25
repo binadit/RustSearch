@@ -926,7 +926,11 @@ impl Role {
                 (Some("_field_caps" | "_rank_eval" | "_termvectors" | "_mtermvectors"), None, None),
             )
             | (&Method::GET | &Method::POST, (Some("_termvectors"), Some(_), None))
-            | (&Method::GET | &Method::POST, (Some("_validate"), Some("query"), None)) => read,
+            | (&Method::GET | &Method::POST, (Some("_validate"), Some("query"), None))
+            | (
+                &Method::GET | &Method::POST,
+                (Some("_search" | "_msearch"), Some("template"), None),
+            ) => read,
             (
                 &Method::GET | &Method::HEAD,
                 (None | Some("_mapping" | "_mappings" | "_settings"), None, None),

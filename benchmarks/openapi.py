@@ -26,7 +26,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates catTemplates c
 createIndex getIndex indexExists getMapping getFieldMapping getMappings getSettings getNamedSettings getNamedSetting globalSettings globalNamedSettings resolveIndex putMapping postMapping putMappings postMappings getFieldCaps postFieldCaps getRankEval postRankEval getStoredTermVectors postStoredTermVectors getSuppliedTermVectors postSuppliedTermVectors getMultiTermVectors postMultiTermVectors getGlobalMultiTermVectors postGlobalMultiTermVectors catHealth catShards catIndexShards catSegments catIndexSegments indexHealth getGlobalFieldCaps postGlobalFieldCaps globalMapping globalMappings getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument postIndexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists listNamedIndices getSegments getGlobalSegments postForceMerge postGlobalForceMerge postFlush getFlush postGlobalFlush getGlobalFlush postRefresh getRefresh postGlobalRefresh getGlobalRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch catCount catIndexCount openPit getPitPage postPitPage closePit getScrollPage postScrollPage clearScroll getMultiSearch postMultiSearch getCount postCount getGlobalCount postGlobalCount getValidateQuery postValidateQuery getGlobalValidateQuery postGlobalValidateQuery deleteByQuery updateByQuery postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases putBodyAlias putNamedAlias postNamedAlias putIndexAlias putNamedAliases postNamedAliases putIndexAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
+getSearch postSearch getSearchTemplate postSearchTemplate getMultiSearchTemplate postMultiSearchTemplate getGlobalMultiSearchTemplate postGlobalMultiSearchTemplate getRenderTemplate postRenderTemplate putStoredTemplate postStoredTemplate getStoredTemplate getNamedRenderTemplate postNamedRenderTemplate deleteStoredTemplate catCount catIndexCount openPit getPitPage postPitPage closePit getScrollPage postScrollPage clearScroll getMultiSearch postMultiSearch getCount postCount getGlobalCount postGlobalCount getValidateQuery postValidateQuery getGlobalValidateQuery postGlobalValidateQuery deleteByQuery updateByQuery postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases putBodyAlias putNamedAlias postNamedAlias putIndexAlias putNamedAliases postNamedAliases putIndexAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
 """.split()
 
 
@@ -210,7 +210,8 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
             if not text.endswith("\n") or len(lines) % 2:
                 raise AssertionError(f"{name}: expected newline-terminated header/body pairs")
             for line in lines[1::2]:
-                check(spec["components"]["schemas"]["SearchRequest"], json.loads(line))
+                kind = "TemplateRequest" if "Template" in name else "SearchRequest"
+                check(spec["components"]["schemas"][kind], json.loads(line))
         body = text.encode("utf-8")
 
     required = operation["x-required-grant"]
@@ -487,7 +488,11 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
             field = "value_count" if key == "count" else key
             if metrics[field + "_minutes"]["value"] != value:
                 raise AssertionError(f"Incorrect {field} metric")
-    if "MultiSearch" in name:
+    if "MultiSearchTemplate" in name:
+        for item in response["responses"]:
+            if item["status"] != 200 or not item["hits"]["hits"]:
+                raise AssertionError(f"{name}: expected hits from both templates")
+    elif "MultiSearch" in name:
         items = response["responses"]
         statuses = [200, 200, 404] if "Global" in name else [200, 200]
         if "Global" in name and items[0]["hits"]["hits"][0]["_index"] != "tickets-copy":

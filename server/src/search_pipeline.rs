@@ -23,7 +23,7 @@ pub(super) struct Pipeline {
 }
 impl Definition for Pipeline {
     const FILE: &'static str = ".search-pipelines.json";
-    const KIND: &'static str = "search";
+    const KIND: &'static str = "search pipeline";
     fn definition(&self) -> &Value {
         &self.definition
     }

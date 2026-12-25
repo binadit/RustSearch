@@ -35,7 +35,7 @@ pub(super) async fn global(
     dispatch(catalog, None, options, headers, bytes).await
 }
 
-async fn dispatch(
+pub(super) async fn dispatch(
     catalog: Arc<Catalog>,
     scope: Option<String>,
     options: Option<String>,

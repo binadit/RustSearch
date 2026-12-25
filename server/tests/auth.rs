@@ -494,6 +494,30 @@ fn cli_enforces_bearer_scopes() {
         send(method, foreign, &reader, "", "", 403);
         send(method, "/catalog/_rank_eval", &writer, "", judged, 403);
         send(method, "/other/_rank_eval", &reader, "", judged, 403);
+        let template = r#"{"source":"{}"}"#;
+        let several = "{}\n{\"source\":\"{}\"}\n";
+        for (route, body) in [
+            ("_search/template", template),
+            ("_msearch/template", several),
+        ] {
+            send(method, &format!("/catalog/{route}"), &reader, "", body, 200);
+            send(method, &format!("/catalog/{route}"), &writer, "", body, 403);
+            send(method, &format!("/other/{route}"), &reader, "", body, 403);
+        }
+        // Stored templates and rendering belong to the administrator.
+        for route in ["/_render/template", "/_render/template/x", "/_scripts/x"] {
+            send(method, route, &reader, "", template, 403);
+        }
+        send(method, "/_msearch/template", &reader, "", several, 403);
+        let foreign = "{\"index\":\"other\"}\n{\"source\":\"{}\"}\n";
+        send(
+            method,
+            "/catalog/_msearch/template",
+            &reader,
+            "",
+            foreign,
+            403,
+        );
         send(method, "/catalog/_msearch", &reader, "", "{}\n{}\n", 200);
         send(method, "/catalog/_msearch", &writer, "", "{}\n{}\n", 403);
         send(

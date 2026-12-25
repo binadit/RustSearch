@@ -45,6 +45,7 @@ mod reindex;
 mod replication;
 mod resolve;
 mod search_pipeline;
+mod search_template;
 mod segments;
 mod settings;
 mod shards;
@@ -576,6 +577,7 @@ struct Catalog {
     pits: pit::Registry,
     ingest: ingest::Pipelines,
     search_pipelines: search_pipeline::Pipelines,
+    search_templates: search_template::Templates,
     templates: templates::Templates,
     aliases: aliases::Aliases,
     mirror: replication::Mirror,
@@ -891,6 +893,7 @@ fn load_catalog(
         pits: Default::default(),
         ingest: ingest::Pipelines::load(dir)?,
         search_pipelines: search_pipeline::Pipelines::load(dir)?,
+        search_templates: search_template::Templates::load(dir)?,
         streams,
         templates,
         aliases,
@@ -1169,6 +1172,7 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .merge(dashboard::routes())
         .merge(ingest::routes())
         .merge(search_pipeline::routes())
+        .merge(search_template::routes())
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .with_state(catalog);
     compression::wrap(encode::wrap(router))

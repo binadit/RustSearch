@@ -1,73 +1,86 @@
+// Search templates on one or more disposable loopback servers. Creates and
+// removes one random index and one random stored template on each.
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {searchTemplate} from '../tools/search-template.mjs';
 
-const fields={title:'match',brand:'keyword',stock:'boolean',cents:'lte'};
-const spec={index:'offers',size:5,fields:{...fields}};
-const render=searchTemplate(spec);
-const params={title:'blue shoe',brand:'Nova',stock:true,cents:1000};
-spec.index='other';
-spec.fields.title='keyword';
-const expected={index:'offers',body:{size:5,query:{bool:{
-  must:[{match:{title:{query:'blue shoe',operator:'and'}}}],
-  filter:[{term:{brand:'Nova'}},{term:{stock:true}},{range:{cents:{lte:1000}}}]
-}}}};
-assert.deepEqual(render(params),expected);
-const first=render(params);
-first.body.query.bool.filter.length=0;
-assert.deepEqual(render(params),expected);
-const literal='"} {{index}} {"match_all":{}';
-assert.equal(render({...params,brand:literal}).body.query.bool.filter[0].term.brand,literal);
-for(const patch of [{index:'all,*'},{index:'a/b'},{size:0},{size:101},{query:{}},{fields:{}},
-  {fields:{'bad.name':'keyword'}},{fields:{title:'script'}},
-  {fields:Object.fromEntries(Array.from({length:9},(_,i)=>['x'+i,'keyword']))}]){
-  assert.throws(()=>searchTemplate({...spec,...patch}),TypeError);
-}
-for(const patch of [{title:''},{brand:'  '},{brand:'é'.repeat(129)},{brand:'\ud800'},
-  {title:{query:'other'}},{stock:'true'},{cents:0.1},{cents:2**53},{cents:null},
-  {index:'other'},{size:50},{extra:1}]){
-  assert.throws(()=>render({...params,...patch}),TypeError);
-}
-assert.throws(()=>render({brand:'Nova'}),TypeError);
-assert.throws(()=>render(Object.create(params)),TypeError);
-assert.throws(()=>render(Object.defineProperty({...params},'stock',{get(){assert.fail();}})),TypeError);
-console.log('Search template parameter checks passed');
+const ports = process.argv.slice(2);
+assert.ok(ports.length, 'Usage: node benchmarks/search-template.mjs PORT [PORT ...]');
+for (const port of ports) assert.ok(/^[1-9]\d{0,4}$/.test(port) && Number(port) <= 65535);
 
-for(const port of process.argv.slice(2)){
-  assert.ok(/^[1-9]\d{0,4}$/.test(port) && +port<=65535);
-  const index='offers-'+randomUUID();
-  const url='http://127.0.0.1:'+port+'/'+index;
-  async function call(method,path,body,status=200){
-    const res=await fetch(url+path,{method,headers:{'content-type':'application/json'},
-      body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(15000)});
-    assert.equal(res.status,status,method+' '+path);
-    return res.json();
+const source = '{"size":{{size}}{{^size}}10{{/size}},"sort":[{"n":"asc"}],"query":{"bool":{"must":{"match":{"subject":"{{words}}"}}'
+  + '{{#filter}},"filter":{"terms":{"team":{{#toJson}}filter.teams{{/toJson}}}}{{/filter}}}}}';
+// The text around the tags and what must come out of it.
+const texts = [
+  ['{{word}}|{{n}}|{{yes}}|{{deep.er.v}}', 'a|7|true|x'],
+  ['[{{absent}}{{nil}}{{deep.absent}}]', '[]'],
+  ['{{list.1}}|{{rows.0.k}}', 'y|p'],
+  ['{{#yes}}a{{/yes}}{{#no}}b{{/no}}{{#absent}}c{{/absent}}{{#none}}d{{/none}}{{#empty}}e{{/empty}}', 'a'],
+  ['{{^yes}}a{{/yes}}{{^no}}b{{/no}}{{^absent}}c{{/absent}}{{^none}}d{{/none}}{{^empty}}e{{/empty}}', 'bcde'],
+  ['{{#list}}<{{.}}>{{/list}}', '<x><y>'],
+  ['{{#rows}}{{k}}{{n}};{{/rows}}', 'p7;q8;'],
+  ['{{#zero}}present{{/zero}}', 'present'],
+  ['{{#join}}list{{/join}}', 'x,y'],
+  ['a{{! a comment }}b', 'ab'],
+  ['{{quoted}}', 'say "hi" \\ \n end']
+];
+const values = {word: 'a', n: 7, yes: true, no: false, nil: null, zero: 0, empty: '', none: [], list: ['x', 'y'],
+  deep: {er: {v: 'x'}}, rows: [{k: 'p'}, {k: 'q', n: 8}], quoted: 'say "hi" \\ \n end'};
+
+async function probe(port) {
+  const index = 'template-' + randomUUID(), id = 'find-' + randomUUID();
+  async function send(method, path, body, expected = 200) {
+    const lines = typeof body === 'string';
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method, redirect: 'error', signal: AbortSignal.timeout(15000),
+      headers: {'content-type': lines ? 'application/x-ndjson' : 'application/json'}, body: lines ? body : JSON.stringify(body)
+    });
+    const text = await response.text();
+    assert.equal(response.status, expected, `${method} ${path.replace(index, 'INDEX').replace(id, 'ID')} returned ${response.status}`);
+    return JSON.parse(text);
   }
-  await call('PUT','',{mappings:{properties:{
-    title:{type:'text'},brand:{type:'keyword'},stock:{type:'boolean'},cents:{type:'long'}
-  }}});
-  try{
-    const offers={a:{},b:{title:'blue boot'},c:{brand:'nova'},d:{cents:1001},
-      e:{stock:false},f:{brand:literal}};
-    for(const [id,patch] of Object.entries(offers)){
-      await call('PUT','/_create/'+id+'?refresh=true',{...params,...patch},201);
+  const ids = reply => reply.hits.hits.map(hit => hit._id);
+  await send('PUT', '/' + index, {mappings: {properties: {team: {type: 'keyword'}, subject: {type: 'text'}, n: {type: 'long'}}}});
+  try {
+    for (const [n, team, subject] of [[1, 'west', 'printer offline'], [2, 'west', 'printer ready'], [3, 'east', 'printer offline']]) {
+      await send('PUT', `/${index}/_doc/${n}?refresh=true`, {team, subject, n}, 201);
     }
-    const query=searchTemplate({index,fields,size:10});
-    async function check(request,ids){
-      assert.equal(request.index,index);
-      const {hits}=await call('POST','/_search',request.body);
-      assert.equal(hits.total.value,ids.length);
-      assert.deepEqual(hits.hits.map(hit=>hit._id).sort(),ids);
+    await send('GET', '/_scripts/' + id, undefined, 404);
+    assert.equal((await send('PUT', '/_scripts/' + id, {script: {lang: 'mustache', source}})).acknowledged, true);
+    const stored = await send('GET', '/_scripts/' + id);
+    assert.deepEqual([stored._id, stored.found, stored.script.lang, stored.script.source], [id, true, 'mustache', source]);
+    const cases = [[{words: 'printer'}, ['1', '2', '3']], [{words: 'printer', size: 1}, ['1']], [{words: 'offline', filter: {teams: ['east']}}, ['3']],
+      [{words: 'printer', filter: {teams: ['west', 'none']}}, ['1', '2']], [{words: 'ready"}}]'}, ['2']], [{words: 'absent'}, []]];
+    let lines = '', named = '';
+    for (const [params, expected] of cases) {
+      assert.deepEqual(ids(await send('POST', `/${index}/_search/template`, {id, params})), expected);
+      assert.deepEqual(ids(await send('POST', `/${index}/_search/template`, {source, params})), expected);
+      const {template_output: plain} = await send('POST', '/_render/template/' + id, {params});
+      assert.deepEqual((await send('POST', '/_render/template', {source, params})).template_output, plain);
+      assert.deepEqual(ids(await send('POST', `/${index}/_search`, plain)), expected);
+      lines += `{}\n${JSON.stringify({id, params})}\n`;
+      named += `${JSON.stringify({index})}\n${JSON.stringify({source, params})}\n`;
     }
-    await check(query(params),['a']);
-    await check(query({...params,stock:false}),['e']);
-    await check(query({...params,cents:999}),[]);
-    await check(query({...params,cents:1001}),['a','d']);
-    await check(query({...params,brand:literal}),['f']);
-    await check(searchTemplate({index,size:10,fields:{title:'match'}})({title:'blue shoe'}),['a','c','d','e','f']);
-    await check(searchTemplate({index,size:10,fields:{stock:'boolean'}})({stock:false}),['e']);
-    console.log(port,'7 template result sets verified');
-  }finally{
-    await call('DELETE','');
+    for (const [path, body] of [[`/${index}/_msearch/template`, lines], ['/_msearch/template', named]]) {
+      const {responses} = await send('POST', path, body);
+      assert.deepEqual(responses.map(ids), cases.map(([, expected]) => expected));
+    }
+    const object = {source: {query: {term: {team: '{{team}}'}}, sort: [{n: 'asc'}]}, params: {team: 'west'}};
+    assert.deepEqual(ids(await send('POST', `/${index}/_search/template`, object)), ['1', '2']);
+    for (const [text, expected] of texts) {
+      const reply = await send('POST', '/_render/template', {source: `{"text":"${text}"}`, params: values});
+      assert.deepEqual(reply.template_output, {text: expected}, text);
+    }
+    const lists = await send('POST', '/_render/template', {source: '{"a":{{#toJson}}rows{{/toJson}},"b":{{#toJson}}deep{{/toJson}}}', params: values});
+    assert.deepEqual(lists.template_output, {a: values.rows, b: values.deep});
+    await send('POST', `/${index}/_search/template`, {id: id + '-absent'}, 404);
+    await send('PUT', '/_scripts/' + id, {script: {lang: 'mustache', source: '{"size":0}'}});
+    assert.deepEqual(ids(await send('POST', `/${index}/_search/template`, {id})), []);
+    assert.equal((await send('DELETE', '/_scripts/' + id)).acknowledged, true);
+    await send('DELETE', '/_scripts/' + id, undefined, 404);
+    console.log(`${port} search templates passed: ${cases.length} searches in 6 forms and ${texts.length + 1} renderings`);
+  } finally {
+    await fetch(`http://127.0.0.1:${port}/_scripts/${id}`, {method: 'DELETE', signal: AbortSignal.timeout(15000)});
+    await send('DELETE', '/' + index);
   }
 }
+for (const port of ports) await probe(port);

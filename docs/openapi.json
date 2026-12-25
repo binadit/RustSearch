@@ -13589,6 +13589,1148 @@
           }
         ]
       }
+    },
+    "/{index}/_search/template": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        },
+        {
+          "name": "X-RustSearch-Search-Timeout-Ms",
+          "in": "header",
+          "description": "Local extension. One deadline for worker admission and search after body decoding. Excludes scroll. Cancellation is cooperative.",
+          "schema": {
+            "type": "string",
+            "pattern": "^([1-9][0-9]{0,3}|[1-5][0-9]{4}|60000)$"
+          }
+        },
+        {
+          "name": "typed_keys",
+          "in": "query",
+          "schema": {
+            "type": "boolean"
+          },
+          "description": "On main, prefix response aggregation names with the type and #. Supports top-level numeric metrics, keyword terms and cardinality children."
+        }
+      ],
+      "get": {
+        "operationId": "getSearchTemplate",
+        "summary": "Search one index with a template (main only)",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}. The server fills in the template and runs the result as an ordinary search on the same index. A template that does not render to a supported search returns HTTP 400, an unknown id HTTP 404.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "504": {
+            "description": "Local search deadline elapsed. No partial hits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateRequest"
+              },
+              "example": {
+                "source": "{\"query\":{\"match\":{\"subject\":\"{{words}}\"}},\"size\":{{size}}}",
+                "params": {
+                  "words": "printer",
+                  "size": 5
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "search_pipeline",
+            "in": "query",
+            "description": "Admin only. Apply one named term filter to this search.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+              "description": "Lowercase index name, excluding healthz.",
+              "not": {
+                "const": "healthz"
+              }
+            }
+          },
+          {
+            "in": "query",
+            "name": "scroll",
+            "schema": {
+              "type": "string",
+              "pattern": "^([1-9]|[1-5][0-9]|60)s$"
+            },
+            "description": "Admin only. Start a bounded physical match-all scroll with a long sort followed by ascending _id. Use size 1 to 1000 and from 0. No other search options."
+          },
+          {
+            "$ref": "#/components/parameters/SearchSize"
+          },
+          {
+            "$ref": "#/components/parameters/SearchFrom"
+          },
+          {
+            "$ref": "#/components/parameters/TrackTotalHits"
+          },
+          {
+            "$ref": "#/components/parameters/RestTotalHitsAsInt"
+          }
+        ],
+        "x-filtered-grant": "filter:{index}:FIELD:VALUE"
+      },
+      "post": {
+        "operationId": "postSearchTemplate",
+        "summary": "Search one index with a template (main only)",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}. The server fills in the template and runs the result as an ordinary search on the same index. A template that does not render to a supported search returns HTTP 400, an unknown id HTTP 404.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-RustSearch-Physical-Read": {
+                "schema": {
+                  "type": "string",
+                  "const": "v1"
+                },
+                "description": "Only returned for confirmed physical reads."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "504": {
+            "description": "Local search deadline elapsed. No partial hits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateRequest"
+              },
+              "example": {
+                "source": "{\"query\":{\"match\":{\"subject\":\"{{words}}\"}},\"size\":{{size}}}",
+                "params": {
+                  "words": "printer",
+                  "size": 5
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "search_pipeline",
+            "in": "query",
+            "description": "Admin only. Apply one named term filter to this search.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+              "description": "Lowercase index name, excluding healthz.",
+              "not": {
+                "const": "healthz"
+              }
+            }
+          },
+          {
+            "name": "X-RustSearch-Physical-Read",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "type": "string"
+            },
+            "description": "Optional stricter local read mode for one existing physical index with exactly one matching read grant. No alias, stream, URL parameters or admin credential. Require confirmation in the response."
+          },
+          {
+            "in": "query",
+            "name": "scroll",
+            "schema": {
+              "type": "string",
+              "pattern": "^([1-9]|[1-5][0-9]|60)s$"
+            },
+            "description": "Admin only. Start a bounded physical match-all scroll with a long sort followed by ascending _id. Use size 1 to 1000 and from 0. No other search options."
+          },
+          {
+            "$ref": "#/components/parameters/SearchSize"
+          },
+          {
+            "$ref": "#/components/parameters/SearchFrom"
+          },
+          {
+            "$ref": "#/components/parameters/TrackTotalHits"
+          },
+          {
+            "$ref": "#/components/parameters/RestTotalHitsAsInt"
+          }
+        ],
+        "x-filtered-grant": "filter:{index}:FIELD:VALUE"
+      }
+    },
+    "/{index}/_msearch/template": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getMultiSearchTemplate",
+        "summary": "Run multiple searches on one index with templates (main only)",
+        "description": "Required grant when authentication is enabled: read:{index}. Invalid framing, JSON or unsupported syntax rejects the request with HTTP 400. A different index in a header returns HTTP 403. Execution errors appear in individual results. Prefer POST when clients cannot send a GET body. Every second line is a template request with source or id and params.",
+        "responses": {
+          "200": {
+            "description": "Results in input order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-ndjson": {
+              "schema": {
+                "$ref": "#/components/schemas/MultiSearchTemplateRequest"
+              },
+              "example": "{}\n{\"source\": \"{\\\"query\\\":{\\\"match\\\":{\\\"subject\\\":\\\"{{words}}\\\"}},\\\"size\\\":{{size}}}\", \"params\": {\"words\": \"printer\", \"size\": 5}}\n{}\n{\"source\": \"{\\\"query\\\":{\\\"match\\\":{\\\"subject\\\":\\\"{{words}}\\\"}},\\\"size\\\":{{size}}}\", \"params\": {\"words\": \"printer\", \"size\": 5}}\n"
+            }
+          }
+        },
+        "x-required-grant": "read:{index}",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postMultiSearchTemplate",
+        "summary": "Run multiple searches on one index with templates (main only)",
+        "description": "Required grant when authentication is enabled: read:{index}. Invalid framing, JSON or unsupported syntax rejects the request with HTTP 400. A different index in a header returns HTTP 403. Execution errors appear in individual results. Prefer POST when clients cannot send a GET body. Every second line is a template request with source or id and params.",
+        "responses": {
+          "200": {
+            "description": "Results in input order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-ndjson": {
+              "schema": {
+                "$ref": "#/components/schemas/MultiSearchTemplateRequest"
+              },
+              "example": "{}\n{\"source\": \"{\\\"query\\\":{\\\"match\\\":{\\\"subject\\\":\\\"{{words}}\\\"}},\\\"size\\\":{{size}}}\", \"params\": {\"words\": \"printer\", \"size\": 5}}\n{}\n{\"source\": \"{\\\"query\\\":{\\\"match\\\":{\\\"subject\\\":\\\"{{words}}\\\"}},\\\"size\\\":{{size}}}\", \"params\": {\"words\": \"printer\", \"size\": 5}}\n"
+            }
+          }
+        },
+        "x-required-grant": "read:{index}",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_msearch/template": {
+      "get": {
+        "operationId": "getGlobalMultiSearchTemplate",
+        "summary": "Search several local indexes in one batch with templates (main only)",
+        "description": "Admin only. Each header requires one exact target. Unsupported syntax rejects the request. A missing target produces an item-level 404. Prefer POST when clients cannot send a GET body. Every second line is a template request with source or id and params.",
+        "responses": {
+          "200": {
+            "description": "Results in input order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-ndjson": {
+              "schema": {
+                "$ref": "#/components/schemas/MultiSearchTemplateRequest"
+              },
+              "example": "{\"index\":\"tickets\"}\n{\"source\": \"{\\\"query\\\":{\\\"match\\\":{\\\"subject\\\":\\\"{{words}}\\\"}},\\\"size\\\":{{size}}}\", \"params\": {\"words\": \"printer\", \"size\": 5}}\n{\"index\":\"tickets\"}\n{\"source\": \"{\\\"query\\\":{\\\"match\\\":{\\\"subject\\\":\\\"{{words}}\\\"}},\\\"size\\\":{{size}}}\", \"params\": {\"words\": \"printer\", \"size\": 5}}\n"
+            }
+          }
+        },
+        "x-required-grant": "admin",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postGlobalMultiSearchTemplate",
+        "summary": "Search several local indexes in one batch with templates (main only)",
+        "description": "Admin only. Each header requires one exact target. Unsupported syntax rejects the request. A missing target produces an item-level 404. Prefer POST when clients cannot send a GET body. Every second line is a template request with source or id and params.",
+        "responses": {
+          "200": {
+            "description": "Results in input order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-ndjson": {
+              "schema": {
+                "$ref": "#/components/schemas/MultiSearchTemplateRequest"
+              },
+              "example": "{\"index\":\"tickets\"}\n{\"source\": \"{\\\"query\\\":{\\\"match\\\":{\\\"subject\\\":\\\"{{words}}\\\"}},\\\"size\\\":{{size}}}\", \"params\": {\"words\": \"printer\", \"size\": 5}}\n{\"index\":\"tickets\"}\n{\"source\": \"{\\\"query\\\":{\\\"match\\\":{\\\"subject\\\":\\\"{{words}}\\\"}},\\\"size\\\":{{size}}}\", \"params\": {\"words\": \"printer\", \"size\": 5}}\n"
+            }
+          }
+        },
+        "x-required-grant": "admin",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_render/template": {
+      "get": {
+        "operationId": "getRenderTemplate",
+        "summary": "Show the search body a template stands for (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Fills in the template without running it.",
+        "responses": {
+          "200": {
+            "description": "The search body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderedTemplate"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateRequest"
+              },
+              "example": {
+                "source": "{\"query\":{\"match\":{\"subject\":\"{{words}}\"}},\"size\":{{size}}}",
+                "params": {
+                  "words": "printer",
+                  "size": 5
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postRenderTemplate",
+        "summary": "Show the search body a template stands for (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Fills in the template without running it.",
+        "responses": {
+          "200": {
+            "description": "The search body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderedTemplate"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateRequest"
+              },
+              "example": {
+                "source": "{\"query\":{\"match\":{\"subject\":\"{{words}}\"}},\"size\":{{size}}}",
+                "params": {
+                  "words": "printer",
+                  "size": 5
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_scripts/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getStoredTemplate",
+        "summary": "Read a stored search template (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Holds search templates in the mustache language. Other script languages return HTTP 400.",
+        "responses": {
+          "200": {
+            "description": "The definition",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoredTemplate"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "description": "No template with this name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoredTemplate"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "putStoredTemplate",
+        "summary": "Store a search template (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Holds search templates in the mustache language. Other script languages return HTTP 400.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoredTemplateRequest"
+              },
+              "example": {
+                "script": {
+                  "lang": "mustache",
+                  "source": "{\"query\":{\"match\":{\"subject\":\"{{words}}\"}},\"size\":{{size}}}"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postStoredTemplate",
+        "summary": "Store a search template (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Holds search templates in the mustache language. Other script languages return HTTP 400.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoredTemplateRequest"
+              },
+              "example": {
+                "script": {
+                  "lang": "mustache",
+                  "source": "{\"query\":{\"match\":{\"subject\":\"{{words}}\"}},\"size\":{{size}}}"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteStoredTemplate",
+        "summary": "Remove a stored search template (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Holds search templates in the mustache language. Other script languages return HTTP 400.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_render/template/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getNamedRenderTemplate",
+        "summary": "Show the search body a template stands for (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Fills in the template without running it.",
+        "responses": {
+          "200": {
+            "description": "The search body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderedTemplate"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "params": {
+                    "$ref": "#/components/schemas/TemplateParams"
+                  }
+                }
+              },
+              "example": {
+                "params": {
+                  "words": "printer",
+                  "size": 5
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postNamedRenderTemplate",
+        "summary": "Show the search body a template stands for (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Fills in the template without running it.",
+        "responses": {
+          "200": {
+            "description": "The search body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderedTemplate"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "params": {
+                    "$ref": "#/components/schemas/TemplateParams"
+                  }
+                }
+              },
+              "example": {
+                "params": {
+                  "words": "printer",
+                  "size": 5
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -22446,6 +23588,129 @@
             }
           }
         }
+      },
+      "TemplateParams": {
+        "type": "object",
+        "description": "Values for the tags of the template."
+      },
+      "TemplateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 16384
+              },
+              {
+                "type": "object"
+              }
+            ],
+            "description": "Search body as text, or as an object with tags inside its strings."
+          },
+          "id": {
+            "type": "string"
+          },
+          "params": {
+            "$ref": "#/components/schemas/TemplateParams"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "source"
+            ]
+          },
+          {
+            "required": [
+              "id"
+            ]
+          }
+        ]
+      },
+      "RenderedTemplate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "template_output"
+        ],
+        "properties": {
+          "template_output": {
+            "type": "object"
+          }
+        }
+      },
+      "StoredTemplateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "script"
+        ],
+        "properties": {
+          "script": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "lang",
+              "source"
+            ],
+            "properties": {
+              "lang": {
+                "const": "mustache"
+              },
+              "source": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 16384
+                  },
+                  {
+                    "type": "object"
+                  }
+                ],
+                "description": "Search body as text, or as an object with tags inside its strings."
+              }
+            }
+          }
+        }
+      },
+      "StoredTemplate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "_id",
+          "found"
+        ],
+        "properties": {
+          "_id": {
+            "type": "string"
+          },
+          "found": {
+            "type": "boolean"
+          },
+          "script": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "lang",
+              "source"
+            ],
+            "properties": {
+              "lang": {
+                "const": "mustache"
+              },
+              "source": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "MultiSearchTemplateRequest": {
+        "type": "string",
+        "maxLength": 1048576,
+        "description": "Main only. UTF-8 NDJSON up to 1 MiB, also after filling in the templates. Send 1 to 32 pairs of header and TemplateRequest lines followed by a final newline."
       }
     }
   }

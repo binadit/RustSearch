@@ -54,7 +54,7 @@ DELETE /_plugins/_sm/policies/{policy_name}	sm.delete_policy.0	2.1	unverified	-
 DELETE /_plugins/_transform/{id}	transforms.delete.0	1.0	unverified	-
 DELETE /_plugins/geospatial/ip2geo/datasource/{name}	geospatial.delete_ip2geo_datasource.0	2.11	unverified	-
 DELETE /_rules/{feature_type}/{id}	rules.delete.0	3.1	unverified	-
-DELETE /_scripts/{id}	delete_script.0	1.0	unverified	-
+DELETE /_scripts/{id}	delete_script.0	1.0	partial	benchmarks/search-template.mjs
 DELETE /_search/pipeline/{id}	search_pipeline.delete.0	2.9	partial	benchmarks/search-pipeline.mjs
 DELETE /_search/point_in_time	delete_pit.0	2.4	partial	benchmarks/pit.mjs
 DELETE /_search/point_in_time/_all	delete_all_pits.0	2.4	unverified	-
@@ -177,7 +177,7 @@ GET /_mapping/field/{fields}	indices.get_field_mapping.0	1.0	unverified	-
 GET /_mappings	indices.get_mapping.2	1.0	partial	benchmarks/global-mapping.mjs
 GET /_mget	mget.0	1.0	partial	benchmarks/global-mget.mjs
 GET /_msearch	msearch.0	1.0	partial	benchmarks/global-msearch.mjs
-GET /_msearch/template	msearch_template.0	1.0	unverified	-
+GET /_msearch/template	msearch_template.0	1.0	partial	benchmarks/search-template.mjs
 GET /_mtermvectors	mtermvectors.0	1.0	partial	benchmarks/term-vectors.mjs
 GET /_nodes	nodes.info.0	1.0	partial	benchmarks/parity.mjs
 GET /_nodes/hot_threads	nodes.hot_threads.4	1.0	unverified	-
@@ -345,8 +345,8 @@ GET /_remotestore/metadata/{index}	remote_store.metadata.0	3.2	unverified	-
 GET /_remotestore/metadata/{index}/{shard_id}	remote_store.metadata.1	3.2	unverified	-
 GET /_remotestore/stats/{index}	remote_store.stats.0	2.10	unverified	-
 GET /_remotestore/stats/{index}/{shard_id}	remote_store.stats.1	2.10	unverified	-
-GET /_render/template	render_search_template.0	1.0	unverified	-
-GET /_render/template/{id}	render_search_template.2	1.0	unverified	-
+GET /_render/template	render_search_template.0	1.0	partial	benchmarks/search-template.mjs
+GET /_render/template/{id}	render_search_template.2	1.0	partial	benchmarks/search-template.mjs
 GET /_resolve/index/{name}	indices.resolve_index.0	1.0	partial	benchmarks/resolve-index.mjs
 GET /_rules/{feature_type}/	rules.list.0	3.1	unverified	-
 GET /_rules/{feature_type}/{id}	rules.get.0	3.1	unverified	-
@@ -354,7 +354,7 @@ GET /_script_context	get_script_context.0	1.0	unverified	-
 GET /_script_language	get_script_languages.0	1.0	unverified	-
 GET /_scripts/painless/_context	scripts_painless_context.0	1.0	unverified	-
 GET /_scripts/painless/_execute	scripts_painless_execute.0	1.0	unverified	-
-GET /_scripts/{id}	get_script.0	1.0	unverified	-
+GET /_scripts/{id}	get_script.0	1.0	partial	benchmarks/search-template.mjs
 GET /_search	search.0	1.0	partial	benchmarks/pit.mjs
 GET /_search/pipeline	search_pipeline.get.0	2.9	partial	benchmarks/search-pipeline.mjs
 GET /_search/pipeline/{id}	search_pipeline.get.1	2.9	partial	benchmarks/search-pipeline.mjs
@@ -410,13 +410,13 @@ GET /{index}/_mapping/field/{fields}	indices.get_field_mapping.1	1.0	partial	ben
 GET /{index}/_mappings	indices.get_mapping.3	1.0	partial	benchmarks/global-mapping.mjs
 GET /{index}/_mget	mget.2	1.0	partial	benchmarks/parity.mjs
 GET /{index}/_msearch	msearch.2	1.0	partial	benchmarks/msearch.mjs
-GET /{index}/_msearch/template	msearch_template.2	1.0	unverified	-
+GET /{index}/_msearch/template	msearch_template.2	1.0	partial	benchmarks/search-template.mjs
 GET /{index}/_mtermvectors	mtermvectors.2	1.0	partial	benchmarks/term-vectors.mjs
 GET /{index}/_rank_eval	rank_eval.2	1.0	partial	benchmarks/rank-eval.mjs
 GET /{index}/_recovery	indices.recovery.1	1.0	unverified	-
 GET /{index}/_refresh	indices.refresh.2	1.0	partial	benchmarks/parity.mjs
 GET /{index}/_search	search.2	1.0	partial	benchmarks/parity.mjs
-GET /{index}/_search/template	search_template.2	1.0	unverified	-
+GET /{index}/_search/template	search_template.2	1.0	partial	benchmarks/search-template.mjs
 GET /{index}/_search_shards	search_shards.2	1.0	unverified	-
 GET /{index}/_segments	indices.segments.1	1.0	partial	benchmarks/segments.mjs
 GET /{index}/_setting/{name}	indices.get_settings.4	1.0	partial	benchmarks/document-reference.mjs
@@ -502,7 +502,7 @@ POST /_ltr/{store}/_featureset/{name}/_addfeatures/{query}	ltr.add_features_to_s
 POST /_ltr/{store}/_featureset/{name}/_createmodel	ltr.create_model_from_set.1	2.19	unverified	-
 POST /_mget	mget.1	1.0	partial	benchmarks/global-mget.mjs
 POST /_msearch	msearch.1	1.0	partial	benchmarks/global-msearch.mjs
-POST /_msearch/template	msearch_template.1	1.0	unverified	-
+POST /_msearch/template	msearch_template.1	1.0	partial	benchmarks/search-template.mjs
 POST /_mtermvectors	mtermvectors.1	1.0	partial	benchmarks/term-vectors.mjs
 POST /_nodes/reload_secure_settings	nodes.reload_secure_settings.0	1.0	unverified	-
 POST /_nodes/{node_id}/reload_secure_settings	nodes.reload_secure_settings.1	1.0	unverified	-
@@ -616,10 +616,10 @@ POST /_refresh	indices.refresh.1	1.0	partial	benchmarks/refresh.mjs
 POST /_reindex	reindex.0	1.0	partial	benchmarks/reindex.mjs
 POST /_reindex/{task_id}/_rethrottle	reindex_rethrottle.0	1.0	unverified	-
 POST /_remotestore/_restore	remote_store.restore.0	1.0	unverified	-
-POST /_render/template	render_search_template.1	1.0	unverified	-
-POST /_render/template/{id}	render_search_template.3	1.0	unverified	-
+POST /_render/template	render_search_template.1	1.0	partial	benchmarks/search-template.mjs
+POST /_render/template/{id}	render_search_template.3	1.0	partial	benchmarks/search-template.mjs
 POST /_scripts/painless/_execute	scripts_painless_execute.1	1.0	unverified	-
-POST /_scripts/{id}	put_script.0	1.0	unverified	-
+POST /_scripts/{id}	put_script.0	1.0	partial	benchmarks/search-template.mjs
 POST /_scripts/{id}/{context}	put_script.2	1.0	unverified	-
 POST /_search	search.1	1.0	partial	benchmarks/pit.mjs
 POST /_search/scroll	scroll.1	1.0	partial	benchmarks/scroll.mjs
@@ -664,7 +664,7 @@ POST /{index}/_mapping	indices.put_mapping.0	1.0	partial	benchmarks/document-ref
 POST /{index}/_mappings	indices.put_mapping.2	1.0	partial	benchmarks/field-caps.mjs
 POST /{index}/_mget	mget.3	1.0	partial	benchmarks/dynamic.mjs
 POST /{index}/_msearch	msearch.3	1.0	partial	benchmarks/msearch.mjs
-POST /{index}/_msearch/template	msearch_template.3	1.0	unverified	-
+POST /{index}/_msearch/template	msearch_template.3	1.0	partial	benchmarks/search-template.mjs
 POST /{index}/_mtermvectors	mtermvectors.3	1.0	partial	benchmarks/term-vectors.mjs
 POST /{index}/_open	indices.open.0	1.0	unverified	-
 POST /{index}/_rank_eval	rank_eval.3	1.0	partial	benchmarks/rank-eval.mjs
@@ -672,7 +672,7 @@ POST /{index}/_refresh	indices.refresh.3	1.0	partial	benchmarks/parity.mjs
 POST /{index}/_scale	indices.scale.0	3.0	unverified	-
 POST /{index}/_search	search.3	1.0	partial	benchmarks/catalog.mjs
 POST /{index}/_search/point_in_time	create_pit.0	2.4	partial	benchmarks/pit.mjs
-POST /{index}/_search/template	search_template.3	1.0	unverified	-
+POST /{index}/_search/template	search_template.3	1.0	partial	benchmarks/search-template.mjs
 POST /{index}/_search_shards	search_shards.3	1.0	unverified	-
 POST /{index}/_shrink/{target}	indices.shrink.0	1.0	unverified	-
 POST /{index}/_split/{target}	indices.split.0	1.0	unverified	-
@@ -753,7 +753,7 @@ PUT /_plugins/geospatial/ip2geo/datasource/{name}	geospatial.put_ip2geo_datasour
 PUT /_plugins/geospatial/ip2geo/datasource/{name}/_settings	geospatial.put_ip2geo_datasource_settings.0	2.11	unverified	-
 PUT /_rules/{feature_type}/	rules.create.0	3.1	unverified	-
 PUT /_rules/{feature_type}/{id}	rules.update.0	3.1	unverified	-
-PUT /_scripts/{id}	put_script.1	1.0	unverified	-
+PUT /_scripts/{id}	put_script.1	1.0	partial	benchmarks/search-template.mjs
 PUT /_scripts/{id}/{context}	put_script.3	1.0	unverified	-
 PUT /_search/pipeline/{id}	search_pipeline.put.0	2.9	partial	benchmarks/search-pipeline.mjs
 PUT /_settings	indices.put_settings.0	1.0	unverified	-
