@@ -111,7 +111,27 @@ Changes and deletion leave existing index mappings and documents intact. Before 
 [{"name": "orders", "index_patterns": "[orders-*]", "order": "5", "version": null, "composed_of": "[]"}]
 ```
 
-`order` is the priority. `version` is always null, because templates here have none. Select columns with `h`. An unknown name gives an empty array. Patterns in the name return 400. These rows still await a comparison with OpenSearch.
+`order` is the priority. `version` is null, because index templates here have none. [Older templates](#older-templates) follow with their own order and version and an empty `composed_of`. Select columns with `h`. An unknown name gives an empty array. Patterns in the name return 400. These rows still await a comparison with OpenSearch.
+
+## Older templates
+
+Older clients and shippers store a template with `PUT /_template/{name}`. On main this form works next to index templates:
+
+```json
+{"index_patterns": ["logs-*"], "order": 1, "version": 7,
+ "mappings": {"properties": {"host": {"type": "keyword"}}}}
+```
+
+- When a new index matches no index template, all matching older templates apply together. They merge per field in ascending `order`, so the highest order wins. Equal orders apply by name. One matching index template, whatever its priority, switches them all off.
+- `order` is a 32-bit integer and defaults to 0. `version` is stored for the client and otherwise unused.
+- `mappings.properties` is required. `settings` accepts what [index creation](settings.md) accepts, one shard and no replicas, and reads back empty. `aliases` must be empty. Other settings return 400, among them the refresh interval that some shippers send. Remove them from the template first.
+- As with index templates, the new index has a strict schema. Include every field that later documents carry.
+- Each template is checked alone. When two that match one name contradict each other, creating that index returns 400.
+- `GET /_template` lists all, `GET`, `HEAD` and `DELETE /_template/{name}` take one exact name. `POST` stores like `PUT`. Query options return 400. At most 64 are stored.
+
+Definitions are in `.legacy-templates.json`. Earlier versions ignore that file, so after a downgrade new indexes no longer get these mappings. Data streams need an index template.
+
+`node benchmarks/older-templates.mjs PORT` checks this. The six routes have run on RustSearch only. A comparison with OpenSearch is still to be done.
 
 ## Compare with OpenSearch
 
@@ -163,9 +183,9 @@ curl -fsS "$base/warehouse-one/_mapping"
 - Replacing a component validates every dependent template before publication.
   Missing references and deletion of a component still in use return HTTP 400.
   Remove the references first. Existing indexes keep their original types.
-- Definitions are local to the writer. Back up `.templates.json` and
-  `.component-templates.json` together while edits are paused. Startup checks
-  both catalogs before accepting requests. Standalone definitions from earlier
+- Definitions are local to the writer. Back up `.templates.json`,
+  `.component-templates.json` and `.legacy-templates.json` together while edits are paused. Startup checks
+  all catalogs before accepting requests. Standalone definitions from earlier
   builds remain readable. Remove references before downgrading to a build
   without component support.
 

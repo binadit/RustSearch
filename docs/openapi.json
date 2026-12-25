@@ -16379,6 +16379,353 @@
           }
         ]
       }
+    },
+    "/_template": {
+      "get": {
+        "operationId": "listOlderTemplates",
+        "summary": "GET older templates (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. All matching templates of this form apply together in ascending order, and only to a new index that no index template matches. The request size limit is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OlderTemplateList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_template/{name}": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase index name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getOlderTemplate",
+        "summary": "GET an older template (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. All matching templates of this form apply together in ascending order, and only to a new index that no index template matches. The request size limit is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OlderTemplateList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "head": {
+        "operationId": "olderTemplateExists",
+        "summary": "HEAD an older template (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. All matching templates of this form apply together in ascending order, and only to a new index that no index template matches. The request size limit is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putOlderTemplate",
+        "summary": "PUT an older template (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. All matching templates of this form apply together in ascending order, and only to a new index that no index template matches. The request size limit is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OlderTemplate"
+              },
+              "example": {
+                "index_patterns": [
+                  "logs-*"
+                ],
+                "order": 1,
+                "mappings": {
+                  "properties": {
+                    "host": {
+                      "type": "keyword"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postOlderTemplate",
+        "summary": "POST an older template (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. All matching templates of this form apply together in ascending order, and only to a new index that no index template matches. The request size limit is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OlderTemplate"
+              },
+              "example": {
+                "index_patterns": [
+                  "logs-*"
+                ],
+                "order": 1,
+                "mappings": {
+                  "properties": {
+                    "host": {
+                      "type": "keyword"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteOlderTemplate",
+        "summary": "DELETE an older template (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. All matching templates of this form apply together in ascending order, and only to a new index that no index template matches. The request size limit is 128 KiB.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -25277,10 +25624,18 @@
               "type": "string"
             },
             "version": {
-              "type": "null"
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Only older templates can have one."
             },
             "v": {
-              "type": "null"
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Only older templates can have one."
             },
             "composed_of": {
               "type": "string"
@@ -25696,6 +26051,114 @@
                   }
                 }
               }
+            }
+          }
+        }
+      },
+      "OlderTemplate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "index_patterns",
+          "mappings"
+        ],
+        "properties": {
+          "index_patterns": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 129,
+              "description": "Exact index name or prefix with a single trailing wildcard."
+            }
+          },
+          "order": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647,
+            "default": 0
+          },
+          "version": {
+            "type": "integer",
+            "description": "Stored for the client and otherwise unused."
+          },
+          "mappings": {
+            "type": "object",
+            "properties": {
+              "properties": {
+                "$ref": "#/components/schemas/Properties"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "properties"
+            ]
+          },
+          "settings": {
+            "type": "object",
+            "description": "Only one shard and no replicas, as for index creation. Read back empty."
+          },
+          "aliases": {
+            "type": "object",
+            "maxProperties": 0
+          }
+        }
+      },
+      "OlderTemplateList": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "index_patterns",
+            "order",
+            "mappings",
+            "settings",
+            "aliases"
+          ],
+          "properties": {
+            "index_patterns": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 129,
+                "description": "Exact index name or prefix with a single trailing wildcard."
+              }
+            },
+            "order": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "default": 0
+            },
+            "version": {
+              "type": "integer",
+              "description": "Stored for the client and otherwise unused."
+            },
+            "mappings": {
+              "type": "object",
+              "properties": {
+                "properties": {
+                  "$ref": "#/components/schemas/Properties"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "properties"
+              ]
+            },
+            "settings": {
+              "type": "object",
+              "maxProperties": 0
+            },
+            "aliases": {
+              "type": "object",
+              "maxProperties": 0
             }
           }
         }

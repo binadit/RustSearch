@@ -452,6 +452,7 @@ fn cli_enforces_bearer_scopes() {
     }
     for route in [
         "/_stats/docs",
+        "/_template",
         "/_stats",
         "/catalog/_stats",
         "/_search_shards",

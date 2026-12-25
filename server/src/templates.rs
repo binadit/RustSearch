@@ -26,10 +26,21 @@ type Map = BTreeMap<String, Arc<Template>>;
 
 const COMPONENT_FILE: &str = ".component-templates.json";
 type Components = BTreeMap<String, Arc<query::Schema>>;
+
+/// The older `_template` form. All that match a name apply together, in
+/// ascending order, but only where no index template matches.
+const LEGACY_FILE: &str = ".legacy-templates.json";
+struct Legacy {
+    order: i32,
+    patterns: Vec<String>,
+    schema: query::Schema,
+    version: Option<i64>,
+}
 #[derive(Default, Clone)]
 struct StateData {
     indices: Map,
     components: Components,
+    legacy: BTreeMap<String, Arc<Legacy>>,
 }
 pub(super) struct Templates(RwLock<StateData>);
 struct Template {
@@ -44,6 +55,76 @@ fn matches(pattern: &str, name: &str) -> bool {
     pattern
         .strip_suffix('*')
         .map_or(pattern == name, |prefix| name.starts_with(prefix))
+}
+
+fn patterns(input: &Value) -> Result<Vec<String>> {
+    let patterns = input
+        .as_array()
+        .filter(|p| (1..=16).contains(&p.len()))
+        .ok_or_else(|| invalid("expected 1 to 16 index patterns"))?;
+    let mut names = Vec::with_capacity(patterns.len());
+    for pattern in patterns {
+        let name = query::string(pattern)?;
+        let prefix = name.strip_suffix('*').unwrap_or(name);
+        if !(name == "*" || valid_name(prefix)) || names.iter().any(|existing| existing == name) {
+            return Err(invalid(
+                "expected distinct exact names or trailing wildcard patterns",
+            ));
+        }
+        names.push(name.to_owned());
+    }
+    Ok(names)
+}
+
+impl Legacy {
+    fn parse(input: &Value) -> Result<Self> {
+        let fields = query::object(
+            input,
+            &[
+                "index_patterns",
+                "order",
+                "version",
+                "mappings",
+                "settings",
+                "aliases",
+            ],
+        )?;
+        // The settings of every index here are accepted and nothing else.
+        // Aliases may be empty, because a definition is read back with them.
+        if let Some(settings) = fields.get("settings") {
+            super::settings::take(&mut json!({"settings":settings}))?;
+        }
+        if let Some(aliases) = fields.get("aliases") {
+            query::object(aliases, &[])?;
+        }
+        let number = |name: &str| match fields.get(name) {
+            None => Ok(None),
+            Some(value) => value
+                .as_i64()
+                .map(Some)
+                .ok_or_else(|| invalid("expected an integer order and version")),
+        };
+        let order = i32::try_from(number("order")?.unwrap_or(0))
+            .map_err(|_| invalid("expected a 32-bit order"))?;
+        let mappings = fields
+            .get("mappings")
+            .ok_or_else(|| invalid("expected mappings"))?;
+        Ok(Self {
+            order,
+            patterns: patterns(&input["index_patterns"])?,
+            schema: mapping(&json!({"mappings":mappings}))?,
+            version: number("version")?,
+        })
+    }
+
+    fn definition(&self) -> Value {
+        let mut value = json!({"order":self.order,"index_patterns":self.patterns,"settings":{},
+            "mappings":query::describe(&self.schema),"aliases":{}});
+        if let Some(version) = self.version {
+            value["version"] = json!(version);
+        }
+        value
+    }
 }
 
 impl Template {
@@ -71,22 +152,7 @@ impl Template {
                 .filter(|v| *v <= i64::MAX as u64)
                 .ok_or_else(|| invalid("expected a non-negative integer priority"))?,
         };
-        let patterns = input["index_patterns"]
-            .as_array()
-            .filter(|p| (1..=16).contains(&p.len()))
-            .ok_or_else(|| invalid("expected 1 to 16 index patterns"))?;
-        let mut names = Vec::with_capacity(patterns.len());
-        for pattern in patterns {
-            let name = query::string(pattern)?;
-            let prefix = name.strip_suffix('*').unwrap_or(name);
-            if !(name == "*" || valid_name(prefix)) || names.iter().any(|existing| existing == name)
-            {
-                return Err(invalid(
-                    "expected distinct exact names or trailing wildcard patterns",
-                ));
-            }
-            names.push(name.to_owned());
-        }
+        let names = patterns(&input["index_patterns"])?;
         let mut references = Vec::new();
         if let Some(value) = fields.get("composed_of") {
             let list = value
@@ -215,20 +281,25 @@ fn merge(target: &mut query::Schema, source: &query::Schema) -> Result<()> {
 enum Kind {
     Index,
     Component,
+    Legacy,
 }
 impl Kind {
     fn file(self) -> &'static str {
         match self {
             Self::Index => FILE,
             Self::Component => COMPONENT_FILE,
+            Self::Legacy => LEGACY_FILE,
         }
     }
     fn missing(self) -> ApiError {
         ApiError(
             StatusCode::NOT_FOUND,
-            "resource_not_found_exception",
             match self {
-                Self::Index => "missing index template",
+                Self::Legacy => "index_template_missing_exception",
+                _ => "resource_not_found_exception",
+            },
+            match self {
+                Self::Index | Self::Legacy => "missing index template",
                 Self::Component => "missing component template",
             }
             .into(),
@@ -251,6 +322,26 @@ impl Kind {
 }
 
 impl StateData {
+    /// Every older template for this name, the last one on top.
+    fn layered(&self, name: &str) -> Result<Option<query::Schema>> {
+        let mut found: Vec<_> = self
+            .legacy
+            .values()
+            .filter(|t| t.patterns.iter().any(|p| matches(p, name)))
+            .collect();
+        if found.is_empty() {
+            return Ok(None);
+        }
+        // Stable, so that equal orders apply by name.
+        found.sort_by_key(|t| t.order);
+        let mut result = query::Schema::new();
+        for template in found {
+            merge(&mut result, &template.schema)?;
+        }
+        // Creating the index checks the combination.
+        Ok(Some(result))
+    }
+
     fn winner(&self, name: &str) -> Option<(&String, &Arc<Template>)> {
         self.indices
             .iter()
@@ -360,6 +451,16 @@ impl StateData {
                     .remove(&name)
                     .ok_or_else(|| kind.missing())?;
             }
+            (Kind::Legacy, Method::PUT | Method::POST) => {
+                if self.legacy.len() >= MAX && !self.legacy.contains_key(&name) {
+                    return Err(invalid("expected at most 64 named older templates"));
+                }
+                let template = Legacy::parse(&parse_json(bytes)?)?;
+                self.legacy.insert(name, Arc::new(template));
+            }
+            (Kind::Legacy, Method::DELETE) => {
+                self.legacy.remove(&name).ok_or_else(|| kind.missing())?;
+            }
             _ => return Err(invalid("unsupported template request")),
         }
         Ok(())
@@ -374,6 +475,12 @@ impl StateData {
         match kind {
             Kind::Index => Box::new(
                 self.indices
+                    .iter()
+                    .filter(move |(key, _)| name.is_none_or(|n| n == *key))
+                    .map(|(key, item)| (key, item.definition())),
+            ),
+            Kind::Legacy => Box::new(
+                self.legacy
                     .iter()
                     .filter(move |(key, _)| name.is_none_or(|n| n == *key))
                     .map(|(key, item)| (key, item.definition())),
@@ -406,20 +513,23 @@ impl Templates {
             data.insert_index(name, &value)
                 .map_err(|_| "invalid index template file")?;
         }
+        for (name, value) in Kind::Legacy.load(dir)? {
+            let template = Legacy::parse(&value).map_err(|_| "invalid older template file")?;
+            data.legacy.insert(name, Arc::new(template));
+        }
         Ok(Self(RwLock::new(data)))
     }
     pub fn resolve(&self, name: &str) -> Result<Option<query::Schema>> {
         let data = self.0.read().map_err(|_| ApiError::internal())?;
-        data.winner(name)
-            .map(|(_, t)| {
-                if t.stream {
-                    return Err(invalid(
-                        "a data stream template cannot create a regular index",
-                    ));
-                }
-                t.resolve(&data.components)
-            })
-            .transpose()
+        let Some((_, t)) = data.winner(name) else {
+            return data.layered(name);
+        };
+        if t.stream {
+            return Err(invalid(
+                "a data stream template cannot create a regular index",
+            ));
+        }
+        t.resolve(&data.components).map(Some)
     }
     pub fn resolve_stream(&self, name: &str) -> Result<(String, query::Schema)> {
         let data = self.0.read().map_err(|_| ApiError::internal())?;
@@ -429,9 +539,19 @@ impl Templates {
 
     fn lookup(&self, kind: Kind, name: Option<&str>) -> Result<Json<Value>> {
         let data = self.0.read().map_err(|_| ApiError::internal())?;
+        if kind == Kind::Legacy {
+            let found: serde_json::Map<_, _> = data
+                .entries(kind, name)
+                .map(|(key, item)| (key.clone(), item))
+                .collect();
+            if name.is_some() && found.is_empty() {
+                return Err(kind.missing());
+            }
+            return Ok(Json(Value::Object(found)));
+        }
         let (plural, singular) = match kind {
             Kind::Index => ("index_templates", "index_template"),
-            Kind::Component => ("component_templates", "component_template"),
+            _ => ("component_templates", "component_template"),
         };
         let rows: Vec<_> = data
             .entries(kind, name)
@@ -462,6 +582,7 @@ fn routes_for(kind: Kind, path: &str) -> Router<Arc<Catalog>> {
 pub(super) fn routes() -> Router<Arc<Catalog>> {
     routes_for(Kind::Index, "/_index_template")
         .merge(routes_for(Kind::Component, "/_component_template"))
+        .merge(routes_for(Kind::Legacy, "/_template"))
         .route(
             "/_index_template/_simulate_index/{name}",
             post(simulate).layer(DefaultBodyLimit::max(1024)),
@@ -497,19 +618,27 @@ pub(super) async fn cat(
     let _slot = admission(&c.slots, &c.waiting, false).await?;
     let data = c.templates.0.read().map_err(|_| ApiError::internal())?;
     let list = |names: &[String]| format!("[{}]", names.join(", "));
-    let rows = data
-        .indices
-        .iter()
-        .filter(|(key, _)| name.as_ref().is_none_or(|name| name == *key))
-        .map(|(key, item)| {
+    let index = data.indices.iter().map(|(key, item)| {
+        // An index template has no version of its own here.
+        let (order, parts) = (item.priority.to_string(), list(&item.references));
+        (key, list(&item.patterns), order, None, parts)
+    });
+    let older = data.legacy.iter().map(|(key, item)| {
+        let version = item.version.map(|n| n.to_string());
+        let order = item.order.to_string();
+        (key, list(&item.patterns), order, version, String::new())
+    });
+    let rows = index
+        .chain(older)
+        .filter(|row| name.as_ref().is_none_or(|name| name == row.0))
+        .map(|(key, patterns, order, version, parts)| {
             let row = columns.iter().map(|&(label, column)| {
                 let value = match column {
                     "name" => json!(key),
-                    "index_patterns" => json!(list(&item.patterns)),
-                    "order" => json!(item.priority.to_string()),
-                    "composed_of" => json!(list(&item.references)),
-                    // Templates have no version of their own.
-                    _ => Value::Null,
+                    "index_patterns" => json!(patterns),
+                    "order" => json!(order),
+                    "composed_of" => json!(parts),
+                    _ => json!(version),
                 };
                 (label.to_owned(), value)
             });

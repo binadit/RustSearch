@@ -63,7 +63,7 @@ DELETE /_search/scroll/{scroll_id}	clear_scroll.1	1.0	unverified	-
 DELETE /_snapshot/{repository}	snapshot.delete_repository.0	1.0	unverified	-
 DELETE /_snapshot/{repository}/{snapshot}	snapshot.delete.0	1.0	unverified	-
 DELETE /_tasks/{task_id}	tasks.delete.0	3.9	unverified	-
-DELETE /_template/{name}	indices.delete_template.0	1.0	unverified	-
+DELETE /_template/{name}	indices.delete_template.0	1.0	partial	benchmarks/older-templates.mjs
 DELETE /_wlm/query_group/{name}	wlm.delete_query_group.0	2.17	unverified	-
 DELETE /_wlm/workload_group/{name}	wlm.delete_workload_group.0	3.0.0	unverified	-
 DELETE /views/{view_name}	views.delete.0	3.0	unverified	-
@@ -378,8 +378,8 @@ GET /_stats	indices.stats.0	1.0	partial	benchmarks/inventory.mjs
 GET /_stats/{metric}	indices.stats.1	1.0	partial	benchmarks/stats.mjs
 GET /_tasks	tasks.list.0	1.0	unverified	-
 GET /_tasks/{task_id}	tasks.get.0	1.0	unverified	-
-GET /_template	indices.get_template.0	1.0	unverified	-
-GET /_template/{name}	indices.get_template.1	1.0	unverified	-
+GET /_template	indices.get_template.0	1.0	partial	benchmarks/older-templates.mjs
+GET /_template/{name}	indices.get_template.1	1.0	partial	benchmarks/older-templates.mjs
 GET /_tier/all	indices.list_tier_status.0	3.7	unverified	-
 GET /_upgrade	indices.get_upgrade.0	1.0	unverified	-
 GET /_validate/query	indices.validate_query.0	1.0	partial	benchmarks/validate-query.mjs
@@ -437,7 +437,7 @@ HEAD /_alias/{name}	indices.exists_alias.0	1.0	partial	benchmarks/aliases.mjs
 HEAD /_component_template/{name}	cluster.exists_component_template.0	1.0	partial	benchmarks/components.mjs
 HEAD /_index_template/{name}	indices.exists_index_template.0	1.0	partial	benchmarks/templates.mjs
 HEAD /_plugins/_ism/policies/{policy_id}	ism.exists_policy.0	-	unverified	-
-HEAD /_template/{name}	indices.exists_template.0	1.0	unverified	-
+HEAD /_template/{name}	indices.exists_template.0	1.0	partial	benchmarks/older-templates.mjs
 HEAD /{index}	indices.exists.0	1.0	partial	benchmarks/client.cjs
 HEAD /{index}/_alias	indices.exists_alias.2	1.0	partial	benchmarks/aliases.mjs
 HEAD /{index}/_alias/{name}	indices.exists_alias.1	1.0	partial	benchmarks/aliases.mjs
@@ -633,7 +633,7 @@ POST /_snapshot/{repository}/{snapshot}	snapshot.create.0	1.0	unverified	-
 POST /_snapshot/{repository}/{snapshot}/_restore	snapshot.restore.0	1.0	unverified	-
 POST /_tasks/_cancel	tasks.cancel.0	1.0	unverified	-
 POST /_tasks/{task_id}/_cancel	tasks.cancel.1	1.0	unverified	-
-POST /_template/{name}	indices.put_template.0	1.0	unverified	-
+POST /_template/{name}	indices.put_template.0	1.0	partial	benchmarks/older-templates.mjs
 POST /_tier/_cancel/{index}	indices.tier_cancel.0	3.7	unverified	-
 POST /_update_by_query/{task_id}/_rethrottle	update_by_query_rethrottle.0	1.0	unverified	-
 POST /_upgrade	indices.upgrade.0	1.0	unverified	-
@@ -760,7 +760,7 @@ PUT /_settings	indices.put_settings.0	1.0	unverified	-
 PUT /_snapshot/{repository}	snapshot.create_repository.1	1.0	unverified	-
 PUT /_snapshot/{repository}/{snapshot}	snapshot.create.1	1.0	unverified	-
 PUT /_snapshot/{repository}/{snapshot}/_clone/{target_snapshot}	snapshot.clone.0	1.0	unverified	-
-PUT /_template/{name}	indices.put_template.1	1.0	unverified	-
+PUT /_template/{name}	indices.put_template.1	1.0	partial	benchmarks/older-templates.mjs
 PUT /_wlm/query_group	wlm.create_query_group.0	2.17	unverified	-
 PUT /_wlm/query_group/{name}	wlm.update_query_group.0	2.17	unverified	-
 PUT /_wlm/workload_group	wlm.create_workload_group.0	3.0.0	unverified	-

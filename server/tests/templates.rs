@@ -537,3 +537,123 @@ async fn templates_are_listed_as_rows() {
         assert_eq!(call(&api, "GET", path, "").await.0, 400, "{path}");
     }
 }
+
+#[tokio::test]
+async fn older_templates_stack_below_every_index_template() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let older = |order: i64, pattern: &str, fields: Value| json!({"order":order,"index_patterns":[pattern],"mappings":{"properties":fields}});
+    let kind = |name: &str| json!({"type":name});
+    for method in ["GET", "HEAD", "DELETE"] {
+        assert_eq!(call(&api, method, "/_template/base", "").await.0, 404);
+    }
+    assert_eq!(ok(&api, "GET", "/_template", "").await, json!({}));
+    let base = json!({"index_patterns":["logs-*"],"version":7,"settings":{"number_of_shards":1},"aliases":{},
+        "mappings":{"properties":{"code":kind("long"),"host":kind("keyword")}}});
+    assert_eq!(
+        ok(&api, "PUT", "/_template/base", &base).await,
+        json!({"acknowledged":true})
+    );
+    // The higher order wins, whatever the names and the order of arrival.
+    let top = older(
+        3,
+        "logs-app-*",
+        json!({"code":kind("keyword"),"level":kind("keyword")}),
+    );
+    ok(&api, "POST", "/_template/a-top", &top).await;
+    let under = older(-1, "*", json!({"level":kind("long"),"any":kind("boolean")}));
+    ok(&api, "PUT", "/_template/z-under", &under).await;
+    drop(api);
+    let api = app(dir.path()).unwrap();
+    assert_eq!(
+        ok(&api, "GET", "/_template/base", "").await,
+        json!({"base":{"order":0,"version":7,"index_patterns":["logs-*"],"settings":{},"aliases":{},"mappings":base["mappings"]}})
+    );
+    let all = ok(&api, "GET", "/_template", "").await;
+    assert_eq!(all.as_object().unwrap().len(), 3);
+    ok(&api, "HEAD", "/_template/a-top", "").await;
+    assert_eq!(
+        ok(&api, "GET", "/_cat/templates/base?format=json", "").await,
+        json!([{"name":"base","index_patterns":"[logs-*]","order":"0","version":"7","composed_of":""}])
+    );
+
+    let mapping = async |name: &str| {
+        let found = ok(&api, "GET", &format!("/{name}/_mapping"), "").await;
+        found[name]["mappings"]["properties"].clone()
+    };
+    let doc = json!({"code":"007","host":"a","level":"x","any":true});
+    assert_eq!(call(&api, "PUT", "/logs-app-1/_doc/1", &doc).await.0, 201);
+    assert_eq!(
+        mapping("logs-app-1").await,
+        json!({"code":kind("keyword"),"host":kind("keyword"),"level":kind("keyword"),"any":kind("boolean")})
+    );
+    ok(&api, "PUT", "/logs-web", "").await;
+    assert_eq!(
+        mapping("logs-web").await,
+        json!({"code":kind("long"),"host":kind("keyword"),"level":kind("long"),"any":kind("boolean")})
+    );
+    // One matching index template, even an earlier one, replaces them all.
+    ok(&api, "PUT", NAMED, template("logs-new-*", 0, "keyword")).await;
+    ok(&api, "PUT", "/logs-new-1", "").await;
+    assert_eq!(mapping("logs-new-1").await, json!({"code":kind("keyword")}));
+
+    // Equal orders apply by name.
+    for (name, field) in [("eq-b", "keyword"), ("eq-a", "long")] {
+        let path = format!("/_template/{name}");
+        ok(
+            &api,
+            "PUT",
+            &path,
+            older(5, "tie", json!({"t":kind(field)})),
+        )
+        .await;
+    }
+    ok(&api, "PUT", "/tie", "").await;
+    assert_eq!(mapping("tie").await["t"], kind("keyword"));
+
+    // Each is valid alone. Together they have no meaning.
+    ok(
+        &api,
+        "PUT",
+        "/_template/flat",
+        older(1, "clash", json!({"o":kind("keyword")})),
+    )
+    .await;
+    let nested = json!({"o":{"properties":{"x":kind("long")}}});
+    ok(&api, "PUT", "/_template/deep", older(2, "clash", nested)).await;
+    assert_eq!(call(&api, "PUT", "/clash", "").await.0, 400);
+    assert_eq!(call(&api, "HEAD", "/clash", "").await.0, 404);
+
+    let good = older(1, "x-*", json!({"n":kind("long")}));
+    for (field, value) in [
+        ("order", json!(1.5)),
+        ("order", json!(1_i64 << 31)),
+        ("version", json!("7")),
+        ("settings", json!({"number_of_replicas":2})),
+        ("aliases", json!({"live":{}})),
+        ("mappings", json!({})),
+        ("index_patterns", json!([])),
+        ("index_patterns", json!(["a*b"])),
+        ("priority", json!(1)),
+        ("template", json!({})),
+    ] {
+        let mut bad = good.clone();
+        bad[field] = value;
+        let reply = call(&api, "PUT", "/_template/bad", &bad).await;
+        assert_eq!(reply.0, 400, "{field}: {}", reply.1);
+    }
+    assert_eq!(call(&api, "HEAD", "/_template/bad", "").await.0, 404);
+    assert_eq!(
+        call(&api, "PUT", "/_template/x?create=true", &good).await.0,
+        400
+    );
+    ok(&api, "DELETE", "/_template/a-top", "").await;
+    let gone = call(&api, "DELETE", "/_template/a-top", "").await;
+    assert_eq!(gone.1["error"]["type"], "index_template_missing_exception");
+    ok(&api, "PUT", "/logs-app-2", "").await;
+    assert_eq!(mapping("logs-app-2").await["code"], kind("long"));
+    assert_eq!(mapping("logs-app-1").await["code"], kind("keyword"));
+    drop(api);
+    std::fs::write(dir.path().join(".legacy-templates.json"), b"{}x").unwrap();
+    assert!(app(dir.path()).is_err());
+}
