@@ -1122,6 +1122,68 @@ async fn delete_by_query_removes_the_same_documents_on_every_member() {
     assert_eq!((none.0, &none.1["deleted"]), (200, &json!(0)));
 }
 
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// The leader that heard a member confirm entries tells the operator when
+/// that member comes back from an older copy of its directory.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_directory_put_back_from_an_older_copy_is_reported() {
+    let mut group = Group::new(3, 4096);
+    for member in 0..3 {
+        group.start(member);
+    }
+    let lead = group.leader().await;
+    assert_eq!(call(group.api(lead), "PUT", "/items", MAPPING).await.0, 200);
+    group.settled().await;
+    let restored = (0..3).find(|member| *member != lead).unwrap();
+    let id = json!([restored + 1]);
+    group.apps[restored] = None;
+    let old = group.root.path().join("old-copy");
+    copy_tree(&group.data(restored), &old);
+    group.start(restored);
+    group.settled().await;
+    for n in 0..5 {
+        let path = format!("/items/_doc/{n}");
+        let reply = call(group.api(lead), "PUT", &path, r#"{"n":1}"#).await;
+        assert_eq!(reply.0, 201, "{}", reply.1);
+    }
+    group.settled().await;
+    let status = "/_rustsearch/replication";
+    let clean = call(group.api(lead), "GET", status, "").await.1;
+    assert_eq!(
+        (&clean["role"], &clean["rolled_back"]),
+        (&json!("leader"), &json!([]))
+    );
+    group.apps[restored] = None;
+    let current = group.root.path().join("current");
+    fs::rename(group.data(restored), &current).unwrap();
+    fs::rename(&old, group.data(restored)).unwrap();
+    group.start(restored);
+    let mut seen = Value::Null;
+    for _ in 0..600 {
+        seen = call(group.api(lead), "GET", status, "").await.1;
+        if seen["rolled_back"] == id {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(seen["rolled_back"], id, "{seen}");
+    // The other two still accept writes.
+    let reply = call(group.api(lead), "PUT", "/items/_doc/after", r#"{"n":2}"#).await;
+    assert_eq!(reply.0, 201, "{}", reply.1);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn bulk_updates_store_the_same_merged_documents_on_every_member() {
     let mut group = Group::new(3, 4096);

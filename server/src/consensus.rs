@@ -23,6 +23,8 @@ const MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;
 /// A member that knows no voters cannot tell who voted before the entries
 /// it is offered. It starts from a snapshot, which names them.
 pub const NEEDS_STATE: u64 = u64::MAX;
+/// Refusals in a row before a member counts as rolled back.
+const SHORT: u32 = 16;
 
 /// An empty payload is the marker a new leader commits to learn its prefix.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,6 +120,8 @@ struct Progress {
     peer: NodeId,
     next: u64,
     matched: u64,
+    // Refusals in a row by a member whose log ends before what it confirmed.
+    short: u32,
 }
 
 enum Role {
@@ -458,6 +462,7 @@ impl Node {
                     peer,
                     next,
                     matched: 0,
+                    short: 0,
                 })
                 .collect(),
             idle: 0,
@@ -603,12 +608,27 @@ impl Node {
                     peer,
                     next: position.index,
                     matched: 0,
+                    short: 0,
                 });
             }
         }
         self.broadcast();
         self.advance();
         Ok((position, self.finish()))
+    }
+
+    /// Members that miss entries they confirmed to this leader, as happens
+    /// when a directory is put back from an older copy. Only the leader that
+    /// heard the confirmation can tell.
+    pub fn rolled_back(&self) -> Vec<NodeId> {
+        match &self.role {
+            Role::Leader { peers, .. } => peers
+                .iter()
+                .filter(|progress| progress.short >= SHORT)
+                .map(|progress| progress.peer)
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Handle one message from another member of the group.
@@ -838,6 +858,7 @@ impl Node {
         let behind = match matched {
             Some(index) if index <= last => {
                 progress.matched = progress.matched.max(index);
+                progress.short = 0;
                 progress.next = progress.next.max(index + 1);
                 progress.next <= last
             }
@@ -850,7 +871,13 @@ impl Node {
             None => {
                 let retry = (progress.next - 1).min(hint + 1);
                 progress.next = retry.max(progress.matched + 1);
-                true
+                // A late refusal from before the confirmation looks the
+                // same once, but not many times in a row.
+                if hint < progress.matched {
+                    progress.short = progress.short.saturating_add(1);
+                }
+                // From then on only heartbeats ask again.
+                progress.short < SHORT
             }
         };
         let progress = *progress;

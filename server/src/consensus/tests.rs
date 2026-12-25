@@ -842,6 +842,108 @@ fn a_member_behind_a_dropped_prefix_adopts_the_applied_state() {
     assert_eq!(cluster.acknowledged.len(), 6);
 }
 
+/// A directory put back from an older copy forgets entries its member
+/// confirmed. The leader must notice, without a flood of messages, and must
+/// not count that member for anything it did not confirm again.
+#[test]
+fn a_member_that_lost_confirmed_entries_is_reported() {
+    let mut cluster = Cluster::new(3, 11);
+    cluster.settle();
+    let lead = cluster.nodes.iter().find(|n| n.is_leader()).unwrap().id;
+    let others: Vec<_> = cluster
+        .members
+        .iter()
+        .copied()
+        .filter(|m| *m != lead)
+        .collect();
+    let (restored, second) = (others[0], others[1]);
+    cluster.propose(lead);
+    cluster.settle();
+    let copy = cluster.disks[Cluster::slot(restored)].clone();
+    for _ in 0..5 {
+        cluster.propose(lead);
+        cluster.drain();
+    }
+    cluster.settle();
+    let current = cluster.disks[Cluster::slot(restored)].clone();
+    let steps = |cluster: &mut Cluster| {
+        // Bounded, because a resend without progress never ends by itself.
+        let mut delivered = 0;
+        for _ in 0..60 {
+            cluster.tick(lead);
+            for _ in 0..200 {
+                if cluster.wire.is_empty() {
+                    break;
+                }
+                cluster.deliver(0);
+                delivered += 1;
+            }
+        }
+        delivered
+    };
+    let reported = |cluster: &Cluster| cluster.nodes[Cluster::slot(lead)].rolled_back();
+    assert!(reported(&cluster).is_empty());
+    cluster.disks[Cluster::slot(restored)] = copy;
+    cluster.restart(restored);
+    let delivered = steps(&mut cluster);
+    assert!(
+        delivered < 400,
+        "{delivered} messages to a member it cannot help"
+    );
+    assert_eq!(reported(&cluster), [restored]);
+    // Without the second member its silence must not commit anything.
+    cluster.isolate(&[second]);
+    let before = cluster.nodes[Cluster::slot(lead)].commit();
+    cluster.propose(lead);
+    steps(&mut cluster);
+    assert_eq!(cluster.nodes[Cluster::slot(lead)].commit(), before);
+    // The current directory clears the report and helps again.
+    cluster.disks[Cluster::slot(restored)] = current;
+    cluster.restart(restored);
+    steps(&mut cluster);
+    assert!(reported(&cluster).is_empty());
+    assert!(cluster.nodes[Cluster::slot(lead)].commit() > before);
+}
+
+/// A member that is merely behind also refuses, but never confirmed what it
+/// misses. It must keep getting entries and must not be reported.
+#[test]
+fn a_member_that_is_only_behind_is_not_reported() {
+    let log = (0..40)
+        .map(|n| Entry {
+            term: 1,
+            payload: vec![n],
+        })
+        .collect();
+    let hard = Hard {
+        term: 1,
+        vote: None,
+    };
+    let mut node = Node::restore(1, &[1, 2, 3], hard, ZERO, log, 0, 1).unwrap();
+    while node.hard().term == 1 {
+        node.tick();
+    }
+    let term = node.hard().term;
+    node.step(
+        3,
+        Message::Vote {
+            term,
+            granted: true,
+        },
+    );
+    assert!(node.is_leader());
+    for hint in (0..40).rev() {
+        let refusal = Message::Appended {
+            term,
+            matched: None,
+            hint,
+        };
+        let ready = node.step(2, refusal);
+        assert_eq!(ready.messages.len(), 1, "no entries offered at {hint}");
+        assert!(node.rolled_back().is_empty(), "reported at {hint}");
+    }
+}
+
 #[test]
 fn membership_changes_never_break_agreement() {
     let (mut changes, mut joined, mut acknowledged, mut resets, mut largest) = (0, 0, 0, 0, 0);

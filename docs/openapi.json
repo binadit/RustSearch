@@ -11530,6 +11530,15 @@
                   "minimum": 1,
                   "maximum": 255
                 }
+              },
+              "rolled_back": {
+                "type": "array",
+                "description": "On a leader, members that miss entries they confirmed to it, as after restoring a directory from an older copy. Replace them under a new id.",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 255
+                }
               }
             },
             "additionalProperties": false,
@@ -11546,6 +11555,7 @@
               "members",
               "voter",
               "rejected",
+              "rolled_back",
               "error"
             ]
           }

@@ -433,6 +433,8 @@ struct Shared {
     // and the members whose latest connection presented a wrong one.
     seen: BTreeMap<NodeId, String>,
     rejected: std::collections::BTreeSet<NodeId>,
+    // Members that miss entries they confirmed to this leader.
+    rolled_back: Vec<NodeId>,
 }
 
 /// One step of a membership change.
@@ -694,6 +696,7 @@ impl Handle {
             "members": members,
             "voter": shared.roster.find(self.id).is_some(),
             "rejected": rejected,
+            "rolled_back": shared.rolled_back,
             "error": shared.failed,
         })
     }
@@ -1637,6 +1640,15 @@ impl Runner {
             shared.last = self.node.last_index();
             shared.base = self.node.base().index;
             shared.adopted = self.adopted;
+            let rolled_back = self.node.rolled_back();
+            for id in &rolled_back {
+                if !shared.rolled_back.contains(id) {
+                    eprintln!(
+                        "RustSearch cluster member {id} lost entries it confirmed, as after restoring its directory from a copy. Remove it and add a member with a new id"
+                    );
+                }
+            }
+            shared.rolled_back = rolled_back;
             shared.pending = pending;
             if shared.roster != self.effective {
                 shared.roster = self.effective.clone();

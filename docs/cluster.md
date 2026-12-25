@@ -75,7 +75,8 @@ The leader logs the identity of the first process it hears under each member ID.
 This matters when a member loses its disk. Started again on an empty directory it has forgotten its vote and its log. If its vote counted, it could help elect a leader that lacks acknowledged writes. The group ignores it instead and lists it under `rejected`. [Replace it](#replace-a-lost-member) by a member with a new ID.
 
 - Never start a member on an empty directory to get it back under its old ID. Do not rely on the group to refuse it: before a member is seated, nothing tells its first process from a second one.
-- A directory restored from an older copy keeps its identity. The group cannot tell that it lost entries it confirmed. Never restore a member's directory from a copy.
+- A directory restored from an older copy keeps its identity but lost entries it confirmed, and perhaps a vote. Never restore a member's directory from a copy. The leader that heard those confirmations lists such a member under `rolled_back`, reports it on stderr, sends it no entries and does not count it for new writes. [Replace it](#replace-a-lost-member). If the current directory still exists, starting that one again clears the report.
+- Only that leader can tell. When it is gone or has lost the lead, the restored member looks like one that is merely behind. It then receives what it misses, but its vote may already have helped to elect a leader without the lost entries.
 - Deleting `.cluster-identity` makes the member a stranger to its own group.
 
 ## What a group accepts
@@ -96,6 +97,7 @@ Send writes to the leader. `GET /_rustsearch/replication` on any member reports 
 | members | The members as this one knows them, including a change that is logged but not confirmed. `seated` tells whether the group recorded the member's identity. |
 | voter | False on a member that was removed, and on a new one until it adopted the group's state. |
 | rejected | Members whose latest connection to this one presented a wrong identity. Each member reports only what it saw itself. |
+| rolled_back | On a leader, members that miss entries they confirmed to it. [Replace them](#a-member-is-its-directory). |
 | error | True after the member stopped applying its log. Restart it. |
 
 The leader accepts:
@@ -218,7 +220,7 @@ To fill an empty group from a snapshot, see the [group restore drill](restore-dr
 ## Limits
 
 - Members change one at a time and only through a leader with a majority. A group that lost its majority for good cannot be repaired in place. There is no forced change. What a remaining member holds can be [copied into a new group](shards.md#rescue-an-index-from-a-group-without-a-majority), possibly without the last acknowledged writes.
-- A member that returns from an older copy of its directory is not detected.
+- A member that returns from an older copy of its directory is [detected only by the leader](#a-member-is-its-directory) that heard it confirm the missing entries.
 - A new member is a voter from the moment the change is logged, before it holds any data. Until it caught up, the group tolerates one failure less than its size suggests.
 - State transfer copies the whole catalog and needs free disk for it twice on the receiver.
 - All addresses are loopback. Peer traffic is encrypted only with `tls`, and client traffic only with `--tls-cert`.
@@ -245,8 +247,10 @@ The same file replaces a lost member in a running group. The leader refuses a ch
 
 A second test loses a member's directory after a write that only this member and the leader confirmed. Started again on an empty directory with its old file, it and the member that missed the write stay without a leader for four seconds and refuse writes. With the old leader back the write is still there. Asking to join under the old ID gets no state either, also once the leader has dropped the entries it would need.
 
+A third test puts a follower's directory back from a copy made five writes earlier. The leader reports that member and the other two still accept writes. In the consensus model the same step first made the leader resend one message without end: 11800 messages in 60 ticks. The model now also requires that the member's silence commits nothing and that its current directory clears the report. A member that is only behind must not be reported. Deliberate defects that kept resending, never cleared the report, forgot the confirmation or counted every refusal each made a test fail.
+
 `node benchmarks/cluster-replace.mjs target/debug/rustsearch` runs the replacement between processes with three concurrent writers. It deletes a follower's directory, removes that member, adds member 4 and kills it four times at random moments while it joins. It then stops the leader, removes it, adds member 5 and starts the removed leader again next to the group. At the end the three members hold identical documents and revisions, every acknowledged write and no refused one, before and after a restart of all three.
 
 Deliberate defects in a scratch build: accepting a wrong identity, sending state to a member with a wrong identity, forgetting seats on a change of members, letting a later identity replace a seat, allowing a spent ID, not storing the identity, not storing the adopted members and ignoring the file's addresses each made a test or a probe fail. Not storing an applied change made the replacement probe fail after the restart. Two more went unnoticed, because another rule covers them: a leader that tries to remove itself is also refused by the consensus model, and remembering an earlier identity after a rejection only matters to a leader process that heard both.
 
-Not tested: separate hosts, real networks, power loss, disk faults, a full disk during a transfer, clock steps, large catalogs, groups of five or seven processes, mixed versions, a change of members during a partition between processes and a member restored from a copy of its directory.
+Not tested: separate hosts, real networks, power loss, disk faults, a full disk during a transfer, clock steps, large catalogs, groups of five or seven processes, mixed versions, a change of members during a partition between processes and a member restored from a copy of its directory while the group has no leader or a new one.
