@@ -211,6 +211,35 @@ async fn statistics_search_targets_and_caches_name_every_index_once() {
     assert_eq!(all["indices"].as_object().unwrap().len(), 2);
     assert_eq!(all["_all"]["total"]["store"]["size_in_bytes"], sum);
     assert_eq!(all["_all"]["total"]["docs"], docs["_all"]["total"]["docs"]);
+    let mut node = call(&api, "GET", "/_nodes/stats", "").await.1;
+    let mut cluster = call(&api, "GET", "/_cluster/stats", "").await.1;
+    for stamp in [
+        node["nodes"]["local"]["timestamp"].take(),
+        cluster["timestamp"].take(),
+    ] {
+        assert!(stamp.as_u64().unwrap() > 1_700_000_000_000);
+    }
+    let one = json!({"total":1,"successful":1,"failed":0});
+    let known = call(&api, "GET", "/_nodes", "").await.1;
+    assert_eq!(
+        node,
+        json!({"_nodes":one,"cluster_name":known["cluster_name"],"nodes":{"local":{
+            "timestamp":null,"name":known["nodes"]["local"]["name"],"roles":known["nodes"]["local"]["roles"],
+            "indices":all["_all"]["total"]}}})
+    );
+    assert_eq!(
+        cluster,
+        json!({"_nodes":one,"cluster_name":known["cluster_name"],"timestamp":null,"status":"green",
+            "indices":{"count":2,"shards":{"total":2,"primaries":2,"replication":0.0},
+                "docs":all["_all"]["total"]["docs"],"store":all["_all"]["total"]["store"]},
+            "nodes":{"count":{"total":1},"versions":[known["nodes"]["local"]["version"]]}})
+    );
+    for path in [
+        "/_nodes/stats?level=shards",
+        "/_cluster/stats?flat_settings=true",
+    ] {
+        assert_eq!(call(&api, "GET", path, "").await.0, 400, "{path}");
+    }
     for name in ["b", "live"] {
         let one = call(&api, "GET", &format!("/{name}/_stats"), "").await.1;
         assert_eq!(one["indices"], json!({"b":all["indices"]["b"]}));
@@ -250,7 +279,7 @@ async fn statistics_search_targets_and_caches_name_every_index_once() {
     }
     for (method, path, body, status) in [
         ("GET", "/none/_stats", "", 404),
-        ("GET", "/none/_search_shards", "", 404),
+        ("GET", "/none/_search_shards", "", 200),
         ("POST", "/none/_cache/clear", "", 404),
         ("GET", "/a,b/_stats", "", 400),
         ("GET", "/_stats?level=shards", "", 400),

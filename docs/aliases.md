@@ -39,7 +39,7 @@ The index, the alias or both can come from the body instead. The path stays auth
 | `PUT` or `POST /_alias/{name}` and `/_aliases/{name}` | `{"index":"catalog-v1"}` |
 | `PUT /{index}/_alias` and `/{index}/_aliases` | `{"alias":"current"}` |
 
-Each may add `is_write_index`. These seven forms still await a comparison with OpenSearch.
+Each may add `is_write_index`. A probe of these seven forms passed on RustSearch and OpenSearch 3.9.0 on 25 December 2026.
 
 Each request allows at most 1 KiB, both on the wire and after gzip decoding. Query options, Origin headers, patterns, routing, filters and body overrides of either name are rejected. Only the local writer accepts changes. A request to attach a second target fails without changing the existing binding. To switch targets atomically, use one batch as shown below.
 

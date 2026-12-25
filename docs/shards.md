@@ -24,6 +24,7 @@ rustsearch --route route.txt --bind 127.0.0.1:19200
 - Every address is a distinct loopback address with a fixed port.
 - `--route` takes only `--bind`, `--tls-cert` and `--tls-key`. A router has no data directory and no auth file.
 - The file is read once at start. Restart the router after a member was [replaced](cluster.md#replace-a-lost-member).
+- A line `remote NAME ADDRESS...` names [another cluster](#search-other-clusters) for searches and counts.
 - A line `tls-ca FILE` makes the router use [HTTPS to all members](tls.md#a-write-group-and-its-router).
 - Several routers can serve the same shards. They share nothing.
 
@@ -159,6 +160,30 @@ Use it only when the missing members cannot return. Stop what is left of them fi
 - `PUT /{index}` on a set of shards where some already hold the index creates it on the others and compares the mappings of all shards. Equal mappings answer 200, so that a repeat finishes a partial creation. Different mappings answer 502 `shards_disagree`: delete the index through the router and create it again. A repeated `DELETE /{index}` finishes a partial removal in the same way.
 - A write is one shard's write. There is no transaction across shards: a bulk request, a delete by query or an update by query can succeed on one shard and fail on another. After any answer but 200 to an update by query, read the documents before you repeat an increment.
 - The router never repeats a write that a member received.
+
+## Search other clusters
+
+A route file can name up to 16 other clusters, each with 1 to 7 addresses: its router, one server or the members of one write group.
+
+```text
+shard 0 127.0.0.1:19201
+shard 1 127.0.0.1:19211
+remote eu 127.0.0.1:19300
+```
+
+`POST /items,eu:items/_search` then searches the `items` index of this router and that of `eu` in one request. `_count` takes the same names.
+
+- Name 1 to 16 indexes, each as `INDEX` for the shards of this router or `NAME:INDEX` for a remote. Patterns and repeated names return 400. An unknown remote returns 404 `no_such_remote_cluster_exception`.
+- Hits of a remote carry its name in `_index`, such as `eu:items`. An answer that involved a remote has `_clusters` with the number of clusters.
+- Merging works as for [shards](#merged-searches). Two clusters can hold the same ID. Both hits are returned, in the order of `_index` when the rest is equal.
+- `search_after` needs a request for one index, because a cursor of a value and an ID would pass over an equal ID in another cluster. Use `from` and `size` up to 10000 hits otherwise.
+- [Aggregations](#merged-aggregations) work as over shards, with one exception: a `cardinality` child under `terms` needs the values themselves. A remote that is one server or group gives them, a remote router refuses with 400.
+- **The router sends the caller's `Authorization` header to every remote that the request names.** Name only clusters that may see those tokens. Each cluster checks the token against its own grants, and nothing is shared between them.
+- The answer is complete or it is an error. A missing index, a refused token or another refusal by a remote is passed on with the name of the remote in `error.cluster`. A remote without a complete answer gives 503 `remote_cluster_unavailable`. There is no `skip_unavailable`.
+- Only `_search` without URL options and `_count` reach a remote. Documents, bulk requests, scroll, point in time and index changes return 400 for these names.
+- A `tls-ca` line applies to the remotes as well.
+
+`node benchmarks/remote-search.mjs target/debug/rustsearch` starts three clusters on loopback and compares 30 sorted pages, 5 counts and 6 aggregations with one server that holds the same documents. It also covers equal IDs, refused names, different grants per cluster, a stopped remote and certificates of another authority. It has not run between hosts and has not been compared with OpenSearch.
 
 ## Point in time
 

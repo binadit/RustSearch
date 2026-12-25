@@ -1158,6 +1158,8 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .route("/_cat/segments", get(layout::handle))
         .route("/_cat/segments/{index}", get(layout::handle))
         .route("/_stats", get(inventory::handle))
+        .route("/_nodes/stats", get(inventory::handle))
+        .route("/_cluster/stats", get(inventory::handle))
         .route("/{index}/_stats", get(inventory::handle))
         .route(
             "/_search_shards",

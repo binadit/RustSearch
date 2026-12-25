@@ -34,7 +34,7 @@ Clients and management tools ask for these before they do anything else. All nee
 | `GET /_cluster/pending_tasks` | `{"tasks":[]}` |
 | `GET /_cluster/settings` | `{"persistent":{},"transient":{}}` |
 
-They describe the server that answers. In a [write group](cluster.md) that is not the leader or the whole group: read `GET /_rustsearch/replication` instead. There are no columns for an address, memory, processor use or load, and asking for one returns 400. The last three lines are empty because RustSearch loads no plugins, queues no cluster tasks and has no settings that change for the whole server at run time. `PUT /_cluster/settings` is not supported. [Admission](admission.md) reports requests that wait. These seven have run on RustSearch only. A comparison with OpenSearch is still to be done.
+They describe the server that answers. In a [write group](cluster.md) that is not the leader or the whole group: read `GET /_rustsearch/replication` instead. There are no columns for an address, memory, processor use or load, and asking for one returns 400. The last three lines are empty because RustSearch loads no plugins, queues no cluster tasks and has no settings that change for the whole server at run time. `PUT /_cluster/settings` is not supported. [Admission](admission.md) reports requests that wait. The probe of these seven passed on RustSearch and OpenSearch 3.9.0 on 25 December 2026.
 
 ## Health of one index
 

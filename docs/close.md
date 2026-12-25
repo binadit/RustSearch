@@ -29,4 +29,4 @@ Both requests need admin access, one exact index name, no options and no body. R
 
 Versions without this feature do not know the mark and open the index at startup. They refuse to start with more than 32 indexes, closed ones included.
 
-`node benchmarks/closed.mjs PORT` checks this on a disposable server. It has run on RustSearch only. A comparison with OpenSearch is still to be done.
+`node benchmarks/closed.mjs PORT` checks this on a disposable server. It passed on RustSearch and OpenSearch 3.9.0 on 25 December 2026.

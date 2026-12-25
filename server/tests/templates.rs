@@ -547,6 +547,7 @@ async fn older_templates_stack_below_every_index_template() {
     for method in ["GET", "HEAD", "DELETE"] {
         assert_eq!(call(&api, method, "/_template/base", "").await.0, 404);
     }
+    assert_eq!(call(&api, "GET", "/_template/base", "").await.1, json!({}));
     assert_eq!(ok(&api, "GET", "/_template", "").await, json!({}));
     let base = json!({"index_patterns":["logs-*"],"version":7,"settings":{"number_of_shards":1},"aliases":{},
         "mappings":{"properties":{"code":kind("long"),"host":kind("keyword")}}});

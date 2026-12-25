@@ -251,7 +251,7 @@ async fn look(
         })
         .await,
     )?;
-    let (total, hits, _) = merge_hits(&replies, &order, 0, size)?;
+    let (total, hits, _) = merge_hits(&replies, &[], &order, 0, size)?;
     let shards = parts.len();
     Ok(json!({
         "took": start.elapsed().as_millis() as u64,

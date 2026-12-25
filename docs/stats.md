@@ -43,6 +43,8 @@ and accept no body.
 | Request | Answer |
 | --- | --- |
 | `GET /_stats`, `GET /{index}/_stats` | The counts above plus `store.size_in_bytes` |
+| `GET /_nodes/stats` | `docs` and `store` over all indexes, for the one node `local` |
+| `GET /_cluster/stats` | The same totals with the number of indexes and shards, the status and the version |
 | `GET` or `POST /_search_shards`, `/{index}/_search_shards` | One started primary shard per physical index, on the node `local` |
 | `POST /_cache/clear`, `/{index}/_cache/clear` | The number of indexes in `_shards` |
 
@@ -50,13 +52,18 @@ and accept no body.
   [segment inventory](segments.md). It is not disk use. The other sections of
   OpenSearch, such as indexing, search and merge counters, are absent
   because RustSearch does not keep them.
+- Both totals describe the server that answers, also in a write group. Sections
+  about the process, memory, disks and thread pools are absent, so a monitor
+  must not read a missing section as zero.
+- `_search_shards` for an unknown name gives three empty sections, as in
+  OpenSearch. The other routes return 404.
 - There is no cache of queries, requests or field data. Clearing one
   succeeds and changes nothing. The booleans `query`, `request`,
   `fielddata` and `file` are accepted.
 - All other options return 400, among them `level`, `routing` and `slice`.
 
-These eight have run on RustSearch only. `node benchmarks/inventory.mjs PORT`
-checks them, and a comparison with OpenSearch is still to be done.
+`node benchmarks/inventory.mjs PORT` checks these ten. It passed on
+RustSearch and OpenSearch 3.9.0 on 25 December 2026.
 
 To compare disposable loopback instances without authentication, run
 `node benchmarks/stats.mjs 19264 19263`. The probe creates one random index

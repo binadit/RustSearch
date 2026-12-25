@@ -16180,7 +16180,7 @@
         "operationId": "getSearchShards",
         "summary": "Tell where a search goes (main only)",
         "x-required-grant": "admin",
-        "description": "Admin only. No options or body. Every index is one started primary shard on this server.",
+        "description": "Admin only. No options or body. Every index is one started primary shard on this server. An unknown name gives three empty sections.",
         "responses": {
           "200": {
             "description": "Success",
@@ -16209,9 +16209,6 @@
           },
           "406": {
             "$ref": "#/components/responses/Error406"
-          },
-          "404": {
-            "$ref": "#/components/responses/Error404"
           }
         },
         "parameters": [
@@ -16227,7 +16224,7 @@
         "operationId": "postSearchShards",
         "summary": "Tell where a search goes (main only)",
         "x-required-grant": "admin",
-        "description": "Admin only. No options or body. Every index is one started primary shard on this server.",
+        "description": "Admin only. No options or body. Every index is one started primary shard on this server. An unknown name gives three empty sections.",
         "responses": {
           "200": {
             "description": "Success",
@@ -16256,9 +16253,6 @@
           },
           "406": {
             "$ref": "#/components/responses/Error406"
-          },
-          "404": {
-            "$ref": "#/components/responses/Error404"
           }
         },
         "parameters": [
@@ -16468,7 +16462,15 @@
             "$ref": "#/components/responses/Error403"
           },
           "404": {
-            "$ref": "#/components/responses/Error404"
+            "description": "No template has this name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "maxProperties": 0
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -16715,6 +16717,92 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_nodes/stats": {
+      "get": {
+        "operationId": "getNodeStats",
+        "summary": "Read documents and sizes held by the server (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. No options. Describes the server that answers. Sizes are logical bytes of the searchable segments. Sections about processes, memory, disks and counters are absent.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cluster/stats": {
+      "get": {
+        "operationId": "getClusterStats",
+        "summary": "Read totals over all local indexes (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. No options. Describes the server that answers. Sizes are logical bytes of the searchable segments. Sections about processes, memory, disks and counters are absent.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
           },
           "406": {
             "$ref": "#/components/responses/Error406"
@@ -25987,9 +26075,6 @@
         "properties": {
           "nodes": {
             "type": "object",
-            "required": [
-              "local"
-            ],
             "additionalProperties": false,
             "properties": {
               "local": {
@@ -26159,6 +26244,262 @@
             "aliases": {
               "type": "object",
               "maxProperties": 0
+            }
+          }
+        }
+      },
+      "NodeStats": {
+        "type": "object",
+        "required": [
+          "_nodes",
+          "cluster_name",
+          "nodes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "_nodes": {
+            "type": "object",
+            "required": [
+              "total",
+              "successful",
+              "failed"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "total": {
+                "const": 1
+              },
+              "successful": {
+                "const": 1
+              },
+              "failed": {
+                "const": 0
+              }
+            }
+          },
+          "cluster_name": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "object",
+            "required": [
+              "local"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "local": {
+                "type": "object",
+                "required": [
+                  "timestamp",
+                  "name",
+                  "roles",
+                  "indices"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "timestamp": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Milliseconds since 1970."
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "roles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "indices": {
+                    "type": "object",
+                    "required": [
+                      "docs",
+                      "store"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "docs": {
+                        "type": "object",
+                        "required": [
+                          "count",
+                          "deleted"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "count": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "deleted": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "store": {
+                        "type": "object",
+                        "required": [
+                          "size_in_bytes"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "size_in_bytes": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Logical bytes of the searchable segments, not disk use."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "ClusterStats": {
+        "type": "object",
+        "required": [
+          "_nodes",
+          "cluster_name",
+          "timestamp",
+          "status",
+          "indices",
+          "nodes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "_nodes": {
+            "type": "object",
+            "required": [
+              "total",
+              "successful",
+              "failed"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "total": {
+                "const": 1
+              },
+              "successful": {
+                "const": 1
+              },
+              "failed": {
+                "const": 0
+              }
+            }
+          },
+          "cluster_name": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Milliseconds since 1970."
+          },
+          "status": {
+            "const": "green"
+          },
+          "indices": {
+            "type": "object",
+            "required": [
+              "count",
+              "shards",
+              "docs",
+              "store"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "shards": {
+                "type": "object",
+                "required": [
+                  "total",
+                  "primaries",
+                  "replication"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "primaries": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "replication": {
+                    "const": 0
+                  }
+                }
+              },
+              "docs": {
+                "type": "object",
+                "required": [
+                  "count",
+                  "deleted"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "deleted": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "store": {
+                "type": "object",
+                "required": [
+                  "size_in_bytes"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "size_in_bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Logical bytes of the searchable segments, not disk use."
+                  }
+                }
+              }
+            }
+          },
+          "nodes": {
+            "type": "object",
+            "required": [
+              "count",
+              "versions"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "count": {
+                "type": "object",
+                "required": [
+                  "total"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "total": {
+                    "const": 1
+                  }
+                }
+              },
+              "versions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "maxItems": 1
+              }
             }
           }
         }

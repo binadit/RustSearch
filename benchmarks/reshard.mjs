@@ -115,7 +115,8 @@ for (let at = 0; at < TOTAL; at += 500) {
 const large = Array.from({length: 100}, (_, n) => `large-${n}`).filter(id => shardOf(id, 2) === 0).slice(0, 20);
 for (const id of large) {
   ids.push(id);
-  assert.equal((await call(from.port, 'PUT', `/items/_doc/${id}`, {n: 7, code: 'x', blob: 'b b b b b '.repeat(90000)})).status, 201);
+  const reply = await call(from.port, 'PUT', `/items/_doc/${id}`, {n: 7, code: 'x', blob: 'b b b b b '.repeat(90000)});
+  assert.equal(reply.status, 201, reply.body?.error?.type);
 }
 // Higher versions, and deleted documents that must stay away.
 for (let n = 1; n < 20; n++) for (let round = 0; round < n % 4; round++) {

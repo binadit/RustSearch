@@ -63,4 +63,4 @@ A text value cannot end the JSON string around it, so quotes in user input stay 
 
 ## Check
 
-`node benchmarks/search-template.mjs PORT` runs six searches as a stored template, an inline template, a rendered body and in both multi-search routes, and compares the document IDs with a list made by hand. It also compares 12 renderings. It creates and removes one random index and one random template. A comparison with OpenSearch is still to be done.
+`node benchmarks/search-template.mjs PORT` runs six searches as a stored template, an inline template, a rendered body and in both multi-search routes, and compares the document IDs with a list made by hand. It also compares 12 renderings. It creates and removes one random index and one random template. It passed on RustSearch and OpenSearch 3.9.0 on 25 December 2026.

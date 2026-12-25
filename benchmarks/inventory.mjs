@@ -14,7 +14,8 @@ for (const port of ports) {
     assert.equal(response.status, status, `${method} ${path} returned ${response.status}`);
     return response.json();
   }
-  for (const [method, path] of [['GET', '/_stats'], ['GET', '/_search_shards'], ['POST', '/_cache/clear']]) {
+  assert.deepEqual(await call('GET', base + '/_search_shards'), {nodes: {}, indices: {}, shards: []});
+  for (const [method, path] of [['GET', '/_stats'], ['POST', '/_cache/clear']]) {
     assert.equal((await call(method, base + path, 404)).error.type, 'index_not_found_exception');
   }
   await call('PUT', base, 200, JSON.stringify({settings: {number_of_shards: 1, number_of_replicas: 0}, mappings: {properties: {n: {type: 'long'}}}}));
@@ -32,6 +33,18 @@ for (const port of ports) {
       assert.equal(stats.store.size_in_bytes, one._all[kind].store.size_in_bytes);
       assert.equal(all.indices[name][kind].docs.count, 50);
       assert.ok(all._all[kind].docs.count >= 50);
+    }
+    const {_nodes: heard, nodes: [node, ...others], stamp} = await call('GET', '/_nodes/stats')
+      .then(({_nodes, nodes}) => ({_nodes, nodes: Object.values(nodes), stamp: Object.values(nodes)[0].timestamp}));
+    assert.deepEqual([heard.total, heard.failed, others.length], [1, 0, 0]);
+    assert.ok(Math.abs(stamp - Date.now()) < 600000 && typeof node.name === 'string' && node.roles.includes('data'));
+    const {indices: held, nodes, status, timestamp} = await call('GET', '/_cluster/stats');
+    assert.ok(['green', 'yellow'].includes(status) && Math.abs(timestamp - Date.now()) < 600000);
+    assert.ok(held.count >= 1 && held.shards.primaries >= held.count);
+    assert.deepEqual([nodes.count.total, nodes.versions.length], [1, 1]);
+    for (const section of [node.indices, held]) {
+      assert.ok(section.docs.count >= 50 && Number.isSafeInteger(section.docs.deleted));
+      assert.ok(section.store.size_in_bytes >= one._all.total.store.size_in_bytes);
     }
     for (const method of ['GET', 'POST']) {
       const {nodes, indices, shards} = await call(method, base + '/_search_shards');

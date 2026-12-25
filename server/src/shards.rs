@@ -5,6 +5,7 @@
 //! which decide. Nothing a request carries is logged.
 mod aggs;
 mod pit;
+mod remote;
 
 use axum::{
     Router,
@@ -94,15 +95,18 @@ struct Shard {
 
 struct Plan {
     shards: Vec<Shard>,
+    /// Other clusters that searches and counts can name.
+    remotes: Vec<remote::Remote>,
     /// The authority that vouches for the members' certificates.
     authority: Option<String>,
 }
 
 impl Plan {
     /// `shard N ADDRESS ADDRESS ...` per line, numbered from 0 without gaps,
-    /// and optionally one `tls-ca FILE`.
+    /// and optionally one `tls-ca FILE` and lines of `remote NAME ADDRESS ...`.
     fn parse(text: &str) -> Result<Self, Failure> {
         let mut shards = Vec::new();
+        let mut remotes: Vec<remote::Remote> = Vec::new();
         let mut seen = HashSet::new();
         let mut authority = None;
         for line in text.lines().map(str::trim) {
@@ -116,22 +120,35 @@ impl Plan {
                 continue;
             }
             let mut words = line.split_ascii_whitespace();
-            if words.next() != Some("shard") {
-                return Err("expected lines of: shard NUMBER ADDRESS...".into());
-            }
-            let number: usize = words
-                .next()
-                .and_then(|n| n.parse().ok())
-                .ok_or("expected a shard number")?;
-            if number != shards.len() {
-                return Err("shards must be numbered from 0 without gaps".into());
-            }
+            let name = match (words.next(), words.next()) {
+                (Some("shard"), number) => {
+                    let number: usize = number
+                        .and_then(|n| n.parse().ok())
+                        .ok_or("expected a shard number")?;
+                    if number != shards.len() {
+                        return Err("shards must be numbered from 0 without gaps".into());
+                    }
+                    None
+                }
+                (Some("remote"), Some(name)) => {
+                    if !remote::valid(name) || remotes.iter().any(|known| known.name == name) {
+                        return Err("a remote needs its own name of 1 to 64 lowercase letters, digits, - or _".into());
+                    }
+                    Some(name.to_owned())
+                }
+                _ => {
+                    return Err(
+                        "expected lines of: shard NUMBER ADDRESS... or remote NAME ADDRESS..."
+                            .into(),
+                    );
+                }
+            };
             let members = words
                 .map(|word| word.parse::<SocketAddr>())
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| "expected member addresses such as 127.0.0.1:19201")?;
             if members.is_empty() || members.len() > 7 {
-                return Err("a shard has 1 to 7 members".into());
+                return Err("a shard or remote has 1 to 7 addresses".into());
             }
             for member in &members {
                 // The caller's token passes through here.
@@ -142,16 +159,27 @@ impl Plan {
                     return Err("a member address appears twice".into());
                 }
             }
-            shards.push(Shard {
+            let entry = Shard {
                 members,
                 preferred: AtomicUsize::new(0),
                 tls: None,
-            });
+            };
+            match name {
+                None => shards.push(entry),
+                Some(name) => remotes.push(remote::Remote { name, entry }),
+            }
+        }
+        if remotes.len() > 16 {
+            return Err("a route file names at most 16 remotes".into());
         }
         if shards.is_empty() || shards.len() > 64 {
             return Err("a route file names 1 to 64 shards".into());
         }
-        Ok(Self { shards, authority })
+        Ok(Self {
+            shards,
+            remotes,
+            authority,
+        })
     }
 }
 
@@ -929,7 +957,7 @@ fn compare(left: &Value, right: &Value) -> std::cmp::Ordering {
 
 async fn search(
     plan: &Arc<Plan>,
-    index: &str,
+    targets: &[remote::Target],
     request: Arc<Incoming>,
     start: Instant,
 ) -> Result<Response, Response> {
@@ -969,6 +997,12 @@ async fn search(
     if from != 0 && (keyed || fields.contains_key("search_after")) {
         return Err(invalid("cursor requires a long field and from=0"));
     }
+    // A cursor of a value and an ID passes over an equal ID elsewhere.
+    if targets.len() > 1 && fields.contains_key("search_after") {
+        return Err(invalid(
+            "search_after needs one index, IDs can repeat between indexes",
+        ));
+    }
     let order = order(fields)?;
     // Every shard returns its own first from+size hits.
     let mut part = fields.clone();
@@ -993,26 +1027,18 @@ async fn search(
         }
     };
     let part = serde_json::to_vec(&part).map_err(|_| lost(Lost::Unsent))?;
-    let target = format!("/{index}/_search");
-    let replies = all(fan_out(
-        plan,
-        &request,
-        Method::POST,
-        target,
-        same_to_all(plan, &part),
-        true,
-        true,
-    )
-    .await)?;
-    uniform(&replies, &[200])?;
-    let (total, page, groups) = merge_hits(&replies, &order, from, size)?;
-    let count = plan.shards.len();
+    let found = remote::ask(plan, &request, targets, "_search", part, true).await?;
+    let (total, page, groups) = merge_hits(&found.replies, &found.labels, &order, from, size)?;
+    let count = found.shards()?;
     let mut out = json!({
         "took": start.elapsed().as_millis() as u64,
         "timed_out": false,
         "_shards": {"total": count, "successful": count, "failed": 0},
         "hits": {"total": {"value": total, "relation": "eq"}, "hits": page},
     });
+    if let Some(clusters) = remote::clusters(targets) {
+        out["_clusters"] = clusters;
+    }
     if let Some(merge) = merge {
         out["aggregations"] = aggs::merge(merge, &groups).map_err(fault)?;
     }
@@ -1020,9 +1046,10 @@ async fn search(
 }
 
 /// Add the totals and put the hits of all shards in one order. Also returns
-/// what each shard aggregated.
+/// what each shard aggregated. A label names the remote a reply came from.
 fn merge_hits(
     replies: &[Reply],
+    labels: &[Option<String>],
     order: &Order,
     from: u64,
     size: u64,
@@ -1030,14 +1057,22 @@ fn merge_hits(
     let mut total = 0u64;
     let mut hits = Vec::new();
     let mut groups = Vec::new();
-    for reply in replies {
+    for (at, reply) in replies.iter().enumerate() {
         let mut body = parsed(reply)?;
         groups.push(body["aggregations"].take());
         total += body["hits"]["total"]["value"]
             .as_u64()
             .ok_or_else(|| lost(Lost::Unknown))?;
         match body["hits"]["hits"].take() {
-            Value::Array(found) => hits.extend(found),
+            Value::Array(mut found) => {
+                if let Some(Some(label)) = labels.get(at) {
+                    for hit in &mut found {
+                        let index = hit["_index"].as_str().ok_or_else(|| lost(Lost::Unknown))?;
+                        hit["_index"] = json!(format!("{label}:{index}"));
+                    }
+                }
+                hits.extend(found);
+            }
             _ => return Err(lost(Lost::Unknown)),
         }
     }
@@ -1057,7 +1092,9 @@ fn merge_hits(
                 .unwrap_or(f64::MIN)
                 .total_cmp(&a["_score"].as_f64().unwrap_or(f64::MIN))
         };
-        primary.then_with(|| a["_id"].as_str().cmp(&b["_id"].as_str()))
+        primary
+            .then_with(|| a["_id"].as_str().cmp(&b["_id"].as_str()))
+            .then_with(|| a["_index"].as_str().cmp(&b["_index"].as_str()))
     });
     let page: Vec<Value> = hits
         .into_iter()
@@ -1077,9 +1114,25 @@ async fn collection(
 ) -> Response {
     let start = Instant::now();
     let run = async {
-        index_name(&index)?;
+        let targets = remote::targets(&plan, &index)?;
         let request = Arc::new(Incoming::new(method.clone(), &headers, query, body)?);
         let shards = plan.shards.len();
+        let read = matches!(method, Method::GET | Method::POST);
+        match action.as_str() {
+            "_count" if read => return remote::count(&plan, &targets, &request).await,
+            // A scroll is opened below. Other URL options are refused.
+            "_search"
+                if read
+                    && !request
+                        .query
+                        .as_deref()
+                        .is_some_and(|query| query.starts_with("scroll=")) =>
+            {
+                return search(&plan, &targets, request, start).await;
+            }
+            _ => index_name(&index)
+                .map_err(|_| invalid("only _search without URL options and _count accept several indexes or a remote cluster"))?,
+        }
         match (action.as_str(), &method) {
             ("_bulk", &Method::POST | &Method::PUT) => bulk(&plan, &index, request, start).await,
             ("_search", &Method::POST | &Method::GET)
@@ -1089,25 +1142,6 @@ async fn collection(
                     .is_some_and(|query| query.starts_with("scroll=")) =>
             {
                 pit::scroll(&plan, &index, request, start).await
-            }
-            ("_search", &Method::POST | &Method::GET) => {
-                search(&plan, &index, request, start).await
-            }
-            ("_count", &Method::POST | &Method::GET) => {
-                request.no_query()?;
-                object(&request.json()?, &["query"])?;
-                let target = format!("/{index}/_count");
-                let bodies = same_to_all(&plan, &request.body);
-                let replies =
-                    all(fan_out(&plan, &request, Method::POST, target, bodies, true, false).await)?;
-                uniform(&replies, &[200])?;
-                let mut count = 0u64;
-                for reply in &replies {
-                    count += parsed(reply)?["count"]
-                        .as_u64()
-                        .ok_or_else(|| lost(Lost::Unknown))?;
-                }
-                Ok(axum::Json(json!({"count":count,"_shards":{"total":shards,"successful":shards,"failed":0}})).into_response())
             }
             ("_mget", &Method::POST | &Method::GET) => {
                 request.no_query()?;
@@ -1254,7 +1288,7 @@ async fn identity(State(plan): State<Arc<Plan>>) -> Response {
         .map(|(number, shard)| json!({"shard": number, "members": shard.members.len()}))
         .collect();
     axum::Json(
-        json!({"name":"rustsearch-router","version":env!("CARGO_PKG_VERSION"),"shards":shards}),
+        json!({"name":"rustsearch-router","version":env!("CARGO_PKG_VERSION"),"shards":shards,"remotes":plan.remotes.len()}),
     )
     .into_response()
 }
@@ -1266,7 +1300,8 @@ pub fn router_app(file: &FsPath) -> Result<Router, Failure> {
     if let Some(name) = &plan.authority {
         let path = file.parent().unwrap_or(FsPath::new("")).join(name);
         let connector = crate::tls::trust(&path)?;
-        for shard in &mut plan.shards {
+        let remotes = plan.remotes.iter_mut().map(|remote| &mut remote.entry);
+        for shard in plan.shards.iter_mut().chain(remotes) {
             shard.tls = Some(connector.clone());
         }
     }
@@ -1366,6 +1401,8 @@ mod tests {
         let plan = Plan::parse(good).unwrap();
         assert_eq!(plan.shards.len(), 2);
         assert_eq!(plan.shards[0].members.len(), 2);
+        let plan = Plan::parse(&format!("remote eu-1 127.0.0.1:19301\n{good}")).unwrap();
+        assert_eq!((plan.shards.len(), plan.remotes.len()), (2, 1));
         for bad in [
             "",
             "shard 1 127.0.0.1:19201",
@@ -1378,6 +1415,13 @@ mod tests {
             "shard 0 127.0.0.1:19201\nshard 1 127.0.0.1:19201",
             "node 0 127.0.0.1:19201",
             "shard zero 127.0.0.1:19201",
+            "remote eu 127.0.0.1:19201",
+            "shard 0 127.0.0.1:19201\nremote eu",
+            "shard 0 127.0.0.1:19201\nremote 127.0.0.1:19202",
+            "shard 0 127.0.0.1:19201\nremote EU 127.0.0.1:19202",
+            "shard 0 127.0.0.1:19201\nremote eu 127.0.0.1:19201",
+            "shard 0 127.0.0.1:19201\nremote eu 192.0.2.1:19202",
+            "shard 0 127.0.0.1:19201\nremote eu 127.0.0.1:19202\nremote eu 127.0.0.1:19203",
         ] {
             assert!(Plan::parse(bad).is_err(), "{bad}");
         }

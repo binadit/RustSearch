@@ -125,7 +125,7 @@ GET /_cluster/settings/_describe	cluster.describe_settings.0	3.10	unverified	-
 GET /_cluster/state	cluster.state.0	1.0	unverified	-
 GET /_cluster/state/{metric}	cluster.state.1	1.0	unverified	-
 GET /_cluster/state/{metric}/{index}	cluster.state.2	1.0	unverified	-
-GET /_cluster/stats	cluster.stats.0	1.0	unverified	-
+GET /_cluster/stats	cluster.stats.0	1.0	partial	benchmarks/inventory.mjs
 GET /_cluster/stats/nodes/{node_id}	cluster.stats.1	1.0	unverified	-
 GET /_cluster/stats/{metric}/nodes/{node_id}	cluster.stats.2	2.18	unverified	-
 GET /_cluster/stats/{metric}/{index_metric}/nodes/{node_id}	cluster.stats.3	2.18	unverified	-
@@ -181,7 +181,7 @@ GET /_msearch/template	msearch_template.0	1.0	partial	benchmarks/search-template
 GET /_mtermvectors	mtermvectors.0	1.0	partial	benchmarks/term-vectors.mjs
 GET /_nodes	nodes.info.0	1.0	partial	benchmarks/parity.mjs
 GET /_nodes/hot_threads	nodes.hot_threads.4	1.0	unverified	-
-GET /_nodes/stats	nodes.stats.0	1.0	unverified	-
+GET /_nodes/stats	nodes.stats.0	1.0	partial	benchmarks/inventory.mjs
 GET /_nodes/stats/{metric}	nodes.stats.1	1.0	unverified	-
 GET /_nodes/stats/{metric}/{index_metric}	nodes.stats.2	1.0	unverified	-
 GET /_nodes/usage	nodes.usage.0	1.0	unverified	-

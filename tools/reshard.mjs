@@ -39,6 +39,8 @@ export function parseRoute(text) {
     if (line === '' || line.startsWith('#')) continue;
     const [word, number, ...members] = line.split(/\s+/);
     if (word === 'tls-ca') stop('this tool speaks plain HTTP and does not support a route file with tls-ca');
+    // Other clusters are for searches only. They hold no shard of the index.
+    if (word === 'remote') continue;
     if (word !== 'shard' || number !== String(shards.length) || members.length < 1 || members.length > 7) stop('invalid route file');
     for (const member of members) {
       const [, port] = /^127\.0\.0\.1:([1-9]\d{0,4})$/.exec(member) ?? [];

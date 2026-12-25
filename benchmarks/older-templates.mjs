@@ -21,7 +21,9 @@ for (const port of ports) {
   const mapping = async name => (await call('GET', `/${prefix}${name}/_mapping`))[prefix + name].mappings.properties;
   const at = name => `/_template/${prefix}${name}`;
   try {
-    for (const method of ['GET', 'HEAD', 'DELETE']) await call(method, at('base'), 404);
+    await call('HEAD', at('base'), 404);
+    assert.deepEqual(await call('GET', at('base'), 404), {});
+    assert.equal((await call('DELETE', at('base'), 404)).error.type, 'index_template_missing_exception');
     const base = older(1, ['logs-*', 'single'], {code: kind('long'), host: kind('keyword')}, {version: 7});
     assert.equal((await call('PUT', at('base'), 200, base)).acknowledged, true);
     await call('PUT', at('a-top'), 200, older(3, ['logs-app-*'], {code: kind('keyword'), level: kind('keyword')}));

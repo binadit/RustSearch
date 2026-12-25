@@ -86,7 +86,7 @@ name are outside this subset.
 
 On main, `POST /_index_template/_simulate` takes a complete index template and answers the same form: the mapping with its components applied, and the stored templates that overlap with it. It refuses with HTTP 400 what storing would refuse, such as an unknown component, an overlap with equal priority or a definition that leaves a data stream without a template. Nothing is stored.
 
-`POST /_index_template/_simulate/{name}` without a body resolves the stored template of that name. With a body it answers for the definition as if it replaced that template. A missing name without a body gives HTTP 400, not 404. Neither route accepts query parameters. Both need admin access. They have run on RustSearch only. A comparison with OpenSearch is still to be done.
+`POST /_index_template/_simulate/{name}` without a body resolves the stored template of that name. With a body it answers for the definition as if it replaced that template. A missing name without a body gives HTTP 400, not 404. Neither route accepts query parameters. Both need admin access. A probe of both passed on RustSearch and OpenSearch 3.9.0 on 25 December 2026.
 
 ## Manage a template
 
@@ -111,7 +111,7 @@ Changes and deletion leave existing index mappings and documents intact. Before 
 [{"name": "orders", "index_patterns": "[orders-*]", "order": "5", "version": null, "composed_of": "[]"}]
 ```
 
-`order` is the priority. `version` is null, because index templates here have none. [Older templates](#older-templates) follow with their own order and version and an empty `composed_of`. Select columns with `h`. An unknown name gives an empty array. Patterns in the name return 400. These rows still await a comparison with OpenSearch.
+`order` is the priority. `version` is null, because index templates here have none. [Older templates](#older-templates) follow with their own order and version and an empty `composed_of`. Select columns with `h`. An unknown name gives an empty array. Patterns in the name return 400. A probe of these rows passed on RustSearch and OpenSearch 3.9.0 on 25 December 2026.
 
 ## Older templates
 
@@ -127,11 +127,11 @@ Older clients and shippers store a template with `PUT /_template/{name}`. On mai
 - `mappings.properties` is required. `settings` accepts what [index creation](settings.md) accepts, one shard and no replicas, and reads back empty. `aliases` must be empty. Other settings return 400, among them the refresh interval that some shippers send. Remove them from the template first.
 - As with index templates, the new index has a strict schema. Include every field that later documents carry.
 - Each template is checked alone. When two that match one name contradict each other, creating that index returns 400.
-- `GET /_template` lists all, `GET`, `HEAD` and `DELETE /_template/{name}` take one exact name. `POST` stores like `PUT`. Query options return 400. At most 64 are stored.
+- `GET /_template` lists all, `GET`, `HEAD` and `DELETE /_template/{name}` take one exact name. As in OpenSearch, `GET` answers an unknown name with 404 and an empty object. `POST` stores like `PUT`. Query options return 400. At most 64 are stored.
 
 Definitions are in `.legacy-templates.json`. Earlier versions ignore that file, so after a downgrade new indexes no longer get these mappings. Data streams need an index template.
 
-`node benchmarks/older-templates.mjs PORT` checks this. The six routes have run on RustSearch only. A comparison with OpenSearch is still to be done.
+`node benchmarks/older-templates.mjs PORT` checks this. It passed on RustSearch and OpenSearch 3.9.0 on 25 December 2026. OpenSearch also stores a template without `mappings` and applies other settings. RustSearch refuses both.
 
 ## Compare with OpenSearch
 

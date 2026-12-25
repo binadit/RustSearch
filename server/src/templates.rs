@@ -537,17 +537,20 @@ impl Templates {
         Ok((id.clone(), t.resolve(&data.components)?))
     }
 
-    fn lookup(&self, kind: Kind, name: Option<&str>) -> Result<Json<Value>> {
+    fn lookup(&self, kind: Kind, name: Option<&str>) -> Result<(StatusCode, Json<Value>)> {
         let data = self.0.read().map_err(|_| ApiError::internal())?;
         if kind == Kind::Legacy {
             let found: serde_json::Map<_, _> = data
                 .entries(kind, name)
                 .map(|(key, item)| (key.clone(), item))
                 .collect();
-            if name.is_some() && found.is_empty() {
-                return Err(kind.missing());
-            }
-            return Ok(Json(Value::Object(found)));
+            // OpenSearch answers an unknown name with 404 and no error.
+            let status = if name.is_some() && found.is_empty() {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::OK
+            };
+            return Ok((status, Json(Value::Object(found))));
         }
         let (plural, singular) = match kind {
             Kind::Index => ("index_templates", "index_template"),
@@ -562,7 +565,7 @@ impl Templates {
         }
         let mut response = json!({});
         response[plural] = Value::Array(rows);
-        Ok(Json(response))
+        Ok((StatusCode::OK, Json(response)))
     }
 }
 
@@ -713,7 +716,7 @@ async fn handle(
     headers: HeaderMap,
     method: Method,
     body: Bytes,
-) -> Result<Json<Value>> {
+) -> Result<(StatusCode, Json<Value>)> {
     let name = params.get("name").cloned();
     if headers.contains_key("origin")
         || options.is_some()
@@ -775,7 +778,7 @@ async fn handle(
         tmp.persist(c.dir.join(kind.file())).map_err(|e| e.error)?;
         *current = next;
         sync_directory(&c.dir)?;
-        Ok(Json(json!({"acknowledged":true})))
+        Ok((StatusCode::OK, Json(json!({"acknowledged":true}))))
     })
     .await
     .map_err(|_| ApiError::internal())?
