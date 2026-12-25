@@ -74,6 +74,8 @@ fn cli_enforces_bearer_scopes() {
         ("POST", "/_rustsearch/streams/events/retention"),
         ("GET", "/_cat/aliases?format=json"),
         ("GET", "/_cat/aliases/events?format=json"),
+        ("GET", "/_cat/templates?format=json"),
+        ("GET", "/_cat/templates/events?format=json"),
         ("GET", "/_cat/count?format=json"),
         ("GET", "/_cat/count/events?format=json"),
         ("GET", "/_segments"),
@@ -512,6 +514,16 @@ fn cli_enforces_bearer_scopes() {
     }
     let add = r#"{"actions":[{"add":{"index":"catalog","alias":"other"}}]}"#;
     send("POST", "/_aliases", &reader, "", add, 403);
+    for (path, body) in [
+        ("/_alias", r#"{"index":"catalog","alias":"other"}"#),
+        ("/_alias/other", r#"{"index":"catalog"}"#),
+        ("/_aliases/other", r#"{"index":"catalog"}"#),
+        ("/catalog/_alias", r#"{"alias":"other"}"#),
+        ("/catalog/_aliases", r#"{"alias":"other"}"#),
+    ] {
+        send("PUT", path, &reader, "", body, 403);
+        send("PUT", path, &writer, "", body, 403);
+    }
     send("POST", "/_aliases", &writer, "", add, 403);
     send("POST", "/_aliases", &admin, "", add, 200);
     let fields = "/catalog/_mapping/field/title%2Cprice";

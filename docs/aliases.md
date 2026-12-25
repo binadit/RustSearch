@@ -31,6 +31,16 @@ Content-Type: application/json
 
 PUT and POST add the binding or replace its write flag on the same target. An empty body, `{}` or `{"is_write_index":false}` leaves the binding read-only. Only a JSON boolean is accepted for the flag. DELETE requires an empty body and returns 404 if the binding is absent on that target. A missing physical index also returns 404.
 
+The index, the alias or both can come from the body instead. The path stays authoritative: the body supplies only what the path leaves out, and a name in both places returns 400.
+
+| Route | Body |
+| --- | --- |
+| `PUT /_alias` | `{"index":"catalog-v1","alias":"current"}` |
+| `PUT` or `POST /_alias/{name}` and `/_aliases/{name}` | `{"index":"catalog-v1"}` |
+| `PUT /{index}/_alias` and `/{index}/_aliases` | `{"alias":"current"}` |
+
+Each may add `is_write_index`. These seven forms still await a comparison with OpenSearch.
+
 Each request allows at most 1 KiB, both on the wire and after gzip decoding. Query options, Origin headers, patterns, routing, filters and body overrides of either name are rejected. Only the local writer accepts changes. A request to attach a second target fails without changing the existing binding. To switch targets atomically, use one batch as shown below.
 
 ## Cut over and roll back

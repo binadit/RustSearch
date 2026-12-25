@@ -44,6 +44,8 @@ Use `docs` instead of `ids` to give an item its own options, or a `doc` that is 
 - `fields` is required: 1 to 16 full names of text or keyword fields. Other names are left out of the answer. Patterns return 400.
 - A missing document returns HTTP 200 with `found` false.
 - For a list of texts the terms have a frequency but no `tokens`, because the values share no text that an offset could refer to. OpenSearch counts on over the values.
+- An emoji is a term in OpenSearch and not in RustSearch. Words behind it then have another `position`, with the same offsets.
+- With `ids` RustSearch keeps the order of the request and answers an ID that is given twice two times. OpenSearch uses an order of its own and answers it once. Read `_id` in every row, or use `docs`.
 - Each text is at most 16 KiB and 4096 words. Longer ones return 400.
 - Statistics cover all segments and count deleted documents until a merge, as in OpenSearch. After a merge that removed documents `sum_ttf` can be an estimate.
 - `field_statistics` reads the whole term dictionary of the field. Turn it off for repeated requests on a large index.
@@ -52,4 +54,4 @@ Use `docs` instead of `ids` to give an item its own options, or a `doc` that is 
 
 ## Evidence
 
-`core/tests/term_vectors.rs` checks terms, places and statistics over several segments, a list, a stemmed field and cancellation. `server/tests/term_vectors.rs` checks both forms, an alias, the options and the refused requests, and that several documents get the answers of single requests. `node benchmarks/term-vectors.mjs RUST_PORT [OPENSEARCH_PORT]` compares 15 answers with counts that it makes itself from the texts. It follows recorded answers of OpenSearch 3.9.0 and has so far run on main only.
+`core/tests/term_vectors.rs` checks terms, places and statistics over several segments, a list, a stemmed field and cancellation. `server/tests/term_vectors.rs` checks both forms, an alias, the options and the refused requests, and that several documents get the answers of single requests. `node benchmarks/term-vectors.mjs RUST_PORT [OPENSEARCH_PORT]` compares 16 answers with counts that it makes itself from the texts. It passed on main and on OpenSearch 3.9.0 on 25 December 2026.

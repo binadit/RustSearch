@@ -94,6 +94,8 @@ async function run(port) {
     await putTemplate('PUT', low, broad);
     await putTemplate('POST', high, preferred);
     await inventory([low, high]);
+    const listed = await (await fetch(`http://127.0.0.1:${port}/_cat/templates/${low}?format=json&h=name,index_patterns,order,version,composed_of`, {signal: AbortSignal.timeout(15000)})).json();
+    assert.deepEqual(listed, [{name: low, index_patterns: `[${broad.index_patterns.join(', ')}]`, order: String(broad.priority), version: null, composed_of: '[]'}]);
     const conflict = '/_index_template/' + tie;
     await call('HEAD', conflict, undefined, 404);
     await call('PUT', conflict, spec(170, [exact], 'other'), 400);

@@ -595,6 +595,57 @@ async fn named_alias_methods_share_atomic_updates_and_protect_other_bindings() {
 }
 
 #[tokio::test]
+async fn the_body_supplies_only_what_the_path_leaves_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    setup(&api).await;
+    let (index, alias, both) = (
+        json!({"index":"blue"}),
+        json!({"alias":"current"}),
+        json!({"index":"blue","alias":"current","is_write_index":true}),
+    );
+    for (method, path, body, writes) in [
+        ("PUT", "/_alias", &both, true),
+        ("PUT", "/_alias/current", &index, false),
+        ("POST", "/_alias/current", &index, false),
+        ("PUT", "/_aliases/current", &index, false),
+        ("POST", "/_aliases/current", &index, false),
+        ("PUT", "/blue/_alias", &alias, false),
+        ("PUT", "/blue/_aliases", &alias, false),
+    ] {
+        assert_eq!(
+            ok(&api, method, path, body).await,
+            json!({"acknowledged":true})
+        );
+        let flag = if writes {
+            json!({"is_write_index":true})
+        } else {
+            json!({})
+        };
+        assert_eq!(
+            ok(&api, "GET", "/_alias/current", "").await,
+            json!({"blue":{"aliases":{"current":flag}}}),
+            "{method} {path}"
+        );
+        ok(&api, "DELETE", "/blue/_alias/current", "").await;
+        // A name is needed once and accepted once. A list of actions belongs
+        // to POST /_aliases alone.
+        let actions = json!({"actions":[{"add":{"index":"blue","alias":"current"}}]});
+        let mut refused = vec![json!({}), actions, json!({"index":"*","alias":"current"})];
+        if path != "/_alias" {
+            refused.push(both.clone());
+        }
+        for body in refused {
+            let reply = call(&api, method, path, &body).await;
+            assert_eq!(reply.0, 400, "{method} {path} {body}");
+        }
+        assert_eq!(call(&api, "HEAD", "/_alias/current", "").await.0, 404);
+    }
+    let absent = json!({"index":"absent"});
+    assert_eq!(call(&api, "PUT", "/_alias/current", absent).await.0, 404);
+}
+
+#[tokio::test]
 async fn named_alias_access_and_wire_limits() {
     use flate2::{Compression, write::GzEncoder};
     use std::io::Write;

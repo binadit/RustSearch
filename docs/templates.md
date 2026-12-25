@@ -95,6 +95,16 @@ name are outside this subset.
 
 Changes and deletion leave existing index mappings and documents intact. Before replacing a template, save its current definition. To roll back, submit that definition again and verify it on a fresh matching index. For an index created with the wrong mapping, create a corrected destination and copy the data separately.
 
+## List templates as rows
+
+`GET /_cat/templates?format=json` lists the index templates in the order of their names, and `GET /_cat/templates/{name}?format=json` one of them. Both need admin access.
+
+```json
+[{"name": "orders", "index_patterns": "[orders-*]", "order": "5", "version": null, "composed_of": "[]"}]
+```
+
+`order` is the priority. `version` is always null, because templates here have none. Select columns with `h`. An unknown name gives an empty array. Patterns in the name return 400. These rows still await a comparison with OpenSearch.
+
 ## Compare with OpenSearch
 
 The [template probe](../benchmarks/templates.mjs) uses Node.js and already running, disposable loopback servers without authentication. It writes templates and indexes under a random prefix and cleans up its own names. It checks inventory membership without printing existing definitions.

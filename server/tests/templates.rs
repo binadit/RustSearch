@@ -438,3 +438,37 @@ async fn simulate_winning_mapping_without_creating_an_index() {
     );
     assert_eq!(ok(&api, "GET", "/orders-1/_mapping", "").await, real);
 }
+
+#[tokio::test]
+async fn templates_are_listed_as_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let rows = "/_cat/templates?format=json";
+    assert_eq!(ok(&api, "GET", rows, "").await, json!([]));
+    let component = json!({"template":{"mappings":{"properties":{"code":{"type":"keyword"}}}}});
+    for name in ["one", "two"] {
+        let path = format!("/_component_template/{name}");
+        ok(&api, "PUT", &path, &component).await;
+    }
+    ok(&api, "PUT", NAMED, template("orders-*", 5, "keyword")).await;
+    let composed = json!({"index_patterns":["a*","b"],"composed_of":["one","two"]});
+    ok(&api, "PUT", "/_index_template/both", composed).await;
+    let both = json!({"name":"both","index_patterns":"[a*, b]","order":"0","version":null,"composed_of":"[one, two]"});
+    let orders = json!({"name":"orders","index_patterns":"[orders-*]","order":"5","version":null,"composed_of":"[]"});
+    assert_eq!(ok(&api, "GET", rows, "").await, json!([both, orders]));
+    assert_eq!(
+        ok(&api, "GET", "/_cat/templates/orders?format=json&h=n,p", "").await,
+        json!([{"n":"orders","p":"5"}])
+    );
+    assert_eq!(
+        ok(&api, "GET", "/_cat/templates/absent?format=json", "").await,
+        json!([])
+    );
+    for path in [
+        "/_cat/templates",
+        "/_cat/templates/o*?format=json",
+        "/_cat/templates?format=json&h=size",
+    ] {
+        assert_eq!(call(&api, "GET", path, "").await.0, 400, "{path}");
+    }
+}

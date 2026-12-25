@@ -368,28 +368,38 @@ pub(super) async fn lookup(
 }
 
 // Normalize the exact-name routes to a single batch action. Path names are
-// authoritative. The body may never replace them or supply a second action.
+// authoritative. The body supplies only a name that the path leaves out. It
+// may never replace one or supply a second action.
 fn named_action(path: &BTreeMap<String, String>, method: Method, body: &[u8]) -> Result<Value> {
-    let index = path
-        .get("index")
-        .filter(|s| valid_name(s))
-        .ok_or_else(|| invalid("expected exact index"))?;
-    let alias = path
-        .get("name")
-        .filter(|s| valid_name(s))
-        .ok_or_else(|| invalid("expected exact alias"))?;
-    let mut fields = json!({"index":index,"alias":alias});
+    let input = if body.is_empty() || method == Method::DELETE {
+        json!({})
+    } else {
+        parse_json(body)?
+    };
+    let given = |key: &str| path.get(key).map(String::as_str);
+    let mut keys = vec!["is_write_index"];
+    if given("index").is_none() {
+        keys.push("index");
+    }
+    if given("name").is_none() {
+        keys.push("alias");
+    }
+    let supplied = query::object(&input, &keys)?;
+    let name = |key: &str, field: &str| {
+        given(key)
+            .or_else(|| supplied.get(field).and_then(Value::as_str))
+            .filter(|name| valid_name(name))
+            .ok_or_else(|| invalid("expected one exact index and one exact alias"))
+    };
+    let mut fields = json!({"index":name("index", "index")?,"alias":name("name", "alias")?});
     if method == Method::DELETE {
         if !body.is_empty() {
             return Err(invalid("expected empty alias deletion body"));
         }
         return Ok(json!({"actions":[{"remove":fields}]}));
     }
-    if !body.is_empty() {
-        let input = parse_json(body)?;
-        if let Some(flag) = query::object(&input, &["is_write_index"])?.get("is_write_index") {
-            fields["is_write_index"] = flag.clone();
-        }
+    if let Some(flag) = supplied.get("is_write_index") {
+        fields["is_write_index"] = flag.clone();
     }
     Ok(json!({"actions":[{"add":fields}]}))
 }
@@ -417,7 +427,9 @@ pub(super) async fn change(
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
         c.mirror.require_writer()?;
-        let named = !path.is_empty();
+        // Only POST /_aliases takes a list of actions. PUT /_alias has no name
+        // in its path either.
+        let named = !path.is_empty() || method == Method::PUT;
         let input = if named {
             named_action(&path, method, &body)?
         } else {

@@ -944,11 +944,25 @@ fn router(catalog: Arc<Catalog>) -> Router {
         )
         .route(
             "/_alias",
-            get(aliases::lookup).layer(DefaultBodyLimit::max(1024)),
+            get(aliases::lookup)
+                .put(aliases::change)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/{index}/_aliases",
+            put(aliases::change).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/_aliases/{name}",
+            put(aliases::change)
+                .post(aliases::change)
+                .layer(DefaultBodyLimit::max(1024)),
         )
         .route(
             "/{index}/_alias",
-            get(aliases::lookup).layer(DefaultBodyLimit::max(1024)),
+            get(aliases::lookup)
+                .put(aliases::change)
+                .layer(DefaultBodyLimit::max(1024)),
         )
         .route(
             "/{index}/_alias/{name}",
@@ -967,7 +981,10 @@ fn router(catalog: Arc<Catalog>) -> Router {
         )
         .route(
             "/_alias/{name}",
-            get(aliases::lookup).layer(DefaultBodyLimit::max(1024)),
+            get(aliases::lookup)
+                .put(aliases::change)
+                .post(aliases::change)
+                .layer(DefaultBodyLimit::max(1024)),
         )
         .route(
             "/_rustsearch/admission",
@@ -1069,6 +1086,8 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .route("/_settings/{name}", get(settings::handle))
         .route("/{index}/_settings/{name}", get(settings::handle))
         .route("/{index}/_setting/{name}", get(settings::handle))
+        .route("/_cat/templates", get(templates::cat))
+        .route("/_cat/templates/{name}", get(templates::cat))
         .route("/_cat/aliases", get(aliases::cat_aliases))
         .route("/_cat/aliases/{name}", get(aliases::cat_aliases))
         .route("/_cat/count", get(stats::cat_count))

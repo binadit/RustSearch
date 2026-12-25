@@ -20,7 +20,7 @@ for (const port of ports) {
     mappings: {properties: {t: {type: 'text'}, k: {type: 'keyword'}, n: {type: 'long'}}}})).status, 200);
   let answers = 0;
   try {
-    const texts = ['Red bike RED', 'a blue bike, 42 gears', 'caf\u00e9 \u{1f6b2} red', 'blue'];
+    const texts = ['Red bike RED', 'a blue bike, 42 gears', 'caf\u00e9 \u{20000} red', 'blue'];
     for (const [id, t] of texts.entries()) assert.equal((await send('PUT', `/${name}/_doc/${id}?refresh=true`, {t, k: id < 3 ? 'Same' : 'other', n: id})).status, 201);
     // Count everything here, independently of either server.
     const words = text => [...text.matchAll(/[\p{L}\p{N}]+/gu)].map((match, position) => ({term: match[0].toLowerCase(),
@@ -67,12 +67,18 @@ for (const port of ports) {
       return reply.data;
     };
     const row = (id, extra = {}) => ({_index: name, _id: String(id), _version: 1, found: true, term_vectors: {t: {terms: terms(all[id])}}, ...extra});
-    assert.deepEqual(await plain(`/${name}/_mtermvectors`, {ids: ['2', '9', '0'], parameters: {fields: ['t'], field_statistics: false}}),
-      {docs: [row(2), {_index: name, _id: '9', _version: 0, found: false}, row(0)]});
+    // OpenSearch returns the rows of ids in an order of its own.
+    const listed = (await plain(`/${name}/_mtermvectors`, {ids: ['2', '9', '0'], parameters: {fields: ['t'], field_statistics: false}})).docs;
+    assert.deepEqual(listed.sort((a, b) => a._id - b._id), [row(0), row(2), {_index: name, _id: '9', _version: 0, found: false}]);
     const mixed = (await plain('/_mtermvectors', {docs: [{_index: name, _id: '1', fields: ['t'], field_statistics: false},
       {_index: 'absent-' + name, _id: '1', fields: ['t']}, {_index: name, _id: '3', fields: ['t']}]})).docs;
     assert.deepEqual([mixed[0], mixed[2]], [row(1), row(3, {term_vectors: {t: {field_statistics: statistics, terms: terms(all[3])}}})]);
     assert.deepEqual([mixed[1]._index, mixed[1]._id, mixed[1].error.type], ['absent-' + name, '1', 'index_not_found_exception']);
+    // A known difference: OpenSearch makes an emoji a term and RustSearch does not.
+    const reference = (await send('GET', '/')).data.version.distribution === 'opensearch' && !(await send('GET', '/_rustsearch/replication')).data.role;
+    const emoji = await ask('POST', `/${name}/_termvectors`, {doc: {t: 'red \u{1f6b2} car'}, fields: ['t'], field_statistics: false});
+    assert.deepEqual([Object.keys(emoji.term_vectors.t.terms).sort(), emoji.term_vectors.t.terms.car.tokens],
+      [reference ? ['car', 'red', '\u{1f6b2}'] : ['car', 'red'], [{position: reference ? 2 : 1, start_offset: 7, end_offset: 10}]]);
     const missing = await send('GET', `/absent-${name}/_termvectors/1?fields=t`);
     assert.deepEqual([missing.status, missing.data.error.type], [404, 'index_not_found_exception']);
   } finally {

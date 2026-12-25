@@ -22,11 +22,11 @@ getServer ping health clusterHealth listIndices nodes localNode replicationStatu
 putSearchPipeline getSearchPipeline listSearchPipelines deleteSearchPipeline
 putPipeline getPipeline listPipelines getInlineSimulation postInlineSimulation getIngestSimulation postIngestSimulation deletePipeline
 putComponentTemplate postComponentTemplate componentTemplateExists getComponentTemplate listComponentTemplates
-putTemplate postTemplate templateExists getTemplate listTemplates simulateIndexTemplate deleteTemplate deleteComponentTemplate
+putTemplate postTemplate templateExists getTemplate listTemplates catTemplates catNamedTemplate simulateIndexTemplate deleteTemplate deleteComponentTemplate
 createIndex getIndex indexExists getMapping getFieldMapping getMappings getSettings getNamedSettings getNamedSetting globalSettings globalNamedSettings resolveIndex putMapping postMapping putMappings postMappings getFieldCaps postFieldCaps getRankEval postRankEval getStoredTermVectors postStoredTermVectors getSuppliedTermVectors postSuppliedTermVectors getMultiTermVectors postMultiTermVectors getGlobalMultiTermVectors postGlobalMultiTermVectors catHealth catShards catIndexShards catSegments catIndexSegments indexHealth getGlobalFieldCaps postGlobalFieldCaps globalMapping globalMappings getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument postIndexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists listNamedIndices getSegments getGlobalSegments postForceMerge postGlobalForceMerge postFlush getFlush postGlobalFlush getGlobalFlush postRefresh getRefresh postGlobalRefresh getGlobalRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch catCount catIndexCount openPit getPitPage postPitPage closePit getScrollPage postScrollPage clearScroll getMultiSearch postMultiSearch getCount postCount getGlobalCount postGlobalCount getValidateQuery postValidateQuery getGlobalValidateQuery postGlobalValidateQuery deleteByQuery updateByQuery postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
+getSearch postSearch catCount catIndexCount openPit getPitPage postPitPage closePit getScrollPage postScrollPage clearScroll getMultiSearch postMultiSearch getCount postCount getGlobalCount postGlobalCount getValidateQuery postValidateQuery getGlobalValidateQuery postGlobalValidateQuery deleteByQuery updateByQuery postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases putBodyAlias putNamedAlias postNamedAlias putIndexAlias putNamedAliases postNamedAliases putIndexAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
 """.split()
 
 
@@ -95,6 +95,8 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         url = path.format(name="audit-events")
     if name in ("catAliases","catNamedAlias"):
         url+="?format=json" if name=="catAliases" else "?format=json&h=a,i,w"
+    if name in ("catTemplates","catNamedTemplate"):
+        url+="?format=json"
     if name in ("catHealth","catShards","catIndexShards","catSegments","catIndexSegments"):
         url += "?format=json"
     if name in ("catCount","catIndexCount"):

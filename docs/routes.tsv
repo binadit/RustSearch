@@ -108,8 +108,8 @@ GET /_cat/shards/{index}	cat.shards.1	1.0	partial	benchmarks/cat-shards.mjs
 GET /_cat/snapshots	cat.snapshots.0	1.0	unverified	-
 GET /_cat/snapshots/{repository}	cat.snapshots.1	1.0	unverified	-
 GET /_cat/tasks	cat.tasks.0	1.0	unverified	-
-GET /_cat/templates	cat.templates.0	1.0	unverified	-
-GET /_cat/templates/{name}	cat.templates.1	1.0	unverified	-
+GET /_cat/templates	cat.templates.0	1.0	partial	benchmarks/templates.mjs
+GET /_cat/templates/{name}	cat.templates.1	1.0	partial	benchmarks/templates.mjs
 GET /_cat/thread_pool	cat.thread_pool.0	1.0	unverified	-
 GET /_cat/thread_pool/{thread_pool_patterns}	cat.thread_pool.1	1.0	unverified	-
 GET /_cluster/allocation/explain	cluster.allocation_explain.0	1.0	unverified	-
@@ -459,9 +459,9 @@ PATCH /_plugins/_security/api/rolesmapping/{role}	security.patch_role_mapping.0	
 PATCH /_plugins/_security/api/securityconfig	security.patch_configuration.0	2.10	unverified	-
 PATCH /_plugins/_security/api/tenants	security.patch_tenants.0	1.0	unverified	-
 PATCH /_plugins/_security/api/tenants/{tenant}	security.patch_tenant.0	1.0	unverified	-
-POST /_alias/{name}	indices.put_alias.1	1.0	unverified	-
+POST /_alias/{name}	indices.put_alias.1	1.0	partial	benchmarks/write-alias.mjs
 POST /_aliases	indices.update_aliases.0	1.0	partial	benchmarks/aliases.mjs
-POST /_aliases/{name}	indices.put_alias.3	1.0	unverified	-
+POST /_aliases/{name}	indices.put_alias.3	1.0	partial	benchmarks/write-alias.mjs
 POST /_analyze	indices.analyze.1	1.0	partial	benchmarks/analyze.mjs
 POST /_blockcache/prune	block_cache.prune.0	3.7	unverified	-
 POST /_bulk	bulk.0	1.0	partial	benchmarks/global-bulk.mjs
@@ -686,9 +686,9 @@ POST /{index}/_upgrade	indices.upgrade.1	1.0	unverified	-
 POST /{index}/_validate/query	indices.validate_query.3	1.0	partial	benchmarks/validate-query.mjs
 POST /{index}/ingestion/_pause	ingestion.pause.0	3.1	unverified	-
 POST /{index}/ingestion/_resume	ingestion.resume.0	3.1	unverified	-
-PUT /_alias	indices.put_alias.0	1.0	unverified	-
-PUT /_alias/{name}	indices.put_alias.2	1.0	unverified	-
-PUT /_aliases/{name}	indices.put_alias.4	1.0	unverified	-
+PUT /_alias	indices.put_alias.0	1.0	partial	benchmarks/write-alias.mjs
+PUT /_alias/{name}	indices.put_alias.2	1.0	partial	benchmarks/write-alias.mjs
+PUT /_aliases/{name}	indices.put_alias.4	1.0	partial	benchmarks/write-alias.mjs
 PUT /_bulk	bulk.1	1.0	partial	benchmarks/global-bulk.mjs
 PUT /_bulk/stream	bulk_stream.1	2.17	unverified	-
 PUT /_cluster/decommission/awareness/{awareness_attribute_name}/{awareness_attribute_value}	cluster.put_decommission_awareness.0	1.0	unverified	-
@@ -767,9 +767,9 @@ PUT /_wlm/workload_group	wlm.create_workload_group.0	3.0.0	unverified	-
 PUT /_wlm/workload_group/{name}	wlm.update_workload_group.0	3.0.0	unverified	-
 PUT /views/{view_name}	views.update.0	3.0	unverified	-
 PUT /{index}	indices.create.0	1.0	partial	benchmarks/catalog.mjs
-PUT /{index}/_alias	indices.put_alias.5	1.0	unverified	-
+PUT /{index}/_alias	indices.put_alias.5	1.0	partial	benchmarks/write-alias.mjs
 PUT /{index}/_alias/{name}	indices.put_alias.7	1.0	partial	benchmarks/write-alias.mjs
-PUT /{index}/_aliases	indices.put_alias.8	1.0	unverified	-
+PUT /{index}/_aliases	indices.put_alias.8	1.0	partial	benchmarks/write-alias.mjs
 PUT /{index}/_aliases/{name}	indices.put_alias.10	1.0	partial	benchmarks/write-alias.mjs
 PUT /{index}/_block/{block}	indices.add_block.0	1.0	unverified	-
 PUT /{index}/_bulk	bulk.3	1.0	partial	benchmarks/client.cjs

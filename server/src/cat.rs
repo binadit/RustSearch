@@ -8,6 +8,7 @@ pub(super) enum Table {
     Shards,
     Segments,
     Health,
+    Templates,
 }
 
 impl Table {
@@ -39,6 +40,13 @@ impl Table {
                 &["init", "i", "shards.initializing", "shardsInitializing"],
                 &["unassign", "u", "shards.unassigned", "shardsUnassigned"],
                 &["active_shards_percent", "asp", "activeShardsPercent"],
+            ],
+            Self::Templates => &[
+                &["name", "n"],
+                &["index_patterns", "t"],
+                &["order", "o", "p"],
+                &["version", "v"],
+                &["composed_of", "c"],
             ],
             Self::Shards => &[
                 &["index", "i", "idx"],

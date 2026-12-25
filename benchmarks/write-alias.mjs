@@ -57,6 +57,15 @@ async function probe(port) {
       const missing = await send('DELETE', path, undefined, 404);
       assert.equal(missing.error.type, 'aliases_not_found_exception');
     }
+    // The same binding with the index, the alias or both in the body.
+    for (const [method, path, body] of [['PUT', '_alias', {index: blue, alias}], ['PUT', `_alias/${alias}`, {index: blue}], ['POST', `_alias/${alias}`, {index: blue}],
+      ['PUT', `_aliases/${alias}`, {index: blue}], ['POST', `_aliases/${alias}`, {index: blue}], ['PUT', `${blue}/_alias`, {alias}], ['PUT', `${blue}/_aliases`, {alias}]]) {
+      assert.equal((await send(method, path, {...body, is_write_index: true})).acknowledged, true);
+      target = blue;
+      assert.deepEqual(await send('GET', '_alias/' + alias), {[blue]: {aliases: {[alias]: {is_write_index: true}}}});
+      await send('DELETE', `${blue}/_alias/${alias}`);
+      target = undefined;
+    }
     await bind(blue, false);
     await send('PUT', alias + '/_doc/1' + required, doc, 400);
     await bind(blue, true);

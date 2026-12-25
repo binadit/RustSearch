@@ -7,7 +7,7 @@ use super::{
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, RawQuery, State},
+    extract::{DefaultBodyLimit, Path, Query, RawQuery, State},
     http::{HeaderMap, Method, StatusCode},
     routing::{get, post},
 };
@@ -423,6 +423,49 @@ pub(super) fn routes() -> Router<Arc<Catalog>> {
             "/_index_template/_simulate_index/{name}",
             post(simulate).layer(DefaultBodyLimit::max(1024)),
         )
+}
+
+/// The index templates as rows. Components are not listed, as in OpenSearch.
+pub(super) async fn cat(
+    State(c): State<Arc<Catalog>>,
+    Path(mut path): Path<BTreeMap<String, String>>,
+    Query(options): Query<Vec<(String, String)>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    let name = path.remove("name");
+    if headers.contains_key("origin")
+        || !body.is_empty()
+        || name.as_deref().is_some_and(|name| !valid_name(name))
+    {
+        return Err(invalid(
+            "expected local CAT templates with at most one exact name and no body",
+        ));
+    }
+    let columns = super::cat::Table::Templates.columns(&options)?;
+    let _slot = admission(&c.slots, &c.waiting, false).await?;
+    let data = c.templates.0.read().map_err(|_| ApiError::internal())?;
+    let list = |names: &[String]| format!("[{}]", names.join(", "));
+    let rows = data
+        .indices
+        .iter()
+        .filter(|(key, _)| name.as_ref().is_none_or(|name| name == *key))
+        .map(|(key, item)| {
+            let row = columns.iter().map(|&(label, column)| {
+                let value = match column {
+                    "name" => json!(key),
+                    "index_patterns" => json!(list(&item.patterns)),
+                    "order" => json!(item.priority.to_string()),
+                    "composed_of" => json!(list(&item.references)),
+                    // Templates have no version of their own.
+                    _ => Value::Null,
+                };
+                (label.to_owned(), value)
+            });
+            Value::Object(row.collect())
+        })
+        .collect();
+    Ok(Json(Value::Array(rows)))
 }
 
 async fn simulate(
