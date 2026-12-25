@@ -1,7 +1,8 @@
 //! Index settings. Every physical index has one shard and no replicas, so
 //! creation accepts only those values and refuses anything it cannot honor.
 use super::{
-    ApiError, Catalog, Result, ScopedGrant, admission, field_caps, invalid, multi_read, worker,
+    ApiError, Catalog, Entry, Result, ScopedGrant, admission, field_caps, invalid, multi_read,
+    worker,
 };
 use axum::{
     Extension, Json,
@@ -64,10 +65,14 @@ fn record(seen: &mut Map<String, Value>, key: &str, value: &Value) -> Result<()>
 }
 
 /// The settings of one physical index, in the OpenSearch shape.
-pub fn report(name: &str) -> Value {
-    json!({"settings":{"index":{
+pub fn report(name: &str, entry: &Entry) -> Value {
+    let mut index = json!({
         "number_of_shards":"1","number_of_replicas":"0","provided_name":name
-    }}})
+    });
+    if entry.block.active() {
+        index["blocks"] = json!({"write":"true"});
+    }
+    json!({ "settings": { "index": index } })
 }
 
 /// Patterns for full setting names such as `index.number_of_shards`, with `*`
@@ -120,10 +125,12 @@ pub(super) async fn handle(
     worker(slot, move |_cancelled| {
         multi_read::with_readers(&catalog, target.as_deref(), |readers| {
             let mut out = Map::new();
-            for (name, _) in readers {
-                let mut row = report(name);
+            for (name, entry) in readers {
+                let mut row = report(name, entry);
                 if let Some(settings) = row["settings"]["index"].as_object_mut() {
                     settings.retain(|key, _| {
+                        // The only setting with a level of its own.
+                        let key = if key == "blocks" { "blocks.write" } else { key };
                         let full = format!("index.{key}");
                         patterns.iter().any(|p| field_caps::glob(p, &full))
                     });

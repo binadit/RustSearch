@@ -323,7 +323,7 @@ async fn render(
 async fn search(
     State(c): State<Arc<Catalog>>,
     Path(path): Path<HashMap<String, String>>,
-    (method, uri): (Method, Uri),
+    method: Method,
     options: Query<Vec<(String, String)>>,
     grants: RequestGrants,
     headers: HeaderMap,
@@ -331,10 +331,9 @@ async fn search(
 ) -> Result<Response> {
     let index = path.get("index").filter(|name| valid_name(name));
     let index = index.ok_or_else(|| invalid("expected one exact index"))?;
-    let options_text = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
-    let target = format!("/{index}/_search{options_text}")
+    let target = format!("/{index}/_search")
         .parse::<Uri>()
-        .map_err(|_| invalid("invalid search options"))?;
+        .map_err(|_| invalid("expected one exact index"))?;
     let body = Bytes::from(rendered(&c, &parse_json(&bytes)?, None)?.to_string());
     super::handle(
         State(c),

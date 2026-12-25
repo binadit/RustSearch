@@ -111,6 +111,7 @@ direct = %w[PUT POST DELETE].product(%w[_alias _aliases]).map { |method, route| 
 direct += ['PUT /_alias', 'PUT /{index}/_alias', 'PUT /{index}/_aliases'] + %w[PUT POST].product(%w[_alias _aliases]).map { |method, route| "#{method} /#{route}/{name}" }
 aliases = ['GET /_alias','GET /_aliases','GET /{index}/_alias','HEAD /{index}/_alias','GET /{index}/_alias/{name}','HEAD /{index}/_alias/{name}','POST /_aliases','HEAD /_alias/{name}','GET /_alias/{name}']
 copies = ['POST /_reindex']
+blocks = ['PUT /{index}/_block/{block}', 'PUT /{index}/_settings', 'PUT /{index}/_clone/{target}', 'POST /{index}/_clone/{target}']
 explanations = ['GET /{index}/_explain/{id}','POST /{index}/_explain/{id}']
 analysis = ['GET /_analyze','POST /_analyze','GET /{index}/_analyze','POST /{index}/_analyze']
 ingest = ['GET /_ingest/pipeline', 'GET /_ingest/pipeline/{id}', 'PUT /_ingest/pipeline/{id}',
@@ -156,6 +157,7 @@ register = routes.sort.map do |method, path, operation, version|
   evidence = 'benchmarks/write-alias.mjs' if direct.include?(key)
   evidence = 'benchmarks/aliases.mjs' if aliases.include?(key)
   evidence = 'benchmarks/reindex.mjs' if copies.include?(key)
+  evidence = 'benchmarks/block.mjs' if blocks.include?(key)
   evidence = 'benchmarks/explain.mjs' if explanations.include?(key)
   evidence = 'benchmarks/analyze.mjs' if analysis.include?(key)
   evidence = 'benchmarks/global-msearch.mjs' if global_multi.include?(key)
@@ -177,7 +179,7 @@ register = routes.sort.map do |method, path, operation, version|
   { route: key, operation: operation, added: version,
     status: evidence ? 'partial' : 'unverified', evidence: evidence }
 end
-missing = (reference + term_vectors + rank_eval + cat_shards + field_caps + validation + compared + writes + dynamic + client + multi + global_multi + global_get + global_bulk + ingest + search_pipelines + search_templates + parity + copies + analysis + aliases + explanations + templates + components + refresh + cat_indices + global_count + global_mapping + field_mapping + segments + flush + cat_aliases + cat_count + stats + scroll + pit + rollover + direct + streams) - register.map { |row| row.fetch(:route) }
+missing = (reference + term_vectors + rank_eval + cat_shards + field_caps + validation + compared + writes + dynamic + client + multi + global_multi + global_get + global_bulk + ingest + search_pipelines + search_templates + parity + copies + blocks + analysis + aliases + explanations + templates + components + refresh + cat_indices + global_count + global_mapping + field_mapping + segments + flush + cat_aliases + cat_count + stats + scroll + pit + rollover + direct + streams) - register.map { |row| row.fetch(:route) }
 abort "Reference routes changed: #{missing.join(', ')}" unless missing.empty?
 if tsv || ARGV[1] == '--tsv'
   output = HEADER + "\n"

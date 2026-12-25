@@ -3,6 +3,7 @@ mod aliases;
 mod analyze;
 #[cfg(unix)]
 pub mod ballot;
+mod block;
 mod cat;
 #[cfg(unix)]
 mod cluster;
@@ -219,6 +220,7 @@ struct Entry {
     generation: RwLock<Generation>,
     // A read-modify-write must be serialized with bulk and replacement writes.
     writes: Mutex<()>,
+    block: block::Block,
     current_sync: publication::Barrier,
     #[cfg(unix)]
     translog: Option<Mutex<translog::Translog>>,
@@ -257,6 +259,7 @@ impl Entry {
             import_id: None,
             generation: RwLock::new(Generation { index, path }),
             writes: Mutex::new(()),
+            block: Default::default(),
             current_sync: Default::default(),
             #[cfg(unix)]
             translog: None,
@@ -360,10 +363,14 @@ impl Entry {
     }
 
     fn open(root: &FsPath) -> Result<Self> {
+        let block = block::Block::open(root)?;
         if let Some(path) = Self::active_generation(root)? {
-            Ok(Self::new(Index::open(&path)?, Some(path)))
+            let mut entry = Self::new(Index::open(&path)?, Some(path));
+            entry.block = block;
+            Ok(entry)
         } else {
             let mut entry = Self::new(Index::open(root)?, None);
+            entry.block = block;
             let path = root.join(IMPORT_MARKER);
             match path.symlink_metadata() {
                 Ok(meta) if meta.is_file() && meta.len() == 64 => {
@@ -1083,7 +1090,20 @@ fn router(catalog: Arc<Catalog>) -> Router {
                 .layer(DefaultBodyLimit::max(1024)),
         )
         .route("/{index}/_mappings", get(handle).put(handle).post(handle))
-        .route("/{index}/_settings", get(handle))
+        .route(
+            "/{index}/_settings",
+            get(handle).merge(put(block::settings).layer(DefaultBodyLimit::max(1024))),
+        )
+        .route(
+            "/{index}/_clone/{target}",
+            post(reindex::clone)
+                .put(reindex::clone)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/{index}/_block/{block}",
+            put(block::add).layer(DefaultBodyLimit::max(1024)),
+        )
         .route("/_resolve/index/{name}", get(resolve::handle))
         .route("/_settings", get(settings::handle))
         .route("/_settings/{name}", get(settings::handle))
@@ -1701,7 +1721,12 @@ async fn handle(
         }
         let _guard = if writing {
             catalog.namespace.retry(&catalog.dir)?;
-            Some(entry.writer()?)
+            // A bulk request reports a block for every action.
+            Some(if action == "_bulk" {
+                entry.exclusive()?
+            } else {
+                entry.writer(name)?
+            })
         } else {
             None
         };
@@ -1761,7 +1786,7 @@ async fn handle(
                 ));
             }
             catalog.namespace.retry(&catalog.dir)?;
-            let _writes = entry.writer()?;
+            let _writes = entry.exclusive()?;
             entry.extend_mapping(&catalog.dir.join(format!("index-{name}")), &bytes)?;
             return Ok(Json(json!({"acknowledged":true})).into_response());
         }
@@ -1896,8 +1921,8 @@ fn read_set<'a>(
             return Err(invalid("settings does not accept a body"));
         }
         let mut out = serde_json::Map::new();
-        for (target, _) in targets {
-            out.insert(target.clone(), settings::report(target));
+        for (target, entry) in targets {
+            out.insert(target.clone(), settings::report(target, entry));
         }
         return Ok(Json(Value::Object(out)).into_response());
     }
@@ -2748,6 +2773,19 @@ fn bulk_items(
             .any(|item| !item.create_only || !matches!(item.guard, Guard::None))
     {
         return Err(invalid("data stream bulk accepts only create actions"));
+    }
+    if entry.block.active() {
+        let ApiError(status, kind, reason) = block::refused(name);
+        let items = batch.iter().map(|item| {
+            let op = match (&item.patch, &item.value) {
+                (Some(_), _) => "update",
+                (_, None) => "delete",
+                _ if item.create_only => "create",
+                _ => "index",
+            };
+            json!({op:{"_index":name,"_id":item.id,"status":status.as_u16(),"error":{"type":kind,"reason":reason}}})
+        });
+        return Ok((!batch.is_empty(), items.collect()));
     }
     let mut remaining = BULK_OUTPUT_LIMIT;
     let active = entry.read()?;

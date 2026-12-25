@@ -11353,6 +11353,75 @@
             "$ref": "#/components/parameters/AcceptEncoding"
           }
         ]
+      },
+      "put": {
+        "operationId": "putSettings",
+        "summary": "Set or remove the write block of an index (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Only index.blocks.write can change. While it is true every document write returns HTTP 403 with type cluster_block_exception. The reply means that no earlier write is still running.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteBlockSetting"
+              },
+              "example": {
+                "index.blocks.write": false
+              }
+            }
+          }
+        }
       }
     },
     "/_resolve/index/{name}": {
@@ -14730,6 +14799,316 @@
             "$ref": "#/components/parameters/AcceptEncoding"
           }
         ]
+      }
+    },
+    "/{index}/_block/{block}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        },
+        {
+          "name": "block",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "const": "write"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "addBlock",
+        "summary": "Block document writes to an index (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Other blocks return HTTP 400. Remove the block through PUT /{index}/_settings.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "acknowledged",
+                    "shards_acknowledged",
+                    "indices"
+                  ],
+                  "properties": {
+                    "acknowledged": {
+                      "const": true
+                    },
+                    "shards_acknowledged": {
+                      "const": true
+                    },
+                    "indices": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 1,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "name",
+                          "blocked"
+                        ],
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "blocked": {
+                            "const": true
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/{index}/_clone/{target}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        },
+        {
+          "name": "target",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "putClone",
+        "summary": "Copy a write-blocked index exactly (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The source needs the write block. The copy is a new index with the same documents, versions and revisions. It keeps the block unless settings.index.blocks.write is null or false. At most 100,000 documents and 256 MiB.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "acknowledged",
+                    "shards_acknowledged",
+                    "index"
+                  ],
+                  "properties": {
+                    "acknowledged": {
+                      "const": true
+                    },
+                    "shards_acknowledged": {
+                      "const": true
+                    },
+                    "index": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "settings": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "settings": {
+                  "index.blocks.write": null
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postClone",
+        "summary": "Copy a write-blocked index exactly (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The source needs the write block. The copy is a new index with the same documents, versions and revisions. It keeps the block unless settings.index.blocks.write is null or false. At most 100,000 documents and 256 MiB.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "acknowledged",
+                    "shards_acknowledged",
+                    "index"
+                  ],
+                  "properties": {
+                    "acknowledged": {
+                      "const": true
+                    },
+                    "shards_acknowledged": {
+                      "const": true
+                    },
+                    "index": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "settings": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "settings": {
+                  "index.blocks.write": null
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -22370,6 +22749,19 @@
                     },
                     "provided_name": {
                       "type": "string"
+                    },
+                    "blocks": {
+                      "type": "object",
+                      "description": "Present while document writes are blocked.",
+                      "additionalProperties": false,
+                      "required": [
+                        "write"
+                      ],
+                      "properties": {
+                        "write": {
+                          "const": "true"
+                        }
+                      }
                     }
                   },
                   "required": [
@@ -22692,6 +23084,19 @@
                     },
                     "provided_name": {
                       "type": "string"
+                    },
+                    "blocks": {
+                      "type": "object",
+                      "description": "Present while document writes are blocked.",
+                      "additionalProperties": false,
+                      "required": [
+                        "write"
+                      ],
+                      "properties": {
+                        "write": {
+                          "const": "true"
+                        }
+                      }
                     }
                   },
                   "additionalProperties": false,
@@ -23711,6 +24116,55 @@
         "type": "string",
         "maxLength": 1048576,
         "description": "Main only. UTF-8 NDJSON up to 1 MiB, also after filling in the templates. Send 1 to 32 pairs of header and TemplateRequest lines followed by a final newline."
+      },
+      "WriteBlockSetting": {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "additionalProperties": false,
+        "description": "Exactly one spelling of index.blocks.write. The object may also stand under settings.",
+        "properties": {
+          "index.blocks.write": {
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "enum": [
+                  "true",
+                  "false",
+                  null
+                ]
+              }
+            ]
+          },
+          "blocks.write": {
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "enum": [
+                  "true",
+                  "false",
+                  null
+                ]
+              }
+            ]
+          },
+          "index": {
+            "type": "object"
+          },
+          "blocks": {
+            "type": "object"
+          },
+          "index.blocks": {
+            "type": "object"
+          },
+          "settings": {
+            "type": "object"
+          }
+        }
       }
     }
   }

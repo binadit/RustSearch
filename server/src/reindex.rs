@@ -1,4 +1,4 @@
-//! Synchronous local reindex. The destination must be new. No remote sources,
+//! Synchronous local reindex and clone. The destination must be new. No remote sources,
 //! scripts, partial copies, background tasks or writes to the original index.
 use super::{
     ApiError, Catalog, Entry, Result, invalid, new_generation, parse_json, pressure, publish,
@@ -58,11 +58,52 @@ pub(super) async fn handle(
     let slot = pressure::indexing(&catalog)?;
     let (sender, receiver) = oneshot::channel();
     tokio::task::spawn_blocking(move || {
-        let result = run(&catalog, &source, &dest, || sender.is_closed());
+        let result = run(&catalog, &source, &dest, None, || sender.is_closed());
         // Release the catalog before answering. A caller that closes the
         // server on the response must not find this thread still holding it.
         drop((catalog, slot));
         let _ = sender.send(result);
+    });
+    receiver.await.map_err(|_| ApiError::internal())?
+}
+
+/// `POST /{index}/_clone/{target}`: an exact copy of a write-blocked index,
+/// with the versions and revisions of its documents.
+pub(super) async fn clone(
+    State(catalog): State<Arc<Catalog>>,
+    axum::extract::Path((source, dest)): axum::extract::Path<(String, String)>,
+    axum::extract::RawQuery(options): axum::extract::RawQuery,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Json<Value>> {
+    if headers.contains_key("origin")
+        || options.is_some()
+        || !valid_name(&source)
+        || !valid_name(&dest)
+        || source == dest
+    {
+        return Err(invalid("expected two different index names and no options"));
+    }
+    // The copy keeps the block of its source unless the request says so.
+    let blocked = if bytes.is_empty() {
+        true
+    } else {
+        let body = parse_json(&bytes)?;
+        match query::object(&body, &["settings"])?.get("settings") {
+            None => true,
+            Some(settings) if settings.as_object().is_some_and(|s| s.is_empty()) => true,
+            Some(settings) => super::block::wanted(settings)?,
+        }
+    };
+    let slot = pressure::indexing(&catalog)?;
+    let (sender, receiver) = oneshot::channel();
+    tokio::task::spawn_blocking(move || {
+        let copied = run(&catalog, &source, &dest, Some(blocked), || {
+            sender.is_closed()
+        });
+        drop((catalog, slot));
+        let reply = json!({"acknowledged":true,"shards_acknowledged":true,"index":dest});
+        let _ = sender.send(copied.map(|_| Json(reply)));
     });
     receiver.await.map_err(|_| ApiError::internal())?
 }
@@ -88,6 +129,8 @@ fn run(
     catalog: &Catalog,
     source: &str,
     dest: &str,
+    // Set for a clone: whether the copy stays blocked.
+    clone: Option<bool>,
     cancelled: impl Fn() -> bool,
 ) -> Result<Json<Value>> {
     let start = Instant::now();
@@ -126,6 +169,13 @@ fn run(
             "unknown source index".into(),
         )
     })?;
+    if clone.is_some() && !entry.block.active() {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "illegal_state_exception",
+            format!("index {source} must be read-only to clone it, set index.blocks.write to true"),
+        ));
+    }
     let active = entry.read()?;
     if active.index.num_docs() > MAX_DOCUMENTS {
         return Err(invalid("reindex supports at most 100000 documents"));
@@ -139,7 +189,15 @@ fn run(
         .transpose()?;
     let target = generation.as_ref().map_or(staging.path(), |dir| dir.path());
     let schema = active.index.schema().clone();
-    let (total, batches) = copy(&active.index, target, &cancelled)?;
+    let clock = active.index.clock();
+    let (total, batches) = if clone.is_some() {
+        (copy_exact(&active.index, target, &cancelled)?, 1)
+    } else {
+        copy(&active.index, target, &cancelled)?
+    };
+    if clone == Some(true) {
+        super::block::Block::default().set(staging.path(), true)?;
+    }
     drop(active);
     drop(indices);
     if let Some(dir) = generation {
@@ -153,6 +211,9 @@ fn run(
         if read.index.num_docs() != total
             || read.index.schema() != &schema
             || read.path.is_some() != dynamic
+            || clone.is_some_and(|blocked| {
+                read.index.clock() != clock || staged.block.active() != blocked
+            })
         {
             return Err(ApiError::internal());
         }
@@ -214,4 +275,34 @@ fn copy(source: &Index, path: &Path, cancelled: &impl Fn() -> bool) -> Result<(u
         batches += 1;
     }
     Ok((total, batches))
+}
+
+/// Every document with its version and revision, and the deletion history.
+fn copy_exact(source: &Index, path: &Path, cancelled: &impl Fn() -> bool) -> Result<u64> {
+    let view = source.freeze()?;
+    let mut target = Index::exact(path, view.types.clone(), view.clock)?;
+    let (mut total, mut bytes) = (0, 0);
+    view.visit(|id, doc, version, seq_no| {
+        if cancelled() {
+            return Err(Error::Invalid("clone cancelled".into()));
+        }
+        total += 1;
+        bytes += id.len() + doc.len();
+        if total > MAX_DOCUMENTS || bytes > MAX_BYTES {
+            return Err(Error::Invalid(
+                "clone exceeds 100000 documents or 256 MiB".into(),
+            ));
+        }
+        let doc = serde_json::from_slice(doc).map_err(|_| Error::Corrupt)?;
+        target.add(id, doc, version, seq_no)
+    })
+    .map_err(|error| match error {
+        // Documents written by early versions carry no revision.
+        Error::Corrupt => {
+            invalid("clone needs a current revision on every document, use _reindex instead")
+        }
+        error => error.into(),
+    })?;
+    drop(target.finish(view.history)?);
+    Ok(total)
 }

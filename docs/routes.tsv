@@ -648,7 +648,7 @@ POST /{index}/_analyze	indices.analyze.3	1.0	partial	benchmarks/analyze.mjs
 POST /{index}/_bulk	bulk.2	1.0	partial	benchmarks/catalog.mjs
 POST /{index}/_bulk/stream	bulk_stream.2	2.17	unverified	-
 POST /{index}/_cache/clear	indices.clear_cache.1	1.0	unverified	-
-POST /{index}/_clone/{target}	indices.clone.0	1.0	unverified	-
+POST /{index}/_clone/{target}	indices.clone.0	1.0	partial	benchmarks/block.mjs
 POST /{index}/_close	indices.close.0	1.0	unverified	-
 POST /{index}/_count	count.3	1.0	partial	benchmarks/catalog.mjs
 POST /{index}/_create/{id}	create.0	1.0	partial	benchmarks/parity.mjs
@@ -771,14 +771,14 @@ PUT /{index}/_alias	indices.put_alias.5	1.0	partial	benchmarks/write-alias.mjs
 PUT /{index}/_alias/{name}	indices.put_alias.7	1.0	partial	benchmarks/write-alias.mjs
 PUT /{index}/_aliases	indices.put_alias.8	1.0	partial	benchmarks/write-alias.mjs
 PUT /{index}/_aliases/{name}	indices.put_alias.10	1.0	partial	benchmarks/write-alias.mjs
-PUT /{index}/_block/{block}	indices.add_block.0	1.0	unverified	-
+PUT /{index}/_block/{block}	indices.add_block.0	1.0	partial	benchmarks/block.mjs
 PUT /{index}/_bulk	bulk.3	1.0	partial	benchmarks/client.cjs
 PUT /{index}/_bulk/stream	bulk_stream.3	2.17	unverified	-
-PUT /{index}/_clone/{target}	indices.clone.1	1.0	unverified	-
+PUT /{index}/_clone/{target}	indices.clone.1	1.0	partial	benchmarks/block.mjs
 PUT /{index}/_create/{id}	create.1	1.0	partial	benchmarks/parity.mjs
 PUT /{index}/_doc/{id}	index.2	1.0	partial	benchmarks/dynamic.mjs
 PUT /{index}/_mapping	indices.put_mapping.1	1.0	partial	benchmarks/document-reference.mjs
 PUT /{index}/_mappings	indices.put_mapping.3	1.0	partial	benchmarks/field-caps.mjs
-PUT /{index}/_settings	indices.put_settings.1	1.0	unverified	-
+PUT /{index}/_settings	indices.put_settings.1	1.0	partial	benchmarks/block.mjs
 PUT /{index}/_shrink/{target}	indices.shrink.1	1.0	unverified	-
 PUT /{index}/_split/{target}	indices.split.1	1.0	unverified	-

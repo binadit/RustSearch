@@ -107,7 +107,7 @@ pub(super) async fn handle(
         let _mark = catalog.mirror.write_guard(!targets.is_empty())?;
         for (name, entry, positions, changes) in targets {
             let (failed, results) = {
-                let _guard = entry.writer()?;
+                let _guard = entry.exclusive()?;
                 bulk_items(entry, &name, changes, false, None)?
             };
             if results.len() != positions.len() {

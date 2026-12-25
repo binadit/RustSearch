@@ -21,7 +21,7 @@ The same values may be written as strings, under `index` or with an `index.` pre
 
 `GET /{index}/_settings/{name}` returns selected settings by their full name, such as `index.number_of_shards`. It takes up to 64 comma-separated names or patterns with `*`, or `_all`. An index without a selected setting is left out, so an unknown name gives `{}`. `_setting` is accepted as the older spelling. `GET /_settings` and `GET /_settings/{name}` cover every physical index and need the admin grant.
 
-OpenSearch also returns fields such as `uuid`, `creation_date` and `version`. RustSearch does not. Settings changes through `PUT`, `flat_settings`, `include_defaults` and other query options are not supported.
+OpenSearch also returns fields such as `uuid`, `creation_date` and `version`. RustSearch does not. `PUT /{index}/_settings` changes only the [write block](block.md), which then appears as `blocks`. Every other change, `flat_settings`, `include_defaults` and other query options are not supported.
 
 ## Evidence
 

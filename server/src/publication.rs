@@ -63,7 +63,9 @@ impl Entry {
         Ok(())
     }
 
-    pub(super) fn writer(&self) -> Result<MutexGuard<'_, ()>> {
+    /// The lock for any change of the index, also while its documents are
+    /// blocked. `writer` is the one for documents.
+    pub(super) fn exclusive(&self) -> Result<MutexGuard<'_, ()>> {
         let guard = self.writes.lock().map_err(|_| ApiError::internal())?;
         self.confirm_current()?;
         // Only a leader with nothing unresolved for this index may read

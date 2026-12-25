@@ -26,7 +26,7 @@ putTemplate postTemplate templateExists getTemplate listTemplates catTemplates c
 createIndex getIndex indexExists getMapping getFieldMapping getMappings getSettings getNamedSettings getNamedSetting globalSettings globalNamedSettings resolveIndex putMapping postMapping putMappings postMappings getFieldCaps postFieldCaps getRankEval postRankEval getStoredTermVectors postStoredTermVectors getSuppliedTermVectors postSuppliedTermVectors getMultiTermVectors postMultiTermVectors getGlobalMultiTermVectors postGlobalMultiTermVectors catHealth catShards catIndexShards catSegments catIndexSegments indexHealth getGlobalFieldCaps postGlobalFieldCaps globalMapping globalMappings getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument postIndexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists listNamedIndices getSegments getGlobalSegments postForceMerge postGlobalForceMerge postFlush getFlush postGlobalFlush getGlobalFlush postRefresh getRefresh postGlobalRefresh getGlobalRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch getSearchTemplate postSearchTemplate getMultiSearchTemplate postMultiSearchTemplate getGlobalMultiSearchTemplate postGlobalMultiSearchTemplate getRenderTemplate postRenderTemplate putStoredTemplate postStoredTemplate getStoredTemplate getNamedRenderTemplate postNamedRenderTemplate deleteStoredTemplate catCount catIndexCount openPit getPitPage postPitPage closePit getScrollPage postScrollPage clearScroll getMultiSearch postMultiSearch getCount postCount getGlobalCount postGlobalCount getValidateQuery postValidateQuery getGlobalValidateQuery postGlobalValidateQuery deleteByQuery updateByQuery postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases putBodyAlias putNamedAlias postNamedAlias putIndexAlias putNamedAliases postNamedAliases putIndexAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
+getSearch postSearch getSearchTemplate postSearchTemplate getMultiSearchTemplate postMultiSearchTemplate getGlobalMultiSearchTemplate postGlobalMultiSearchTemplate getRenderTemplate postRenderTemplate putStoredTemplate postStoredTemplate getStoredTemplate getNamedRenderTemplate postNamedRenderTemplate deleteStoredTemplate catCount catIndexCount openPit getPitPage postPitPage closePit getScrollPage postScrollPage clearScroll getMultiSearch postMultiSearch getCount postCount getGlobalCount postGlobalCount getValidateQuery postValidateQuery getGlobalValidateQuery postGlobalValidateQuery deleteByQuery updateByQuery postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases putBodyAlias putNamedAlias postNamedAlias putIndexAlias putNamedAliases postNamedAliases putIndexAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument addBlock putClone postClone putSettings deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
 """.split()
 
 
@@ -89,12 +89,16 @@ def call(port, method, url, body, media, token, compress, extra=None):
 
 def check_operation(spec, port, tokens, path, method, operation, compress, state):
     name = operation["operationId"]
-    url = path.format(fields="subject,open,absent", alias="current", new_index="tickets-fresh", index="tickets-copy" if name in ("getIndexAlias", "headGetIndexAlias") else "tickets", name="current", id=name if "CreateDocument" in name else "1")
+    url = path.format(block="write", target="unused", fields="subject,open,absent", alias="current", new_index="tickets-fresh", index="tickets-copy" if name in ("getIndexAlias", "headGetIndexAlias") else "tickets", name="current", id=name if "CreateDocument" in name else "1")
 
     if name in ("createDataStream", "getDataStream", "getStreamStats", "deleteDataStream", "streamRetention"):
         url = path.format(name="audit-events")
     if name in ("catAliases","catNamedAlias"):
         url+="?format=json" if name=="catAliases" else "?format=json&h=a,i,w"
+    if name == "addBlock":
+        url = path.format(index="tickets", block="write")
+    if name in ("putClone", "postClone"):
+        url = path.format(index="tickets", target=name.lower())
     if name in ("catTemplates","catNamedTemplate"):
         url+="?format=json"
     if name in ("catHealth","catShards","catIndexShards","catSegments","catIndexSegments"):

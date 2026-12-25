@@ -63,7 +63,10 @@ fn limit(path: &str) -> usize {
         "/_alias" => 1024,
         _ if path.starts_with("/_alias/") || path.starts_with("/_aliases/") => 1024,
         _ => match path.split('/').nth(2) {
-            Some("_alias" | "_aliases" | "_flush" | "_forcemerge" | "_segments") => 1024,
+            Some(
+                "_alias" | "_aliases" | "_block" | "_clone" | "_flush" | "_forcemerge"
+                | "_segments" | "_settings",
+            ) => 1024,
             Some("_rollover") => 128 * 1024,
             Some("_analyze" | "_termvectors") => 65536,
             Some("_msearch" | "_rank_eval" | "_mtermvectors") => 1024 * 1024,
