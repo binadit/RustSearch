@@ -148,6 +148,14 @@ impl Mirror {
             _ => Ok(()),
         }
     }
+    /// A point in time reads one local view and belongs to this process, so
+    /// a group member can hold one. A read-only replica still refuses.
+    pub fn require_sessions(&self) -> Result<()> {
+        if self.1 {
+            return Ok(());
+        }
+        self.require_writer()
+    }
     pub fn write_guard(&self, write: bool) -> Result<Option<Dirty<'_>>> {
         if write {
             self.require_writer()?;

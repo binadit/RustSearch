@@ -1,8 +1,10 @@
-//! Report the capabilities of mapped fields of one physical index, in the
+//! Report the capabilities of mapped fields of one or more indexes, in the
 //! shape of the OpenSearch field capabilities API.
-use super::{ApiError, Catalog, Result, admission, invalid, valid_name, worker};
+use super::{
+    ApiError, Catalog, Result, ScopedGrant, admission, invalid, multi_read, valid_name, worker,
+};
 use axum::{
-    Json,
+    Extension, Json,
     body::Bytes,
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
@@ -13,11 +15,13 @@ use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 
 const MAX_PATTERNS: usize = 64;
+const MAX_NAMES: usize = 16;
 
 pub(super) async fn handle(
     State(catalog): State<Arc<Catalog>>,
-    Path(name): Path<String>,
+    Path(path): Path<BTreeMap<String, String>>,
     Query(options): Query<Vec<(String, String)>>,
+    scoped: Option<Extension<ScopedGrant>>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response> {
@@ -34,25 +38,40 @@ pub(super) async fn handle(
         [] => return Err(invalid("specified fields can't be null or empty")),
         _ => return Err(invalid("field capabilities take only the fields option")),
     };
-    if !valid_name(&name) {
-        return Err(invalid("expected one physical index"));
+    // No name stands for every index. A list, like all indexes, is more
+    // than a grant for one name covers.
+    let names: Vec<Option<String>> = match path.get("index") {
+        None => vec![None],
+        Some(list) => list.split(',').map(|name| Some(name.to_owned())).collect(),
+    };
+    if names.len() > MAX_NAMES || !names.iter().flatten().all(|name| valid_name(name)) {
+        return Err(invalid("expected 1 to 16 exact index names"));
+    }
+    if scoped.is_some() && (names.len() > 1 || names[0].is_none()) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "security_exception",
+            "field capabilities of several indexes require admin".into(),
+        ));
     }
     let patterns = parse(&fields)?;
     let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
     worker(slot, move |_cancelled| {
-        let schema = {
-            let indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
-            let entry = indices.get(&name).ok_or_else(|| {
-                ApiError(
-                    StatusCode::NOT_FOUND,
-                    "index_not_found_exception",
-                    "unknown physical index".into(),
-                )
+        let mut found = BTreeMap::new();
+        for name in &names {
+            multi_read::with_readers(&catalog, name.as_deref(), |readers| {
+                for (name, entry) in readers {
+                    if !found.contains_key(name) {
+                        let fields = capabilities(entry.read()?.index.schema(), &patterns);
+                        found.insert(name.clone(), fields);
+                    }
+                }
+                Ok(())
             })?;
-            entry.read()?.index.schema().clone()
-        };
-        let fields = capabilities(&schema, &patterns);
-        Ok(Json(json!({"indices": [name], "fields": fields})).into_response())
+        }
+        let fields = combine(&found);
+        let indices: Vec<_> = found.keys().collect();
+        Ok(Json(json!({"indices": indices, "fields": fields})).into_response())
     })
     .await
 }
@@ -140,6 +159,41 @@ fn capabilities(schema: &BTreeMap<String, FieldType>, patterns: &[String]) -> Ma
         }
     }
     out
+}
+
+/// Put the fields of several indexes together. Only a field whose type
+/// differs between them says which index has which type.
+fn combine(found: &BTreeMap<String, Map<String, Value>>) -> Map<String, Value> {
+    let mut types: BTreeMap<&str, BTreeMap<&str, (Value, Vec<&str>)>> = BTreeMap::new();
+    for (index, fields) in found {
+        for (field, kinds) in fields {
+            for (kind, about) in kinds.as_object().into_iter().flatten() {
+                types
+                    .entry(field)
+                    .or_default()
+                    .entry(kind)
+                    .or_insert_with(|| (about.clone(), Vec::new()))
+                    .1
+                    .push(index);
+            }
+        }
+    }
+    types
+        .into_iter()
+        .map(|(field, kinds)| {
+            let differs = kinds.len() > 1;
+            let kinds: Map<String, Value> = kinds
+                .into_iter()
+                .map(|(kind, (mut about, indices))| {
+                    if differs {
+                        about["indices"] = json!(indices);
+                    }
+                    (kind.to_owned(), about)
+                })
+                .collect();
+            (field.to_owned(), Value::Object(kinds))
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -125,6 +125,22 @@ try {
       assert.deepEqual([reply.status, reply.body.hits.total.value, ids(reply)], [200, 0, []], JSON.stringify(query));
       assert.equal((await send(bearer, 'POST', '/tickets/_count', {query})).body.count, 0);
     }
+    // Aggregations count the team's documents only, whatever they name.
+    const first = team === 'west' ? 0 : 100;
+    const size = own[team].length;
+    const measured = await send(bearer, 'POST', '/tickets/_search', {size: 0, query: {match_all: {}}, aggs: {
+      teams: {terms: {field: 'team', size: 100}, aggs: {codes: {cardinality: {field: 'code'}}}}, codes: {terms: {field: 'code', size: 100}},
+      n: {stats: {field: 'n'}}, bands: {histogram: {field: 'n', interval: 100, min_doc_count: 0}},
+      east: {filter: {term: {team: 'east'}}, aggs: {top: {max: {field: 'n'}}}}
+    }});
+    assert.equal(measured.status, 200, measured.text);
+    const sums = measured.body.aggregations;
+    assert.deepEqual(sums.teams.buckets, [{key: team, doc_count: size, codes: {value: size}}]);
+    assert.deepEqual([sums.teams.sum_other_doc_count, sums.codes.sum_other_doc_count], [0, 0]);
+    assert.deepEqual(sums.codes.buckets.map(row => row.key).sort(), own[team].map((_, n) => `${team.toUpperCase()}-CODE-${n}`));
+    assert.deepEqual([sums.n.count, sums.n.min, sums.n.max], [size, first, first + size - 1]);
+    assert.deepEqual(sums.bands.buckets.map(row => [row.key, row.doc_count]), [[first, size]]);
+    assert.deepEqual([sums.east.doc_count, sums.east.top.value], team === 'east' ? [7, 106] : [0, null]);
     // Sorted pages walk the team's documents only.
     const walked = [];
     let after;
@@ -138,8 +154,9 @@ try {
     assert.deepEqual(walked.sort(), own[team]);
     // Everything that could read beyond the matching documents is refused.
     const refused = [
-      ['POST', '/tickets/_search', {aggs: {teams: {terms: {field: 'team'}}}}],
-      ['POST', '/tickets/_search', {aggregations: {codes: {terms: {field: 'code'}}}}],
+      ['POST', '/tickets/_search', {aggs: {all: {global: {}, aggs: {teams: {terms: {field: 'team'}}}}}}],
+      ['POST', '/tickets/_search', {aggs: {codes: {composite: {sources: [{code: {terms: {field: 'code'}}}]}}}}],
+      ['POST', '/tickets/_search', {aggs: {teams: {terms: {field: 'team', include: 'e.*'}}}}],
       ['POST', '/tickets/_search', {suggest: {s: {text: 'zebr', term: {field: 'subject'}}}}],
       ['POST', '/tickets/_search', {query: {match_all: {}}, post_filter: {term: {team: 'east'}}}],
       ['POST', '/tickets/_search', {query: {match_all: {}}, highlight: {fields: {subject: {}}}}],
@@ -191,6 +208,12 @@ try {
     assert.deepEqual(ids(await send(tokens.view, 'POST', '/tickets/_search', zebras)), own.east);
     assert.equal((await send(tokens.view, 'POST', '/tickets/_search', {query: {match: {subject: 'zebra'}}})).body.hits.max_score ?? null, null);
   }
+  // Both grants with a field list measure the listed fields.
+  for (const [bearer, names, highest] of [[tokens.masked, 5, 4], [tokens.view, 5, 201]]) {
+    const reply = await send(bearer, 'POST', '/tickets/_search', {size: 0, aggs: {names: {terms: {field: 'owner.name'}}, top: {max: {field: 'n'}}}});
+    assert.equal(reply.status, 200, reply.text);
+    assert.deepEqual([reply.body.aggregations.names.buckets.length, reply.body.aggregations.top.value], [names, highest]);
+  }
   // The view reads the same fields by ID. Its HEAD is refused, because the
   // length of a reply tells that of the hidden fields.
   {
@@ -222,6 +245,8 @@ try {
       ['/tickets/_search', {query: {term: {'owner.phone': 'PHONE-1'}}}], ['/tickets/_search', {query: {multi_match: {query: 'WEST-CODE-1'}}}],
       ['/tickets/_count', {query: {bool: {must_not: [{term: {'owner.phone': 'PHONE-1'}}]}}}], ['/tickets/_search', {sort: [{code: 'asc'}]}],
       ['/tickets/_search', {aggs: {codes: {terms: {field: 'code'}}}}], ['/tickets/_search', {highlight: {fields: {code: {}}}}],
+      ['/tickets/_search', {aggs: {names: {terms: {field: 'owner.name'}, aggs: {codes: {cardinality: {field: 'code'}}}}}}],
+      ['/tickets/_search', {aggs: {one: {filter: {term: {'owner.phone': 'PHONE-1'}}}}}],
       ['/tickets/_search', {query: {prefix: {subject: 'ze'}}}], ['/tickets/_validate/query', {}], ['/tickets/_field_caps?fields=*'],
       ['/tickets/_mget', {docs: [{_index: 'other', _id: 'o1'}]}], ['/tickets/_mget?_source=true', {ids: ['w0']}], ['/other/_mget', {ids: ['o1']}],
       ['/tickets/_doc/w0', {subject: 'x'}], ['/tickets/_update/w0', {doc: {subject: 'x'}}],

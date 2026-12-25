@@ -444,6 +444,96 @@ try {
     }
   }
 
+  // A point in time over both shards keeps the order and the documents of
+  // its opening while documents are added, changed and removed.
+  const keyOrder = direction => [{band: direction}, {_id: 'asc'}];
+  const openView = async (node, seconds = 60) => call(node, 'POST', `/items/_search/point_in_time?keep_alive=${seconds}s`);
+  const closeView = (node, id) => call(node, 'DELETE', '/_search/point_in_time', {pit_id: [id]});
+  const viewPage = (node, id, body) => call(node, 'POST', '/_search', {pit: {id}, ...body});
+  const latest = async (node, direction) => (await call(node, 'POST', '/items/_search',
+    {query: {match_all: {}}, size: 1000, sort: keyOrder(direction)})).body.hits;
+  const frozen = {asc: await latest(single, 'asc'), desc: await latest(single, 'desc')};
+  const opened = await openView(router);
+  assert.equal(opened.status, 200, JSON.stringify(opened));
+  assert.deepEqual(opened.body._shards, {total: 2, successful: 2, failed: 0});
+  assert.ok(Math.abs(opened.body.creation_time - Date.now()) < 60000);
+  const view = opened.body.pit_id;
+  const touched = [idOn(0, 'view'), idOn(1, 'view')];
+  for (const id of touched) await both('PUT', `/items/_doc/${id}`, source(77), 201);
+  const victims = [0, 1].map(shard => [...model.keys()].find(id => id.startsWith('bulk-') && shardOf(id, SHARDS) === shard && model.get(id).band !== undefined));
+  await both('DELETE', `/items/_doc/${victims[0]}`, undefined, 200);
+  await both('PUT', `/items/_doc/${victims[1]}`, {...model.get(victims[1]), band: 99}, 200);
+  await both('POST', '/items/_refresh', undefined, 200);
+  let viewed = 0;
+  for (const [direction, size] of [['asc', 41], ['desc', 150]]) {
+    const found = [];
+    for (let after; ;) {
+      const page = await viewPage(router, view, {size, query: {match_all: {}}, sort: keyOrder(direction), ...(after ? {search_after: after} : {})});
+      assert.equal(page.status, 200, page.text?.slice(0, 300));
+      assert.equal(page.body.pit_id, view);
+      assert.deepEqual(page.body.hits.total, frozen[direction].total);
+      if (page.body.hits.hits.length === 0) break;
+      assert.ok(page.body.hits.hits.length <= size);
+      found.push(...page.body.hits.hits.map(hit => [hit._id, hit.sort, hit._source]));
+      after = [JSON.rawJSON(/"sort":\[(-?\d+),"[^\[]*$/.exec(page.text)[1]), page.body.hits.hits.at(-1).sort[1]];
+    }
+    assert.deepEqual(found, frozen[direction].hits.map(hit => [hit._id, hit.sort, hit._source]), `point in time ${direction}`);
+    viewed += found.length;
+    assert.notDeepEqual((await latest(router, direction)).hits.map(hit => hit._id), found.map(row => row[0]), 'the live index moved on');
+  }
+  // The ID is bound to the opening grant and to the members it names.
+  const viewBody = {sort: keyOrder('asc')};
+  assert.equal((await viewPage({http: router.http}, view, viewBody)).status, 401);
+  assert.equal((await viewPage({http: router.http, token: tokens.reader}, view, viewBody)).status, 403);
+  assert.equal((await openView({http: router.http, token: tokens.reader})).status, 403);
+  for (const id of ['', 'x', 'rsp1', view.replace('rsp1', 'rsp2'), `${view}.0:a`, view.replace(/\.\d:/, '.7:'), view.slice(0, -1)]) {
+    const reply = await viewPage(router, id, viewBody);
+    assert.deepEqual([reply.status, kind(reply)], [404, 'resource_not_found_exception'], id);
+  }
+  for (const body of [{}, {sort: [{band: 'asc'}]}, {sort: keyOrder('asc'), from: 1}, {sort: keyOrder('asc'), query: {term: {kind: 'a'}}},
+    {sort: keyOrder('asc'), aggs: {}}, {sort: keyOrder('asc'), size: -1}]) {
+    assert.equal((await viewPage(router, view, body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await call(router, 'POST', '/_search', {query: {match_all: {}}})).status, 400);
+  for (const path of ['/items/_search/point_in_time', '/items/_search/point_in_time?keep_alive=61s', '/items/_search/point_in_time?keep_alive=30s&x=1']) {
+    assert.equal((await call(router, 'POST', path)).status, 400, path);
+  }
+  assert.equal((await call(router, 'POST', '/absent/_search/point_in_time?keep_alive=30s')).status, 404);
+  assert.deepEqual((await closeView(router, view)).body, {pits: [{successful: true, pit_id: view}]});
+  assert.equal((await viewPage(router, view, viewBody)).status, 404);
+  assert.equal((await closeView(router, view)).status, 404);
+
+  // With one shard full, the shard that had room is released again. A
+  // member holds two views per index, so a leak would fill it.
+  const direct = [];
+  for (const node of groups[1]) for (let n = 0; n < 2; n++) {
+    const reply = await openView(node);
+    assert.equal(reply.status, 200, JSON.stringify(reply));
+    direct.push([node, reply.body.pit_id]);
+  }
+  for (let n = 0; n < 3; n++) {
+    const full = await openView(router);
+    assert.equal(full.status, 429, JSON.stringify(full));
+  }
+  for (const [node, id] of direct) assert.equal((await closeView(node, id)).status, 200);
+  const pair = [await openView(router), await openView(router)];
+  assert.deepEqual(pair.map(reply => reply.status), [200, 200], JSON.stringify(pair));
+  assert.equal((await closeView(router, pair[0].body.pit_id)).status, 200);
+  // Without the member that holds it, a part of the view is gone. No other
+  // member can stand in, and the answer is never half of the documents.
+  const holder = groups[0][Number(/^rsp1\.(\d):/.exec(pair[1].body.pit_id)[1])];
+  await kill(holder);
+  const without = await viewPage(router, pair[1].body.pit_id, viewBody);
+  assert.deepEqual([without.status, kind(without)], [503, 'shard_unavailable']);
+  await startMember(holder);
+  assert.equal((await viewPage(router, pair[1].body.pit_id, viewBody)).status, 404);
+  assert.equal((await closeView(router, pair[1].body.pit_id)).status, 404);
+  await leader(groups[0], 'after the holder of a view returned');
+  for (const id of touched) await both('DELETE', `/items/_doc/${id}`, undefined, 200);
+  await both('PUT', `/items/_doc/${victims[0]}`, model.get(victims[0]), 201);
+  await both('PUT', `/items/_doc/${victims[1]}`, model.get(victims[1]), 200);
+  await both('POST', '/items/_refresh', undefined, 200);
+
   // Aggregations equal the unsharded answer. Sums of price are multiples of
   // a quarter, so the order of adding cannot change them.
   const metrics = field => Object.fromEntries(['min', 'max', 'sum', 'avg', 'stats', 'value_count'].map(type => [`${type}_${field}`, {[type]: {field}}]));
@@ -716,7 +806,7 @@ try {
   assert.equal(packed.status, 415);
 
   console.log(`Shard checks passed: ${SHARDS} shards of 3 members, ${stored.size} documents placed by ID (${perShard.join(' and ')} before the writers), `
-    + `${pages} sorted pages, ${queries.length} counts, ${groupings} aggregations and ${walked} hits behind cursors equal to one unsharded server, ${totals.acknowledged} writes acknowledged, `
+    + `${pages} sorted pages, ${queries.length} counts, ${groupings} aggregations, ${walked} hits behind cursors and ${viewed} hits of a point in time equal to one unsharded server, ${totals.acknowledged} writes acknowledged, `
     + `${totals.unavailable} refused and ${totals.unknown} without an answer (${landed} of them stored) across a lost leader and a lost majority, ${requests} requests`);
 } finally {
   for (const child of children) child.kill('SIGKILL');

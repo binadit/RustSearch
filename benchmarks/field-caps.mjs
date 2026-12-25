@@ -61,7 +61,29 @@ for (const port of ports) {
     const added = await send('PUT', `/${name}/_mappings`, {properties: {z: {type: 'long'}}});
     assert.deepEqual([added.status, added.data], [200, {acknowledged: true}]);
     assert.deepEqual(await caps('z'), {z: cap('long', true, true)});
-    console.log(port, 'field capabilities of 12 fields, 11 selections, 2 refusals and _mappings passed');
+    // Over several indexes only a field with different types names them.
+    const other = 'caps-' + randomUUID();
+    assert.equal((await send('PUT', '/' + other, {settings: {number_of_shards: 1, number_of_replicas: 0},
+      mappings: {properties: {k: {type: 'keyword'}, n: {type: 'double'}}}})).status, 200);
+    try {
+      const both = {k: cap('keyword', true, true), z: cap('long', true, true), n: {
+        long: {type: 'long', searchable: true, aggregatable: true, indices: [name]},
+        double: {type: 'double', searchable: true, aggregatable: true, indices: [other]}
+      }};
+      for (const method of ['GET', 'POST']) {
+        const reply = await send(method, `/${other},${name}/_field_caps?fields=k,n,z`);
+        assert.deepEqual([reply.status, reply.data], [200, {indices: [name, other].sort(), fields: both}]);
+        const all = await send(method, '/_field_caps?fields=k,n,z');
+        assert.equal(all.status, 200);
+        assert.ok([name, other].every(index => all.data.indices.includes(index)));
+        assert.ok(all.data.fields.n.long.indices.includes(name) && all.data.fields.n.double.indices.includes(other));
+      }
+      const absent = await send('GET', `/${name},missing-${randomUUID()}/_field_caps?fields=k`);
+      assert.deepEqual([absent.status, absent.data.error.type], [404, 'index_not_found_exception']);
+    } finally {
+      assert.equal((await send('DELETE', '/' + other)).status, 200);
+    }
+    console.log(port, 'field capabilities of 12 fields, 11 selections, 2 refusals, _mappings and two indexes together passed');
   } finally {
     assert.equal((await send('DELETE', '/' + name)).status, 200);
   }

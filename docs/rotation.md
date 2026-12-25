@@ -138,12 +138,17 @@ query can narrow the result and can never widen it.
 
 - Allowed requests are GET or POST on `/tickets/_search` and
   `/tickets/_count` without URL parameters. A search body may contain
-  `query`, `size`, `from`, `sort`, `_source`, `track_total_hits` and
-  `search_after`. A count body may contain `query`.
+  `query`, `size`, `from`, `sort`, `_source`, `track_total_hits`,
+  `search_after` and `aggs`. A count body may contain `query`.
 - A query is `match_all`, `match`, `match_phrase`, `multi_match`, `term`,
   `terms`, `range` or one flat `bool` of those. With only `should`
   clauses, at least one must still match.
-- Everything else returns an empty 403: aggregations, suggestions,
+- Aggregations count the matching documents only. Allowed are `terms`,
+  `histogram`, `date_histogram`, `min`, `max`, `sum`, `avg`, `stats` and
+  `value_count`, a `cardinality` below `terms` and a `filter` with one
+  `term`, with the options in the API contract. Pipelines, `composite`,
+  `nested` and every other kind return 403.
+- Everything else returns an empty 403: suggestions,
   highlighting, collapse, vectors, prefix, wildcard, regexp and fuzzy
   queries, the `fuzziness` option, parent and nested queries, cursors,
   pipelines, compressed request bodies, document reads by ID, multi-get,
@@ -167,7 +172,8 @@ name the other team, and gets only its own documents and counts. Words,
 codes and IDs of other documents never match. 45 other requests are
 refused. No response to a filtered token contains another team's text,
 and identical requests from both teams return different results. Six
-deliberate defects in the grant each make the check fail.
+deliberate defects in the grant each make the check fail. Counts, sums and
+distinct counts of both teams are compared as well.
 
 Limits that remain:
 
@@ -202,7 +208,7 @@ documents it sees and names only the listed fields.
 - A query may name only listed fields, their `.keyword` form and `_id`.
   `multi_match` needs an explicit `fields` list. A sort may also use
   `_score` and `_doc`. A request that names any other field returns an
-  empty 403, in a `bool` clause as well. A term or range query on a
+  empty 403, in a `bool` clause and in an aggregation as well. A term or range query on a
   hidden field would tell its value by what matches, and a sort would
   return it.
 - The field of the condition itself is hidden unless listed.

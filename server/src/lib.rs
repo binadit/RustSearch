@@ -1046,6 +1046,12 @@ fn router(catalog: Arc<Catalog>) -> Router {
             get(field_mapping::handle),
         )
         .route(
+            "/_field_caps",
+            get(field_caps::handle)
+                .post(field_caps::handle)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
             "/{index}/_field_caps",
             get(field_caps::handle)
                 .post(field_caps::handle)

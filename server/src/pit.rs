@@ -181,7 +181,7 @@ async fn open(
     Query(options): Query<Vec<(String, String)>>,
     bytes: Bytes,
 ) -> Result<Response> {
-    c.mirror.require_writer()?;
+    c.mirror.require_sessions()?;
     let bad = || invalid("expected keep_alive=1s through 60s and no body");
     let [(key, ttl)] = options.as_slice() else {
         return Err(bad());
@@ -270,7 +270,7 @@ async fn close(
     uri: Uri,
     bytes: Bytes,
 ) -> Result<Response> {
-    c.mirror.require_writer()?;
+    c.mirror.require_sessions()?;
     if uri.query().is_some() {
         return Err(invalid("unexpected PIT options"));
     }
@@ -291,7 +291,7 @@ async fn search(
     uri: Uri,
     bytes: Bytes,
 ) -> Result<Response> {
-    c.mirror.require_writer()?;
+    c.mirror.require_sessions()?;
     if uri.query().is_some() {
         return Err(invalid("unexpected PIT options"));
     }

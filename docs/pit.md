@@ -21,7 +21,7 @@ On main, a point in time (PIT) keeps one small physical index stable across curs
 3. Reuse the response's `pit_id` and the same sort. For each following page add the last hit's complete sort array, for example `"search_after": [1299, "SKU-7"]`. Stop at an empty page. Preserve exact signed 64-bit numbers. The cursor is exclusive. Ascending uses array minima, descending maxima. A missing value ties with the corresponding signed maximum or minimum, with ascending IDs breaking ties.
 4. Send `DELETE /_search/point_in_time` with `{"pit_id":["PIT_ID"]}`. Close accepts one ID per request. A successful response contains `pits[0].successful = true`.
 
-The export uses a single physical index on a standalone server or publisher. With CLI authentication enabled, all three routes require the same admin credential. The server stores its position in the key list and a random 128-bit PIT ID. Without authentication all local clients share an identity. Treat IDs as private. Never pass an ID in a URL.
+The export uses a single physical index on a standalone server or publisher. A [write group](cluster.md) member holds a point in time by itself: send every page to the member that opened it. A [shard router](shards.md#point-in-time) combines one view per shard. With CLI authentication enabled, all three routes require the same admin credential. The server stores its position in the key list and a random 128-bit PIT ID. Without authentication all local clients share an identity. Treat IDs as private. Never pass an ID in a URL.
 
 ## Limits and failure behavior
 

@@ -108,7 +108,7 @@ The leader accepts:
 
 Each request becomes one log entry of at most 32 MiB. `_version`, `_seq_no` and `_primary_term` are equal on all members, so a revision read from one leader guards a write on the next.
 
-Every other change returns HTTP 400: automatic index creation, templates, aliases, rollover, reindex, pipelines, data streams, global bulk, flush, segment merges and resumable imports. `_refresh` reloads the readers of the member that receives it. Searches and reads work on every member. A member can be behind, and an isolated former leader serves its last applied state. For read-after-write use the current leader and compare `applied` with `last`.
+Every other change returns HTTP 400: automatic index creation, templates, aliases, rollover, reindex, pipelines, data streams, global bulk, flush, segment merges and resumable imports. `_refresh` reloads the readers of the member that receives it. Searches and reads work on every member. A [point in time](pit.md) belongs to the member that opened it and ends with that process. A member can be behind, and an isolated former leader serves its last applied state. For read-after-write use the current leader and compare `applied` with `last`.
 
 ## Failures
 

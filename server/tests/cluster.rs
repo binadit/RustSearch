@@ -315,6 +315,28 @@ async fn three_members_agree_and_survive_losing_the_leader() {
     for path in ["/_forcemerge", "/items/_forcemerge", "/_flush"] {
         assert_eq!(call(api, "POST", path, "").await.0, 400, "{path}");
     }
+    // A point in time belongs to the member that opened it.
+    let open = "/items/_search/point_in_time?keep_alive=60s";
+    let (status, view) = call(api, "POST", open, "").await;
+    assert_eq!(status, 200, "{view}");
+    let id = &view["pit_id"];
+    let page = json!({"pit":{"id":id},"sort":[{"n":"asc"},{"_id":"asc"}]}).to_string();
+    let (status, before) = call(api, "POST", "/_search", &page).await;
+    assert_eq!(status, 200, "{before}");
+    assert_eq!(
+        call(api, "PUT", "/items/_doc/later", r#"{"n":1}"#).await.0,
+        201
+    );
+    assert_eq!(call(api, "DELETE", "/items/_doc/later", "").await.0, 200);
+    let after = call(api, "POST", "/_search", &page).await.1;
+    assert_eq!(after["hits"], before["hits"]);
+    let close = json!({"pit_id":[id]}).to_string();
+    let point = "/_search/point_in_time";
+    assert_eq!(call(api, "DELETE", point, &close).await.0, 200);
+    assert_eq!(call(api, "POST", "/_search", &page).await.0, 404);
+    let scroll = r#"{"sort":[{"n":"asc"},{"_id":"asc"}]}"#;
+    let path = "/items/_search?scroll=30s";
+    assert_eq!(call(api, "POST", path, scroll).await.0, 400);
     assert_eq!(call(api, "PUT", "/scratch", MAPPING).await.0, 200);
     assert_eq!(call(api, "DELETE", "/scratch", "").await.0, 200);
     assert_eq!(call(api, "DELETE", "/scratch", "").await.0, 404);

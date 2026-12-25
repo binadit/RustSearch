@@ -137,7 +137,7 @@ GET /_data_stream	indices.get_data_stream.0	1.0	partial	benchmarks/streams.mjs
 GET /_data_stream/_stats	indices.data_streams_stats.0	1.0	partial	benchmarks/streams.mjs
 GET /_data_stream/{name}	indices.get_data_stream.1	1.0	partial	benchmarks/streams.mjs
 GET /_data_stream/{name}/_stats	indices.data_streams_stats.1	1.0	partial	benchmarks/streams.mjs
-GET /_field_caps	field_caps.0	1.0	unverified	-
+GET /_field_caps	field_caps.0	1.0	partial	benchmarks/field-caps.mjs
 GET /_flush	indices.flush.0	1.0	partial	benchmarks/flush.mjs
 GET /_flush/synced	indices.synced_flush.0	1.0	unverified	-
 GET /_index_template	indices.get_index_template.0	1.0	partial	benchmarks/templates.mjs
@@ -477,7 +477,7 @@ POST /_count	count.1	1.0	partial	benchmarks/global-count.mjs
 POST /_dangling/{index_uuid}	dangling_indices.import_dangling_index.0	1.0	unverified	-
 POST /_data_stream/_modify	indices.modify_data_stream.0	3.8	unverified	-
 POST /_delete_by_query/{task_id}/_rethrottle	delete_by_query_rethrottle.0	1.0	unverified	-
-POST /_field_caps	field_caps.1	1.0	unverified	-
+POST /_field_caps	field_caps.1	1.0	partial	benchmarks/field-caps.mjs
 POST /_filecache/prune	file_cache.prune.0	3.4	unverified	-
 POST /_flush	indices.flush.1	1.0	partial	benchmarks/flush.mjs
 POST /_flush/synced	indices.synced_flush.1	1.0	unverified	-

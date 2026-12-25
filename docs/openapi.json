@@ -10959,6 +10959,134 @@
         }
       }
     },
+    "/_field_caps": {
+      "get": {
+        "operationId": "getGlobalFieldCaps",
+        "summary": "Field capabilities of every index (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. A field whose type differs between indexes lists the indexes per type.",
+        "parameters": [
+          {
+            "name": "fields",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Comma-separated field names or patterns, at most 64.",
+            "example": "open,subject"
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "200": {
+            "description": "Capabilities of the selected fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldCaps"
+                },
+                "example": {
+                  "indices": [
+                    "tickets"
+                  ],
+                  "fields": {
+                    "open": {
+                      "boolean": {
+                        "type": "boolean",
+                        "searchable": true,
+                        "aggregatable": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postGlobalFieldCaps",
+        "summary": "Field capabilities of every index (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. A field whose type differs between indexes lists the indexes per type.",
+        "parameters": [
+          {
+            "name": "fields",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Comma-separated field names or patterns, at most 64.",
+            "example": "open,subject"
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "200": {
+            "description": "Capabilities of the selected fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldCaps"
+                },
+                "example": {
+                  "indices": [
+                    "tickets"
+                  ],
+                  "fields": {
+                    "open": {
+                      "boolean": {
+                        "type": "boolean",
+                        "searchable": true,
+                        "aggregatable": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/{index}/_field_caps": {
       "parameters": [
         {
@@ -10969,7 +11097,7 @@
         "operationId": "getFieldCaps",
         "summary": "Report field capabilities (main only)",
         "x-required-grant": "read:{index}",
-        "description": "Required grant when authentication is enabled: read:{index}. One physical index. Patterns in fields select leaf fields, with * for any run of characters. Every object or nested field above a selected leaf is listed too. Metadata fields such as _id are not reported. Other options and a body are refused. Aliases are not resolved.",
+        "description": "Required grant when authentication is enabled: read:{index}. One index, alias or data stream. A comma-separated list of up to 16 names needs admin. Patterns in fields select leaf fields, with * for any run of characters. Every object or nested field above a selected leaf is listed too. Metadata fields such as _id are not reported. Other options and a body are refused.",
         "parameters": [
           {
             "name": "fields",
@@ -11035,7 +11163,7 @@
         "operationId": "postFieldCaps",
         "summary": "Report field capabilities (main only)",
         "x-required-grant": "read:{index}",
-        "description": "Required grant when authentication is enabled: read:{index}. One physical index. Patterns in fields select leaf fields, with * for any run of characters. Every object or nested field above a selected leaf is listed too. Metadata fields such as _id are not reported. Other options and a body are refused. Aliases are not resolved.",
+        "description": "Required grant when authentication is enabled: read:{index}. One index, alias or data stream. A comma-separated list of up to 16 names needs admin. Patterns in fields select leaf fields, with * for any run of characters. Every object or nested field above a selected leaf is listed too. Metadata fields such as _id are not reported. Other options and a body are refused.",
         "parameters": [
           {
             "name": "fields",
@@ -18891,15 +19019,13 @@
             "items": {
               "type": "string"
             },
-            "minItems": 1,
-            "maxItems": 1
+            "description": "Physical index names."
           },
           "fields": {
             "type": "object",
             "additionalProperties": {
               "type": "object",
               "minProperties": 1,
-              "maxProperties": 1,
               "additionalProperties": {
                 "type": "object",
                 "properties": {
@@ -18922,6 +19048,14 @@
                   },
                   "aggregatable": {
                     "type": "boolean"
+                  },
+                  "indices": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "description": "Only when the type differs between the indexes."
                   }
                 },
                 "required": [

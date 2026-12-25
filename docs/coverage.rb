@@ -118,7 +118,7 @@ global_get = ['GET /_mget', 'POST /_mget']
 global_multi = ['GET /_msearch','POST /_msearch']
 multi = ['GET /{index}/_msearch', 'POST /{index}/_msearch']
 reference = ['POST /{index}/_delete_by_query', 'POST /{index}/_doc/{id}', 'GET /{index}/_settings', 'GET /_settings', 'GET /_settings/{name}', 'GET /{index}/_settings/{name}', 'GET /{index}/_setting/{name}', 'PUT /{index}/_mapping', 'POST /{index}/_mapping', 'POST /{index}/_update_by_query']
-field_caps = ['GET /{index}/_field_caps', 'POST /{index}/_field_caps', 'PUT /{index}/_mappings', 'POST /{index}/_mappings']
+field_caps = ['GET /_field_caps', 'POST /_field_caps', 'GET /{index}/_field_caps', 'POST /{index}/_field_caps', 'PUT /{index}/_mappings', 'POST /{index}/_mappings']
 validation = ['GET /_validate/query', 'POST /_validate/query', 'GET /{index}/_validate/query', 'POST /{index}/_validate/query']
 parity = [
   'HEAD /', 'HEAD /{index}/_source/{id}', 'GET /{index}/_refresh', 'POST /{index}/_refresh',

@@ -143,9 +143,17 @@ fn cli_enforces_bearer_scopes() {
         r#"{"properties":{"x":{"type":"long"}}}"#,
         403,
     );
-    // The grant passes; a data stream is no physical index.
-    send("GET", "/events/_field_caps?fields=*", &reader, "", "", 404);
-    send("POST", "/events/_field_caps?fields=*", &reader, "", "", 404);
+    // The grant for the stream covers the indexes behind it and no others.
+    send("GET", "/events/_field_caps?fields=*", &reader, "", "", 200);
+    send("POST", "/events/_field_caps?fields=*", &reader, "", "", 200);
+    for path in [
+        "/_field_caps?fields=*",
+        "/events,other/_field_caps?fields=*",
+    ] {
+        send("GET", path, &reader, "", "", 403);
+        send("POST", path, &reader, "", "", 403);
+    }
+    send("GET", "/_field_caps?fields=*", &admin, "", "", 200);
     send("GET", "/events/_field_caps?fields=*", &writer, "", "", 403);
     for method in ["GET", "POST"] {
         send(method, "/events/_validate/query", &reader, "", "", 200);

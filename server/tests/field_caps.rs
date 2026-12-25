@@ -3,7 +3,7 @@ use axum::{
     body::{Body, to_bytes},
     http::Request,
 };
-use rustsearch_server::app;
+use rustsearch_server::{ScopedGrant, app};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -142,11 +142,11 @@ async fn reports_leaves_with_their_parents() {
         (404, json!("index_not_found_exception"))
     );
     assert_eq!(call(&api, "PUT", "/items/_alias/current", "").await.0, 200);
+    let named = call(&api, "GET", "/items/_field_caps?fields=k", "").await;
     assert_eq!(
-        call(&api, "GET", "/current/_field_caps?fields=k", "")
-            .await
-            .0,
-        404
+        call(&api, "GET", "/current/_field_caps?fields=k", "").await,
+        named,
+        "an alias reports the index behind it"
     );
     assert_eq!(
         call(&api, "DELETE", "/items/_field_caps?fields=k", "")
@@ -165,4 +165,62 @@ async fn reports_leaves_with_their_parents() {
     .await;
     assert_eq!(added, (200, json!({"acknowledged":true})));
     assert_eq!(fields("/items/_field_caps?fields=z").await, ["z"]);
+}
+
+#[tokio::test]
+async fn several_indexes_name_the_index_only_where_types_differ() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    for (name, n, extra) in [
+        ("one", "long", "x"),
+        ("two", "double", "y"),
+        ("three", "long", "y"),
+    ] {
+        let mapping = json!({"mappings":{"properties":{
+            "k":{"type":"keyword"},"n":{"type":n},(extra):{"type":"date"}}}});
+        let path = format!("/{name}");
+        assert_eq!(call(&api, "PUT", &path, &mapping.to_string()).await.0, 200);
+    }
+    let n = json!({
+        "long":{"type":"long","searchable":true,"aggregatable":true,"indices":["one","three"]},
+        "double":{"type":"double","searchable":true,"aggregatable":true,"indices":["two"]}});
+    let date = cap("date", true, true);
+    let all = json!({"indices":["one","three","two"],
+        "fields":{"k":cap("keyword",true,true),"n":n,"x":date,"y":date}});
+    for path in ["/_field_caps", "/two,one,three,one/_field_caps"] {
+        for method in ["GET", "POST"] {
+            let reply = call(&api, method, &format!("{path}?fields=*"), "").await;
+            assert_eq!(reply, (200, all.clone()), "{method} {path}");
+        }
+    }
+    let pair = call(&api, "GET", "/one,three/_field_caps?fields=n", "").await;
+    assert_eq!(
+        pair,
+        (
+            200,
+            json!({"indices":["one","three"],"fields":{"n":cap("long",true,true)}})
+        )
+    );
+    let many = vec!["one"; 17].join(",");
+    for (path, expected) in [
+        ("/one,absent/_field_caps?fields=n".to_owned(), 404),
+        ("/one,/_field_caps?fields=n".to_owned(), 400),
+        ("/o*/_field_caps?fields=n".to_owned(), 400),
+        (format!("/{many}/_field_caps?fields=n"), 400),
+        ("/_field_caps".to_owned(), 400),
+    ] {
+        assert_eq!(call(&api, "GET", &path, "").await.0, expected, "{path}");
+    }
+    for (path, expected) in [
+        ("/_field_caps", 403),
+        ("/one,two/_field_caps", 403),
+        ("/one/_field_caps", 200),
+    ] {
+        let mut request = Request::get(format!("{path}?fields=n"))
+            .body(Body::empty())
+            .unwrap();
+        request.extensions_mut().insert(ScopedGrant);
+        let reply = api.clone().oneshot(request).await.unwrap();
+        assert_eq!(reply.status().as_u16(), expected, "{path}");
+    }
 }

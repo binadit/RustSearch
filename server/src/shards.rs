@@ -4,6 +4,7 @@
 //! no credentials: the caller's Authorization header travels to the members,
 //! which decide. Nothing a request carries is logged.
 mod aggs;
+mod pit;
 
 use axum::{
     Router,
@@ -297,6 +298,21 @@ impl Shard {
     /// pass over. A request that was sent and not answered is repeated only
     /// when `safe` says that repeating cannot apply it twice.
     async fn ask(&self, call: &Call<'_>, safe: bool) -> Result<Reply, Lost> {
+        self.find(call, safe).await.map(|(_, reply)| reply)
+    }
+
+    /// Ask one member only. What it holds for a caller exists nowhere else.
+    async fn ask_member(&self, at: usize, call: &Call<'_>) -> Result<Reply, Lost> {
+        tokio::time::timeout(
+            EXCHANGE,
+            exchange(self.members[at], self.tls.as_ref(), call),
+        )
+        .await
+        .unwrap_or(Err(Lost::Unknown))
+    }
+
+    /// The answer together with the member that gave it.
+    async fn find(&self, call: &Call<'_>, safe: bool) -> Result<(usize, Reply), Lost> {
         let started = Instant::now();
         let first = self.preferred.load(Ordering::Relaxed);
         let mut unknown = false;
@@ -316,7 +332,7 @@ impl Shard {
                         if !safe && reply.status < 500 {
                             self.preferred.store(at, Ordering::Relaxed);
                         }
-                        return Ok(reply);
+                        return Ok((at, reply));
                     }
                     Ok(Err(Lost::Unsent)) => {}
                     Ok(Err(Lost::Unknown)) | Err(_) if safe => unknown = true,
@@ -986,10 +1002,32 @@ async fn search(
     )
     .await)?;
     uniform(&replies, &[200])?;
+    let (total, page, groups) = merge_hits(&replies, &order, from, size)?;
+    let count = plan.shards.len();
+    let mut out = json!({
+        "took": start.elapsed().as_millis() as u64,
+        "timed_out": false,
+        "_shards": {"total": count, "successful": count, "failed": 0},
+        "hits": {"total": {"value": total, "relation": "eq"}, "hits": page},
+    });
+    if let Some(merge) = merge {
+        out["aggregations"] = aggs::merge(&merge, &groups).map_err(fault)?;
+    }
+    Ok(axum::Json(out).into_response())
+}
+
+/// Add the totals and put the hits of all shards in one order. Also returns
+/// what each shard aggregated.
+fn merge_hits(
+    replies: &[Reply],
+    order: &Order,
+    from: u64,
+    size: u64,
+) -> Result<(u64, Vec<Value>, Vec<Value>), Response> {
     let mut total = 0u64;
     let mut hits = Vec::new();
     let mut groups = Vec::new();
-    for reply in &replies {
+    for reply in replies {
         let mut body = parsed(reply)?;
         groups.push(body["aggregations"].take());
         total += body["hits"]["total"]["value"]
@@ -1023,17 +1061,7 @@ async fn search(
         .skip(from as usize)
         .take(size as usize)
         .collect();
-    let count = plan.shards.len();
-    let mut out = json!({
-        "took": start.elapsed().as_millis() as u64,
-        "timed_out": false,
-        "_shards": {"total": count, "successful": count, "failed": 0},
-        "hits": {"total": {"value": total, "relation": "eq"}, "hits": page},
-    });
-    if let Some(merge) = merge {
-        out["aggregations"] = aggs::merge(&merge, &groups).map_err(fault)?;
-    }
-    Ok(axum::Json(out).into_response())
+    Ok((total, page, groups))
 }
 
 async fn collection(
@@ -1235,6 +1263,12 @@ pub fn router_app(file: &FsPath) -> Result<Router, Failure> {
     Ok(Router::new()
         .route("/", get(identity))
         .route("/healthz", get(|| async { StatusCode::OK }))
+        .route("/_search", get(pit::page).post(pit::page))
+        .route("/_search/point_in_time", axum::routing::delete(pit::close))
+        .route(
+            "/{index}/_search/point_in_time",
+            axum::routing::post(pit::open),
+        )
         .route("/{index}", any(whole_index))
         .route("/{index}/_doc", axum::routing::post(document))
         .route("/{index}/_doc/{id}", any(document))

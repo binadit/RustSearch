@@ -186,13 +186,66 @@ impl Filter {
             }
     }
 
+    /// Aggregations run on the matching documents only. Each kind and option
+    /// is listed here, because one that is not could name another field or
+    /// look beyond those documents.
+    fn measures(&self, aggs: &serde_json::Value) -> bool {
+        use serde_json::Value;
+        let field = |options: &serde_json::Map<String, Value>| {
+            options
+                .get("field")
+                .and_then(Value::as_str)
+                .is_some_and(|field| field != "_id" && self.names(field))
+        };
+        let one = |agg: &Value| -> Option<bool> {
+            let spec = agg.as_object()?;
+            let mut kind = None;
+            for (key, value) in spec {
+                if matches!(key.as_str(), "aggs" | "aggregations") {
+                    if !self.measures(value) {
+                        return Some(false);
+                    }
+                } else if kind.replace((key.as_str(), value.as_object()?)).is_some() {
+                    return Some(false);
+                }
+            }
+            let (kind, options) = kind?;
+            let allowed: &[&str] = match kind {
+                "filter" => {
+                    let clause = Value::Object(options.clone());
+                    return Some(
+                        options.len() == 1
+                            && options.contains_key("term")
+                            && self.within(&clause, None),
+                    );
+                }
+                "terms" => &["field", "size"],
+                "min" | "max" | "sum" | "avg" | "stats" | "value_count" | "cardinality" => {
+                    &["field"]
+                }
+                "histogram" => &["field", "interval", "min_doc_count", "extended_bounds"],
+                "date_histogram" => &[
+                    "field",
+                    "calendar_interval",
+                    "fixed_interval",
+                    "time_zone",
+                    "min_doc_count",
+                ],
+                _ => return Some(false),
+            };
+            Some(field(options) && options.keys().all(|key| allowed.contains(&key.as_str())))
+        };
+        aggs.as_object()
+            .is_some_and(|named| named.values().all(|agg| one(agg).unwrap_or(false)))
+    }
+
     fn route(&self, method: &Method, path: &str) -> Option<Asked> {
         let action = path.strip_prefix('/')?.strip_prefix(self.index.as_str())?;
         if !matches!(*method, Method::GET | Method::POST) {
             return None;
         }
         // Nothing that reads beyond the matching documents is accepted:
-        // no aggregations, suggestions, vectors, cursors or pipelines.
+        // no suggestions, vectors, cursors or pipelines.
         match action {
             "/_search" => {
                 return Some(Asked::Query(&[
@@ -203,6 +256,8 @@ impl Filter {
                     "_source",
                     "track_total_hits",
                     "search_after",
+                    "aggs",
+                    "aggregations",
                 ]));
             }
             "/_count" => return Some(Asked::Query(&["query"])),
@@ -250,7 +305,12 @@ impl Filter {
         let asked = request
             .remove("query")
             .unwrap_or_else(|| json!({"match_all": {}}));
-        if !self.within(&asked, request.get("sort")) {
+        if !self.within(&asked, request.get("sort"))
+            || !["aggs", "aggregations"]
+                .iter()
+                .filter_map(|key| request.get(*key))
+                .all(|aggs| self.measures(aggs))
+        {
             return None;
         }
         let term = self
@@ -1230,6 +1290,57 @@ mod filter_tests {
     use serde_json::{Value, json};
 
     #[test]
+    fn aggregations_name_visible_fields_and_stay_on_matching_documents() {
+        let view = Filter::view("tickets", "team,n,at,owner.name").unwrap();
+        let open = Filter::parse("tickets:team:west").unwrap();
+        for good in [
+            json!({"terms": {"field": "team", "size": 5}, "aggs": {"o": {"cardinality": {"field": "owner.name"}}}}),
+            json!({"terms": {"field": "team.keyword"}}),
+            json!({"stats": {"field": "n"}}),
+            json!({"histogram": {"field": "n", "interval": 5, "min_doc_count": 0, "extended_bounds": {"min": 0, "max": 9}}}),
+            json!({"date_histogram": {"field": "at", "calendar_interval": "day", "time_zone": "UTC"}}),
+            json!({"filter": {"term": {"team": "west"}}, "aggs": {"m": {"max": {"field": "n"}}}}),
+        ] {
+            for grant in [&view, &open] {
+                assert!(grant.measures(&json!({"a": good})), "{good}");
+            }
+        }
+        for hidden in [
+            json!({"terms": {"field": "code"}}),
+            json!({"terms": {"field": "owner.phone"}}),
+            json!({"terms": {"field": "team"}, "aggs": {"o": {"cardinality": {"field": "code"}}}}),
+            json!({"terms": {"field": "team"}, "aggregations": {"o": {"max": {"field": "code"}}}}),
+            json!({"filter": {"term": {"code": "x"}}}),
+            json!({"filter": {"term": {"team": "west"}}, "aggs": {"m": {"max": {"field": "code"}}}}),
+        ] {
+            assert!(!view.measures(&json!({"a": hidden})), "{hidden}");
+            assert!(open.measures(&json!({"a": hidden})), "{hidden}");
+        }
+        for never in [
+            json!({}),
+            json!([]),
+            json!({"terms": {}}),
+            json!({"terms": {"field": ["team"]}}),
+            json!({"terms": {"field": "_id"}}),
+            json!({"terms": {"field": "team", "include": "w.*"}}),
+            json!({"terms": {"field": "team", "order": {"_key": "asc"}}}),
+            json!({"terms": {"field": "team"}, "stats": {"field": "n"}}),
+            json!({"max": {"field": "n", "script": "1"}}),
+            json!({"filter": {"term": {"team": "west"}, "exists": {"field": "code"}}}),
+            json!({"filter": {"match_all": {}}}),
+            json!({"global": {}, "aggs": {"m": {"max": {"field": "n"}}}}),
+            json!({"composite": {"sources": [{"t": {"terms": {"field": "team"}}}]}}),
+            json!({"nested": {"path": "owner"}}),
+            json!({"top_hits": {"field": "team"}}),
+            json!({"sum_bucket": {"buckets_path": "a>_count"}}),
+        ] {
+            for grant in [&view, &open] {
+                assert!(!grant.measures(&json!({"a": never})), "{never}");
+            }
+        }
+    }
+
+    #[test]
     fn a_view_reads_by_id_without_hidden_fields() {
         let view = Filter::view("tickets", "subject,owner.name").unwrap();
         let get = |path: &str| view.route(&Method::GET, path);
@@ -1410,7 +1521,7 @@ mod filter_tests {
         );
         for refused in [
             r#"{"aggs":{"all":{"global":{}}}}"#,
-            r#"{"aggregations":{}}"#,
+            r#"{"aggregations":[]}"#,
             r#"{"suggest":{"s":{"text":"x","term":{"field":"subject"}}}}"#,
             r#"{"knn":{}}"#,
             r#"{"pit":{"id":"x"}}"#,
