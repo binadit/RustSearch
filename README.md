@@ -4,9 +4,9 @@ Search JSON documents with a single native binary, a directory on disk and a fam
 
 [Install](docs/installation.md) · [Docker and offline OCI](docs/container.md) · [Resumable imports](docs/import.md) · [AI agents](AGENTS.md) · [OpenAPI](docs/openapi.json) · [API compatibility](#opensearch-compatibility) · [Product search](#search-products-by-ean-and-count-distinct-models) · [Benchmarks](#measure-it-yourself) · [Roadmap](docs/plan.md) · [Apache 2.0](LICENSE)
 
-**0.2.0-beta.2** runs on loopback. Start with disposable copies of your data on a trusted machine. The CLI supports optional [bearer tokens](#control-local-access). Authentication is off by default. Keep the HTTP listener private.
+**0.2.0-beta.3** runs on loopback. Start with disposable copies of your data on a trusted machine. The CLI supports optional [bearer tokens](#control-local-access). Authentication is off by default. Keep the HTTP listener private.
 
-**Which version do I need?** The downloads below are for `0.2.0-beta.2`. Features marked main only in these documents are included in beta.2. Later changes on the [main branch](docs/installation.md#build-from-source) are not. The earlier beta.1 lacks conditional document writes, explicit index refresh, multi-search, numeric metrics and local active/passive failover. Use the [beta.1 contract](https://github.com/binadit/RustSearch/blob/v0.2.0-beta.1/docs/openapi.json) with that binary.
+**Which version do I need?** The downloads below are for `0.2.0-beta.3`. Features marked main only in these documents are included in beta.3. Later changes on the [main branch](docs/installation.md#build-from-source) are not. The earlier beta.2 lacks HTTPS, identity providers, snapshots over HTTP and [state transfer fixes](docs/cluster.md) for the experimental write group. Its [contract](https://github.com/binadit/RustSearch/blob/v0.2.0-beta.2/docs/openapi.json) lists what it has. Beta.1 also lacks conditional document writes, explicit index refresh, multi-search, numeric metrics and local active/passive failover. Use the [beta.1 contract](https://github.com/binadit/RustSearch/blob/v0.2.0-beta.1/docs/openapi.json) with that binary.
 
 ## Why build another search engine?
 
@@ -28,7 +28,7 @@ The cask installs the Developer ID signed and Apple-notarized CLI. For other Hom
 **Linux x86-64 and ARM64**
 
 ```sh
-curl -fsSL https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.2/install.sh | sh
+curl -fsSL https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.3/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -38,7 +38,7 @@ export PATH="$HOME/.local/bin:$PATH"
 rustsearch --data "$HOME/.local/share/rustsearch/demo" --bind 127.0.0.1:19264
 ```
 
-[Inspect the installer](install.sh) · [Prerelease files](https://github.com/binadit/RustSearch/releases/tag/v0.2.0-beta.2) · [Troubleshooting](docs/installation.md)
+[Inspect the installer](install.sh) · [Prerelease files](https://github.com/binadit/RustSearch/releases/tag/v0.2.0-beta.3) · [Troubleshooting](docs/installation.md)
 
 **Build main from source.** Use Git, a native compiler, Rust 1.98.1 and Cargo via rustup. These commands build a local executable and leave installed copies untouched. For the published beta source, see [Build from source](docs/installation.md#build-from-source).
 
@@ -52,7 +52,7 @@ printf 'Demo directory: %s\n' "$demo"
 ./target/release/rustsearch --data "$demo" --bind 127.0.0.1:19264
 ```
 
-This checkout reports `rustsearch 0.2.0-beta.2` or, after the release, `rustsearch 0.2.0-beta.2+main`. Keep the printed directory path for the restart test. Leave this terminal open. Port 19264 keeps the demo separate from an existing OpenSearch instance. The default port is 9200. To run directly from a checkout, use `cargo run --locked -p rustsearch-server -- --data ./target/demo --bind 127.0.0.1:19264`.
+This checkout reports `rustsearch 0.2.0-beta.3` or, after the release, `rustsearch 0.2.0-beta.3+main`. Keep the printed directory path for the restart test. Leave this terminal open. Port 19264 keeps the demo separate from an existing OpenSearch instance. The default port is 9200. To run directly from a checkout, use `cargo run --locked -p rustsearch-server -- --data ./target/demo --bind 127.0.0.1:19264`.
 
 ## Index and search JSON in three requests
 

@@ -1,11 +1,11 @@
 #!/bin/sh
 # Install a pinned release without elevated privileges or package-manager changes.
 set -eu
-version='0.2.0-beta.2'
+version='0.2.0-beta.3'
 [ "$(uname -s)" = Linux ] || { echo "Use Homebrew or build from source on macOS." >&2; exit 1; }
 case "$(uname -m)" in
-  x86_64|amd64) arch=x86_64; expected='1d07926be774d2e440243d086f58220cc5af56c3abba10e70f349050d27c80fa' ;;
-  aarch64|arm64) arch=aarch64; expected='de5493e1a79e9ffbae52d1890210172b86c5ef7daf6ff3cb99319ada2563ac08' ;;
+  x86_64|amd64) arch=x86_64; expected='6857215ab992880b86edd7bbacc2419188561af60f0e74bef480c9116e02a479' ;;
+  aarch64|arm64) arch=aarch64; expected='c22f26ed1879c352769d09cae0ed27a722d94d787a67beacdb730508f2a5d281' ;;
   *) echo "Unsupported CPU. Build from source." >&2; exit 1 ;;
 esac
 for tool in curl sha256sum tar gzip mktemp install cmp mkdir rm chmod mv; do

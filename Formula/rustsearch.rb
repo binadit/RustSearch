@@ -1,28 +1,28 @@
 class Rustsearch < Formula
   desc "Local JSON search engine with a subset of the OpenSearch HTTP API"
   homepage "https://github.com/binadit/RustSearch"
-  version "0.2.0-beta.2"
+  version "0.2.0-beta.3"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.2/rustsearch-0.2.0-beta.2-macos-aarch64-notarized.tar.gz"
-      sha256 "4dd545d4c2dbe1e362455ec4f7e3979cb5ae269dc89eb716f8fa7a4f0e7ec336"
+      url "https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.3/rustsearch-0.2.0-beta.3-macos-aarch64-notarized.tar.gz"
+      sha256 "090e078173b73573ccad44ece6bb5e59d4010d2dfe963df99d71065a30402f33"
     end
     on_intel do
-      url "https://github.com/binadit/RustSearch.git", tag: "v0.2.0-beta.2"
+      url "https://github.com/binadit/RustSearch.git", tag: "v0.2.0-beta.3"
       depends_on "rust" => :build
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.2/rustsearch-0.2.0-beta.2-linux-aarch64.tar.gz"
-      sha256 "de5493e1a79e9ffbae52d1890210172b86c5ef7daf6ff3cb99319ada2563ac08"
+      url "https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.3/rustsearch-0.2.0-beta.3-linux-aarch64.tar.gz"
+      sha256 "c22f26ed1879c352769d09cae0ed27a722d94d787a67beacdb730508f2a5d281"
     end
     on_intel do
-      url "https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.2/rustsearch-0.2.0-beta.2-linux-x86_64.tar.gz"
-      sha256 "1d07926be774d2e440243d086f58220cc5af56c3abba10e70f349050d27c80fa"
+      url "https://github.com/binadit/RustSearch/releases/download/v0.2.0-beta.3/rustsearch-0.2.0-beta.3-linux-x86_64.tar.gz"
+      sha256 "6857215ab992880b86edd7bbacc2419188561af60f0e74bef480c9116e02a479"
     end
   end
 
