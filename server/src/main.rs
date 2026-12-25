@@ -271,8 +271,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         None if translog => rustsearch_server::translog_app(&path)?,
         None => rustsearch_server::replicated_app(&path, publish, follow)?,
     };
-    let access = match identity_file {
-        Some(file) => access.with_identity_file(&file)?,
+    let access = match &identity_file {
+        Some(file) => access.with_identity_file(file)?,
         None => access,
     };
     let access = match audit_file {
@@ -284,7 +284,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
         None => access,
     };
-    let app = access.protect(app, listener.local_addr()?, tls.is_some());
+    let (app, reloader) = access.reloadable(
+        app,
+        listener.local_addr()?,
+        tls.is_some(),
+        auth_file,
+        identity_file,
+    );
+    // The failover pair reads its auth file at the start only.
+    if authenticated && !failover {
+        reload_on_hangup(reloader)?;
+    }
     let (app, drain) = if audit_access {
         let (app, drain) = audit::attach(app)?;
         (app, Some(drain))
@@ -323,6 +333,29 @@ async fn serve(
                 .await
         }
     }
+}
+
+/// Read the grant files again on SIGHUP. An invalid file changes nothing.
+#[cfg(unix)]
+fn reload_on_hangup(mut reloader: auth::Reloader) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut signal = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+    tokio::spawn(async move {
+        while signal.recv().await.is_some() {
+            let text = match reloader.reload().await {
+                Ok(()) => "RustSearch reloaded its grants".to_owned(),
+                Err(error) => format!("RustSearch kept its old grants: {error}"),
+            };
+            // A closed stderr must not stop later reloads.
+            let _ = writeln!(std::io::stderr(), "{text}");
+        }
+    });
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn reload_on_hangup(_: auth::Reloader) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// Install the interrupt handler now, before the ready line is printed. A

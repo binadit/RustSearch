@@ -9387,6 +9387,277 @@
         ]
       }
     },
+    "/_settings": {
+      "get": {
+        "operationId": "globalSettings",
+        "summary": "Read the settings of every index",
+        "x-required-grant": "admin",
+        "description": "Admin only. On main. No query options or body.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsReport"
+                },
+                "example": {
+                  "tickets": {
+                    "settings": {
+                      "index": {
+                        "number_of_shards": "1",
+                        "number_of_replicas": "0",
+                        "provided_name": "tickets"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_settings/{name}": {
+      "get": {
+        "operationId": "globalNamedSettings",
+        "summary": "Read selected settings of every index",
+        "x-required-grant": "admin",
+        "description": "Admin only. On main. No query options or body.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelectedSettings"
+                },
+                "example": {
+                  "tickets": {
+                    "settings": {
+                      "index": {
+                        "number_of_shards": "1",
+                        "number_of_replicas": "0"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "Up to 64 comma-separated full setting names or patterns with *, or _all.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8255
+            },
+            "example": "index.number_of_*"
+          }
+        ]
+      }
+    },
+    "/{index}/_settings/{name}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getNamedSettings",
+        "summary": "Read selected index settings",
+        "x-required-grant": "read:{index}",
+        "description": "Requires read:{index} when authenticated. On main. No query options or body.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelectedSettings"
+                },
+                "example": {
+                  "tickets": {
+                    "settings": {
+                      "index": {
+                        "number_of_shards": "1",
+                        "number_of_replicas": "0"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "Up to 64 comma-separated full setting names or patterns with *, or _all.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8255
+            },
+            "example": "index.number_of_*"
+          }
+        ]
+      }
+    },
+    "/{index}/_setting/{name}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getNamedSetting",
+        "summary": "Read selected index settings, older spelling",
+        "x-required-grant": "read:{index}",
+        "description": "Requires read:{index} when authenticated. On main. No query options or body.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelectedSettings"
+                },
+                "example": {
+                  "tickets": {
+                    "settings": {
+                      "index": {
+                        "number_of_shards": "1",
+                        "number_of_replicas": "0"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "Up to 64 comma-separated full setting names or patterns with *, or _all.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8255
+            },
+            "example": "index.number_of_*"
+          }
+        ]
+      }
+    },
     "/_flush": {
       "get": {
         "operationId": "getGlobalFlush",
@@ -18478,6 +18749,44 @@
           "valid"
         ],
         "additionalProperties": false
+      },
+      "SelectedSettings": {
+        "type": "object",
+        "description": "Only the selected settings, keyed by physical index name. An index without one is absent.",
+        "additionalProperties": {
+          "type": "object",
+          "properties": {
+            "settings": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "object",
+                  "properties": {
+                    "number_of_shards": {
+                      "const": "1"
+                    },
+                    "number_of_replicas": {
+                      "const": "0"
+                    },
+                    "provided_name": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "minProperties": 1
+                }
+              },
+              "required": [
+                "index"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "settings"
+          ],
+          "additionalProperties": false
+        }
       }
     }
   }

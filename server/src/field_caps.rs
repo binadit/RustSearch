@@ -78,7 +78,7 @@ fn parse(fields: &str) -> Result<Vec<String>> {
 }
 
 /// Match a pattern in which `*` stands for any run of characters.
-fn glob(pattern: &str, text: &str) -> bool {
+pub(super) fn glob(pattern: &str, text: &str) -> bool {
     let (p, t) = (pattern.as_bytes(), text.as_bytes());
     let (mut i, mut j) = (0, 0);
     let mut star: Option<(usize, usize)> = None;

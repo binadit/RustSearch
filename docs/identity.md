@@ -55,7 +55,7 @@ The [audit trail](audit-trail.md) names such a caller `idp:` followed by the mat
 
 ## Limits
 
-- Keys are read once at start. When the provider rotates its keys, write the new key set to the file and restart. Tokens are not revoked before they expire.
+- When the provider rotates its keys, write the new key set to the file and [send SIGHUP](rotation.md#reload-grants-without-a-restart) or restart. Tokens are not revoked before they expire.
 - No discovery document, key download, token introspection or refresh. No encrypted tokens.
 - Not tested with a real identity provider. The tests create their own keys and tokens in the standard format.
 - A router takes no identity file. Members of a write group check tokens like any server.

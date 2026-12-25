@@ -121,3 +121,62 @@ async fn creation_refuses_settings_it_cannot_honor() {
     );
     assert_eq!(call(&api, "GET", "/body/_settings", json!({})).await.0, 400);
 }
+
+#[tokio::test]
+async fn named_and_global_settings_select_by_full_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    for name in ["one", "two"] {
+        let body = json!({"mappings":mappings()});
+        assert_eq!(call(&api, "PUT", &format!("/{name}"), body).await.0, 200);
+    }
+    let shards = json!({"settings":{"index":{"number_of_shards":"1"}}});
+    let both = json!({"settings":{"index":{"number_of_shards":"1","number_of_replicas":"0"}}});
+    let all = json!({"one":reported("one")["one"],"two":reported("two")["two"]});
+    for (path, expected) in [
+        ("/_settings", all.clone()),
+        ("/_settings/_all", all.clone()),
+        ("/_settings/index.*", all),
+        (
+            "/_settings/index.number_of_shards",
+            json!({"one":shards,"two":shards}),
+        ),
+        (
+            "/one/_settings/index.number_of_shards",
+            json!({"one":shards}),
+        ),
+        (
+            "/one/_setting/index.number_of_shards",
+            json!({"one":shards}),
+        ),
+        ("/one/_settings/index.number_*", json!({"one":both})),
+        (
+            "/one/_settings/index.number_of_shards,index.*replicas",
+            json!({"one":both}),
+        ),
+        ("/one/_settings/_all", reported("one")),
+        // A name without its prefix, or an unknown one, selects nothing.
+        ("/one/_settings/number_of_shards", json!({})),
+        ("/_settings/index.refresh_interval", json!({})),
+    ] {
+        assert_eq!(
+            call(&api, "GET", path, Value::Null).await,
+            (200, expected),
+            "{path}"
+        );
+    }
+    let (status, data) = call(&api, "GET", "/absent/_settings/_all", Value::Null).await;
+    assert_eq!(
+        (status, &data["error"]["type"]),
+        (404, &json!("index_not_found_exception"))
+    );
+    let long = format!("/_settings/{}", "a,".repeat(65));
+    for path in [
+        "/_settings?flat_settings=true",
+        "/_settings/a,,b",
+        "/one/_settings/a%2Fb",
+        long.as_str(),
+    ] {
+        assert_eq!(call(&api, "GET", path, Value::Null).await.0, 400, "{path}");
+    }
+}

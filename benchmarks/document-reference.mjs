@@ -42,6 +42,18 @@ for (const port of ports) {
     const {number_of_shards, number_of_replicas, provided_name} = settings.index;
     assert.deepEqual([number_of_shards, number_of_replicas, provided_name], ['1', '0', name]);
     expect(await send('GET', '/_settings', undefined, root + '/missing-' + randomUUID()), 404, 'index_not_found_exception');
+    const shardsOnly = {[name]: {settings: {index: {number_of_shards: '1'}}}};
+    for (const path of ['/_settings/index.number_of_shards', '/_setting/index.number_of_shards', '/_settings/index.number_of_sh*']) {
+      assert.deepEqual(expect(await send('GET', path), 200), shardsOnly, path);
+    }
+    assert.equal(expect(await send('GET', '/_settings/_all'), 200)[name].settings.index.provided_name, name);
+    for (const path of ['/_settings/number_of_shards', '/_settings/index.absent']) assert.deepEqual(expect(await send('GET', path), 200), {}, path);
+    // Another index may exist on the server, so look only at this one.
+    for (const path of ['/_settings', '/_settings/index.number_of_shards']) {
+      const row = expect(await send('GET', path, undefined, root), 200)[name];
+      assert.equal(row.settings.index.number_of_shards, '1', path);
+      assert.equal('provided_name' in row.settings.index, path === '/_settings');
+    }
 
     // POST with an ID creates, then replaces.
     let reply = expect(await send('POST', '/_doc/a', {kind: 'odd', n: 1}), 201);

@@ -12,10 +12,16 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
-use std::{net::SocketAddr, path::Path, sync::Arc};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::{Arc, RwLock},
+};
 use subtle::ConstantTimeEq;
 
 struct Key {
+    /// Tells the sessions of one token from those of another.
+    owner: usize,
     token: [u8; 64],
     role: Role,
     /// How the audit trail names this grant: its name or its line.
@@ -374,16 +380,75 @@ enum Role {
     },
 }
 
-pub struct Access(
-    Option<Vec<Key>>,
-    Option<trail::Trail>,
-    Option<identity::Provider>,
-);
+/// Who may do what. A request keeps the grants it started with.
+#[derive(Default)]
+struct Grants {
+    keys: Option<Vec<Key>>,
+    provider: Option<identity::Provider>,
+}
+
+type Shared = Arc<RwLock<Arc<Grants>>>;
+
+pub struct Access {
+    grants: Grants,
+    trail: Option<Arc<trail::Trail>>,
+}
+
+/// Reads the grant files of a running server again.
+pub struct Reloader {
+    grants: Shared,
+    trail: Option<Arc<trail::Trail>>,
+    auth: Option<PathBuf>,
+    identity: Option<PathBuf>,
+    /// The next session owner. A number is never given to a second token,
+    /// or a new token could continue the sessions of a revoked one.
+    next: usize,
+}
+
+impl Reloader {
+    /// Replace all grants, or keep them all when a file is not valid.
+    pub async fn reload(&mut self) -> Result<(), &'static str> {
+        let loaded = Access::load(self.auth.as_deref()).and_then(|access| match &self.identity {
+            Some(file) => access.with_identity_file(file),
+            None => Ok(access),
+        });
+        if let Some(trail) = &self.trail {
+            let record = trail::Record {
+                event: "reload",
+                method: "-",
+                status: Some(if loaded.is_ok() { 200 } else { 400 }),
+                ..Default::default()
+            };
+            // Nobody gains or loses access without a record of it.
+            trail
+                .record(record)
+                .await
+                .ok_or("the audit trail could not be written")?;
+        }
+        let mut grants = loaded?.grants;
+        let mut current = self.grants.write().map_err(|_| "grants are unavailable")?;
+        let known = current.keys.as_deref().unwrap_or_default();
+        for key in grants.keys.iter_mut().flatten() {
+            key.owner = match known.iter().find(|old| old.token == key.token) {
+                Some(old) => old.owner,
+                None => {
+                    self.next += 1;
+                    self.next - 1
+                }
+            };
+        }
+        *current = Arc::new(grants);
+        Ok(())
+    }
+}
 
 impl Access {
     pub fn load(path: Option<&Path>) -> Result<Self, &'static str> {
         let Some(path) = path else {
-            return Ok(Self(None, None, None));
+            return Ok(Self {
+                grants: Grants::default(),
+                trail: None,
+            });
         };
         let text = read_private_file(path)?;
         let mut keys: Vec<Key> = Vec::new();
@@ -481,6 +546,7 @@ impl Access {
                 }
             };
             keys.push(Key {
+                owner: keys.len(),
                 token,
                 role,
                 caller: name,
@@ -489,12 +555,19 @@ impl Access {
         if keys.is_empty() {
             return Err(INVALID);
         }
-        Ok(Self(Some(keys), None, None))
+        Ok(Self {
+            grants: Grants {
+                keys: Some(keys),
+                provider: None,
+            },
+            trail: None,
+        })
     }
 
     /// Record every request in a durable trail before it runs.
-    pub fn audited(self, trail: trail::Trail) -> Self {
-        Self(self.0, Some(trail), self.2)
+    pub fn audited(mut self, trail: trail::Trail) -> Self {
+        self.trail = Some(Arc::new(trail));
+        self
     }
 
     /// The private key that signs the trail, with the rules of an auth file.
@@ -506,26 +579,49 @@ impl Access {
 
     /// Also accept tokens from an external identity provider. Without an
     /// auth file this turns authentication on with provider tokens only.
-    pub fn with_identity_file(self, path: &Path) -> Result<Self, &'static str> {
+    pub fn with_identity_file(mut self, path: &Path) -> Result<Self, &'static str> {
         const INVALID: &str = "invalid identity file, expected issuer, audience, an optional claim, 1 to 16 public ES256 or RS256 keys with unique kid and 1 to 64 roles mapping a group to admin, monitor, read:INDEX / write:INDEX grants, view:INDEX fields:LIST or filter:INDEX:FIELD:VALUE with optional fields:LIST, where VALUE may be ${CLAIM}";
         let text = read_private_file(path)?;
         let provider = identity::Provider::parse(&text, |fields| {
             provider_role(fields, |_| Some("x".into())).is_some()
         })
         .ok_or(INVALID)?;
-        Ok(Self(
-            Some(self.0.unwrap_or_default()),
-            self.1,
-            Some(provider),
-        ))
+        self.grants.keys.get_or_insert_default();
+        self.grants.provider = Some(provider);
+        Ok(self)
     }
 
     /// `tls` tells whether browsers reach this listener with https.
+    #[allow(dead_code)] // The CLI uses `reloadable`, tests this.
     pub fn protect(self, router: Router, address: SocketAddr, tls: bool) -> Router {
-        router.layer(middleware::from_fn_with_state(
-            Arc::new((self, Listener { address, tls })),
-            authorize,
-        ))
+        self.reloadable(router, address, tls, None, None).0
+    }
+
+    /// Like `protect`, with a handle that reads the given files again.
+    pub fn reloadable(
+        self,
+        router: Router,
+        address: SocketAddr,
+        tls: bool,
+        auth: Option<PathBuf>,
+        identity: Option<PathBuf>,
+    ) -> (Router, Reloader) {
+        let next = self.grants.keys.as_ref().map_or(0, Vec::len);
+        let grants: Shared = Arc::new(RwLock::new(Arc::new(self.grants)));
+        let state = Guard {
+            grants: grants.clone(),
+            trail: self.trail.clone(),
+            listener: Listener { address, tls },
+        };
+        let reloader = Reloader {
+            grants,
+            trail: self.trail,
+            auth,
+            identity,
+            next,
+        };
+        let router = router.layer(middleware::from_fn_with_state(Arc::new(state), authorize));
+        (router, reloader)
     }
 }
 
@@ -624,6 +720,7 @@ impl Role {
         }
         let grants = match (method, route) {
             (&Method::GET, (Some("_mapping"), Some("field"), Some(_)))
+            | (&Method::GET, (Some("_settings" | "_setting"), Some(_), None))
             | (&Method::GET | &Method::POST, (Some("_field_caps"), None, None))
             | (&Method::GET | &Method::POST, (Some("_validate"), Some("query"), None)) => read,
             (
@@ -821,13 +918,17 @@ fn unrecorded(kind: &str, reason: &str) -> Response {
         .into_response()
 }
 
-async fn authorize(
-    State(state): State<Arc<(Access, Listener)>>,
-    req: Request,
-    next: Next,
-) -> Response {
-    let (access, listener) = &*state;
-    let mut audit = access.1.as_ref().map(|trail| {
+struct Guard {
+    grants: Shared,
+    trail: Option<Arc<trail::Trail>>,
+    listener: Listener,
+}
+
+async fn authorize(State(state): State<Arc<Guard>>, req: Request, next: Next) -> Response {
+    let Ok(access) = state.grants.read().map(|grants| grants.clone()) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let mut audit = state.trail.as_ref().map(|trail| {
         let (index, action) = target(req.uri().path());
         Audit {
             trail,
@@ -839,7 +940,7 @@ async fn authorize(
             },
         }
     });
-    let mut response = authorize_request(access, *listener, req, next, audit.as_mut()).await;
+    let mut response = authorize_request(&access, state.listener, req, next, audit.as_mut()).await;
     if let Some(Audit { trail, mut record }) = audit {
         // The outcome is on disk before the caller learns it.
         record.event = if record.request.is_some() {
@@ -863,7 +964,7 @@ async fn authorize(
             };
         }
     }
-    if access.0.is_some() {
+    if access.keys.is_some() {
         response.headers_mut().insert(
             header::CACHE_CONTROL,
             header::HeaderValue::from_static("no-store"),
@@ -873,7 +974,7 @@ async fn authorize(
 }
 
 async fn authorize_request(
-    access: &Access,
+    access: &Grants,
     listener: Listener,
     mut req: Request,
     next: Next,
@@ -890,21 +991,21 @@ async fn authorize_request(
         );
     let (mut projected, mut filtered) = (false, None);
     let physical = req.headers().contains_key(physical::HEADER);
-    if physical && (access.0.is_none() || public) {
+    if physical && (access.keys.is_none() || public) {
         return StatusCode::FORBIDDEN.into_response();
     }
     // Static assets remain anonymous when no credential is presented.
     // An explicit monitor token must pass the same narrow allowlist everywhere.
-    if let Some(keys) = &access.0
+    if let Some(keys) = &access.keys
         && (!public || req.headers().contains_key(header::AUTHORIZATION))
     {
         let key = bearer(req.headers()).and_then(|token| {
             keys.iter()
-                .enumerate()
-                .find(|(_, k)| bool::from(k.token.as_slice().ct_eq(token)))
+                .find(|k| bool::from(k.token.as_slice().ct_eq(token)))
+                .map(|k| (k.owner, k))
         });
         let issued;
-        let key = match (key, &access.2, web_token(req.headers())) {
+        let key = match (key, &access.provider, web_token(req.headers())) {
             (Some(found), _, _) => Some(found),
             (None, Some(provider), Some(token)) => match provider.verify(token) {
                 Ok(identity) => {
@@ -913,6 +1014,7 @@ async fn authorize_request(
                         return StatusCode::FORBIDDEN.into_response();
                     };
                     issued = Key {
+                        owner: identity.owner,
                         token: [0; 64],
                         role,
                         caller: Arc::from(format!("idp:{}", identity.groups.join("+"))),
@@ -1084,6 +1186,8 @@ mod filter_tests {
             (Method::POST, "/tickets/_explain/1"),
             (Method::GET, "/tickets/_mapping"),
             (Method::GET, "/tickets/_settings"),
+            (Method::GET, "/tickets/_settings/index.number_of_shards"),
+            (Method::GET, "/_settings"),
             (Method::GET, "/tickets"),
             (Method::GET, "/tickets2/_search"),
             (Method::GET, "/other/_search"),

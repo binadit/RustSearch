@@ -4,7 +4,8 @@ RustSearch is designed as an alternative to OpenSearch for local full-text searc
 
 This procedure covers one standalone Unix CLI on main. The CLI loads
 `--auth-file` at startup. Editing the file alone leaves the running grants
-unchanged. Plan downtime for each restart. Coordinate every process separately
+unchanged. A Unix server on main can also [reload them](#reload-grants-without-a-restart)
+without the restart below. Plan downtime for each restart. Coordinate every process separately
 when using replication or failover. Never start without the flag as a fallback.
 
 1. Keep a known-good private copy outside data directories and source control.
@@ -28,6 +29,24 @@ when using replication or failover. Never start without the flag as a fallback.
    cross-index reads. Check new credentials again. Start new exports from a
    known boundary. Old [PIT](pit.md) and [scroll](scroll.md) sessions disappear
    across restart even when a new admin occupies the old list position.
+
+## Reload grants without a restart
+
+On main under Unix, send SIGHUP to a server started with `--auth-file` or `--identity-file`. It reads both files again:
+
+```sh
+kill -HUP "$pid"
+```
+
+- Replace a file by renaming a complete private file over it, as in step 2. The server then prints `RustSearch reloaded its grants` on stderr. Wait for that line and test a removed token before you call it revoked.
+- The new grants apply to every request that arrives afterwards. A request that already started keeps the grants it had.
+- When one of the files would stop a start, the server prints `RustSearch kept its old grants` with the reason and changes nothing. **A token you meant to revoke then still works.**
+- A kept token keeps its PIT and scroll sessions, on whatever line it now stands. Sessions of a removed token cannot be continued by any other token, nor by the same token when it returns later.
+- An [audit file](audit-trail.md) gets a `reload` record before the change, with status 200, or 400 for a refused file. If it cannot be written, nothing changes.
+- Authentication cannot be switched on or off this way, and the TLS certificate and audit key are not read again. A server without grant files stops on SIGHUP. `--failover` does not reload.
+- Each member of a write group reloads on its own. Signal all of them.
+
+`node benchmarks/reload.mjs target/debug/rustsearch` replaces the files of a running server four times and offers four invalid ones, while one caller keeps sending requests. It checks removed, moved, returned and changed tokens, their sessions, a rotated provider key and the audit records. Deliberate defects that numbered tokens by line, reused a number or left out the audit record each made it fail.
 
 On main, a grant line may end with `name:LABEL`. The [audit file](audit-trail.md)
 uses that label for the caller. It grants nothing.

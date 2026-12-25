@@ -19,8 +19,10 @@ The same values may be written as strings, under `index` or with an `index.` pre
 {"tickets": {"settings": {"index": {"number_of_shards": "1", "number_of_replicas": "0", "provided_name": "tickets"}}}}
 ```
 
-OpenSearch also returns fields such as `uuid`, `creation_date` and `version`. RustSearch does not. Settings changes through `PUT /{index}/_settings`, global settings and named settings are not supported.
+`GET /{index}/_settings/{name}` returns selected settings by their full name, such as `index.number_of_shards`. It takes up to 64 comma-separated names or patterns with `*`, or `_all`. An index without a selected setting is left out, so an unknown name gives `{}`. `_setting` is accepted as the older spelling. `GET /_settings` and `GET /_settings/{name}` cover every physical index and need the admin grant.
+
+OpenSearch also returns fields such as `uuid`, `creation_date` and `version`. RustSearch does not. Settings changes through `PUT`, `flat_settings`, `include_defaults` and other query options are not supported.
 
 ## Evidence
 
-`server/tests/settings.rs` checks six accepted spellings and thirteen refused ones. `node benchmarks/document-reference.mjs RUSTSEARCH_PORT OPENSEARCH_PORT` compares creation with one shard and no replicas, the three returned values and the error for a missing index. It passed on main and on the official OpenSearch 3.9.0 container image.
+`server/tests/settings.rs` checks six accepted spellings and thirteen refused ones, eleven selections by name and four refused requests. `node benchmarks/document-reference.mjs RUSTSEARCH_PORT OPENSEARCH_PORT` compares creation with one shard and no replicas, the three returned values and the error for a missing index. It passed on main and on the official OpenSearch 3.9.0 container image. The reads by name and across all indexes were added later. They pass on main and have not been compared with OpenSearch yet.

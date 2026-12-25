@@ -27,10 +27,10 @@ Each line is an eight-digit checksum, a space and one JSON object.
 | Field | Meaning |
 | --- | --- |
 | seq | Counts from 1 without gaps. |
-| event | start, request, response or denied. |
+| event | start, request, response, denied or [reload](rotation.md#reload-grants-without-a-restart). |
 | caller | The grant's name, or `line-N` for the Nth grant of the auth file. For a token of an [identity provider](identity.md), `idp:` followed by the matched groups joined with `+`. null without a valid token. |
 | role | admin, monitor, scoped, filter, view or source. null without a valid token. |
-| method | GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS or OTHER. |
+| method | GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS or OTHER. `-` on a reload. |
 | index | The first path segment when it is one canonical index name. Otherwise null. |
 | action | The route keyword such as `_search`, `_doc` or `_cat`. Otherwise null. |
 | status | The HTTP status of a response or denial. |
@@ -40,7 +40,7 @@ Each line is an eight-digit checksum, a space and one JSON object.
 Name a grant by adding `name:LABEL` as the last field of its line in the
 auth file. A label holds 1 to 32 lowercase letters, digits, underscores
 or hyphens, starts with a letter or digit, is unique and does not start
-with `line-`. Without names, a rotation that reorders lines changes what
+with `line-`. Without names, a rotation or reload that reorders lines changes what
 `line-N` means. Keep each version of the auth file's names with the trail.
 
 The trail never contains tokens, headers, URL parameters, document IDs,
