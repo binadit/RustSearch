@@ -14,7 +14,8 @@ echo "Reference OpenSearch $(jq -r .version.number <<<"$identity")"
 logs=${3:-$(mktemp -d)}
 mkdir -p "$logs"
 scratch=$(mktemp -d)
-"$binary" --data "$scratch/data" --bind 127.0.0.1:0 >"$scratch/listen" &
+mkdir "$scratch/backups"
+"$binary" --data "$scratch/data" --backup-root "$scratch/backups" --bind 127.0.0.1:0 >"$scratch/listen" &
 pid=$!
 trap 'kill -INT $pid 2>/dev/null; wait $pid 2>/dev/null; rm -rf "$scratch"' EXIT
 for _ in {1..100}; do [[ -s $scratch/listen ]] && break; sleep 0.1; done

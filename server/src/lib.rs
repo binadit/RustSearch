@@ -1,6 +1,7 @@
 //! Single-node, loopback-only subset of the OpenSearch HTTP API.
 mod aliases;
 mod analyze;
+mod backup;
 #[cfg(unix)]
 pub mod ballot;
 mod block;
@@ -590,6 +591,7 @@ struct Catalog {
     search_templates: search_template::Templates,
     templates: templates::Templates,
     aliases: aliases::Aliases,
+    backups: backup::Backups,
     mirror: replication::Mirror,
     dir: PathBuf,
     translog: bool,
@@ -654,6 +656,21 @@ pub fn translog_app(dir: &FsPath) -> std::result::Result<Router, Failure> {
         return Err("the transaction log requires Unix".into());
     }
     Ok(router(load_catalog(dir, None, None, None, true, None)?))
+}
+
+/// Standalone writer that may keep repositories with snapshots below `root`,
+/// with or without a transaction log. See docs/snapshots.md.
+pub fn backup_app(
+    dir: &FsPath,
+    root: &FsPath,
+    translog: bool,
+) -> std::result::Result<Router, Failure> {
+    if translog && cfg!(not(unix)) {
+        return Err("the transaction log requires Unix".into());
+    }
+    let catalog = load_catalog(dir, None, None, None, translog, None)?;
+    catalog.backups.allow(dir, root)?;
+    Ok(router(catalog))
 }
 
 /// One member of a fixed local group that applies a write only after a
@@ -919,6 +936,7 @@ fn load_catalog(
         streams,
         templates,
         aliases,
+        backups: backup::Backups::load(dir)?,
         mirror,
         dir: dir.to_owned(),
         translog,
@@ -952,6 +970,7 @@ fn router(catalog: Arc<Catalog>) -> Router {
                 .layer(DefaultBodyLimit::max(1024 * 1024)),
         )
         .merge(pit::routes())
+        .merge(backup::routes())
         .merge(templates::routes())
         .merge(streams::routes())
         .route(

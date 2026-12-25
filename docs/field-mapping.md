@@ -25,7 +25,7 @@ The outer key is the full path. The inner key is the last segment. Selecting a t
 
 ## Every index (main only)
 
-`GET /_mapping/field/{fields}` answers for all physical indexes at once and needs admin access. An index without any of the fields is listed with empty mappings. The same rules apply to the names. This form has run on RustSearch only.
+`GET /_mapping/field/{fields}` answers for all physical indexes at once and needs admin access. An index without any of the fields is listed with empty mappings. The same rules apply to the names.
 
 ## Scope
 

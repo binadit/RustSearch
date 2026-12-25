@@ -75,7 +75,8 @@ cleanup() {
   rm -rf "$scratch"
 }
 trap cleanup EXIT
-"${CARGO_TARGET_DIR:-target}/debug/rustsearch" --data "$scratch/data" --bind 127.0.0.1:0 >"$scratch/listen" &
+mkdir "$scratch/backups"
+"${CARGO_TARGET_DIR:-target}/debug/rustsearch" --data "$scratch/data" --backup-root "$scratch/backups" --bind 127.0.0.1:0 >"$scratch/listen" &
 pid=$!
 for _ in {1..100}; do
   if [[ -s $scratch/listen ]]; then break; fi
@@ -123,6 +124,7 @@ node benchmarks/closed.mjs "$port"
 node benchmarks/server-tables.mjs "$port"
 node benchmarks/inventory.mjs "$port"
 node benchmarks/older-templates.mjs "$port"
+node benchmarks/snapshots.mjs "$port"
 node benchmarks/revisions.mjs "$port"
 node benchmarks/increment.mjs "$port"
 node benchmarks/document-reference.mjs "$port"

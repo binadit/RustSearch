@@ -30,7 +30,6 @@ On main `GET /_search/point_in_time/_all` lists what is open and `DELETE` on the
 - Both cover only the points in time that the same credential opened. Another administrator sees an empty list. OpenSearch covers those of everyone. Without authentication all local clients share one identity, so a delete also ends the exports of others.
 - Every row has `pit_id`, `creation_time` and `keep_alive`, both in milliseconds. A deletion returns `successful` with each ID.
 - Scrolls are not listed. The [shard router](shards.md) does not offer these routes.
-- These two have run on RustSearch only.
 
 ## Limits and failure behavior
 

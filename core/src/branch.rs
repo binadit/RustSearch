@@ -3,7 +3,7 @@
 //! them and go its own way from there.
 use super::{Error, Exact, Index, Result, Revision, deletes};
 use std::{
-    collections::HashSet,
+    collections::BTreeSet,
     fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
@@ -36,7 +36,8 @@ impl Index {
         let metas = self.engine.load_metas()?;
         let payload = metas.payload.as_deref().ok_or(Error::Corrupt)?;
         let (clock, _) = deletes::decode(payload)?;
-        let mut managed: HashSet<PathBuf> = ["meta.json".into()].into();
+        // Sorted, so the same state always gives the same bytes.
+        let mut managed: BTreeSet<PathBuf> = ["meta.json".into()].into();
         for segment in &metas.segments {
             for &component in SegmentComponent::iterator() {
                 if component == SegmentComponent::Delete && !segment.has_deletes() {
@@ -102,6 +103,7 @@ mod tests {
     use crate::{FieldType, verify::verify_segments};
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
+    use std::collections::HashSet;
 
     type Rows = BTreeMap<String, (Vec<u8>, u64, u64)>;
 

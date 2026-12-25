@@ -38,6 +38,7 @@ fn unsupported() -> ApiError {
 fn limit(path: &str) -> usize {
     match path {
         "/_search" => 16 * 1024,
+        _ if path == "/_snapshot" || path.starts_with("/_snapshot/") => 16 * 1024,
         "/_search/scroll" => 1024,
         "/_flush" | "/_forcemerge" | "/_segments" | "/_field_caps" => 1024,
         _ if path.ends_with("/_search/point_in_time") => 1024,

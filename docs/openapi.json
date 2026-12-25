@@ -16996,6 +16996,1114 @@
           }
         ]
       }
+    },
+    "/_snapshot": {
+      "get": {
+        "operationId": "listRepositories",
+        "summary": "List snapshot repositories (main only)",
+        "x-required-grant": "admin",
+        "description": "Names and directories only. Does not open them. Admin only, on a standalone writer.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotRepositories"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_snapshot/{repository}": {
+      "parameters": [
+        {
+          "name": "repository",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of a registered repository."
+        }
+      ],
+      "get": {
+        "operationId": "getRepository",
+        "summary": "Read one repository (main only)",
+        "x-required-grant": "admin",
+        "description": "Does not open the directory. Admin only, on a standalone writer.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotRepositories"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "putRepository",
+        "summary": "Register a repository (main only)",
+        "x-required-grant": "admin",
+        "description": "Prepares an empty or absent directory below --backup-root, or accepts an existing repository. A directory with other files is refused. Admin only, on a standalone writer.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotRepository"
+              },
+              "example": {
+                "type": "fs",
+                "settings": {
+                  "location": "daily"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postRepository",
+        "summary": "Register a repository (main only)",
+        "x-required-grant": "admin",
+        "description": "Prepares an empty or absent directory below --backup-root, or accepts an existing repository. A directory with other files is refused. Admin only, on a standalone writer.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotRepository"
+              },
+              "example": {
+                "type": "fs",
+                "settings": {
+                  "location": "daily"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteRepository",
+        "summary": "Forget a repository (main only)",
+        "x-required-grant": "admin",
+        "description": "Leaves all files in place. Admin only, on a standalone writer.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_snapshot/{repository}/_verify": {
+      "parameters": [
+        {
+          "name": "repository",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of a registered repository."
+        }
+      ],
+      "post": {
+        "operationId": "verifyRepository",
+        "summary": "Check the descriptions in a repository (main only)",
+        "x-required-grant": "admin",
+        "description": "Reads every snapshot description and its checksum, not the content of the stored files. A restore checks those. Admin only, on a standalone writer.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotVerification"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_snapshot/{repository}/_cleanup": {
+      "parameters": [
+        {
+          "name": "repository",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of a registered repository."
+        }
+      ],
+      "post": {
+        "operationId": "cleanupRepository",
+        "summary": "Delete files that no snapshot uses (main only)",
+        "x-required-grant": "admin",
+        "description": "Deletes nothing when one description is damaged. Admin only, on a standalone writer.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotCleanup"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_snapshot/{repository}/{snapshot}": {
+      "parameters": [
+        {
+          "name": "repository",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of a registered repository."
+        },
+        {
+          "name": "snapshot",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of one snapshot."
+        }
+      ],
+      "get": {
+        "operationId": "getSnapshot",
+        "summary": "Read one snapshot or all of them (main only)",
+        "x-required-grant": "admin",
+        "description": "Use _all for every snapshot, oldest first. Admin only, on a standalone writer.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "putSnapshot",
+        "summary": "Create a snapshot (main only)",
+        "x-required-grant": "admin",
+        "description": "Stores committed segment files of whole indexes. Files already in the repository are not stored again. Holds all documents in clear text. Admin only, on a standalone writer.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotRequest"
+              },
+              "example": {
+                "indices": "tickets",
+                "include_global_state": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "wait_for_completion",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Only selects the reply. The work is always finished when the reply arrives."
+          },
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postSnapshot",
+        "summary": "Create a snapshot (main only)",
+        "x-required-grant": "admin",
+        "description": "Stores committed segment files of whole indexes. Files already in the repository are not stored again. Holds all documents in clear text. Admin only, on a standalone writer.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotRequest"
+              },
+              "example": {
+                "indices": "tickets",
+                "include_global_state": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "wait_for_completion",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Only selects the reply. The work is always finished when the reply arrives."
+          },
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteSnapshot",
+        "summary": "Delete a snapshot (main only)",
+        "x-required-grant": "admin",
+        "description": "Also deletes the files that no other snapshot uses. Admin only, on a standalone writer.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_snapshot/{repository}/{snapshot}/_status": {
+      "parameters": [
+        {
+          "name": "repository",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of a registered repository."
+        },
+        {
+          "name": "snapshot",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of one snapshot."
+        }
+      ],
+      "get": {
+        "operationId": "getSnapshotStatus",
+        "summary": "Read sizes of a snapshot (main only)",
+        "x-required-grant": "admin",
+        "description": "Reports the files that a snapshot holds and those it added. Admin only, on a standalone writer.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_snapshot/{repository}/{snapshot}/_restore": {
+      "parameters": [
+        {
+          "name": "repository",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of a registered repository."
+        },
+        {
+          "name": "snapshot",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of one snapshot."
+        }
+      ],
+      "post": {
+        "operationId": "restoreSnapshot",
+        "summary": "Restore indexes from a snapshot (main only)",
+        "x-required-grant": "admin",
+        "description": "Checks the SHA-256 of every file and publishes all indexes or none. Never replaces an existing index, also not a closed one. Admin only, on a standalone writer.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotRestored"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotRestoreRequest"
+              },
+              "example": {
+                "indices": "tickets",
+                "rename_pattern": "(.+)",
+                "rename_replacement": "$1-restored"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "wait_for_completion",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Only selects the reply. The work is always finished when the reply arrives."
+          },
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_snapshot/{repository}/{snapshot}/_clone/{target_snapshot}": {
+      "parameters": [
+        {
+          "name": "repository",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of a registered repository."
+        },
+        {
+          "name": "snapshot",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of one snapshot."
+        },
+        {
+          "name": "target_snapshot",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of the new snapshot."
+        }
+      ],
+      "put": {
+        "operationId": "cloneSnapshot",
+        "summary": "Copy a snapshot within its repository (main only)",
+        "x-required-grant": "admin",
+        "description": "Copies no files. The body must name the indexes. Admin only, on a standalone writer.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotCopyRequest"
+              },
+              "example": {
+                "indices": "tickets"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -26749,6 +27857,620 @@
                 "pit_id": {
                   "type": "string",
                   "pattern": "^[0-9a-f]{32}$"
+                }
+              }
+            }
+          }
+        }
+      },
+      "SnapshotRepository": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "settings"
+        ],
+        "properties": {
+          "type": {
+            "const": "fs"
+          },
+          "settings": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "location"
+            ],
+            "properties": {
+              "location": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                "description": "One directory name below --backup-root."
+              }
+            }
+          }
+        }
+      },
+      "SnapshotRepositories": {
+        "type": "object",
+        "maxProperties": 16,
+        "additionalProperties": {
+          "$ref": "#/components/schemas/SnapshotRepository"
+        }
+      },
+      "SnapshotVerification": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nodes"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "local"
+            ],
+            "properties": {
+              "local": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "SnapshotCleanup": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "deleted_bytes",
+              "deleted_blobs"
+            ],
+            "properties": {
+              "deleted_bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "deleted_blobs": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "SnapshotRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "indices": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string"
+                }
+              }
+            ],
+            "description": "Exact names of physical indexes, as a list or separated by commas. * or no value stands for all."
+          },
+          "ignore_unavailable": {
+            "const": false
+          },
+          "include_global_state": {
+            "const": false
+          },
+          "partial": {
+            "const": false
+          }
+        }
+      },
+      "SnapshotCopyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "indices"
+        ],
+        "properties": {
+          "indices": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string"
+                }
+              }
+            ],
+            "description": "Exact names of physical indexes, as a list or separated by commas. * or no value stands for all."
+          }
+        }
+      },
+      "SnapshotRestoreRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "indices": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string"
+                }
+              }
+            ],
+            "description": "Exact names of physical indexes, as a list or separated by commas. * or no value stands for all."
+          },
+          "rename_pattern": {
+            "type": "string",
+            "description": "Plain text around exactly one (.+)."
+          },
+          "rename_replacement": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "May refer to $1."
+          },
+          "ignore_unavailable": {
+            "const": false
+          },
+          "include_global_state": {
+            "const": false
+          },
+          "include_aliases": {
+            "const": false
+          },
+          "partial": {
+            "const": false
+          }
+        }
+      },
+      "SnapshotInfo": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "snapshot",
+          "uuid",
+          "version",
+          "indices",
+          "data_streams",
+          "include_global_state",
+          "state",
+          "start_time",
+          "start_time_in_millis",
+          "end_time",
+          "end_time_in_millis",
+          "duration_in_millis",
+          "failures",
+          "shards"
+        ],
+        "properties": {
+          "snapshot": {
+            "type": "string"
+          },
+          "uuid": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "version": {
+            "type": "string"
+          },
+          "indices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "data_streams": {
+            "type": "array",
+            "maxItems": 0
+          },
+          "include_global_state": {
+            "const": false
+          },
+          "state": {
+            "const": "SUCCESS"
+          },
+          "start_time": {
+            "type": "string"
+          },
+          "start_time_in_millis": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_time": {
+            "type": "string"
+          },
+          "end_time_in_millis": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duration_in_millis": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failures": {
+            "type": "array",
+            "maxItems": 0
+          },
+          "shards": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "total",
+              "failed",
+              "successful"
+            ],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "const": 0
+              },
+              "successful": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "SnapshotList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "snapshots"
+        ],
+        "properties": {
+          "snapshots": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/SnapshotInfo"
+            }
+          }
+        }
+      },
+      "SnapshotCreated": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "accepted"
+            ],
+            "properties": {
+              "accepted": {
+                "const": true
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "snapshot"
+            ],
+            "properties": {
+              "snapshot": {
+                "$ref": "#/components/schemas/SnapshotInfo"
+              }
+            }
+          }
+        ]
+      },
+      "SnapshotRestored": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "accepted"
+            ],
+            "properties": {
+              "accepted": {
+                "const": true
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "snapshot"
+            ],
+            "properties": {
+              "snapshot": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "snapshot",
+                  "indices",
+                  "shards"
+                ],
+                "properties": {
+                  "snapshot": {
+                    "type": "string"
+                  },
+                  "indices": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "shards": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "total",
+                      "failed",
+                      "successful"
+                    ],
+                    "properties": {
+                      "total": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "failed": {
+                        "const": 0
+                      },
+                      "successful": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "SnapshotStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "snapshots"
+        ],
+        "properties": {
+          "snapshots": {
+            "type": "array",
+            "maxItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "snapshot",
+                "repository",
+                "uuid",
+                "state",
+                "include_global_state",
+                "shards_stats",
+                "stats",
+                "indices"
+              ],
+              "properties": {
+                "snapshot": {
+                  "type": "string"
+                },
+                "repository": {
+                  "type": "string"
+                },
+                "uuid": {
+                  "type": "string"
+                },
+                "state": {
+                  "const": "SUCCESS"
+                },
+                "include_global_state": {
+                  "const": false
+                },
+                "shards_stats": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "initializing",
+                    "started",
+                    "finalizing",
+                    "done",
+                    "failed",
+                    "total"
+                  ],
+                  "properties": {
+                    "initializing": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "started": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "finalizing": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "done": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "failed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "stats": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "incremental",
+                    "total",
+                    "start_time_in_millis",
+                    "time_in_millis"
+                  ],
+                  "properties": {
+                    "incremental": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "file_count",
+                        "size_in_bytes"
+                      ],
+                      "properties": {
+                        "file_count": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "size_in_bytes": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "total": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "file_count",
+                        "size_in_bytes"
+                      ],
+                      "properties": {
+                        "file_count": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "size_in_bytes": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "start_time_in_millis": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "time_in_millis": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "indices": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "shards_stats",
+                      "stats"
+                    ],
+                    "properties": {
+                      "shards_stats": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "initializing",
+                          "started",
+                          "finalizing",
+                          "done",
+                          "failed",
+                          "total"
+                        ],
+                        "properties": {
+                          "initializing": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "started": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "finalizing": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "done": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "failed": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "stats": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "total"
+                        ],
+                        "properties": {
+                          "total": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "file_count",
+                              "size_in_bytes"
+                            ],
+                            "properties": {
+                              "file_count": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "size_in_bytes": {
+                                "type": "integer",
+                                "minimum": 0
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
