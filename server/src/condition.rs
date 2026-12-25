@@ -1,5 +1,6 @@
-//! Reads by ID for a grant that only shows documents with one field value.
-use super::{ApiError, Result, mget, query};
+//! Reads by ID for a grant that only shows documents with one field value,
+//! and changes by a grant that may only touch listed fields.
+use super::{ApiError, Result, invalid, mget, query};
 use axum::{
     Json,
     http::StatusCode,
@@ -80,5 +81,66 @@ impl DocumentCondition {
         };
         response.extensions_mut().insert(Conditioned);
         Ok(response)
+    }
+}
+
+/// Set by the access check, which already refused a change that names any
+/// other field.
+#[derive(Clone)]
+pub struct EditableFields(pub Vec<String>);
+
+impl EditableFields {
+    /// Merging an object into a list or a plain value replaces it, together
+    /// with fields that the caller cannot see. Refuse that. The caller holds
+    /// the write lock, so the stored document stays what is checked here.
+    pub(super) fn check(&self, stored: &Value, change: &Value) -> Result<()> {
+        if self.keeps(stored, change, "") {
+            return Ok(());
+        }
+        Err(invalid(
+            "the document holds another kind of value above a changed field",
+        ))
+    }
+
+    fn keeps(&self, stored: &Value, change: &Value, prefix: &str) -> bool {
+        let (Some(stored), Some(change)) = (stored.as_object(), change.as_object()) else {
+            return false;
+        };
+        change.iter().all(|(key, change)| {
+            let path = format!("{prefix}{key}");
+            self.0.contains(&path)
+                || match stored.get(key) {
+                    None | Some(Value::Null) => true,
+                    Some(below) => self.keeps(below, change, &format!("{path}.")),
+                }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_never_replaces_what_the_caller_cannot_see() {
+        let fields = EditableFields(vec!["n".into(), "owner.name".into(), "a.b.c".into()]);
+        let change = json!({"n": 2, "owner": {"name": "new"}});
+        for stored in [
+            json!({}),
+            json!({"n": [1, 2], "owner": null}),
+            json!({"owner": {"name": "old", "phone": "hidden"}}),
+        ] {
+            assert!(fields.check(&stored, &change).is_ok(), "{stored}");
+        }
+        for stored in [
+            json!({"owner": [{"name": "old", "phone": "hidden"}]}),
+            json!({"owner": "hidden"}),
+            json!({"owner": 7}),
+        ] {
+            assert!(fields.check(&stored, &change).is_err(), "{stored}");
+        }
+        let deep = json!({"a": {"b": {"c": 1}}});
+        assert!(fields.check(&json!({"a": {"b": {"d": 1}}}), &deep).is_ok());
+        assert!(fields.check(&json!({"a": {"b": [1]}}), &deep).is_err());
     }
 }

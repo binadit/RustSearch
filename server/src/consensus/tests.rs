@@ -343,6 +343,16 @@ impl Cluster {
         }
     }
 
+    /// Let time pass for everybody with every message delivered.
+    fn idle(&mut self, ticks: u32) {
+        for _ in 0..ticks {
+            for &member in &self.members.clone() {
+                self.tick(member);
+            }
+            self.drain();
+        }
+    }
+
     /// Deliver the oldest queued message between two members, if any.
     fn pass(&mut self, a: NodeId, b: NodeId) -> bool {
         let found = self
@@ -842,6 +852,64 @@ fn a_member_behind_a_dropped_prefix_adopts_the_applied_state() {
     assert_eq!(cluster.acknowledged.len(), 6);
 }
 
+/// Sending the state can take far longer than an election timeout. The
+/// member that waits for it must keep hearing its leader. If it asked for
+/// votes instead, it would depose the leader and make the state it is being
+/// sent outdated, over and over.
+#[test]
+fn a_slow_transfer_does_not_depose_the_leader() {
+    let mut cluster = Cluster::new(3, 11);
+    cluster.settle();
+    let lead = cluster.nodes.iter().find(|n| n.is_leader()).unwrap().id;
+    let behind = cluster.members.iter().copied().find(|m| *m != lead);
+    let behind = behind.unwrap();
+    cluster.isolate(&[behind]);
+    for _ in 0..5 {
+        cluster.propose(lead);
+        cluster.drain();
+    }
+    let node = &mut cluster.nodes[Cluster::slot(lead)];
+    let applied = node.commit();
+    assert!(node.compact(applied));
+    let disk = &mut cluster.disks[Cluster::slot(lead)];
+    disk.base = node.base();
+    disk.log.clear();
+    let term = node.hard().term;
+    cluster.cut.clear();
+
+    let (mut transfer, mut sent) = (None, 0);
+    for round in 0..20 * ELECTION_TICKS {
+        for id in cluster.members.clone() {
+            cluster.tick(id);
+        }
+        while let Some((from, to, message)) = cluster.wire.pop_front() {
+            sent += 1;
+            if matches!(message, Message::Install { .. }) {
+                // One transfer at a time. It is still under way.
+                transfer.get_or_insert((from, to, message));
+            } else {
+                cluster.wire.push_front((from, to, message));
+                cluster.deliver(0);
+            }
+        }
+        // The rest of the group keeps working meanwhile.
+        if round % ELECTION_TICKS == 0 {
+            cluster.propose(lead);
+        }
+        assert!(cluster.nodes[Cluster::slot(lead)].is_leader(), "{round}");
+        assert_eq!(cluster.nodes[Cluster::slot(behind)].hard().term, term);
+    }
+    assert!(sent < 20 * 20 * ELECTION_TICKS, "{sent} messages");
+    cluster.wire.push_back(transfer.unwrap());
+    cluster.settle();
+    assert_eq!(cluster.resets, 1);
+    let late = &cluster.nodes[Cluster::slot(behind)];
+    assert_eq!(
+        (late.last_index(), late.hard().term),
+        (cluster.canon.len() as u64, term)
+    );
+}
+
 /// A directory put back from an older copy forgets entries its member
 /// confirmed. The leader must notice, without a flood of messages, and must
 /// not count that member for anything it did not confirm again.
@@ -951,15 +1019,13 @@ fn membership_changes_never_break_agreement() {
         let mut cluster = Cluster::new(3, seed);
         cluster.disorder(6000, true);
         cluster.settle();
+        // A voting member can still hold a later term or be about to ask for
+        // votes at this moment. Let the leader answer that first.
+        cluster.idle(4 * ELECTION_TICKS);
         // Members that were removed keep asking for votes. With every voting
         // member up to date, none of that may depose the leader.
         let (lead, term) = cluster.lead().map(|n| (n.id, n.hard().term)).unwrap();
-        for _ in 0..12 * ELECTION_TICKS {
-            for &member in &cluster.members.clone() {
-                cluster.tick(member);
-            }
-            cluster.drain();
-        }
+        cluster.idle(12 * ELECTION_TICKS);
         let after = cluster.lead().map(|n| (n.id, n.hard().term)).unwrap();
         assert_eq!(after, (lead, term), "a removed member deposed the leader");
         cluster.propose(lead);

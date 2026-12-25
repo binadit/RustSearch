@@ -84,17 +84,7 @@ pub(super) async fn cat_count(
     let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
     worker(slot, move |cancelled| {
         let count = live_count(&catalog, target.as_deref(), cancelled)?.to_string();
-        let now = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_err(|_| ApiError::internal())?
-            .as_secs();
-        let epoch = now.to_string();
-        let timestamp = format!(
-            "{:02}:{:02}:{:02}",
-            now / 3600 % 24,
-            now / 60 % 60,
-            now % 60
-        );
+        let (epoch, timestamp) = clock()?;
         let mut row = Map::new();
         for (key, kind) in selected {
             let value = match kind {
@@ -107,6 +97,19 @@ pub(super) async fn cat_count(
         Ok(Json([row]).into_response())
     })
     .await
+}
+
+/// Seconds since 1970 and the UTC time of day, as the CAT tables show them.
+pub(super) fn clock() -> Result<(String, String)> {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_err(|_| ApiError::internal())?
+        .as_secs();
+    let (hours, minutes, seconds) = (now / 3600 % 24, now / 60 % 60, now % 60);
+    Ok((
+        now.to_string(),
+        format!("{hours:02}:{minutes:02}:{seconds:02}"),
+    ))
 }
 
 fn live_count(

@@ -521,6 +521,18 @@ impl Node {
         let targets = peers.clone();
         for progress in targets {
             let message = self.append_for(progress);
+            if matches!(message, Message::Install { .. }) {
+                // The state can take long to arrive, and until then nothing
+                // else would tell this member that it has a leader. It would
+                // ask for votes and depose the leader that is helping it.
+                let heartbeat = Message::Append {
+                    term: self.hard.term,
+                    previous: self.base,
+                    entries: Vec::new(),
+                    commit: self.commit,
+                };
+                self.ready.messages.push((progress.peer, heartbeat));
+            }
             self.ready.messages.push((progress.peer, message));
         }
     }

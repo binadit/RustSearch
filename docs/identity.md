@@ -31,7 +31,7 @@ The file must be a private regular file with mode `0600`, like the auth file:
 
 - `keys` holds 1 to 16 public keys in JWK form with unique `kid`: P-256 keys for ES256 and RSA keys of 2048 to 8192 bits for RS256. Copy them from the provider's published key set. A key with private members, `use` other than `sig` or an `alg` that does not match is refused.
 - `claim` names the token claim with group names, `groups` by default. It may hold an array of strings or one string.
-- `roles` maps 1 to 64 group names to `admin`, `monitor`, a list of `read:INDEX` and `write:INDEX` grants, one [filter grant](rotation.md#restrict-one-token-to-documents-with-one-field-value) or one [view grant](rotation.md#show-only-selected-fields-of-every-document). Single-document grants are only available in the auth file.
+- `roles` maps 1 to 64 group names to `admin`, `monitor`, a list of `read:INDEX` and `write:INDEX` grants, one [filter grant](rotation.md#restrict-one-token-to-documents-with-one-field-value), one [view grant](rotation.md#show-only-selected-fields-of-every-document) or one [edit grant](rotation.md#let-a-token-change-only-the-listed-fields). Single-document grants are only available in the auth file.
 
 ## Give every person or tenant their own documents
 

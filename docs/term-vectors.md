@@ -1,0 +1,39 @@
+# See the indexed terms of a document (main only)
+
+RustSearch is designed as an alternative to OpenSearch for local full-text search.
+
+`GET /{index}/_termvectors/{id}?fields=subject` lists the terms under which a document can be found. Use it when a search does not match a document that you expected. It needs a read grant for the index. `POST` works too, with the same options in the body.
+
+```json
+{"_index": "tickets", "_id": "a", "_version": 1, "found": true, "took": 0,
+ "term_vectors": {"subject": {
+   "field_statistics": {"sum_doc_freq": 6, "doc_count": 3, "sum_ttf": 9},
+   "terms": {"red": {"term_freq": 2, "tokens": [
+     {"position": 0, "start_offset": 0, "end_offset": 3},
+     {"position": 2, "start_offset": 9, "end_offset": 12}]}}}}}
+```
+
+`POST /{index}/_termvectors` does the same for a document that is not stored: `{"doc": {"subject": "red car"}, "fields": ["subject"]}`. Nothing is written.
+
+| Option | Default | Adds |
+| --- | --- | --- |
+| `positions`, `offsets` | true | The place of every occurrence. Offsets count UTF-16 units. |
+| `field_statistics` | true | `sum_doc_freq` is the sum of `doc_freq` over all terms of the field, `doc_count` the number of documents with the field and `sum_ttf` the number of words. |
+| `term_statistics` | false | `doc_freq` is the number of documents with the term and `ttf` how often it occurs in all of them. |
+
+Give an option in the URL or in the body, not in both. `payloads` is accepted without effect, because none are indexed.
+
+## Limits
+
+- `fields` is required: 1 to 16 full names of text or keyword fields. Other names are left out of the answer. Patterns return 400.
+- A missing document returns HTTP 200 with `found` false.
+- For a list of texts the terms have a frequency but no `tokens`, because the values share no text that an offset could refer to. OpenSearch counts on over the values.
+- Each text is at most 16 KiB and 4096 words. Longer ones return 400.
+- Statistics cover all segments and count deleted documents until a merge, as in OpenSearch. After a merge that removed documents `sum_ttf` can be an estimate.
+- `field_statistics` reads the whole term dictionary of the field. Turn it off for repeated requests on a large index.
+- `filter`, `per_field_analyzer`, `routing`, `preference`, several indexes and unknown fields in a supplied document return 400.
+- Filter and view grants cannot use this route, because the statistics count documents that they hide.
+
+## Evidence
+
+`core/tests/term_vectors.rs` checks terms, places and statistics over several segments, a list, a stemmed field and cancellation. `server/tests/term_vectors.rs` checks both forms, an alias, the options and 14 refused requests. `node benchmarks/term-vectors.mjs RUST_PORT [OPENSEARCH_PORT]` compares 13 answers with counts that it makes itself from the texts. It follows recorded answers of OpenSearch 3.9.0 and has so far run on main only.

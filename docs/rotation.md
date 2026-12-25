@@ -255,6 +255,25 @@ The token can also read documents whose ID it knows, with `GET /tickets/_doc/{id
 - URL parameters are refused, and so is `HEAD`: the length of the reply would tell the length of hidden fields.
 - A filter grant has the same reads by ID, for its own documents only.
 
+### Let a token change only the listed fields
+
+An edit grant is a view grant that may also change the fields it shows.
+
+```text
+edit:tickets fields:subject,opened,owner.name
+```
+
+`POST /tickets/_update/{id}` with `{"doc":{"subject":"new","owner":{"name":"Ann"}}}` changes an existing document. Every other field stays as it is, also when somebody else changes it at the same moment. The rules for reading are those of the view grant.
+
+- The body holds only `doc`, and `doc` holds only listed fields. Naming another field returns 403 and changes nothing. So do a script, an upsert, URL parameters and every other write, such as creating, replacing or deleting a document.
+- The reply is `_index`, `_id` and `result`. A missing document returns 404.
+- If the document holds a list or a plain value where the change expects an object, the change returns 400. Merging would replace that value together with fields that the token cannot see.
+- There is no conditional write, because the token sees no revision. The last of two changes to the same field wins.
+- The grant has no condition on documents: it can change the listed fields of every document whose ID it knows. Use one grant per token.
+- List leaf fields. A listed object can be replaced as a whole.
+
+The isolation check changes listed fields, sends nine changes that touch others and eleven other writes, and compares the stored document each time. Two writers change different fields of one document at once and both keep all their changes. Seven deliberate defects in this grant each make the check fail.
+
 What a list does not hide:
 
 - Whether a document exists and how many match.

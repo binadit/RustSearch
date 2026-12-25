@@ -18,6 +18,10 @@ Every index of a server is one started primary shard without replicas. These adm
 - An index without documents can have no segments and then no row in the segment table.
 - A table without `format=json`, other options, lists and wildcards return 400. An unknown name returns 404.
 
+## Health as one row
+
+`GET /_cat/health?format=json` gives `epoch`, `timestamp` in UTC, `cluster`, `status`, `node.total`, `node.data`, `shards`, `pri`, `relo`, `init`, `unassign` and `active_shards_percent` for the whole server. `ts=false` leaves out the first two. The columns `discovered_cluster_manager`, `pending_tasks` and `max_task_wait_time` are absent, because there is nothing to report in them.
+
 ## Health of one index
 
 `GET /_cluster/health/{index}` counts the readers behind one name and `GET /_cluster/health` those of the whole server. `active_primary_shards` and `active_shards` are equal, and no shard moves or waits. A reader that cannot be used fails the request instead of giving another colour.
@@ -26,4 +30,4 @@ Every index of a server is one started primary shard without replicas. These adm
 
 ## Evidence
 
-`server/tests/layout.rs` compares the segment table with the segment inventory, checks both tables with names, aliases and selected columns, the health counts and the refusals. `node benchmarks/cat-shards.mjs RUST_PORT [OPENSEARCH_PORT]` checks the same rows after five writes and a deletion. It passed on main and on OpenSearch 3.9.0.
+`server/tests/layout.rs` compares the segment table with the segment inventory, checks both tables with names, aliases and selected columns, the health counts and the refusals. `node benchmarks/cat-shards.mjs RUST_PORT [OPENSEARCH_PORT]` checks the same rows after five writes and a deletion. It passed on main and on OpenSearch 3.9.0. The part about `_cat/health` follows a recorded answer and has so far run on main only.

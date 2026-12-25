@@ -452,6 +452,7 @@ fn cli_enforces_bearer_scopes() {
         "/_stats/docs",
         "/_cluster/health",
         "/_cluster/health/catalog",
+        "/_cat/health?format=json",
         "/_cat/shards?format=json",
         "/_cat/shards/catalog?format=json",
         "/_cat/segments?format=json",
@@ -477,6 +478,11 @@ fn cli_enforces_bearer_scopes() {
     let judged = r#"{"requests":[{"id":"q","request":{"query":{"match_all":{}}},"ratings":[]}],"metric":{"recall":{}}}"#;
     for method in ["GET", "POST"] {
         send(method, "/catalog/_rank_eval", &reader, "", judged, 200);
+        let terms = "/catalog/_termvectors/none?fields=x";
+        send(method, terms, &reader, "", "", 200);
+        send(method, terms, &writer, "", "", 403);
+        let foreign = "/other/_termvectors/none?fields=x";
+        send(method, foreign, &reader, "", "", 403);
         send(method, "/catalog/_rank_eval", &writer, "", judged, 403);
         send(method, "/other/_rank_eval", &reader, "", judged, 403);
         send(method, "/catalog/_msearch", &reader, "", "{}\n{}\n", 200);

@@ -86,7 +86,7 @@ GET /_cat/count	cat.count.0	1.0	partial	benchmarks/cat-count.mjs
 GET /_cat/count/{index}	cat.count.1	1.0	partial	benchmarks/cat-count.mjs
 GET /_cat/fielddata	cat.fielddata.0	1.0	unverified	-
 GET /_cat/fielddata/{fields}	cat.fielddata.1	1.0	unverified	-
-GET /_cat/health	cat.health.0	1.0	unverified	-
+GET /_cat/health	cat.health.0	1.0	partial	benchmarks/cat-shards.mjs
 GET /_cat/indices	cat.indices.0	1.0	partial	benchmarks/parity.mjs
 GET /_cat/indices/{index}	cat.indices.1	1.0	partial	benchmarks/cat-indices.mjs
 GET /_cat/master	cat.master.0	1.0	unverified	-
@@ -426,8 +426,8 @@ GET /{index}/_shard_stores	indices.shard_stores.1	1.0	unverified	-
 GET /{index}/_source/{id}	get_source.0	1.0	partial	benchmarks/dynamic.mjs
 GET /{index}/_stats	indices.stats.2	1.0	unverified	-
 GET /{index}/_stats/{metric}	indices.stats.3	1.0	partial	benchmarks/stats.mjs
-GET /{index}/_termvectors	termvectors.0	1.0	unverified	-
-GET /{index}/_termvectors/{id}	termvectors.2	1.0	unverified	-
+GET /{index}/_termvectors	termvectors.0	1.0	partial	benchmarks/term-vectors.mjs
+GET /{index}/_termvectors/{id}	termvectors.2	1.0	partial	benchmarks/term-vectors.mjs
 GET /{index}/_tier	indices.get_tier_status.0	3.7	unverified	-
 GET /{index}/_upgrade	indices.get_upgrade.1	1.0	unverified	-
 GET /{index}/_validate/query	indices.validate_query.2	1.0	partial	benchmarks/validate-query.mjs
@@ -676,8 +676,8 @@ POST /{index}/_search/template	search_template.3	1.0	unverified	-
 POST /{index}/_search_shards	search_shards.3	1.0	unverified	-
 POST /{index}/_shrink/{target}	indices.shrink.0	1.0	unverified	-
 POST /{index}/_split/{target}	indices.split.0	1.0	unverified	-
-POST /{index}/_termvectors	termvectors.1	1.0	unverified	-
-POST /{index}/_termvectors/{id}	termvectors.3	1.0	unverified	-
+POST /{index}/_termvectors	termvectors.1	1.0	partial	benchmarks/term-vectors.mjs
+POST /{index}/_termvectors/{id}	termvectors.3	1.0	partial	benchmarks/term-vectors.mjs
 POST /{index}/_tier/hot	indices.tier_hot.0	3.7	unverified	-
 POST /{index}/_tier/warm	indices.tier_warm.0	2.16	unverified	-
 POST /{index}/_update/{id}	update.0	1.0	partial	benchmarks/client.cjs

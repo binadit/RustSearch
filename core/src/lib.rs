@@ -48,6 +48,8 @@ mod search;
 mod segments;
 pub use segments::SegmentStats;
 pub mod suggest;
+mod term_vectors;
+pub use term_vectors::{FieldStatistics, Place, TermEntry, TermVector, TermVectorOptions};
 mod vectors;
 pub mod verify;
 pub use mapping::{validate_mapping, validate_name as validate_field_name, visit_values};

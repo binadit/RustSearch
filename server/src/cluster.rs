@@ -953,6 +953,8 @@ async fn dial(
         if !greeted {
             drop(stream);
             tokio::time::sleep(Duration::from_millis(200)).await;
+            // Something else can listen in the place of a stopped member.
+            while queue.try_recv().is_ok() {}
             if queue.is_closed() {
                 return;
             }

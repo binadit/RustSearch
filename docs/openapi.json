@@ -1606,7 +1606,7 @@
         "operationId": "updateDocument",
         "summary": "Merge object fields and replace arrays",
         "x-required-grant": "write:{index}",
-        "description": "Required grant when authentication is enabled: write:{index}. On main, send both if_seq_no and if_primary_term to change only the observed revision. Sending just one returns HTTP 400. A stale revision or missing document in an existing index returns HTTP 409. On main, doc_as_upsert or upsert creates a missing document and returns HTTP 201. Without either a missing document returns HTTP 404.",
+        "description": "Required grant when authentication is enabled: write:{index}. On main, send both if_seq_no and if_primary_term to change only the observed revision. Sending just one returns HTTP 400. A stale revision or missing document in an existing index returns HTTP 409. On main, doc_as_upsert or upsert creates a missing document and returns HTTP 201. Without either a missing document returns HTTP 404. On main a token with the single grant edit:{index} and a field list may send only doc with listed fields and no URL parameters. Its reply holds _index, _id and result.",
         "responses": {
           "200": {
             "description": "Success",
@@ -4312,6 +4312,513 @@
             "$ref": "#/components/parameters/AcceptEncoding"
           }
         ]
+      }
+    },
+    "/{index}/_termvectors/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        },
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getStoredTermVectors",
+        "summary": "List the indexed terms of a stored document (main only)",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}. Statistics cover the whole index, including deleted documents that are not merged away yet.",
+        "parameters": [
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "1 to 16 full field names, separated by commas. Required here or in the body.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "subject"
+          },
+          {
+            "name": "positions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "offsets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "payloads",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "description": "Accepted without effect. No payloads are indexed."
+            }
+          },
+          {
+            "name": "field_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "term_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TermVectorsRequest"
+              },
+              "example": {
+                "fields": [
+                  "subject"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "200": {
+            "description": "Terms per field. found is false for a missing document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TermVectorsResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postStoredTermVectors",
+        "summary": "List the indexed terms of a stored document (main only)",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}. Statistics cover the whole index, including deleted documents that are not merged away yet.",
+        "parameters": [
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "1 to 16 full field names, separated by commas. Required here or in the body.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "subject"
+          },
+          {
+            "name": "positions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "offsets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "payloads",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "description": "Accepted without effect. No payloads are indexed."
+            }
+          },
+          {
+            "name": "field_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "term_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TermVectorsRequest"
+              },
+              "example": {
+                "fields": [
+                  "subject"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "200": {
+            "description": "Terms per field. found is false for a missing document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TermVectorsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{index}/_termvectors": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getSuppliedTermVectors",
+        "summary": "List the indexed terms of a supplied document (main only)",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}. Statistics cover the whole index, including deleted documents that are not merged away yet.",
+        "parameters": [
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "1 to 16 full field names, separated by commas. Required here or in the body.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "subject"
+          },
+          {
+            "name": "positions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "offsets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "payloads",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "description": "Accepted without effect. No payloads are indexed."
+            }
+          },
+          {
+            "name": "field_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "term_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TermVectorsRequest"
+              },
+              "example": {
+                "fields": [
+                  "subject"
+                ],
+                "doc": {
+                  "subject": "printer offline"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "200": {
+            "description": "Terms per field. found is false for a missing document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TermVectorsResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postSuppliedTermVectors",
+        "summary": "List the indexed terms of a supplied document (main only)",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}. Statistics cover the whole index, including deleted documents that are not merged away yet.",
+        "parameters": [
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "1 to 16 full field names, separated by commas. Required here or in the body.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "subject"
+          },
+          {
+            "name": "positions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "offsets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "payloads",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "description": "Accepted without effect. No payloads are indexed."
+            }
+          },
+          {
+            "name": "field_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "term_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TermVectorsRequest"
+              },
+              "example": {
+                "fields": [
+                  "subject"
+                ],
+                "doc": {
+                  "subject": "printer offline"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "200": {
+            "description": "Terms per field. found is false for a missing document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TermVectorsResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/_index_template/{name}": {
@@ -8394,6 +8901,73 @@
           },
           {
             "$ref": "#/components/parameters/Index"
+          }
+        ]
+      }
+    },
+    "/_cat/health": {
+      "get": {
+        "operationId": "catHealth",
+        "summary": "Show the health of this server as one row (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use format=json. Green means that all local readers are open. It says nothing about disks or replication.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatHealth"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns."
+          },
+          {
+            "name": "ts",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Leave out epoch and timestamp with false."
           }
         ]
       }
@@ -20082,6 +20656,180 @@
                   "type": "object"
                 }
               }
+            }
+          }
+        }
+      },
+      "TermVectorsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "positions": {
+            "type": "boolean",
+            "default": true
+          },
+          "offsets": {
+            "type": "boolean",
+            "default": true
+          },
+          "payloads": {
+            "type": "boolean",
+            "default": true,
+            "description": "Accepted without effect. No payloads are indexed."
+          },
+          "field_statistics": {
+            "type": "boolean",
+            "default": true
+          },
+          "term_statistics": {
+            "type": "boolean",
+            "default": false
+          },
+          "doc": {
+            "type": "object",
+            "description": "A document that is not stored. Only without an ID in the path."
+          }
+        }
+      },
+      "TermVectorsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "_index",
+          "_version",
+          "found",
+          "took"
+        ],
+        "properties": {
+          "_index": {
+            "type": "string"
+          },
+          "_id": {
+            "type": "string"
+          },
+          "_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "found": {
+            "type": "boolean"
+          },
+          "took": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "term_vectors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "terms"
+              ],
+              "properties": {
+                "field_statistics": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "sum_doc_freq",
+                    "doc_count",
+                    "sum_ttf"
+                  ],
+                  "properties": {
+                    "sum_doc_freq": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "doc_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "sum_ttf": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "terms": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "term_freq"
+                    ],
+                    "properties": {
+                      "doc_freq": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "ttf": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "term_freq": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "tokens": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "position": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "start_offset": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "end_offset": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "CatHealth": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 1,
+        "items": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "string"
+          },
+          "properties": {
+            "status": {
+              "const": "green"
+            },
+            "shards": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            },
+            "pri": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
             }
           }
         }

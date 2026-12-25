@@ -37,6 +37,8 @@ struct Filter {
     // With a list, hits show only these fields and a query or sort may
     // name no other. Without one, every field is visible.
     visible: Option<Vec<String>>,
+    /// Whether the listed fields of an existing document may be changed.
+    edits: bool,
 }
 
 /// What a filtered request asks for, which decides how its reply is cut.
@@ -48,6 +50,8 @@ enum Asked {
     Document,
     Source,
     Documents,
+    /// A change of listed fields in one document.
+    Edit,
 }
 
 fn plain_field(text: &str) -> bool {
@@ -73,6 +77,7 @@ impl Filter {
             index: index.into(),
             condition: Some((field.into(), value.into())),
             visible: None,
+            edits: false,
         })
     }
 
@@ -106,8 +111,30 @@ impl Filter {
                 index: index.into(),
                 condition: None,
                 visible: None,
+                edits: false,
             })?
             .show(list)
+    }
+
+    /// A view that may also change the listed fields.
+    fn edit(index: &str, list: &str) -> Option<Self> {
+        let mut filter = Self::view(index, list)?;
+        filter.edits = true;
+        Some(filter)
+    }
+
+    /// Whether a partial document sets listed fields only. An object on the
+    /// way to one must lead there, because an empty one could still replace
+    /// what is stored.
+    fn sets(&self, doc: &serde_json::Value, prefix: &str) -> bool {
+        let (Some(fields), Some(visible)) = (doc.as_object(), &self.visible) else {
+            return false;
+        };
+        !fields.is_empty()
+            && fields.iter().all(|(key, value)| {
+                let path = format!("{prefix}{key}");
+                visible.contains(&path) || self.sets(value, &format!("{path}."))
+            })
     }
 
     /// Limit the grant to a comma-separated list of 1 to 32 distinct fields.
@@ -269,6 +296,9 @@ impl Filter {
         }
         let (kind, id) = action.strip_prefix('/')?.split_once('/')?;
         match kind {
+            "_update" if self.edits && *method == Method::POST => {
+                (!id.is_empty() && !id.contains('/')).then_some(Asked::Edit)
+            }
             _ if *method != Method::GET || id.is_empty() || id.contains('/') => None,
             "_doc" => Some(Asked::Document),
             "_source" => Some(Asked::Source),
@@ -282,6 +312,14 @@ impl Filter {
         let allowed = match asked {
             Asked::Query(allowed) => allowed,
             Asked::Document | Asked::Source => return body.is_empty().then(Vec::new),
+            Asked::Edit => {
+                let request: serde_json::Map<String, Value> = serde_json::from_slice(body).ok()?;
+                let sets = |doc| self.sets(doc, "");
+                // Written again, so that a repeated key cannot hide a change.
+                return (request.len() == 1 && request.get("doc").is_some_and(sets))
+                    .then(|| serde_json::to_vec(&request).ok())
+                    .flatten();
+            }
             Asked::Documents => {
                 let request: serde_json::Map<String, Value> = serde_json::from_slice(body).ok()?;
                 return (request.len() == 1 && request.contains_key("ids")).then(|| body.to_vec());
@@ -482,6 +520,9 @@ fn masked(body: &[u8], asked: Asked, visible: Option<&[String]>) -> Option<Vec<u
     let mut reply: Value = serde_json::from_slice(body).ok()?;
     match asked {
         Asked::Query(_) => return None,
+        Asked::Edit => reply
+            .as_object_mut()?
+            .retain(|key, _| matches!(key.as_str(), "_index" | "_id" | "result")),
         Asked::Source => {
             reply.as_object()?;
             cover(&mut reply);
@@ -642,6 +683,13 @@ impl Access {
                     }
                     Role::Filtered(Filter::view(&value[5..], list.ok_or(INVALID)?).ok_or(INVALID)?)
                 }
+                value if value.starts_with("edit:") => {
+                    let list = fields.next().and_then(|list| list.strip_prefix("fields:"));
+                    if fields.next().is_some() {
+                        return Err(INVALID);
+                    }
+                    Role::Filtered(Filter::edit(&value[5..], list.ok_or(INVALID)?).ok_or(INVALID)?)
+                }
                 value if value.starts_with("source:") => {
                     if fields.next().is_some() {
                         return Err(INVALID);
@@ -801,6 +849,7 @@ impl Role {
         match self {
             Self::Admin => "admin",
             Self::Monitor => "monitor",
+            Self::Filtered(Filter { edits: true, .. }) => "edit",
             Self::Filtered(Filter {
                 condition: None, ..
             }) => "view",
@@ -850,7 +899,11 @@ impl Role {
         let grants = match (method, route) {
             (&Method::GET, (Some("_mapping"), Some("field"), Some(_)))
             | (&Method::GET, (Some("_settings" | "_setting"), Some(_), None))
-            | (&Method::GET | &Method::POST, (Some("_field_caps" | "_rank_eval"), None, None))
+            | (
+                &Method::GET | &Method::POST,
+                (Some("_field_caps" | "_rank_eval" | "_termvectors"), None, None),
+            )
+            | (&Method::GET | &Method::POST, (Some("_termvectors"), Some(_), None))
             | (&Method::GET | &Method::POST, (Some("_validate"), Some("query"), None)) => read,
             (
                 &Method::GET | &Method::HEAD,
@@ -895,6 +948,10 @@ fn provider_role(fields: &[&str], claim: impl Fn(&str) -> Option<String>) -> Opt
             }))
         }
         [grant, list] if grant.starts_with("view:") => Some(Role::Filtered(Filter::view(
+            &grant[5..],
+            list.strip_prefix("fields:")?,
+        )?)),
+        [grant, list] if grant.starts_with("edit:") => Some(Role::Filtered(Filter::edit(
             &grant[5..],
             list.strip_prefix("fields:")?,
         )?)),
@@ -1214,12 +1271,17 @@ async fn authorize_request(
             req.extensions_mut().insert(rustsearch_server::ScopedGrant);
             // A read by ID has no query to carry the condition.
             let condition = match (asked, &filter.condition) {
-                (Asked::Query(_), _) | (_, None) => None,
+                (Asked::Query(_) | Asked::Edit, _) | (_, None) => None,
                 (_, Some((field, value))) => Some(rustsearch_server::DocumentCondition {
                     field: field.clone(),
                     value: value.clone(),
                 }),
             };
+            if asked == Asked::Edit {
+                let fields = filter.visible.clone().unwrap_or_default();
+                req.extensions_mut()
+                    .insert(rustsearch_server::EditableFields(fields));
+            }
             let conditioned = condition.is_some();
             if let Some(condition) = condition {
                 req.extensions_mut().insert(condition);
@@ -1451,6 +1513,73 @@ mod filter_tests {
             );
         }
         assert!(masked(b"{}", Asked::Documents, list).is_none());
+    }
+
+    #[test]
+    fn an_edit_grant_changes_listed_fields_only() {
+        let edit = Filter::edit("tickets", "subject,owner.name,tags").unwrap();
+        let path = "/tickets/_update/1";
+        assert_eq!(edit.route(&Method::POST, path), Some(Asked::Edit));
+        let view = Filter::view("tickets", "subject").unwrap();
+        assert_eq!(view.route(&Method::POST, path), None);
+        for (method, path) in [
+            (Method::GET, path),
+            (Method::PUT, path),
+            (Method::POST, "/tickets/_update/"),
+            (Method::POST, "/tickets/_update/1/x"),
+            (Method::POST, "/other/_update/1"),
+            (Method::POST, "/tickets/_doc/1"),
+            (Method::PUT, "/tickets/_doc/1"),
+            (Method::DELETE, "/tickets/_doc/1"),
+            (Method::POST, "/tickets/_bulk"),
+            (Method::POST, "/tickets/_update_by_query"),
+        ] {
+            assert_eq!(edit.route(&method, path), None, "{method} {path}");
+        }
+        for body in [
+            r#"{"doc":{"subject":"x"}}"#,
+            r#"{"doc":{"owner":{"name":"x"},"tags":[]}}"#,
+            r#"{"doc":{"owner.name":"x","subject":null}}"#,
+            r#"{"doc":{"tags":{"any":"thing below a listed name"}}}"#,
+        ] {
+            let kept = edit.confine(body.as_bytes(), Asked::Edit).expect(body);
+            let same: Value = serde_json::from_str(body).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&kept).unwrap(), same);
+        }
+        for body in [
+            "",
+            "[]",
+            "{}",
+            r#"{"doc":{}}"#,
+            r#"{"doc":[]}"#,
+            r#"{"doc":{"code":"x"}}"#,
+            r#"{"doc":{"subject":"x","code":"x"}}"#,
+            r#"{"doc":{"owner":{}}}"#,
+            r#"{"doc":{"owner":null}}"#,
+            r#"{"doc":{"owner":"x"}}"#,
+            r#"{"doc":{"owner":[{"name":"x"}]}}"#,
+            r#"{"doc":{"owner":{"name":"x","phone":"x"}}}"#,
+            r#"{"doc":{"owner.phone":"x"}}"#,
+            r#"{"doc":{"subject":"x"},"doc_as_upsert":true}"#,
+            r#"{"doc":{"subject":"x"},"upsert":{"code":"x"}}"#,
+            r#"{"doc":{"subject":"x"},"_source":true}"#,
+            r#"{"script":{"source":"ctx._source.n+=params.delta"}}"#,
+        ] {
+            let kept = edit.confine(body.as_bytes(), Asked::Edit);
+            assert!(kept.is_none(), "{body}");
+        }
+        // Of a repeated key only the checked value is passed on.
+        let twice = br#"{"doc":{"code":"x"},"doc":{"subject":"y"}}"#;
+        assert_eq!(
+            edit.confine(twice, Asked::Edit).unwrap(),
+            br#"{"doc":{"subject":"y"}}"#
+        );
+        let reply = br#"{"_index":"tickets","_id":"1","result":"updated","_version":7,"_seq_no":9,"_primary_term":1,"_shards":{}}"#;
+        let cut = masked(reply, Asked::Edit, edit.visible.as_deref()).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&cut).unwrap(),
+            json!({"_index": "tickets", "_id": "1", "result": "updated"})
+        );
     }
 
     #[test]

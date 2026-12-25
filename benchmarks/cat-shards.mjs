@@ -66,6 +66,16 @@ for (const port of ports) {
     const all = await call('/_cluster/health');
     assert.ok(all.active_primary_shards >= 1 && all.active_shards >= all.active_primary_shards);
 
+    const [line, ...more] = await call('/_cat/health?format=json');
+    assert.equal(more.length, 0);
+    const steady = {status: all.status, 'node.total': '1', 'node.data': '1', relo: '0', init: '0'};
+    assert.deepEqual(pick(line, Object.keys(steady)), steady);
+    assert.ok(Math.abs(Number(line.epoch) - Date.now() / 1000) < 60 && /^\d\d:\d\d:\d\d$/.test(line.timestamp));
+    assert.ok(Number(line.pri) >= 1 && Number(line.shards) >= Number(line.pri));
+    assert.match(line.active_shards_percent, /^\d+\.\d%$/);
+    assert.deepEqual(Object.keys((await call('/_cat/health?format=json&h=st,nt,sh,p,u'))[0]).sort(), ['nt', 'p', 'sh', 'st', 'u']);
+    assert.equal((await call('/_cat/health?format=json&ts=false'))[0].epoch, undefined);
+
     for (const path of ['/_cat/shards/absent-' + name + '?format=json', '/_cat/segments/absent-' + name + '?format=json']) {
       await call(path, 'GET', undefined, 404);
     }
@@ -74,5 +84,5 @@ for (const port of ports) {
     if (!reference) await call(`/${name}/_alias/${alias}`, 'DELETE');
     await call('/' + name, 'DELETE');
   }
-  console.log(port, 'shard and segment tables and the health of one index passed');
+  console.log(port, 'shard, segment and health tables and the health of one index passed');
 }

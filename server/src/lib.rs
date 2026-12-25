@@ -8,7 +8,7 @@ mod cat;
 mod cluster;
 mod compression;
 mod condition;
-pub use condition::{Conditioned, DocumentCondition};
+pub use condition::{Conditioned, DocumentCondition, EditableFields};
 pub mod consensus;
 mod dashboard;
 mod deadline;
@@ -56,6 +56,7 @@ mod stats;
 mod streams;
 mod suggest;
 mod templates;
+mod term_vectors;
 pub mod tls;
 #[cfg(unix)]
 mod translog;
@@ -1078,6 +1079,7 @@ fn router(catalog: Arc<Catalog>) -> Router {
                 .post(rank_eval::handle)
                 .layer(DefaultBodyLimit::max(1024 * 1024)),
         )
+        .route("/_cat/health", get(layout::health))
         .route("/_cat/shards", get(layout::handle))
         .route("/_cat/shards/{index}", get(layout::handle))
         .route("/_cat/segments", get(layout::handle))
@@ -1086,6 +1088,18 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .route("/{index}/_stats/docs", get(handle))
         .route("/{index}/_source/{id}", get(handle))
         .route("/{index}/_explain/{id}", get(handle).post(handle))
+        .route(
+            "/{index}/_termvectors/{id}",
+            get(term_vectors::stored)
+                .post(term_vectors::stored)
+                .layer(DefaultBodyLimit::max(65536)),
+        )
+        .route(
+            "/{index}/_termvectors",
+            get(term_vectors::supplied)
+                .post(term_vectors::supplied)
+                .layer(DefaultBodyLimit::max(65536)),
+        )
         .route(
             "/{index}/_msearch",
             get(msearch::handle)
@@ -1149,6 +1163,7 @@ type RequestGrants = (
     Option<axum::Extension<PitOwner>>,
     Option<axum::Extension<SourceGrant>>,
     Option<axum::Extension<DocumentCondition>>,
+    Option<axum::Extension<EditableFields>>,
 );
 
 async fn handle(
@@ -1156,7 +1171,7 @@ async fn handle(
     Path(path): Path<HashMap<String, String>>,
     (method, uri): (Method, axum::http::Uri),
     Query(options): Query<Vec<(String, String)>>,
-    (scoped, owner, source_grant, condition): RequestGrants,
+    (scoped, owner, source_grant, condition, editable): RequestGrants,
     headers: axum::http::HeaderMap,
     bytes: Bytes,
 ) -> Result<Response> {
@@ -1655,15 +1670,19 @@ async fn handle(
         } else {
             None
         };
+        // An edit grant changes one existing document and nothing else.
+        if editable.is_some() && action != "_update" {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
         if matches!(action, "_doc" | "_update" | "_create") {
             return document(
                 entry,
                 name,
                 document_id()?,
-                method,
-                &bytes,
+                (method, &bytes),
                 create_only,
                 guard,
+                editable.as_deref(),
             );
         }
         if let Some(sweep) = sweep {
@@ -1967,10 +1986,10 @@ fn document(
     entry: &Entry,
     name: &str,
     id: &str,
-    method: Method,
-    bytes: &[u8],
+    (method, bytes): (Method, &[u8]),
     create_only: bool,
     guard: Guard,
+    editable: Option<&EditableFields>,
 ) -> Result<Response> {
     let active = entry.read()?;
     let (previous, rev, version) = match active.index.get_revision(id)? {
@@ -2033,6 +2052,9 @@ fn document(
             } else {
                 let (doc, patch) = Patch::parse(body)?;
                 let existed = previous.is_some();
+                if let (Some(fields), Some(stored)) = (editable, &previous) {
+                    fields.check(stored, &doc)?;
+                }
                 let value = patch.settle(previous, doc).ok_or_else(missing)?;
                 entry.put(id, value, next)?;
                 if existed {

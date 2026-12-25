@@ -7,6 +7,7 @@ pub(super) enum Table {
     Aliases,
     Shards,
     Segments,
+    Health,
 }
 
 impl Table {
@@ -24,6 +25,20 @@ impl Table {
                 &["epoch", "t", "time"],
                 &["timestamp", "ts", "hms", "hhmmss"],
                 &["count", "dc", "docs.count", "docsCount"],
+            ],
+            Self::Health => &[
+                &["epoch", "t", "time"],
+                &["timestamp", "ts", "hms", "hhmmss"],
+                &["cluster", "cl"],
+                &["status", "st"],
+                &["node.total", "nt", "nodeTotal"],
+                &["node.data", "nd", "nodeData"],
+                &["shards", "sh", "shards.total", "shardsTotal"],
+                &["pri", "p", "shards.primary", "shardsPrimary"],
+                &["relo", "r", "shards.relocating", "shardsRelocating"],
+                &["init", "i", "shards.initializing", "shardsInitializing"],
+                &["unassign", "u", "shards.unassigned", "shardsUnassigned"],
+                &["active_shards_percent", "asp", "activeShardsPercent"],
             ],
             Self::Shards => &[
                 &["index", "i", "idx"],
@@ -65,7 +80,7 @@ impl Table {
             match key.as_str() {
                 "format" if !format && value == "json" => format = true,
                 "h" if columns.is_none() => columns = Some(value.as_str()),
-                "ts" if matches!(self, Self::Count) && timestamps.is_none() => {
+                "ts" if matches!(self, Self::Count | Self::Health) && timestamps.is_none() => {
                     timestamps = Some(
                         value
                             .parse::<bool>()
@@ -101,7 +116,7 @@ impl Table {
             selected.extend(self.schema().iter().map(|names| (names[0], names[0])));
         }
         if timestamps == Some(false) {
-            selected.retain(|&(_, kind)| kind == "count");
+            selected.retain(|&(_, kind)| !matches!(kind, "epoch" | "timestamp"));
         }
         if selected.is_empty() {
             return Err(invalid("no visible CAT columns"));

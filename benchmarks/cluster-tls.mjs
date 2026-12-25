@@ -68,8 +68,20 @@ async function round(tls) {
   // A stranger's own greeting is its own to protect, so it is kept apart.
   const seen = [], visits = [], relays = [];
   let visiting = false;
+  const held = {member: 0, magic: Buffer.from('RSS1'), ms: 6000, count: 0};
   for (const id of ids) {
-    const relay = createServer(socket => {
+    const relay = createServer(async socket => {
+      if (held.member === id) {
+        // Only a transfer starts with these bytes. Votes and heartbeats pass.
+        const first = await new Promise(done => { socket.once('data', done); socket.once('close', () => done()); socket.on('error', () => {}); });
+        if (!first) return;
+        socket.pause();
+        socket.unshift(first);
+        if (first.subarray(0, 4).equals(held.magic)) {
+          held.count++;
+          await delay(held.ms);
+        }
+      }
       const up = connect(ports[id].peer, '127.0.0.1');
       for (const [a, b] of [[socket, up], [up, socket]]) {
         a.on('data', data => (visiting ? visits : seen).push(data));
@@ -119,7 +131,8 @@ async function round(tls) {
   // A write can meet a change of leader on a busy machine.
   const write = (among, method, path, body) => until(async () => {
     const reply = await call(await leader(among), method, path, body);
-    return [200, 201].includes(reply.status);
+    // A repeated creation can find the index of an unconfirmed first one.
+    return [200, 201].includes(reply.status) || reply.data.error?.type === 'resource_already_exists_exception';
   }, `${method} ${path}`);
 
   const servers = {};
@@ -155,16 +168,21 @@ async function round(tls) {
     assert.ok(heard.includes(secret), 'the plain stranger never spoke');
     visiting = false;
   }
+  // Without TLS the relay can tell a transfer apart. Hold it far longer than
+  // the time after which a member without a leader asks for votes.
+  if (!tls) held.member = behind;
+  const calm = await status(await leader(rest));
   servers[behind] = await start(behind, join(root, `${label}-${behind}.json`));
   assert.ok(servers[behind].ready);
   const adopted = await until(async () => {
     const own = await status(behind);
     return own.adopted > 0 && (await call(behind, 'GET', '/items/_count')).data.count === 13 ? own.adopted : 0;
   }, 'the state transfer');
+  const later = await status(await leader(rest));
   for (const id of ids) await servers[id].stop();
   for (const relay of relays) relay.close();
   const traffic = Buffer.concat(seen);
-  return {bytes: traffic.length, adopted, strangers: strangers.length,
+  return {bytes: traffic.length, adopted, held: held.count, terms: later.term - calm.term, strangers: strangers.length,
     leaked: [secret, word, field].filter(text => traffic.includes(text)).length};
 }
 
@@ -173,5 +191,6 @@ const [plain, tls] = await Promise.all([round(false), round(true)]);
 assert.equal(plain.leaked, 3, 'the relay did not see the plain traffic');
 assert.equal(tls.leaked, 0, 'peer traffic with TLS contained readable content');
 assert.ok(tls.bytes > 10000);
+assert.ok(plain.held > 0, 'no transfer was held');
 console.log(`Peer TLS passed: ${tls.bytes} recorded bytes without the secret, documents or mapping, state transfer adopted, ` +
-  `${tls.strangers} members without a valid certificate got nothing`);
+  `${tls.strangers} members without a valid certificate got nothing, a transfer held for 6 seconds arrived after ${plain.terms} elections`);

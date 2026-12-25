@@ -76,6 +76,10 @@ async fn one_shard_per_index_and_one_row_per_segment() {
     );
 
     for (path, status) in [
+        ("/_cat/health", 400),
+        ("/_cat/health?format=json&h=pending_tasks", 400),
+        ("/_cat/health?format=json&ts=no", 400),
+        ("/_cat/health?format=json&ts=false&h=epoch", 400),
         ("/_cat/shards", 400),
         ("/_cat/shards?format=text", 400),
         ("/_cat/shards?format=json&bytes=b", 400),
@@ -89,7 +93,11 @@ async fn one_shard_per_index_and_one_row_per_segment() {
     ] {
         assert_eq!(call(&api, "GET", path, "").await.0, status, "{path}");
     }
-    for path in ["/_cat/shards?format=json", "/_cat/segments/a?format=json"] {
+    for path in [
+        "/_cat/health?format=json",
+        "/_cat/shards?format=json",
+        "/_cat/segments/a?format=json",
+    ] {
         assert_eq!(call(&api, "GET", path, "{}").await.0, 400);
         let mut request = Request::get(path).body(Body::empty()).unwrap();
         request.extensions_mut().insert(ScopedGrant);
@@ -106,6 +114,18 @@ async fn health_counts_the_shards_of_one_name() {
         let mapping = r#"{"mappings":{"properties":{"n":{"type":"long"}}}}"#;
         assert_eq!(call(&api, "PUT", &format!("/{name}"), mapping).await.0, 200);
     }
+    let row = call(&api, "GET", "/_cat/health?format=json&ts=false", "").await;
+    assert_eq!(
+        row,
+        (
+            200,
+            json!([{"cluster":"rustsearch-local","status":"green","node.total":"1","node.data":"1","shards":"2",
+                "pri":"2","relo":"0","init":"0","unassign":"0","active_shards_percent":"100.0%"}])
+        )
+    );
+    let short = call(&api, "GET", "/_cat/health?format=json&h=t,st,sh,p,u", "").await;
+    assert_eq!(short.1[0].as_object().unwrap().len(), 5);
+    assert!(short.1[0]["t"].as_str().unwrap().parse::<u64>().unwrap() > 1_700_000_000);
     for (path, count) in [
         ("/_cluster/health", 2),
         ("/_cluster/health/a", 1),

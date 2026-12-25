@@ -1,7 +1,8 @@
 //! Admin tables of shards and searchable segments, one row each. Every
 //! index of this server is one shard without replicas.
 use super::{
-    ApiError, Catalog, Result, ScopedGrant, admission, cat, invalid, multi_read, valid_name, worker,
+    ApiError, Catalog, Result, ScopedGrant, admission, cat, invalid, multi_read, stats, valid_name,
+    worker,
 };
 use axum::{
     Extension, Json,
@@ -103,6 +104,53 @@ pub(super) async fn handle(
                 }
             }
             Ok(Json(rows).into_response())
+        })
+    })
+    .await
+}
+
+/// One row for this server. A reader that cannot be used fails the request.
+pub(super) async fn health(
+    State(catalog): State<Arc<Catalog>>,
+    Query(options): Query<Vec<(String, String)>>,
+    scoped: Option<Extension<ScopedGrant>>,
+    body: Bytes,
+) -> Result<Response> {
+    if scoped.is_some() {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "security_exception",
+            "the health table requires admin".into(),
+        ));
+    }
+    if !body.is_empty() {
+        return Err(invalid("expected no body"));
+    }
+    let columns = cat::Table::Health.columns(&options)?;
+    let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
+    worker(slot, move |_| {
+        multi_read::with_readers(&catalog, None, |readers| {
+            for (_, entry) in &readers {
+                drop(entry.read()?);
+            }
+            let count = readers.len().to_string();
+            let (epoch, timestamp) = stats::clock()?;
+            let mut row = Map::new();
+            for &(label, kind) in &columns {
+                let value = match kind {
+                    "epoch" => epoch.as_str(),
+                    "timestamp" => timestamp.as_str(),
+                    "cluster" => "rustsearch-local",
+                    "status" => "green",
+                    "node.total" | "node.data" => "1",
+                    "shards" | "pri" => count.as_str(),
+                    "relo" | "init" | "unassign" => "0",
+                    "active_shards_percent" => "100.0%",
+                    _ => return Err(ApiError::internal()),
+                };
+                row.insert(label.to_owned(), Value::from(value));
+            }
+            Ok(Json([row]).into_response())
         })
     })
     .await

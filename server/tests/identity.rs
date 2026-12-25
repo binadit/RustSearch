@@ -189,6 +189,7 @@ async fn a_claim_binds_a_filter_to_the_person_behind_the_token() {
     provider["roles"]["tenant"] = json!("filter:tickets:t:${tenant-id} fields:n");
     provider["roles"]["fixed"] = json!("filter:tickets:t:west");
     provider["roles"]["viewer"] = json!("view:tickets fields:n");
+    provider["roles"]["editor"] = json!("edit:tickets fields:n");
     let api = protected(dir.path(), provider).await;
     let admin = signer.token(claims(json!("operators")));
     let people = [
@@ -293,6 +294,8 @@ async fn a_claim_binds_a_filter_to_the_person_behind_the_token() {
     for groups in [
         json!(["fixed", "own"]),
         json!(["viewer", "own"]),
+        json!(["viewer", "editor"]),
+        json!(["editor", "ticket-writers"]),
         json!(["own", "ticket-readers"]),
         json!(["viewer", "ticket-writers"]),
         json!(["viewer", "watchers"]),
@@ -403,6 +406,8 @@ fn identity_files_are_checked_at_start() {
         ("roles", json!({"x":"filter:tickets:${sub}:a"})),
         ("roles", json!({"x":"filter:tickets:t:${sub} read:tickets"})),
         ("roles", json!({"x":"filter:tickets:t:${sub} fields:_id"})),
+        ("roles", json!({"x":"edit:tickets"})),
+        ("roles", json!({"x":"edit:tickets fields:t write:tickets"})),
         ("roles", json!({"x":"view:tickets"})),
         ("roles", json!({"x":"view:tickets fields:"})),
         ("roles", json!({"x":"view:Tickets fields:t"})),
