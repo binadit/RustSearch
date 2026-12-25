@@ -3,6 +3,7 @@
 use super::{ApiError, Object, Result, invalid, object, string};
 use serde_json::{Value, json};
 
+#[derive(Debug)]
 enum Kind {
     Sum,
     Average,
@@ -11,6 +12,7 @@ enum Kind {
     Maximum,
 }
 
+#[derive(Debug)]
 pub struct Pipeline {
     name: String,
     source: String,
@@ -19,7 +21,7 @@ pub struct Pipeline {
 }
 
 impl Pipeline {
-    pub(super) fn parse(
+    pub(crate) fn parse(
         name: &str,
         kind: &str,
         options: &Value,
@@ -70,7 +72,7 @@ impl Pipeline {
             },
         );
     }
-    pub(super) fn append(self, aggs: &mut Object) -> Result<()> {
+    pub(crate) fn append(self, aggs: &mut Object) -> Result<()> {
         let buckets = aggs
             .get(&self.source)
             .and_then(|source| source["buckets"].as_array())
@@ -146,6 +148,7 @@ fn valid_name(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
+#[derive(Debug)]
 pub struct Series {
     source: String,
     running: Option<String>,
@@ -153,7 +156,7 @@ pub struct Series {
 }
 
 impl Series {
-    pub(super) fn parse(source: &str, children: &Value, remaining: &mut usize) -> Result<Self> {
+    pub(crate) fn parse(source: &str, children: &Value, remaining: &mut usize) -> Result<Self> {
         let children = children
             .as_object()
             .filter(|v| (1..=2).contains(&v.len()))
@@ -198,7 +201,7 @@ impl Series {
         }
     }
 
-    pub(super) fn append(self, aggs: &mut Object, budget: &mut usize) -> Result<()> {
+    pub(crate) fn append(self, aggs: &mut Object, budget: &mut usize) -> Result<()> {
         let buckets = aggs
             .get_mut(&self.source)
             .and_then(|v| v.get_mut("buckets"))

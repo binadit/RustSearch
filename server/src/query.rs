@@ -556,7 +556,7 @@ fn groups(body: &Value, depth: usize) -> Result<Boolean> {
     })
 }
 
-mod bucket;
+pub(super) mod bucket;
 pub enum Projection {
     Terms(Terms),
     Pipeline(bucket::Pipeline),
@@ -781,7 +781,7 @@ fn offset_minutes(zone: &Value) -> Result<i16> {
     Ok(if *sign == b'-' { -total } else { total })
 }
 
-fn date_histogram(options: &Value) -> Result<MetricKind> {
+pub(super) fn date_histogram(options: &Value) -> Result<MetricKind> {
     use rustsearch_core::DateInterval;
     let opts = object(
         options,
@@ -872,7 +872,7 @@ fn date_histogram(options: &Value) -> Result<MetricKind> {
     })
 }
 
-fn histogram(options: &Value) -> Result<MetricKind> {
+pub(super) fn histogram(options: &Value) -> Result<MetricKind> {
     let opts = object(
         options,
         &["field", "interval", "min_doc_count", "extended_bounds"],

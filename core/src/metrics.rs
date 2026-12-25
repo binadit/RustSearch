@@ -43,6 +43,49 @@ pub enum MetricKind {
     },
 }
 
+impl MetricKind {
+    fn histogram(&self) -> Result<Option<histogram::Histogram>> {
+        Ok(match *self {
+            MetricKind::Histogram {
+                interval,
+                min_doc_count,
+                extended_bounds,
+            } => Some(histogram::Histogram::new(
+                interval,
+                min_doc_count,
+                extended_bounds,
+            )?),
+            MetricKind::DateHistogram {
+                interval,
+                min_doc_count,
+            } => Some(histogram::Histogram::dates(interval, min_doc_count, 0)?),
+            MetricKind::DateHistogramNamedDay {
+                zone,
+                min_doc_count,
+            } => Some(histogram::Histogram::named_days(zone, min_doc_count)?),
+            MetricKind::DateHistogramOffset {
+                interval,
+                min_doc_count,
+                offset_minutes,
+            } => Some(histogram::Histogram::dates(
+                interval,
+                min_doc_count,
+                offset_minutes,
+            )?),
+            _ => None,
+        })
+    }
+
+    /// Join the buckets of this histogram that several indexes counted for
+    /// different documents. The answer is the one a single index gives,
+    /// with the same limit on the span and with its empty buckets.
+    pub fn fill(&self, counted: &[Value]) -> Result<Vec<Value>> {
+        self.histogram()?
+            .ok_or_else(|| Error::Invalid("expected a histogram".into()))?
+            .fill(counted)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Metric {
@@ -224,35 +267,7 @@ impl Index {
         let mut output = BTreeMap::new();
         for (name, metric) in metrics {
             let field = metric.field.as_str();
-            let histogram = match metric.kind {
-                MetricKind::Histogram {
-                    interval,
-                    min_doc_count,
-                    extended_bounds,
-                } => Some(histogram::Histogram::new(
-                    interval,
-                    min_doc_count,
-                    extended_bounds,
-                )?),
-                MetricKind::DateHistogram {
-                    interval,
-                    min_doc_count,
-                } => Some(histogram::Histogram::dates(interval, min_doc_count, 0)?),
-                MetricKind::DateHistogramNamedDay {
-                    zone,
-                    min_doc_count,
-                } => Some(histogram::Histogram::named_days(zone, min_doc_count)?),
-                MetricKind::DateHistogramOffset {
-                    interval,
-                    min_doc_count,
-                    offset_minutes,
-                } => Some(histogram::Histogram::dates(
-                    interval,
-                    min_doc_count,
-                    offset_minutes,
-                )?),
-                _ => None,
-            };
+            let histogram = metric.kind.histogram()?;
             if let Some(mut histogram) = histogram {
                 let result = histogram.collect(
                     field,

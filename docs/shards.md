@@ -74,10 +74,12 @@ The router merges `terms`, `histogram`, `date_histogram`, `min`, `max`, `sum`, `
 - For `terms` the router asks every shard for up to 10000 buckets, adds the counts and then applies `size`. A shard with more than 10000 different terms makes the request fail with 400. Narrow the query instead.
 - One `cardinality` child under `terms` is exact as well. A value can occur on several shards, so the shards return the values of each bucket and the router counts every value once. Each shard may return up to 16 MiB of bucket keys and values. A larger answer fails with 400. Members older than this feature refuse the request, so upgrade members before routers.
 - For `avg` it asks the shards for the sum and the count.
-- A histogram needs `min_doc_count` of at least 1. The threshold applies to the added counts. Empty buckets are not filled in.
+- The `min_doc_count` of a histogram applies to the added counts. Without it, or with 0, the answer includes the empty buckets, also those between the ranges of two shards. As on one index, such a histogram may span at most 1024 buckets over all shards together.
+- The [calculations over bucket counts](bucket-pipeline.md) run in the router after the counts are added: `sum_bucket`, `avg_bucket`, `stats_bucket`, `min_bucket` and `max_bucket` next to a histogram, `cumulative_sum` and `derivative` inside a numeric one. The shards never see them.
+- A request has at most 16 aggregations, and at most 16 child metrics under filters and histograms together, as on one index.
 - Sums of long values are exact. Sums of double values are added per shard first, so the last digits can differ from one index.
 
-`cardinality` elsewhere, other children under `terms`, pipelines, `nested` and `composite` are refused with 400. A member's own limits, such as 100000 matches for aggregations, apply per shard.
+`cardinality` elsewhere, other children under `terms`, `nested` and `composite` are refused with 400. A member's own limits, such as 100000 matches for aggregations, apply per shard.
 
 ## Which member answers
 
@@ -161,12 +163,12 @@ A [scroll](scroll.md) over all shards takes the same requests as on one server a
 - Shards are loopback write groups. The router speaks to loopback addresses only.
 - After creation the router does not check that all shards still hold the same mapping. Create and change indexes only through the router.
 - The router discovers neither members nor leaders by itself. It learns the leader of a shard from the first write.
-- No pipelines, `nested` or `composite` aggregations, scores from shared statistics, custom routing or cross-shard transactions.
+- No `nested` or `composite` aggregations, scores from shared statistics, custom routing or cross-shard transactions.
 - The hash was written from the published algorithm and checked against its published test values. Placement was not compared with a running OpenSearch.
 
 ## Evidence
 
-Unit tests check the hash against published values of MurmurHash3, the spread of 20000 IDs over 1 to 64 shards, refused route files, the order of sort values and the merging of aggregations, including exact long sums, shards without values, values that occur on several shards and every refused form.
+Unit tests check the hash against published values of MurmurHash3, the spread of 20000 IDs over 1 to 64 shards, refused route files, the order of sort values and the merging of aggregations, including exact long sums, shards without values, values that occur on several shards, empty buckets between two shards and every refused form.
 
 `node benchmarks/shards.mjs target/debug/rustsearch` starts two shards of three members, one router and one unsharded server on fresh loopback data. Every member runs with the same `--auth-file`. It writes the same documents to both sides through single-document routes, generated IDs, updates, upserts, guarded writes, deletes and a bulk request of 300 actions. It then requires:
 

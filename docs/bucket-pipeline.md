@@ -132,6 +132,9 @@ and `derivative#change`.
   Both metrics share one pass over at most 1,024 buckets per histogram
   without rereading documents.
 
+Behind a [shard router](shards.md#merged-aggregations) the same requests work. The router calculates
+over the added counts of all shards.
+
 ## Verification
 
 Run `node benchmarks/bucket-pipeline.mjs PORT [SECOND_PORT]` on disposable

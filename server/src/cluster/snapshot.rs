@@ -192,8 +192,11 @@ pub(super) fn receive(
     spool.as_file_mut().seek(SeekFrom::Start(0))?;
     let (names, roster) = build(&mut BufReader::new(spool.as_file_mut()), staging.path())?;
     drop(spool);
-    stream.write_all(&welcome(from))?;
-    stream.flush()?;
+    // Building can outlast the sender's patience. The state is complete and
+    // checked, so it counts whether or not the sender still hears this.
+    let _ = stream
+        .write_all(&welcome(from))
+        .and_then(|()| stream.flush());
     let offer = Offer {
         from,
         term,
@@ -507,6 +510,42 @@ mod tests {
                 None
             }
         }
+    }
+
+    /// Hands out a complete stream and accepts nothing back.
+    struct Gone(std::io::Cursor<Vec<u8>>);
+    impl Read for Gone {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buffer)
+        }
+    }
+    impl Write for Gone {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    /// Building a large state outlasts the sender's patience. What arrived
+    /// complete and intact still counts.
+    #[test]
+    fn a_complete_state_counts_without_its_sender() {
+        let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let last = Position { term: 3, index: 8 };
+        let mut bytes = recorded(&origin(from.path()), last);
+        let (events, inbox) = mpsc::sync_channel(1);
+        let stream = |bytes: &[u8]| Box::new(Gone(std::io::Cursor::new(bytes.to_vec())));
+        receive(stream(&bytes), 1, to.path(), &events).unwrap();
+        let Ok(Event::Snapshot(offer)) = inbox.try_recv() else {
+            panic!("the state was thrown away");
+        };
+        assert_eq!((offer.last, offer.names), (last, vec!["items".to_owned()]));
+        // A damaged one never does.
+        *bytes.last_mut().unwrap() ^= 1;
+        assert!(receive(stream(&bytes), 1, to.path(), &events).is_err());
+        assert!(inbox.try_recv().is_err());
     }
 
     #[test]

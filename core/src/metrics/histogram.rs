@@ -188,6 +188,63 @@ impl Histogram {
                 }
             }
         }
+        self.buckets(cancel)
+    }
+
+    /// The bin that starts at this key.
+    fn bin(&self, key: &Value) -> Result<i64> {
+        let unknown = || Error::Invalid("histogram key out of range".into());
+        let bin = match &self.interval {
+            Interval::Number(width) => {
+                let key = key.as_f64().ok_or_else(unknown)?;
+                // Dividing a product can land just below its own ordinal.
+                let bin = (key / width).round();
+                if !bin.is_finite() || bin.abs() >= (1_u64 << 52) as f64 {
+                    return Err(unknown());
+                }
+                bin as i64
+            }
+            calendar => {
+                let nanos = key.as_i64().and_then(|ms| ms.checked_mul(1_000_000));
+                let at = tantivy::DateTime::from_timestamp_nanos(nanos.ok_or_else(unknown)?);
+                match calendar {
+                    Interval::Date(unit, offset) => unit.ordinal(at, *offset),
+                    Interval::NamedDay(zone) => super::calendar::local_day(zone, at)?,
+                    Interval::Number(_) => return Err(unknown()),
+                }
+            }
+        };
+        if self.bucket(bin, 0)?["key"] != *key {
+            return Err(unknown());
+        }
+        Ok(bin)
+    }
+
+    /// Put buckets that were counted elsewhere in one series with the empty
+    /// buckets between them.
+    pub(super) fn fill(mut self, counted: &[Value]) -> Result<Vec<Value>> {
+        let unreadable = || Error::Invalid("unreadable histogram bucket".into());
+        for bucket in counted {
+            let bin = self.bin(&bucket["key"])?;
+            let bin = self.include(bin)?;
+            let count = bucket["doc_count"].as_u64().ok_or_else(unreadable)?;
+            self.counts.entry(bin).or_default().0 += count;
+        }
+        match self.buckets(Cancellation::default())?["buckets"].take() {
+            Value::Array(buckets) => Ok(buckets),
+            _ => Err(unreadable()),
+        }
+    }
+
+    fn bucket(&self, bin: i64, count: u64) -> Result<Value> {
+        match &self.interval {
+            Interval::Number(width) => Ok(json!({"key":bin as f64*width,"doc_count":count})),
+            Interval::Date(unit, offset) => unit.bucket(bin, count, *offset),
+            Interval::NamedDay(zone) => super::calendar::day_bucket(zone, bin, count),
+        }
+    }
+
+    fn buckets(&self, cancel: Cancellation<'_>) -> Result<Value> {
         let mut buckets = Vec::new();
         if let Some((lo, hi)) = self.span {
             for bin in lo..=hi {
@@ -196,15 +253,7 @@ impl Histogram {
                 }
                 let count = self.counts.get(&bin).map_or(0, |v| v.0);
                 if count >= self.min_doc_count {
-                    buckets.push(match interval {
-                        Interval::Number(width) => {
-                            json!({"key":bin as f64*width,"doc_count":count})
-                        }
-                        Interval::Date(unit, offset) => unit.bucket(bin, count, offset)?,
-                        Interval::NamedDay(ref zone) => {
-                            super::calendar::day_bucket(zone, bin, count)?
-                        }
-                    });
+                    buckets.push(self.bucket(bin, count)?);
                 }
             }
         }

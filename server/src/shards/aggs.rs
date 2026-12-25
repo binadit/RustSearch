@@ -1,8 +1,14 @@
 //! Aggregations over several shards. A request is rewritten so that every
 //! shard returns enough to compute the exact answer of one index. What
 //! cannot be merged exactly is refused.
+use crate::query::bucket::{Pipeline, Series};
+use rustsearch_core::MetricKind;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
+
+/// The limits of one request, as on a member.
+const NAMES: usize = 16;
+const LABELS: usize = 16 * 1024 * 1024;
 
 /// The most buckets a member returns for one terms aggregation.
 const TERMS: u64 = 10_000;
@@ -11,6 +17,8 @@ const TERMS: u64 = 10_000;
 pub enum Fault {
     /// The request cannot be answered exactly, for this reason.
     Refused(&'static str),
+    /// The same, in the words of the code a member uses.
+    Invalid(String),
     /// A shard's answer does not have the expected form.
     Unreadable,
 }
@@ -21,6 +29,8 @@ enum Kind {
     Terms(usize, Option<String>),
     /// Histograms, with the smallest count of a bucket that is shown.
     Histogram(u64),
+    /// Histograms that also show empty buckets, and what is computed inside.
+    Filled(MetricKind, Option<Series>),
     Min,
     Max,
     Sum,
@@ -31,8 +41,13 @@ enum Kind {
     Filter(Merge),
 }
 
+/// How to merge each result, and what to compute from the merged buckets.
 #[derive(Debug, Default)]
-pub struct Merge(BTreeMap<String, Kind>);
+pub struct Merge(BTreeMap<String, Kind>, Vec<Pipeline>);
+
+fn refused(error: crate::ApiError) -> Fault {
+    Fault::Invalid(error.2)
+}
 
 fn children(spec: &Map<String, Value>) -> Result<Option<(&str, &Value)>, Fault> {
     match (spec.get("aggs"), spec.get("aggregations")) {
@@ -46,19 +61,36 @@ fn children(spec: &Map<String, Value>) -> Result<Option<(&str, &Value)>, Fault> 
 /// Split the aggregations of a request into what each shard is asked and
 /// how the answers are put together.
 pub fn prepare(aggs: &Value) -> Result<(Value, Merge), Fault> {
-    let aggs = aggs
-        .as_object()
-        .ok_or(Fault::Refused("expected named aggregations"))?;
-    let (mut asked, mut merge) = (Map::new(), BTreeMap::new());
-    for (name, agg) in aggs {
-        let (part, kind) = one(agg)?;
-        asked.insert(name.clone(), part);
-        merge.insert(name.clone(), kind);
+    let named = named(aggs)?;
+    if named.len() > NAMES {
+        return Err(Fault::Refused("expected at most 16 aggregations"));
     }
-    Ok((Value::Object(asked), Merge(merge)))
+    let mut asked = Map::new();
+    let (mut merge, mut remaining) = (Merge::default(), NAMES);
+    for (name, agg) in named {
+        // Shards never see a pipeline. It needs the counts of all of them.
+        if let Some((kind, options)) = agg
+            .as_object()
+            .filter(|spec| spec.len() == 1)
+            .and_then(|spec| spec.iter().next())
+            && let Some(pipeline) = Pipeline::parse(name, kind, options, named).map_err(refused)?
+        {
+            merge.1.push(pipeline);
+            continue;
+        }
+        let (part, kind) = one(name, agg, &mut remaining)?;
+        asked.insert(name.clone(), part);
+        merge.0.insert(name.clone(), kind);
+    }
+    Ok((Value::Object(asked), merge))
 }
 
-fn one(agg: &Value) -> Result<(Value, Kind), Fault> {
+fn named(aggs: &Value) -> Result<&Map<String, Value>, Fault> {
+    aggs.as_object()
+        .ok_or(Fault::Refused("expected named aggregations"))
+}
+
+fn one(name: &str, agg: &Value, remaining: &mut usize) -> Result<(Value, Kind), Fault> {
     let unsupported = Fault::Refused(
         "the router merges terms, histogram, date_histogram, filter, min, max, sum, avg, stats and value_count aggregations",
     );
@@ -78,18 +110,31 @@ fn one(agg: &Value) -> Result<(Value, Kind), Fault> {
         let mut part = Map::from_iter([("filter".to_owned(), options.clone())]);
         let mut merge = Merge::default();
         if let Some((key, inner)) = nested {
-            let (asked, inner) = prepare(inner)?;
-            part.insert(key.to_owned(), asked);
-            merge = inner;
+            let mut asked = Map::new();
+            let inner = named(inner)?;
+            *remaining = remaining.checked_sub(inner.len()).ok_or(Fault::Refused(
+                "at most 16 filter and histogram child metrics combined",
+            ))?;
+            for (name, agg) in inner {
+                let (part, kind) = one(name, agg, remaining)?;
+                asked.insert(name.clone(), part);
+                merge.0.insert(name.clone(), kind);
+            }
+            part.insert(key.to_owned(), Value::Object(asked));
         }
         return Ok((Value::Object(part), Kind::Filter(merge)));
     }
+    let mut series = None;
     let distinct = match nested {
         None => None,
+        Some((_, inner)) if kind == "histogram" => {
+            series = Some(Series::parse(name, inner, remaining).map_err(refused)?);
+            None
+        }
         Some((_, inner)) if kind == "terms" => Some(distinct(inner)?),
         Some(_) => {
             return Err(Fault::Refused(
-                "the router merges child aggregations only under a filter or terms",
+                "the router merges child aggregations only under filter, terms or histogram",
             ));
         }
     };
@@ -116,16 +161,24 @@ fn one(agg: &Value) -> Result<(Value, Kind), Fault> {
             Kind::Terms(size as usize, None)
         }
         "histogram" | "date_histogram" => {
-            // Empty buckets between two shards' ranges would be missing.
-            let least = options
-                .get("min_doc_count")
-                .and_then(Value::as_u64)
-                .filter(|least| *least >= 1)
-                .ok_or(Fault::Refused(
-                    "a histogram through the router requires min_doc_count of at least 1",
-                ))?;
-            set(&mut options, "min_doc_count", 1)?;
-            Kind::Histogram(least)
+            let least = options.get("min_doc_count").and_then(Value::as_u64);
+            if let Some(least) = least.filter(|least| *least >= 1) {
+                if series.is_some() {
+                    return Err(Fault::Refused(
+                        "histogram pipelines require min_doc_count zero",
+                    ));
+                }
+                set(&mut options, "min_doc_count", 1)?;
+                Kind::Histogram(least)
+            } else {
+                // A shard fills its own range. The router fills the rest.
+                let parsed = if asked == "histogram" {
+                    crate::query::histogram(&options)
+                } else {
+                    crate::query::date_histogram(&options)
+                };
+                Kind::Filled(parsed.map_err(refused)?, series)
+            }
         }
         "min" => Kind::Min,
         "max" => Kind::Max,
@@ -167,14 +220,25 @@ fn set(options: &mut Value, name: &str, value: u64) -> Result<(), Fault> {
 }
 
 /// The whole answer from the answers of all shards.
-pub fn merge(plan: &Merge, parts: &[Value]) -> Result<Value, Fault> {
+pub fn merge(plan: Merge, parts: &[Value]) -> Result<Value, Fault> {
     let mut out = Map::new();
-    for (name, kind) in &plan.0 {
+    let mut labels = LABELS;
+    for (name, kind) in plan.0 {
         let parts = parts
             .iter()
-            .map(|part| part.get(name).ok_or(Fault::Unreadable))
+            .map(|part| part.get(&name).ok_or(Fault::Unreadable))
             .collect::<Result<Vec<_>, _>>()?;
-        out.insert(name.clone(), combine(kind, &parts)?);
+        let (kind, series) = match kind {
+            Kind::Filled(kind, series) => (Kind::Filled(kind, None), series),
+            kind => (kind, None),
+        };
+        out.insert(name, combine(kind, &parts)?);
+        if let Some(series) = series {
+            series.append(&mut out, &mut labels).map_err(refused)?;
+        }
+    }
+    for pipeline in plan.1 {
+        pipeline.append(&mut out).map_err(refused)?;
     }
     Ok(Value::Object(out))
 }
@@ -274,7 +338,7 @@ fn values<'a>(
     Ok(all)
 }
 
-fn combine(kind: &Kind, parts: &[&Value]) -> Result<Value, Fault> {
+fn combine(kind: Kind, parts: &[&Value]) -> Result<Value, Fault> {
     Ok(match kind {
         Kind::Terms(size, distinct) => {
             if total(parts, "sum_other_doc_count")? > 0 {
@@ -285,14 +349,14 @@ fn combine(kind: &Kind, parts: &[&Value]) -> Result<Value, Fault> {
             let mut found = buckets(parts)?;
             // Stable, so equal counts stay in key order.
             found.sort_by_key(|(count, _)| std::cmp::Reverse(*count));
-            let other: u64 = found.iter().skip(*size).map(|(count, _)| count).sum();
-            let mut shown: Vec<_> = found.into_iter().take(*size).map(|(_, b)| b).collect();
+            let other: u64 = found.iter().skip(size).map(|(count, _)| count).sum();
+            let mut shown: Vec<_> = found.into_iter().take(size).map(|(_, b)| b).collect();
             if let Some(name) = distinct {
-                let mut values = values(parts, name)?;
+                let mut values = values(parts, &name)?;
                 for bucket in &mut shown {
                     let key = bucket["key"].as_str().ok_or(Fault::Unreadable)?;
                     let count = values.remove(key).map_or(0, |values| values.len());
-                    bucket[name] = json!({ "value": count });
+                    bucket[&name] = json!({ "value": count });
                 }
             }
             json!({"buckets": shown, "sum_other_doc_count": other})
@@ -300,10 +364,15 @@ fn combine(kind: &Kind, parts: &[&Value]) -> Result<Value, Fault> {
         Kind::Histogram(least) => {
             let shown: Vec<_> = buckets(parts)?
                 .into_iter()
-                .filter(|(count, _)| count >= least)
+                .filter(|(count, _)| *count >= least)
                 .map(|(_, bucket)| bucket)
                 .collect();
             json!({ "buckets": shown })
+        }
+        Kind::Filled(kind, _) => {
+            let counted: Vec<_> = buckets(parts)?.into_iter().map(|(_, b)| b).collect();
+            let filled = kind.fill(&counted);
+            json!({ "buckets": filled.map_err(|e| Fault::Invalid(e.to_string()))? })
         }
         Kind::Min => json!({"value": extreme(parts, "value", false)}),
         Kind::Max => json!({"value": extreme(parts, "value", true)}),
@@ -336,7 +405,7 @@ mod tests {
     use super::*;
 
     fn run(aggs: Value, parts: &[Value]) -> Result<Value, Fault> {
-        merge(&prepare(&aggs)?.1, parts)
+        merge(prepare(&aggs)?.1, parts)
     }
 
     #[test]
@@ -418,6 +487,113 @@ mod tests {
     }
 
     #[test]
+    fn gaps_between_shards_are_filled_before_anything_is_computed() {
+        let aggs = json!({"h":{"histogram":{"field":"n","interval":0.1},
+                "aggs":{"run":{"cumulative_sum":{"buckets_path":"_count"}},"step":{"derivative":{"buckets_path":"_count"}}}},
+            "all":{"stats_bucket":{"buckets_path":"h>_count"}},"low":{"min_bucket":{"buckets_path":"h>_count"}}});
+        let (asked, _) = prepare(&aggs).unwrap();
+        assert_eq!(
+            asked,
+            json!({"h":{"histogram":{"field":"n","interval":0.1}}})
+        );
+        // 3 * 0.1 is not 0.3, and its bucket must still be recognised.
+        let part = |rows: &[(i64, u64)]| {
+            json!({"h":{"buckets":rows.iter().map(|(bin, n)|
+            json!({"key":*bin as f64 * 0.1,"doc_count":n})).collect::<Vec<_>>()}})
+        };
+        let answer = run(
+            aggs.clone(),
+            &[part(&[(3, 2), (4, 1)]), part(&[(1, 1)]), part(&[(3, 2)])],
+        );
+        let answer = answer.unwrap();
+        let rows: Vec<_> = answer["h"]["buckets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| {
+                (
+                    b["doc_count"].as_u64().unwrap(),
+                    b["run"]["value"].as_f64().unwrap(),
+                    b["step"]["value"].as_f64(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (1, 1.0, None),
+                (0, 1.0, Some(-1.0)),
+                (4, 5.0, Some(4.0)),
+                (1, 6.0, Some(-3.0))
+            ]
+        );
+        assert_eq!(
+            answer["all"],
+            json!({"count":4,"sum":6.0,"avg":1.5,"min":0.0,"max":4.0})
+        );
+        assert_eq!(answer["low"], json!({"value":0.0,"keys":["0.2"]}));
+        // No document anywhere, a span no single index accepts, and a key
+        // that is not one of this histogram.
+        let none = run(aggs.clone(), &[part(&[]), part(&[])]).unwrap();
+        assert_eq!(
+            (&none["h"], &none["low"]),
+            (&json!({"buckets":[]}), &json!({"value":null,"keys":[]}))
+        );
+        assert!(run(aggs.clone(), &[part(&[(0, 1)]), part(&[(1023, 1)])]).is_ok());
+        assert!(matches!(
+            run(aggs.clone(), &[part(&[(0, 1)]), part(&[(1024, 1)])]),
+            Err(Fault::Invalid(_))
+        ));
+        let odd = json!({"h":{"buckets":[{"key":0.15,"doc_count":1}]}});
+        assert!(matches!(run(aggs, &[odd]), Err(Fault::Invalid(_))));
+    }
+
+    #[test]
+    fn every_ordinal_is_found_again_from_its_key() {
+        for width in [0.1, 0.3, 1.7, 1e-9, 7.0, 1e300] {
+            let kind = MetricKind::Histogram {
+                interval: width,
+                min_doc_count: 0,
+                extended_bounds: None,
+            };
+            for bin in (-2000..2000).chain([(1i64 << 52) - 1, 1 - (1 << 52), (1 << 51) + 1]) {
+                let key = bin as f64 * width;
+                if !key.is_finite() {
+                    continue;
+                }
+                let row = json!({"key":key,"doc_count":1});
+                assert_eq!(
+                    kind.fill(std::slice::from_ref(&row)).unwrap(),
+                    [row],
+                    "{width} {bin}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn at_most_sixteen_results_and_child_metrics() {
+        let source = json!({"histogram":{"field":"n","interval":1}});
+        let sum = json!({"sum_bucket":{"buckets_path":"h>_count"}});
+        let request = |sums: usize| {
+            let mut aggs = Map::from_iter([("h".to_owned(), source.clone())]);
+            aggs.extend((0..sums).map(|n| (format!("s{n}"), sum.clone())));
+            Value::Object(aggs)
+        };
+        assert!(prepare(&request(15)).is_ok());
+        assert!(prepare(&request(16)).is_err());
+        let children = |count: usize| {
+            let inner: Map<_, _> = (0..count)
+                .map(|n| (format!("m{n}"), json!({"min":{"field":"n"}})))
+                .collect();
+            json!({"f":{"filter":{"term":{"k":"a"}},"aggs":inner},
+                "h":{"histogram":{"field":"n","interval":1},"aggs":{"r":{"cumulative_sum":{"buckets_path":"_count"}}}}})
+        };
+        assert!(prepare(&children(15)).is_ok());
+        assert!(prepare(&children(16)).is_err());
+    }
+
+    #[test]
     fn what_cannot_be_merged_exactly_is_refused() {
         for agg in [
             json!({"cardinality":{"field":"k"}}),
@@ -428,9 +604,13 @@ mod tests {
             json!({"terms":{"field":"k"},"aggs":{"v":{"min":{"field":"n"}}}}),
             json!({"terms":{"field":"k","size":0}}),
             json!({"terms":{"field":"k","size":10001}}),
-            json!({"histogram":{"field":"n","interval":5}}),
-            json!({"histogram":{"field":"n","interval":5,"min_doc_count":0}}),
-            json!({"date_histogram":{"field":"at","calendar_interval":"day"}}),
+            json!({"histogram":{"field":"n","interval":5},"aggs":{"c":{"min":{"field":"n"}}}}),
+            json!({"histogram":{"field":"n","interval":5,"min_doc_count":1},"aggs":{"c":{"derivative":{"buckets_path":"_count"}}}}),
+            json!({"histogram":{"field":"n"}}),
+            json!({"histogram":{"field":"n","interval":5,"min_doc_count":-1}}),
+            json!({"date_histogram":{"field":"at","calendar_interval":"day"},"aggs":{"c":{"derivative":{"buckets_path":"_count"}}}}),
+            json!({"date_histogram":{"field":"at","calendar_interval":"decade"}}),
+            json!({"filter":{"term":{"k":"a"}},"aggs":{"c":{"sum_bucket":{"buckets_path":"x>_count"}}}}),
             json!({"histogram":{"field":"n","interval":5,"min_doc_count":1},"aggs":{}}),
             json!({"composite":{"sources":[]}}),
             json!({"nested":{"path":"v"}}),
@@ -442,7 +622,10 @@ mod tests {
             json!(7),
         ] {
             assert!(
-                matches!(prepare(&json!({"x":agg})), Err(Fault::Refused(_))),
+                matches!(
+                    prepare(&json!({"x":agg})),
+                    Err(Fault::Refused(_) | Fault::Invalid(_))
+                ),
                 "{agg}"
             );
         }

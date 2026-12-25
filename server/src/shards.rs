@@ -974,6 +974,7 @@ async fn search(
     part.insert("size".into(), json!(from + size));
     let fault = |fault| match fault {
         aggs::Fault::Refused(reason) => invalid(reason),
+        aggs::Fault::Invalid(reason) => invalid(&reason),
         aggs::Fault::Unreadable => lost(Lost::Unknown),
     };
     let wanted = match (fields.get("aggs"), fields.get("aggregations")) {
@@ -1011,7 +1012,7 @@ async fn search(
         "hits": {"total": {"value": total, "relation": "eq"}, "hits": page},
     });
     if let Some(merge) = merge {
-        out["aggregations"] = aggs::merge(&merge, &groups).map_err(fault)?;
+        out["aggregations"] = aggs::merge(merge, &groups).map_err(fault)?;
     }
     Ok(axum::Json(out).into_response())
 }

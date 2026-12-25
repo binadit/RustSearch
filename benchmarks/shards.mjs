@@ -602,9 +602,24 @@ try {
     onlyA: {filter: {term: {kind: 'a'}}, aggs: {...metrics('price'), low: {min: {field: 'n'}}}},
     none: {filter: {term: {kind: 'nothing'}}, aggs: {mean: {avg: {field: 'n'}}, all: {stats: {field: 'price'}}}},
   };
+  // Empty buckets, also those between the ranges of two shards.
+  const filled = {
+    gaps: {histogram: {field: 'n', interval: 1.7}}, wide: {histogram: {field: 'price', interval: 0.3, extended_bounds: {min: -3, max: 90}}},
+    hours: {date_histogram: {field: 'at', fixed_interval: '36h', time_zone: '-03:30'}},
+    quarters: {date_histogram: {field: 'at', calendar_interval: 'quarter', min_doc_count: 0}},
+    allDays: {date_histogram: {field: 'at', calendar_interval: 'day', time_zone: 'Europe/Amsterdam'}},
+  };
+  // Calculations over the counts of whole buckets, not of one shard's part.
+  const over = (source, types) => Object.fromEntries(types.map(type => [`${source}_${type}`, {[type]: {buckets_path: `${source}>_count`}}]));
+  const five = ['sum_bucket', 'avg_bucket', 'stats_bucket', 'min_bucket', 'max_bucket'];
+  const pipelines = {
+    gaps: {histogram: {field: 'n', interval: 1.7}, aggs: {running: {cumulative_sum: {buckets_path: '_count'}}, change: {derivative: {buckets_path: '_count'}}}},
+    ...over('gaps', five), days: buckets.days, ...over('days', five),
+    full: {...buckets.full}, ...over('full', ['stats_bucket', 'max_bucket']),
+  };
   let groupings = 0;
   for (const query of queries) {
-    for (const aggs of [buckets, {...metrics('n'), ...metrics('price')}]) {
+    for (const aggs of [buckets, filled, pipelines, {...metrics('n'), ...metrics('price')}]) {
       for (const [key, size] of [['aggs', 0], ['aggregations', 5]]) {
         const body = {query, size, sort: 'n', [key]: aggs};
         const sharded = await both('POST', '/items/_search', body, 200);
@@ -616,6 +631,9 @@ try {
     }
   }
   const spread = (await call(single, 'POST', '/items/_search', {size: 0, aggs: buckets})).body.aggregations;
+  const whole = (await call(single, 'POST', '/items/_search', {size: 0, aggs: filled})).body.aggregations;
+  const derived = (await call(single, 'POST', '/items/_search', {size: 0, aggs: pipelines})).body.aggregations;
+  assert.ok(Object.values(whole).filter(({buckets}) => buckets.some(bucket => bucket.doc_count === 0)).length >= 3 && derived.gaps.buckets.some(bucket => bucket.change?.value < 0) && derived.days_max_bucket.value > 1, 'the pipelines have content');
   assert.ok(spread.steps.buckets.length > 20 && spread.days.buckets.length > 20 && spread.full.buckets.length > 0
     && spread.families.buckets.every(bucket => bucket.models.value > 10) && spread.full.buckets.length < 16 && spread.one.sum_other_doc_count > 0 && spread.onlyA.avg_price.value !== null, 'the aggregations have content');
 
@@ -652,7 +670,10 @@ try {
     ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {cardinality: {field: 'kind', rustsearch_values: true}}}}}}, 400],
     ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {cardinality: {field: 'n'}}}}}}, 400],
     ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {min: {field: 'n'}}}}}}, 400],
-    ['POST', '/items/_search', {aggs: {h: {histogram: {field: 'n', interval: 10}}}}, 400],
+    ['POST', '/items/_search', {aggs: {h: {histogram: {field: 'n', interval: 0.001}}}}, 400],
+    ['POST', '/items/_search', {aggs: {h: {histogram: {field: 'n', interval: 10}}, s: {sum_bucket: {buckets_path: 'other>_count'}}}}, 400],
+    ['POST', '/items/_search', {aggs: {h: {histogram: {field: 'n', interval: 10, min_doc_count: 1}, aggs: {r: {cumulative_sum: {buckets_path: '_count'}}}}}}, 400],
+    ['POST', '/items/_search', {aggs: {h: {date_histogram: {field: 'at', calendar_interval: 'day'}, aggs: {r: {cumulative_sum: {buckets_path: '_count'}}}}}}, 400],
     ['POST', '/items/_search', {aggs: {c: {composite: {size: 5, sources: [{k: {terms: {field: 'kind'}}}]}}}}, 400],
     ['POST', '/items/_search', {aggs: {s: {sum: {field: 'n'}}}, aggregations: {s: {sum: {field: 'n'}}}}, 400],
     ['POST', '/items/_search', {aggs: {s: {sum: {field: 'absent'}}}}, 400],
