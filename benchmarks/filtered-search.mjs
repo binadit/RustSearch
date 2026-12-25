@@ -14,13 +14,14 @@ assert.ok(binary && extra.length === 0 && process.platform !== 'win32',
   'Usage: node benchmarks/filtered-search.mjs BINARY (Unix only)');
 const root = mkdtempSync(join(tmpdir(), 'rustsearch-filter-'));
 const token = () => randomBytes(32).toString('hex');
-const tokens = {admin: token(), west: token(), east: token(), unmapped: token(), reader: token(), masked: token(), view: token(), edit: token()};
+const tokens = {admin: token(), west: token(), east: token(), unmapped: token(), reader: token(), masked: token(), view: token(), edit: token(), westEdit: token(), lost: token()};
 const grants = join(root, 'tokens');
 writeFileSync(grants, [
   `${tokens.admin} admin`, `${tokens.west} filter:tickets:team:west`, `${tokens.east} filter:tickets:team:east`,
   `${tokens.unmapped} filter:tickets:absent:west`, `${tokens.reader} read:tickets`,
   `${tokens.masked} filter:tickets:team:west fields:subject,n,owner.name name:west-masked`,
-  `${tokens.view} view:tickets fields:subject,n,owner.name`, `${tokens.edit} edit:tickets fields:subject,n,owner.name name:editor`, ''
+  `${tokens.view} view:tickets fields:subject,n,owner.name`, `${tokens.edit} edit:tickets fields:subject,n,owner.name name:editor`,
+  `${tokens.westEdit} edit:tickets:team:west fields:subject,n,owner.name name:west-editor`, `${tokens.lost} edit:tickets:absent:west fields:subject`, ''
 ].join('\n'), {mode: 0o600});
 chmodSync(grants, 0o600);
 
@@ -31,7 +32,8 @@ try {
     'filter:tickets:team:west fields:', 'filter:tickets:team:west fields:subject,subject', 'filter:tickets:team:west fields:_id',
     'filter:tickets:team:west fields:sub*', 'filter:tickets:team:west fields:subject fields:n', 'filter:tickets:team:west subject',
     'filter:tickets:team:${sub}', 'view:tickets', 'view:tickets fields:', 'view:Tickets fields:subject', 'view:tickets fields:_id',
-    'view:tickets fields:subject read:tickets', 'edit:tickets', 'edit:tickets fields:', 'edit:tickets fields:subject write:tickets', 'read:tickets fields:subject']) {
+    'view:tickets fields:subject read:tickets', 'edit:tickets', 'edit:tickets fields:', 'edit:tickets fields:subject write:tickets',
+    'edit:tickets:team:west', 'edit:tickets:team:west fields:team', 'edit:tickets:team:west fields:subject,team.keyword', 'edit:tickets:owner.team:west fields:owner', 'edit:tickets:team fields:subject', 'read:tickets fields:subject']) {
     const file = join(root, 'bad');
     writeFileSync(file, `${token()} ${bad}\n`, {mode: 0o600});
     chmodSync(file, 0o600);
@@ -375,6 +377,65 @@ try {
     assert.deepEqual(after, {...expected, n: 19, owner: {name: 'new', phone: 'PHONE-EDIT-19'}});
     for (const id of ['edited', 'listed']) assert.equal((await send(tokens.admin, 'DELETE', `/tickets/_doc/${id}`)).status, 200);
   }
+  // With a condition it changes documents of its own team only, and a foreign
+  // one answers exactly like a missing one.
+  {
+    const stored = async id => (await send(tokens.admin, 'GET', `/tickets/_source/${id}`)).body;
+    const change = (id, doc, bearer = tokens.westEdit) => send(bearer, 'POST', `/tickets/_update/${id}`, {doc});
+    const kept = {code: 'EDIT-CODE-2', owner: {name: 'old', phone: 'PHONE-EDIT'}};
+    for (const [id, team] of [['mine', 'west'], ['theirs', 'east'], ['teamless', undefined]]) {
+      assert.equal((await send(tokens.admin, 'PUT', `/tickets/_doc/${id}`, {team, subject: 'before', n: 500, ...kept})).status, 201);
+    }
+    const done = await change('mine', {subject: 'after', owner: {name: 'new'}});
+    assert.deepEqual([done.status, done.body], [200, {_index: 'tickets', _id: 'mine', result: 'updated'}]);
+    const mine = {team: 'west', subject: 'after', n: 500, code: kept.code, owner: {name: 'new', phone: 'PHONE-EDIT'}};
+    assert.deepEqual(await stored('mine'), mine);
+    const absent = await change('nowhere', {subject: 'x'});
+    assert.equal(absent.status, 404);
+    for (const id of ['theirs', 'teamless']) {
+      const before = await stored(id);
+      // Not even a change that would fail on its own document tells them apart.
+      for (const doc of [{subject: 'x'}, {n: 'no number'}]) {
+        const reply = await change(id, doc);
+        assert.deepEqual([reply.status, reply.text], [404, absent.text], id);
+      }
+      assert.deepEqual(await stored(id), before);
+    }
+    for (const doc of [{team: 'east'}, {subject: 'x', team: 'east'}, {'team.keyword': 'east'}, {team: null}, {code: 'x'}]) {
+      assert.equal((await change('mine', doc)).status, 403, JSON.stringify(doc));
+    }
+    for (const [method, path, body] of [['PUT', '/tickets/_doc/mine', {subject: 'x'}], ['DELETE', '/tickets/_doc/mine'], ['POST', '/tickets/_update/mine?if_seq_no=0&if_primary_term=1', {doc: {subject: 'x'}}],
+      ['POST', '/tickets/_update/new', {doc: {subject: 'x'}, doc_as_upsert: true}], ['POST', '/tickets/_bulk', '{"delete":{"_id":"mine"}}\n']]) {
+      assert.equal((await send(tokens.westEdit, method, path, body)).status, 403, `${method} ${path}`);
+    }
+    // A condition on a field without a mapping covers nothing.
+    assert.ok([400, 404].includes((await change('mine', {subject: 'x'}, tokens.lost)).status));
+    assert.deepEqual(await stored('mine'), mine);
+    // It reads what the matching filter reads.
+    const query = {sort: [{n: 'asc'}, {_id: 'asc'}], size: 100};
+    assert.deepEqual((await send(tokens.westEdit, 'POST', '/tickets/_search', query)).body.hits, (await send(tokens.masked, 'POST', '/tickets/_search', query)).body.hits);
+    // While a document changes teams, no change lands on the other team's.
+    let moving = true, landed = 0, missed = 0;
+    const move = async () => {
+      for (let n = 0; n < 80; n++) {
+        const team = n % 2 ? 'west' : 'east';
+        assert.equal((await send(tokens.admin, 'PUT', '/tickets/_doc/mine', {team, subject: 'fresh', n: 1})).status, 200);
+        const now = await stored('mine');
+        assert.ok(team === 'west' || now.subject === 'fresh', 'a change reached a document of the other team');
+      }
+      moving = false;
+    };
+    const write = async () => {
+      while (moving) {
+        const {status} = await change('mine', {subject: 'mine'});
+        assert.ok([200, 404].includes(status));
+        status === 200 ? landed++ : missed++;
+      }
+    };
+    await Promise.all([move(), write(), write()]);
+    assert.ok(landed > 0 && missed > 0, `${landed} landed, ${missed} missed`);
+    for (const id of ['mine', 'theirs', 'teamless']) assert.equal((await send(tokens.admin, 'DELETE', `/tickets/_doc/${id}`)).status, 200);
+  }
   // A document that changes teams is never shown with the other team's text.
   {
     let writing = true, shown = 0;
@@ -414,6 +475,7 @@ try {
     [tokens.unmapped]: ['zebra', 'walrus', 'quokka', 'yak', 'okapi', '-CODE-'],
     [tokens.view]: ['-CODE-', 'PHONE-', 'team"', 'okapi'],
     [tokens.edit]: ['-CODE-', 'PHONE-', 'team"', 'okapi', '_version', '_seq_no'],
+    [tokens.westEdit]: ['-CODE-', 'PHONE-', 'team', 'zebra', '"e0"', 'quokka', 'yak', 'okapi', '_version', '_seq_no'],
     [tokens.masked]: ['-CODE-', 'PHONE-', 'team', 'zebra', '"e0"', 'quokka', 'yak', 'okapi']
   };
   let checked = 0;
@@ -427,7 +489,7 @@ try {
   // The grant changes nothing for other roles.
   assert.equal((await send(tokens.reader, 'POST', '/tickets/_search', {size: 100, aggs: {teams: {terms: {field: 'team'}}}})).body.hits.total.value, 14);
   assert.equal((await send(tokens.admin, 'GET', '/tickets/_count')).body.count, 14);
-  console.log(`Filtered search grant passed: ${seen.length} responses for 6 limited tokens, ${checked} checks for foreign content, every other route refused`);
+  console.log(`Filtered search grant passed: ${seen.length} responses for 8 limited tokens, ${checked} checks for foreign content, every other route refused`);
 } finally {
   child?.kill('SIGKILL');
   rmSync(root, {recursive: true, force: true});

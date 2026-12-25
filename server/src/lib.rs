@@ -1706,7 +1706,7 @@ async fn handle(
             return Ok(StatusCode::FORBIDDEN.into_response());
         }
         if matches!(action, "_doc" | "_update" | "_create") {
-            return document(
+            let mut response = document(
                 entry,
                 name,
                 document_id()?,
@@ -1714,7 +1714,11 @@ async fn handle(
                 create_only,
                 guard,
                 editable.as_deref(),
-            );
+            )?;
+            if editable.is_some_and(|grant| grant.condition.is_some()) {
+                response.extensions_mut().insert(Conditioned);
+            }
+            return Ok(response);
         }
         if let Some(sweep) = sweep {
             if action == "_update_by_query" {
@@ -2023,9 +2027,10 @@ fn document(
     editable: Option<&EditableFields>,
 ) -> Result<Response> {
     let active = entry.read()?;
+    let covered = editable.map_or(Ok(true), |grant| grant.covers(&active.index, id))?;
     let (previous, rev, version) = match active.index.get_revision(id)? {
-        Some((source, rev, version)) => (Some(source), rev, version),
-        None => (None, None, 0),
+        Some((source, rev, version)) if covered => (Some(source), rev, version),
+        _ => (None, None, 0),
     };
     if matches!(method, Method::GET | Method::HEAD) {
         return Ok(match previous {

@@ -269,10 +269,26 @@ edit:tickets fields:subject,opened,owner.name
 - The reply is `_index`, `_id` and `result`. A missing document returns 404.
 - If the document holds a list or a plain value where the change expects an object, the change returns 400. Merging would replace that value together with fields that the token cannot see.
 - There is no conditional write, because the token sees no revision. The last of two changes to the same field wins.
-- The grant has no condition on documents: it can change the listed fields of every document whose ID it knows. Use one grant per token.
+- Without a condition it can change the listed fields of every document whose ID it knows. Use one grant per token.
 - List leaf fields. A listed object can be replaced as a whole.
 
 The isolation check changes listed fields, sends nine changes that touch others and eleven other writes, and compares the stored document each time. Two writers change different fields of one document at once and both keep all their changes. Seven deliberate defects in this grant each make the check fail.
+
+#### Change only documents with one field value
+
+With a condition the token reads and changes only documents whose field holds one exact value. It combines the filter grant with the edit grant.
+
+```text
+edit:tickets:team:west fields:subject,opened,owner.name
+```
+
+- A change of any other document returns the same 404 as a missing document, also when the new value would not fit its field.
+- The server checks the condition while it holds the write lock of the index. A document that moves to another team in the meantime is not changed.
+- The list may not contain the field of the condition, a field above it or one below it. Otherwise the token could give its documents to somebody else. The server refuses to start with such a grant.
+- Reads, counts and aggregations follow the rules of the filter grant with a list. The rules for the field and its value are the same as well.
+- With an [identity provider](identity.md#give-every-person-or-tenant-their-own-documents) the value can come from a claim, as in `edit:tickets:tenant:${tenant-id} fields:subject`.
+
+The isolation check compares the stored documents after changes to an own, a foreign and a teamless document. It also moves one document 80 times between two teams while two writers change it, and no change reaches the other team's version.
 
 What a list does not hide:
 

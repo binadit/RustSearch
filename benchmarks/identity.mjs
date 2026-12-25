@@ -30,7 +30,7 @@ const provider = {
   issuer, audience: 'rustsearch', claim: 'groups',
   keys: [jwk(ec, 'ec-1', 'ES256'), jwk(rsa, 'rsa-1', 'RS256')],
   roles: {'ticket-readers': 'read:tickets', 'ticket-writers': 'read:tickets write:tickets', operators: 'admin',
-    'own-tickets': 'filter:tickets:owner:${email}', 'ticket-view': 'view:tickets fields:n'}
+    'own-tickets': 'filter:tickets:owner:${email}', 'ticket-view': 'view:tickets fields:n', 'own-changes': 'edit:tickets:owner:${email} fields:n'}
 };
 const file = join(root, 'identity.json');
 writeFileSync(file, JSON.stringify(provider), {mode: 0o600});
@@ -99,6 +99,11 @@ for (const [person, id] of [['ann', '1'], ['bob', '2']]) {
   assert.equal((await call(own, 'POST', '/tickets/_count', {query: {match: {subject: 'printer'}}})).data.count, 1);
   assert.deepEqual([(await call(own, 'GET', '/tickets/_doc/' + id)).data._source.owner, (await call(own, 'GET', '/tickets/_doc/' + (3 - id))).status],
     [person + '@example.test', 404]);
+  // The same claim limits which documents this person may change.
+  const changer = token(['own-changes'], {claims: {email: person + '@example.test'}});
+  for (const [target, doc, expected] of [[id, {n: Number(id)}, 200], [3 - id, {n: 9}, 404], [id, {owner: 'x'}, 403]]) {
+    assert.equal((await call(changer, 'POST', '/tickets/_update/' + target, {doc})).status, expected);
+  }
   // Joined with another group the grant is ambiguous and refused.
   const joined = token(['own-tickets', 'ticket-readers'], {claims: {email: person + '@example.test'}});
   assert.equal((await call(joined, 'POST', '/tickets/_search', {})).status, 403);

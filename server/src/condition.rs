@@ -87,9 +87,21 @@ impl DocumentCondition {
 /// Set by the access check, which already refused a change that names any
 /// other field.
 #[derive(Clone)]
-pub struct EditableFields(pub Vec<String>);
+pub struct EditableFields {
+    pub fields: Vec<String>,
+    /// With a condition, any other document counts as missing.
+    pub condition: Option<DocumentCondition>,
+}
 
 impl EditableFields {
+    /// Whether the grant covers the stored document. The caller holds the
+    /// write lock, so the document cannot change between this and the write.
+    pub(super) fn covers(&self, index: &Index, id: &str) -> Result<bool> {
+        self.condition.as_ref().map_or(Ok(true), |condition| {
+            Ok(condition.source(index, id, &|| false)?.is_some())
+        })
+    }
+
     /// Merging an object into a list or a plain value replaces it, together
     /// with fields that the caller cannot see. Refuse that. The caller holds
     /// the write lock, so the stored document stays what is checked here.
@@ -108,7 +120,7 @@ impl EditableFields {
         };
         change.iter().all(|(key, change)| {
             let path = format!("{prefix}{key}");
-            self.0.contains(&path)
+            self.fields.contains(&path)
                 || match stored.get(key) {
                     None | Some(Value::Null) => true,
                     Some(below) => self.keeps(below, change, &format!("{path}.")),
@@ -123,7 +135,10 @@ mod tests {
 
     #[test]
     fn a_change_never_replaces_what_the_caller_cannot_see() {
-        let fields = EditableFields(vec!["n".into(), "owner.name".into(), "a.b.c".into()]);
+        let fields = EditableFields {
+            fields: vec!["n".into(), "owner.name".into(), "a.b.c".into()],
+            condition: None,
+        };
         let change = json!({"n": 2, "owner": {"name": "new"}});
         for stored in [
             json!({}),

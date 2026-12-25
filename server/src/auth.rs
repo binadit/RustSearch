@@ -116,11 +116,33 @@ impl Filter {
             .show(list)
     }
 
-    /// A view that may also change the listed fields.
-    fn edit(index: &str, list: &str) -> Option<Self> {
-        let mut filter = Self::view(index, list)?;
-        filter.edits = true;
-        Some(filter)
+    /// A view, or a filter when the scope holds a condition, that may also
+    /// change the listed fields.
+    fn edit(scope: &str, list: &str) -> Option<Self> {
+        match scope.contains(':') {
+            true => Self::parse(scope)?.show(list),
+            false => Self::view(scope, list),
+        }?
+        .editable()
+    }
+
+    /// The condition decides who a document belongs to. A list that reaches
+    /// its field would let the token give documents away, so it is refused.
+    fn editable(mut self) -> Option<Self> {
+        let below = |field: &str, above: &str| {
+            field
+                .strip_prefix(above)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        };
+        if let (Some((field, _)), Some(visible)) = (&self.condition, &self.visible)
+            && visible
+                .iter()
+                .any(|name| below(name, field) || below(field, name))
+        {
+            return None;
+        }
+        self.edits = true;
+        Some(self)
     }
 
     /// Whether a partial document sets listed fields only. An object on the
@@ -622,7 +644,7 @@ impl Access {
         };
         let text = read_private_file(path)?;
         let mut keys: Vec<Key> = Vec::new();
-        const INVALID: &str = "invalid auth file, expected unique 64-character lowercase hex tokens followed by admin, monitor, source:INDEX:ID:FIELDS, filter:INDEX:FIELD:VALUE with optional fields:LIST, view:INDEX with fields:LIST or read:INDEX / write:INDEX grants and an optional unique name:LABEL";
+        const INVALID: &str = "invalid auth file, expected unique 64-character lowercase hex tokens followed by admin, monitor, source:INDEX:ID:FIELDS, filter:INDEX:FIELD:VALUE with optional fields:LIST, view:INDEX, edit:INDEX or edit:INDEX:FIELD:VALUE with fields:LIST that leaves FIELD out or read:INDEX / write:INDEX grants and an optional unique name:LABEL";
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let mut fields = line.split_ascii_whitespace();
             let token: [u8; 64] = fields
@@ -757,7 +779,7 @@ impl Access {
     /// Also accept tokens from an external identity provider. Without an
     /// auth file this turns authentication on with provider tokens only.
     pub fn with_identity_file(mut self, path: &Path) -> Result<Self, &'static str> {
-        const INVALID: &str = "invalid identity file, expected issuer, audience, an optional claim, 1 to 16 public ES256 or RS256 keys with unique kid and 1 to 64 roles mapping a group to admin, monitor, read:INDEX / write:INDEX grants, view:INDEX fields:LIST or filter:INDEX:FIELD:VALUE with optional fields:LIST, where VALUE may be ${CLAIM}";
+        const INVALID: &str = "invalid identity file, expected issuer, audience, an optional claim, 1 to 16 public ES256 or RS256 keys with unique kid and 1 to 64 roles mapping a group to admin, monitor, read:INDEX / write:INDEX grants, view:INDEX, edit:INDEX or edit:INDEX:FIELD:VALUE with fields:LIST that leaves FIELD out or filter:INDEX:FIELD:VALUE with optional fields:LIST, where VALUE may be ${CLAIM}";
         let text = read_private_file(path)?;
         let provider = identity::Provider::parse(&text, |fields| {
             provider_role(fields, |_| Some("x".into())).is_some()
@@ -951,10 +973,15 @@ fn provider_role(fields: &[&str], claim: impl Fn(&str) -> Option<String>) -> Opt
             &grant[5..],
             list.strip_prefix("fields:")?,
         )?)),
-        [grant, list] if grant.starts_with("edit:") => Some(Role::Filtered(Filter::edit(
-            &grant[5..],
-            list.strip_prefix("fields:")?,
-        )?)),
+        [grant, list] if grant.starts_with("edit:") => {
+            let (grant, list) = (&grant[5..], list.strip_prefix("fields:")?);
+            Some(Role::Filtered(match Filter::template(grant) {
+                Some((scope, name)) => {
+                    Filter::bind(scope, &claim(name)?)?.show(list)?.editable()?
+                }
+                None => Filter::edit(grant, list)?,
+            }))
+        }
         _ => {
             let (mut read, mut write) = (vec![], vec![]);
             for grant in fields {
@@ -1271,19 +1298,20 @@ async fn authorize_request(
             req.extensions_mut().insert(rustsearch_server::ScopedGrant);
             // A read by ID has no query to carry the condition.
             let condition = match (asked, &filter.condition) {
-                (Asked::Query(_) | Asked::Edit, _) | (_, None) => None,
+                (Asked::Query(_), _) | (_, None) => None,
                 (_, Some((field, value))) => Some(rustsearch_server::DocumentCondition {
                     field: field.clone(),
                     value: value.clone(),
                 }),
             };
-            if asked == Asked::Edit {
-                let fields = filter.visible.clone().unwrap_or_default();
-                req.extensions_mut()
-                    .insert(rustsearch_server::EditableFields(fields));
-            }
             let conditioned = condition.is_some();
-            if let Some(condition) = condition {
+            if asked == Asked::Edit {
+                req.extensions_mut()
+                    .insert(rustsearch_server::EditableFields {
+                        fields: filter.visible.clone().unwrap_or_default(),
+                        condition,
+                    });
+            } else if let Some(condition) = condition {
                 req.extensions_mut().insert(condition);
             }
             filtered = Some((asked, filter.visible.clone(), conditioned));
@@ -1580,6 +1608,29 @@ mod filter_tests {
             serde_json::from_slice::<Value>(&cut).unwrap(),
             json!({"_index": "tickets", "_id": "1", "result": "updated"})
         );
+    }
+
+    #[test]
+    fn an_edit_grant_with_a_condition_never_reaches_its_own_field() {
+        let own = Filter::edit("tickets:owner.team:west", "subject,owner.name").unwrap();
+        assert!(own.edits);
+        assert_eq!(own.condition, Some(("owner.team".into(), "west".into())));
+        for list in ["owner.team", "owner", "owner.team.keyword", "subject,owner"] {
+            assert!(
+                Filter::edit("tickets:owner.team:west", list).is_none(),
+                "{list}"
+            );
+        }
+        // A name that only starts the same is another field.
+        for list in ["owner.teams", "own", "team"] {
+            assert!(
+                Filter::edit("tickets:owner.team:west", list).is_some(),
+                "{list}"
+            );
+        }
+        for scope in ["tickets:team", "tickets:team:", "tickets:team:a*", ""] {
+            assert!(Filter::edit(scope, "subject").is_none(), "{scope}");
+        }
     }
 
     #[test]

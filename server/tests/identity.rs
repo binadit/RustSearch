@@ -190,6 +190,7 @@ async fn a_claim_binds_a_filter_to_the_person_behind_the_token() {
     provider["roles"]["fixed"] = json!("filter:tickets:t:west");
     provider["roles"]["viewer"] = json!("view:tickets fields:n");
     provider["roles"]["editor"] = json!("edit:tickets fields:n");
+    provider["roles"]["own-editor"] = json!("edit:tickets:t:${sub} fields:n");
     let api = protected(dir.path(), provider).await;
     let admin = signer.token(claims(json!("operators")));
     let people = [
@@ -296,12 +297,43 @@ async fn a_claim_binds_a_filter_to_the_person_behind_the_token() {
         json!(["viewer", "own"]),
         json!(["viewer", "editor"]),
         json!(["editor", "ticket-writers"]),
+        json!(["editor", "own-editor"]),
+        json!(["own", "own-editor"]),
         json!(["own", "ticket-readers"]),
         json!(["viewer", "ticket-writers"]),
         json!(["viewer", "watchers"]),
     ] {
         let mixed = signer.token(claims(groups.clone()));
         assert_eq!(search(&api, &mixed, "{}").await.0, 403, "{groups}");
+    }
+    // The claim also decides which documents a person may change.
+    let change = async |token: &str, id: usize, doc: Value| {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/tickets/_update/{id}"))
+            .header("host", "127.0.0.1:19264")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::from(json!({ "doc": doc }).to_string()))
+            .unwrap();
+        let response = api.clone().oneshot(request).await.unwrap();
+        response.status().as_u16()
+    };
+    for (n, person) in people.iter().enumerate() {
+        let own = token(json!(["own-editor"]), "sub", json!(person));
+        for id in 0..people.len() {
+            let expected = if id == n { 200 } else { 404 };
+            let got = change(&own, id, json!({"n": 100 + n})).await;
+            assert_eq!(got, expected, "{person} {id}");
+        }
+        assert_eq!(change(&own, n, json!({"t": "west"})).await, 403);
+    }
+    let (_, body) = search(&api, &admin, r#"{"sort":[{"n":"asc"}]}"#).await;
+    for (n, person) in people.iter().enumerate() {
+        assert_eq!(
+            body["hits"]["hits"][n]["_source"],
+            json!({"t":person,"n":100 + n})
+        );
     }
     let both = signer.token(claims(json!(["own", "operators"])));
     assert_eq!(ids(&search(&api, &both, "{}").await.1).len(), 4);
@@ -401,6 +433,13 @@ fn identity_files_are_checked_at_start() {
         ("roles", json!({"x":"read:"})),
         ("roles", json!({"x":"filter:tickets:t"})),
         ("roles", json!({"x":"filter:tickets:t:${}"})),
+        ("roles", json!({"x":"edit:tickets:t:${sub}"})),
+        ("roles", json!({"x":"edit:tickets:t:${sub} fields:t"})),
+        (
+            "roles",
+            json!({"x":"edit:tickets:t:${sub} fields:n,t.keyword"}),
+        ),
+        ("roles", json!({"x":"edit:tickets:${sub} fields:n"})),
         ("roles", json!({"x":"filter:tickets:t:${a b}"})),
         ("roles", json!({"x":"filter:tickets:t:a${sub}"})),
         ("roles", json!({"x":"filter:tickets:${sub}:a"})),

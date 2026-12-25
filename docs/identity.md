@@ -35,13 +35,13 @@ The file must be a private regular file with mode `0600`, like the auth file:
 
 ## Give every person or tenant their own documents
 
-In this file the value of a filter grant may be `${CLAIM}`. RustSearch then takes the value from that claim of the verified token. One role such as `filter:tickets:owner:${sub}` or `filter:tickets:tenant:${tenant-id}` covers every person or tenant without a line for each.
+In this file the value of a filter grant may be `${CLAIM}`. RustSearch then takes the value from that claim of the verified token. One role such as `filter:tickets:owner:${sub}` or `filter:tickets:tenant:${tenant-id}` covers every person or tenant without a line for each. An [edit grant with a condition](rotation.md#change-only-documents-with-one-field-value) takes the same placeholder: `edit:tickets:owner:${sub} fields:subject` lets everybody change that field in their own documents only.
 
 - The claim is a top-level member of the token with one string of 1 to 256 characters, without control characters. A missing claim, a list, a number or an empty string gives no grant and returns 403. There is never a grant without the condition.
 - The placeholder replaces the whole value. Text around it, a placeholder in the index or field name, or one in the auth file stops the start.
 - The value is compared as one exact term. It is never parsed as a query, so quotes, colons and braces have no special meaning. Map the field as `keyword`.
 - Use a claim that people cannot change themselves and that the provider never reassigns. `email` is often neither.
-- A filter or view grant stands alone. A person whose groups map to one of these and to any other grant gets 403, because adding them up would widen the narrow grant. `admin` still covers everything, and groups that map to the identical grant count once.
+- A filter, view or edit grant stands alone. A person whose groups map to one of these and to any other grant gets 403, because adding them up would widen the narrow grant. `admin` still covers everything, and groups that map to the identical grant count once.
 
 Clients send the token as `Authorization: Bearer <token>`.
 
