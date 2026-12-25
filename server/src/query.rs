@@ -669,7 +669,14 @@ fn cardinality(agg: &Object, search: &mut Search) -> Result<Option<String>> {
         return Err(invalid("invalid sub-aggregation name"));
     }
     object(spec, &["cardinality"])?;
-    object(&spec["cardinality"], &["field"])?;
+    let options = object(&spec["cardinality"], &["field", "rustsearch_values"])?;
+    // A router combines the values of several shards into one exact count.
+    let values = match options.get("rustsearch_values") {
+        None => false,
+        Some(values) => values
+            .as_bool()
+            .ok_or_else(|| invalid("expected a boolean rustsearch_values"))?,
+    };
     let group = string(&spec["cardinality"]["field"])?;
     if search.distinct_by.is_some() {
         return Err(invalid("cannot combine distinct_by and cardinality"));
@@ -682,6 +689,7 @@ fn cardinality(agg: &Object, search: &mut Search) -> Result<Option<String>> {
         return Err(invalid("only one cardinality field is supported per query"));
     }
     search.cardinality = Some(group.to_owned());
+    search.distinct_values |= values;
     Ok(Some(name.to_owned()))
 }
 
@@ -1230,9 +1238,15 @@ pub fn output(
             // A field may be requested repeatedly and the sub-aggregation name
             // appears in every emitted bucket. Bound both before cloning.
             let child_bytes = term.cardinality_name.as_ref().map_or(0, String::len);
+            let none = std::collections::BTreeSet::new();
+            let listed = result.distinct_values.get(&term.field);
             for (key, _) in buckets.iter().take(term.size) {
+                let listed_bytes: usize = listed
+                    .filter(|_| term.cardinality_name.is_some())
+                    .and_then(|buckets| buckets.get(*key))
+                    .map_or(0, |values| values.iter().map(|value| value.len() + 3).sum());
                 label_budget = label_budget
-                    .checked_sub(key.len() + child_bytes)
+                    .checked_sub(key.len() + child_bytes + listed_bytes)
                     .ok_or_else(|| invalid("bucket labels exceed 16 MiB, request fewer buckets"))?;
             }
             let buckets: Vec<_> = buckets
@@ -1242,6 +1256,10 @@ pub fn output(
                     let mut bucket = json!({"key":key,"doc_count":n});
                     if let Some(name) = &term.cardinality_name {
                         bucket[name] = json!({"value":grouped.get(key).copied().unwrap_or(0)});
+                        if request.distinct_values {
+                            let values = listed.and_then(|buckets| buckets.get(key));
+                            bucket[name]["values"] = json!(values.unwrap_or(&none));
+                        }
                     }
                     bucket
                 })

@@ -35,8 +35,16 @@ pub struct Identity {
     pub owner: usize,
     /// Matched group names, sorted.
     pub groups: Vec<String>,
-    /// Grant fields of all matched groups.
-    pub grants: Vec<String>,
+    /// Grant fields of each matched group.
+    pub grants: Vec<Vec<String>>,
+    claims: Map<String, Value>,
+}
+
+impl Identity {
+    /// A top-level string of the verified token.
+    pub fn claim(&self, name: &str) -> Option<String> {
+        self.claims.get(name)?.as_str().map(str::to_owned)
+    }
 }
 
 pub enum Refusal {
@@ -254,7 +262,7 @@ impl Provider {
         for (group, fields) in &self.roles {
             if names.contains(&group.as_str()) {
                 groups.push(group.clone());
-                grants.extend(fields.iter().cloned());
+                grants.push(fields.clone());
             }
         }
         if groups.is_empty() {
@@ -272,6 +280,7 @@ impl Provider {
             owner,
             groups,
             grants,
+            claims: claims.clone(),
         }))
     }
 }

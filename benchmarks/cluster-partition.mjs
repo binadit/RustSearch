@@ -165,10 +165,13 @@ async function kill(member) {
 
 async function call(member, method, path, body, token = tokens.admin) {
   const bulk = typeof body === 'string';
+  // Outside the try, so that the overall deadline ends the run instead of
+  // looking like a member that does not answer.
+  const limit = remaining(25000);
   try {
     const response = await fetch(`http://127.0.0.1:${http[member]}${path}`, {
       method, body: body === undefined ? undefined : bulk ? body : JSON.stringify(body),
-      redirect: 'error', signal: AbortSignal.timeout(remaining(25000)),
+      redirect: 'error', signal: AbortSignal.timeout(limit),
       headers: {'content-type': bulk ? 'application/x-ndjson' : 'application/json',
         ...(token ? {authorization: `Bearer ${token}`} : {})}
     });

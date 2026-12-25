@@ -1160,6 +1160,7 @@ dependencies = [
  "rcgen",
  "ring",
  "rustls-pki-types",
+ "rustls-webpki",
  "rustsearch-core",
  "serde",
  "serde_json",

@@ -147,6 +147,12 @@ fn cli_enforces_bearer_scopes() {
     send("GET", "/events/_field_caps?fields=*", &reader, "", "", 404);
     send("POST", "/events/_field_caps?fields=*", &reader, "", "", 404);
     send("GET", "/events/_field_caps?fields=*", &writer, "", "", 403);
+    for method in ["GET", "POST"] {
+        send(method, "/events/_validate/query", &reader, "", "", 200);
+        send(method, "/events/_validate/query", &writer, "", "", 403);
+        send(method, "/_validate/query", &reader, "", "", 403);
+        send(method, "/_validate/query", &admin, "", "", 200);
+    }
     send("GET", "/events/_settings", &writer, "", "", 403);
     send("GET", "/other/_settings", &reader, "", "", 403);
     send("GET", "/_count", &admin, "", "", 200);

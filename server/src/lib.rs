@@ -54,6 +54,7 @@ mod templates;
 pub mod tls;
 #[cfg(unix)]
 mod translog;
+mod validate;
 mod vectors;
 mod verify;
 mod versions;
@@ -644,7 +645,26 @@ pub fn cluster_app(
     file: &FsPath,
     bind: Option<std::net::SocketAddr>,
 ) -> std::result::Result<Router, Failure> {
-    let config = (cluster::Config::load(file)?, bind);
+    open_member(dir, cluster::Config::load(file)?, bind)
+}
+
+/// A member whose listener serves HTTPS, like those of the whole group.
+#[cfg(unix)]
+pub fn https_cluster_app(
+    dir: &FsPath,
+    file: &FsPath,
+    bind: Option<std::net::SocketAddr>,
+) -> std::result::Result<Router, Failure> {
+    open_member(dir, cluster::Config::load(file)?.over_https(), bind)
+}
+
+#[cfg(unix)]
+fn open_member(
+    dir: &FsPath,
+    config: cluster::Config,
+    bind: Option<std::net::SocketAddr>,
+) -> std::result::Result<Router, Failure> {
+    let config = (config, bind);
     Ok(router(load_catalog(
         dir,
         None,
@@ -1057,6 +1077,16 @@ fn router(catalog: Arc<Catalog>) -> Router {
                 .layer(DefaultBodyLimit::max(65536)),
         )
         .route("/{index}/_count", post(handle).get(handle))
+        .route(
+            "/_validate/query",
+            get(multi_read::global)
+                .post(multi_read::global)
+                .layer(DefaultBodyLimit::max(65536)),
+        )
+        .route(
+            "/{index}/_validate/query",
+            get(handle).post(handle).layer(DefaultBodyLimit::max(65536)),
+        )
         .merge(dashboard::routes())
         .merge(ingest::routes())
         .merge(search_pipeline::routes())
@@ -1132,8 +1162,8 @@ async fn handle(
     let slot = if writing {
         pressure::indexing(&catalog)?
     } else {
-        let queueable =
-            bytes.len() <= 65536 && matches!(route, Some("_search" | "_count" | "_explain"));
+        let queueable = bytes.len() <= 65536
+            && matches!(route, Some("_search" | "_count" | "_explain" | "_validate"));
         deadline
             .run(admission(&catalog.slots, &catalog.waiting, queueable))
             .await?
@@ -1168,7 +1198,7 @@ async fn handle(
         let modifying = !matches!(method, Method::GET | Method::HEAD)
             && !matches!(
                 action,
-                "_search" | "_count" | "_mget" | "_refresh" | "_explain"
+                "_search" | "_count" | "_mget" | "_refresh" | "_explain" | "_validate"
             );
         // A group orders index creation and deletion against every write.
         let structural = action.is_empty() && matches!(method, Method::PUT | Method::DELETE);
@@ -1249,6 +1279,7 @@ async fn handle(
         } else {
             None
         };
+        let explain = action == "_validate" && validate::explain(&mut options)?;
         let require_alias = aliases::require_alias(
             &mut options,
             writing && matches!(method, Method::PUT | Method::POST),
@@ -1410,7 +1441,13 @@ async fn handle(
                 || !(create_only
                     || matches!(
                         action,
-                        "_bulk" | "_search" | "_count" | "_mapping" | "_settings" | "_stats"
+                        "_bulk"
+                            | "_search"
+                            | "_count"
+                            | "_mapping"
+                            | "_settings"
+                            | "_stats"
+                            | "_validate"
                     )))
         {
             return Err(invalid(
@@ -1451,6 +1488,9 @@ async fn handle(
                         entries, query, keys, start, false, cancelled,
                     )?)
                     .into_response());
+                }
+                if action == "_validate" {
+                    return validate::query(targets.into_iter(), &bytes, explain, cancelled);
                 }
                 return read_set(action, targets.into_iter(), &bytes, cancelled);
             }
@@ -1630,6 +1670,9 @@ async fn handle(
                 .flat_map(|s| s.targets())
                 .chain(stream.is_none().then_some((name, entry)))
         };
+        if action == "_validate" {
+            return validate::query(targets(), &bytes, explain, cancelled);
+        }
         if matches!(action, "" | "_mapping" | "_settings" | "_stats" | "_count") {
             return read_set(action, targets(), &bytes, cancelled);
         }

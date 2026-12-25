@@ -249,6 +249,10 @@ pub struct Search {
     pub distinct_by: Option<String>,
     /// Count each distinct keyword in the bucket, skipping absent values.
     pub cardinality: Option<String>,
+    /// Also return the distinct keywords themselves, so that a caller can
+    /// combine the counts of several indexes exactly.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub distinct_values: bool,
     /// Page keyword groups using a long sort and ascending ID tie-breaker.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collapse: Option<String>,
@@ -277,6 +281,7 @@ impl Default for Search {
             composite: None,
             distinct_by: None,
             cardinality: None,
+            distinct_values: false,
             sort: None,
             collapse: None,
             inner_hits: None,
@@ -332,6 +337,8 @@ pub struct Explanation {
 }
 
 pub type FacetCounts = BTreeMap<String, BTreeMap<String, u64>>;
+/// Distinct keywords by field and bucket.
+pub type DistinctValues = BTreeMap<String, BTreeMap<String, std::collections::BTreeSet<String>>>;
 
 #[derive(Debug, Serialize)]
 pub struct SearchResult {
@@ -343,6 +350,9 @@ pub struct SearchResult {
     /// Original variant counts when grouped facets were requested.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub variant_facets: FacetCounts,
+    /// The keywords behind each distinct count, only when requested.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub distinct_values: DistinctValues,
 }
 
 /// Single-node optimistic concurrency token. Copy both fields without arithmetic.

@@ -29,7 +29,8 @@ const jwk = (pair, kid, alg) => ({...pair.publicKey.export({format: 'jwk'}), kid
 const provider = {
   issuer, audience: 'rustsearch', claim: 'groups',
   keys: [jwk(ec, 'ec-1', 'ES256'), jwk(rsa, 'rsa-1', 'RS256')],
-  roles: {'ticket-readers': 'read:tickets', 'ticket-writers': 'read:tickets write:tickets', operators: 'admin'}
+  roles: {'ticket-readers': 'read:tickets', 'ticket-writers': 'read:tickets write:tickets', operators: 'admin',
+    'own-tickets': 'filter:tickets:owner:${email}', 'ticket-view': 'view:tickets fields:n'}
 };
 const file = join(root, 'identity.json');
 writeFileSync(file, JSON.stringify(provider), {mode: 0o600});
@@ -51,7 +52,7 @@ const open = join(root, 'open.json');
 writeFileSync(open, JSON.stringify(provider), {mode: 0o644});
 chmodSync(open, 0o644);
 const broken = join(root, 'broken.json');
-writeFileSync(broken, JSON.stringify({...provider, roles: {x: 'filter:tickets:a:b'}}), {mode: 0o600});
+writeFileSync(broken, JSON.stringify({...provider, roles: {x: 'filter:tickets:${email}:b'}}), {mode: 0o600});
 chmodSync(broken, 0o600);
 for (const args of [['--identity-file', open], ['--identity-file', broken], ['--identity-file', join(root, 'absent.json')]]) {
   const result = spawnSync(bin, ['--data', join(root, 'refused'), '--bind', '127.0.0.1:0', ...args], {encoding: 'utf8', timeout: 10000});
@@ -81,15 +82,31 @@ async function call(credential, method, path, body) {
 const admin = token(['operators']);
 const writer = token(['ticket-writers'], {alg: 'RS256'});
 const reader = token(['ticket-readers'], {alg: 'RS256'});
-assert.equal((await call(admin, 'PUT', '/tickets', {mappings: {properties: {subject: {type: 'text'}, n: {type: 'long'}}}})).status, 200);
-assert.equal((await call(writer, 'PUT', '/tickets/_doc/1?refresh=true', {subject: 'printer offline', n: 1})).status, 201);
-assert.equal((await call(writer, 'PUT', '/tickets/_doc/2?refresh=true', {subject: 'printer ready', n: 2})).status, 201);
+assert.equal((await call(admin, 'PUT', '/tickets', {mappings: {properties: {subject: {type: 'text'}, n: {type: 'long'}, owner: {type: 'keyword'}}}})).status, 200);
+assert.equal((await call(writer, 'PUT', '/tickets/_doc/1?refresh=true', {subject: 'printer offline', n: 1, owner: 'ann@example.test'})).status, 201);
+assert.equal((await call(writer, 'PUT', '/tickets/_doc/2?refresh=true', {subject: 'printer ready', n: 2, owner: 'bob@example.test'})).status, 201);
 const found = await call(reader, 'POST', '/tickets/_search', {query: {match: {subject: 'printer'}}});
 assert.equal(found.status, 200);
 assert.equal(found.data.hits.total.value, 2);
 assert.equal((await call(reader, 'PUT', '/tickets/_doc/3', {subject: 'x'})).status, 403);
 assert.equal((await call(reader, 'GET', '/_cat/indices?format=json')).status, 403);
 assert.equal((await call(token(['unknown-group']), 'POST', '/tickets/_search', {})).status, 403);
+// One role gives every person only the documents that carry their own claim.
+for (const [person, id] of [['ann', '1'], ['bob', '2']]) {
+  const own = token(['own-tickets'], {claims: {email: person + '@example.test'}});
+  const mine = await call(own, 'POST', '/tickets/_search', {query: {bool: {should: [{match_all: {}}, {term: {owner: 'bob@example.test'}}]}}});
+  assert.deepEqual([mine.status, mine.data.hits.hits.map(hit => hit._id)], [200, [id]]);
+  assert.equal((await call(own, 'POST', '/tickets/_count', {query: {match: {subject: 'printer'}}})).data.count, 1);
+  assert.equal((await call(own, 'GET', '/tickets/_doc/' + id)).status, 403);
+  // Joined with another group the grant is ambiguous and refused.
+  const joined = token(['own-tickets', 'ticket-readers'], {claims: {email: person + '@example.test'}});
+  assert.equal((await call(joined, 'POST', '/tickets/_search', {})).status, 403);
+}
+for (const email of [undefined, '', ['ann@example.test'], 1]) {
+  assert.equal((await call(token(['own-tickets'], {claims: {email}}), 'POST', '/tickets/_search', {})).status, 403);
+}
+const view = await call(token(['ticket-view']), 'POST', '/tickets/_search', {sort: [{n: 'asc'}]});
+assert.deepEqual(view.data.hits.hits.map(hit => hit._source), [{n: 1}, {n: 2}]);
 const now = Math.floor(Date.now() / 1000);
 for (const bad of [
   token(['operators'], {pair: foreign}),
@@ -122,6 +139,6 @@ const records = readFileSync(trail, 'utf8').trim().split('\n').map(l => JSON.par
 const callers = new Set(records.map(r => r.caller));
 for (const name of ['idp:operators', 'idp:ticket-writers', 'idp:ticket-readers']) assert.ok(callers.has(name), name);
 const raw = readFileSync(trail, 'utf8');
-assert.doesNotMatch(raw, /user-1|user-2/);
+assert.doesNotMatch(raw, /user-1|user-2|example\.test/);
 assert.ok(!raw.includes(admin.split('.')[2]));
-console.log(`ES256 and RS256 grants, 4 startup refusals, 10 invalid tokens, PIT ownership and ${records.length} audit records passed`);
+console.log(`ES256 and RS256 grants, a filter per person, a view, 4 startup refusals, 10 invalid tokens, PIT ownership and ${records.length} audit records passed`);

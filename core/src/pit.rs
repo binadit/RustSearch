@@ -185,6 +185,7 @@ impl Snapshot {
             total: self.rows.len(),
             facets: Default::default(),
             variant_facets: Default::default(),
+            distinct_values: Default::default(),
             metrics: Default::default(),
         })
     }

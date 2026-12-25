@@ -111,7 +111,7 @@ impl Pipeline {
                 });
             }
         }
-        let average = || (!buckets.is_empty()).then(|| sum as f64 / buckets.len() as f64);
+        let average = || (!buckets.is_empty()).then_some(sum as f64 / buckets.len() as f64);
         let value = match self.kind {
             Kind::Sum => json!({"value":sum as f64}),
             Kind::Average => json!({"value":average()}),

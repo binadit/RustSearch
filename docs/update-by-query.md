@@ -22,7 +22,8 @@ The only accepted script is `ctx._source.FIELD += params.delta` with an integer 
 - Every new source is computed before the first batch is written. A document without the field, with a different value type or one that would overflow refuses the whole request with 400, and nothing is written.
 - One request rewrites at most 10000 documents. When more match and `max_docs` is absent, it returns 400 and writes nothing. `max_docs` may be given in the body or the URL, not both.
 - `scroll_size` sets the batch size, 1000 by default. `conflicts` is accepted, `wait_for_completion` only as true. Slices, tasks, throttling, `pipeline`, `q` and other script forms are refused.
-- Needs both `read:INDEX` and `write:INDEX` on one token, or admin. Aliases, data streams and the shard router refuse the request.
+- Needs both `read:INDEX` and `write:INDEX` on one token, or admin. Aliases and data streams refuse the request.
+- Through a [shard router](shards.md) every shard gives these guarantees for its own documents only. `max_docs` is refused there.
 - Each batch is published separately. After a 5xx a part of the batches can be written: read the documents before repeating an increment.
 
 ## Evidence

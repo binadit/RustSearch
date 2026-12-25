@@ -119,7 +119,7 @@ async fn protected(dir: &Path, provider: Value) -> Router {
         .uri("/tickets")
         .header("content-type", "application/json")
         .body(Body::from(
-            r#"{"mappings":{"properties":{"t":{"type":"keyword"}}}}"#,
+            r#"{"mappings":{"properties":{"t":{"type":"keyword"},"n":{"type":"long"}}}}"#,
         ))
         .unwrap();
     assert_eq!(api.clone().oneshot(request).await.unwrap().status(), 200);
@@ -159,6 +159,142 @@ async fn provider_tokens_grant_the_mapped_roles_only() {
         status(&api, "POST", "/tickets/_search", &signer.token(aud)).await,
         200
     );
+}
+
+async fn search(api: &Router, token: &str, body: &str) -> (u16, Value) {
+    let request = Request::builder()
+        .method("POST")
+        .uri("/tickets/_search")
+        .header("host", "127.0.0.1:19264")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::from(body.to_owned()))
+        .unwrap();
+    let response = api.clone().oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn a_claim_binds_a_filter_to_the_person_behind_the_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let signer = Signer::new("k1");
+    let mut provider = config(vec![signer.jwk()]);
+    provider["roles"]["own"] = json!("filter:tickets:t:${sub}");
+    provider["roles"]["own-too"] = json!("filter:tickets:t:${sub}");
+    provider["roles"]["tenant"] = json!("filter:tickets:t:${tenant-id} fields:n");
+    provider["roles"]["fixed"] = json!("filter:tickets:t:west");
+    provider["roles"]["viewer"] = json!("view:tickets fields:n");
+    let api = protected(dir.path(), provider).await;
+    let admin = signer.token(claims(json!("operators")));
+    let people = [
+        "ann@example.test",
+        "auth0|bob:1",
+        "west",
+        "x\"}},{\"match_all\":{",
+    ];
+    for (n, person) in people.iter().enumerate() {
+        let request = Request::builder()
+            .method("PUT")
+            .uri(format!("/tickets/_doc/{n}"))
+            .header("host", "127.0.0.1:19264")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {admin}"))
+            .body(Body::from(json!({"t":person,"n":n}).to_string()))
+            .unwrap();
+        let response = api.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 201);
+    }
+    let token = |groups: Value, key: &str, value: Value| {
+        let mut c = claims(groups);
+        c[key] = value;
+        signer.token(c)
+    };
+    let ids = |body: &Value| -> Vec<String> {
+        let mut ids: Vec<_> = body["hits"]["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| hit["_id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    for (n, person) in people.iter().enumerate() {
+        for groups in [json!(["own"]), json!(["own", "own-too"])] {
+            let (code, body) = search(&api, &token(groups, "sub", json!(person)), "{}").await;
+            assert_eq!((code, ids(&body)), (200, vec![n.to_string()]), "{person}");
+        }
+        let own = token(json!(["own"]), "sub", json!(person));
+        let other = r#"{"query":{"bool":{"should":[{"match_all":{}},{"term":{"t":"west"}}]}}}"#;
+        assert_eq!(ids(&search(&api, &own, other).await.1), [n.to_string()]);
+        // The tenant claim limits documents and the list limits fields.
+        let tenant = token(json!(["tenant"]), "tenant-id", json!(person));
+        let (_, body) = search(&api, &tenant, "{}").await;
+        assert_eq!(body["hits"]["hits"][0]["_source"], json!({"n":n}));
+        assert_eq!(ids(&body), [n.to_string()]);
+        assert_eq!(
+            search(&api, &tenant, r#"{"query":{"term":{"t":"west"}}}"#)
+                .await
+                .0,
+            403
+        );
+        assert_eq!(
+            status(&api, "GET", &format!("/tickets/_doc/{n}"), &own).await,
+            403
+        );
+    }
+    let nobody = token(json!(["own"]), "sub", json!("nobody"));
+    assert!(ids(&search(&api, &nobody, "{}").await.1).is_empty());
+    // Without one usable string there is no grant, never an open one.
+    for value in [
+        Value::Null,
+        json!(""),
+        json!(7),
+        json!(["west"]),
+        json!("a\nb"),
+        json!("x".repeat(257)),
+    ] {
+        let bad = token(json!(["tenant"]), "tenant-id", value.clone());
+        assert_eq!(search(&api, &bad, "{}").await.0, 403, "{value}");
+    }
+    let absent = signer.token(claims(json!(["tenant"])));
+    assert_eq!(search(&api, &absent, "{}").await.0, 403);
+    // A view shows every document with the listed fields only.
+    let viewer = signer.token(claims(json!(["viewer"])));
+    let (code, body) = search(&api, &viewer, r#"{"sort":[{"n":"desc"}]}"#).await;
+    assert_eq!((code, ids(&body).len()), (200, 4));
+    for hit in body["hits"]["hits"].as_array().unwrap() {
+        assert_eq!(
+            hit["_source"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            ["n"]
+        );
+    }
+    assert_eq!(
+        search(&api, &viewer, r#"{"sort":[{"t":"asc"}]}"#).await.0,
+        403
+    );
+    // Narrow grants never combine: neither may widen the other.
+    for groups in [
+        json!(["fixed", "own"]),
+        json!(["viewer", "own"]),
+        json!(["own", "ticket-readers"]),
+        json!(["viewer", "ticket-writers"]),
+        json!(["viewer", "watchers"]),
+    ] {
+        let mixed = signer.token(claims(groups.clone()));
+        assert_eq!(search(&api, &mixed, "{}").await.0, 403, "{groups}");
+    }
+    let both = signer.token(claims(json!(["own", "operators"])));
+    assert_eq!(ids(&search(&api, &both, "{}").await.1).len(), 4);
 }
 
 #[tokio::test]
@@ -253,7 +389,18 @@ fn identity_files_are_checked_at_start() {
         ("keys", json!([])),
         ("roles", json!({})),
         ("roles", json!({"x":"read:"})),
-        ("roles", json!({"x":"filter:tickets:t:a"})),
+        ("roles", json!({"x":"filter:tickets:t"})),
+        ("roles", json!({"x":"filter:tickets:t:${}"})),
+        ("roles", json!({"x":"filter:tickets:t:${a b}"})),
+        ("roles", json!({"x":"filter:tickets:t:a${sub}"})),
+        ("roles", json!({"x":"filter:tickets:${sub}:a"})),
+        ("roles", json!({"x":"filter:tickets:t:${sub} read:tickets"})),
+        ("roles", json!({"x":"filter:tickets:t:${sub} fields:_id"})),
+        ("roles", json!({"x":"view:tickets"})),
+        ("roles", json!({"x":"view:tickets fields:"})),
+        ("roles", json!({"x":"view:Tickets fields:t"})),
+        ("roles", json!({"x":"view:tickets fields:t read:tickets"})),
+        ("roles", json!({"x":"source:tickets:1:t"})),
         ("roles", json!({"x":"owner"})),
         ("claim", json!("")),
         ("extra", json!(true)),

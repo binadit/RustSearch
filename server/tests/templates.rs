@@ -305,7 +305,7 @@ async fn post_updates_by_name_and_requires_admin() {
     let trail = dir.path().join("audit.log");
     let protected = Access::load(Some(&auth))
         .unwrap()
-        .audited(auth::trail::Trail::open(&trail).unwrap())
+        .audited(auth::trail::Trail::open(&trail, None).unwrap())
         .protect(api.clone(), "127.0.0.1:19264".parse().unwrap(), false);
     for (token, method, path, expected) in [
         (&limited, "GET", "/_index_template", 403),
@@ -345,7 +345,7 @@ async fn post_updates_by_name_and_requires_admin() {
         template("y", 1, "keyword")
     );
     // The trail names each refused caller and brackets the one request that ran.
-    let report = auth::trail::verify(&trail).unwrap();
+    let report = auth::trail::verify(&trail, &auth::trail::Demand::default()).unwrap();
     assert_eq!((report.records, report.last_seq, report.torn), (15, 15, 0));
     let text = std::fs::read_to_string(&trail).unwrap();
     assert!(!text.contains(&admin) && !text.contains(&limited) && !text.contains("keyword"));

@@ -23,12 +23,11 @@ struct Key {
 }
 const ADMISSION: &str = "/_rustsearch/admission";
 
-/// Search and count on one index, limited to documents whose field holds
-/// one exact value. The server adds that condition to every query.
+/// Search and count on one index. With a condition, only documents whose
+/// field holds one exact value: the server adds it to every query.
 struct Filter {
     index: String,
-    field: String,
-    value: String,
+    condition: Option<(String, String)>,
     // With a list, hits show only these fields and a query or sort may
     // name no other. Without one, every field is visible.
     visible: Option<Vec<String>>,
@@ -55,10 +54,43 @@ impl Filter {
         };
         (valid_index(index) && plain_field(field) && plain(value, b"_.-")).then(|| Self {
             index: index.into(),
-            field: field.into(),
-            value: value.into(),
+            condition: Some((field.into(), value.into())),
             visible: None,
         })
+    }
+
+    /// The same grant with `${CLAIM}` in the place of the value. Returns the
+    /// claim name with the grant that `bind` completes per token.
+    fn template(text: &str) -> Option<(&str, &str)> {
+        let (scope, claim) = text.rsplit_once(":${")?;
+        let claim = claim.strip_suffix('}')?;
+        let plain = (1..=64).contains(&claim.len())
+            && claim
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c));
+        (plain && Self::parse(&format!("{scope}:x")).is_some()).then_some((scope, claim))
+    }
+
+    /// The value comes from a verified token. It is compared as one exact
+    /// term and never parsed, so any printable text is safe here.
+    fn bind(scope: &str, value: &str) -> Option<Self> {
+        if value.is_empty() || value.len() > 256 || value.chars().any(char::is_control) {
+            return None;
+        }
+        let mut filter = Self::parse(&format!("{scope}:x"))?;
+        filter.condition.as_mut()?.1 = value.into();
+        Some(filter)
+    }
+
+    /// Every document of the index, with a mandatory list of visible fields.
+    fn view(index: &str, list: &str) -> Option<Self> {
+        valid_index(index)
+            .then(|| Self {
+                index: index.into(),
+                condition: None,
+                visible: None,
+            })?
+            .show(list)
     }
 
     /// Limit the grant to a comma-separated list of 1 to 32 distinct fields.
@@ -179,7 +211,10 @@ impl Filter {
         if !self.within(&asked, request.get("sort")) {
             return None;
         }
-        let term = json!({"term": {(self.field.as_str()): self.value}});
+        let term = self
+            .condition
+            .as_ref()
+            .map(|(field, value)| json!({"term": {(field.as_str()): value}}));
         // The parser accepts one flat boolean query, so the condition joins
         // the caller's own filters instead of wrapping them.
         let query = match asked
@@ -191,7 +226,10 @@ impl Filter {
                 if !plain_clause(&asked) {
                     return None;
                 }
-                json!({"bool": {"must": [asked], "filter": [term]}})
+                match term {
+                    Some(term) => json!({"bool": {"must": [asked], "filter": [term]}}),
+                    None => asked,
+                }
             }
             Some(Value::Object(groups)) => {
                 let mut groups = groups.clone();
@@ -221,8 +259,10 @@ impl Filter {
                 {
                     groups.insert("minimum_should_match".into(), json!(1));
                 }
-                filter.push(term);
-                groups.insert("filter".into(), Value::Array(filter));
+                if let Some(term) = term {
+                    filter.push(term);
+                    groups.insert("filter".into(), Value::Array(filter));
+                }
                 json!({"bool": groups})
             }
             Some(_) => return None,
@@ -347,7 +387,7 @@ impl Access {
         };
         let text = read_private_file(path)?;
         let mut keys: Vec<Key> = Vec::new();
-        const INVALID: &str = "invalid auth file, expected unique 64-character lowercase hex tokens followed by admin, monitor, source:INDEX:ID:FIELDS, filter:INDEX:FIELD:VALUE with optional fields:LIST or read:INDEX / write:INDEX grants and an optional unique name:LABEL";
+        const INVALID: &str = "invalid auth file, expected unique 64-character lowercase hex tokens followed by admin, monitor, source:INDEX:ID:FIELDS, filter:INDEX:FIELD:VALUE with optional fields:LIST, view:INDEX with fields:LIST or read:INDEX / write:INDEX grants and an optional unique name:LABEL";
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let mut fields = line.split_ascii_whitespace();
             let token: [u8; 64] = fields
@@ -401,6 +441,13 @@ impl Access {
                     }
                     Role::Filtered(filter)
                 }
+                value if value.starts_with("view:") => {
+                    let list = fields.next().and_then(|list| list.strip_prefix("fields:"));
+                    if fields.next().is_some() {
+                        return Err(INVALID);
+                    }
+                    Role::Filtered(Filter::view(&value[5..], list.ok_or(INVALID)?).ok_or(INVALID)?)
+                }
                 value if value.starts_with("source:") => {
                     if fields.next().is_some() {
                         return Err(INVALID);
@@ -450,13 +497,22 @@ impl Access {
         Self(self.0, Some(trail), self.2)
     }
 
+    /// The private key that signs the trail, with the rules of an auth file.
+    pub fn audit_signer(path: &Path) -> Result<trail::Signer, &'static str> {
+        trail::Signer::parse(&read_private_file(path).map_err(
+            |_| "audit key must be a readable regular file with mode 0600, see --create-audit-key",
+        )?)
+    }
+
     /// Also accept tokens from an external identity provider. Without an
     /// auth file this turns authentication on with provider tokens only.
     pub fn with_identity_file(self, path: &Path) -> Result<Self, &'static str> {
-        const INVALID: &str = "invalid identity file, expected issuer, audience, an optional claim, 1 to 16 public ES256 or RS256 keys with unique kid and 1 to 64 roles mapping a group to admin, monitor or read:INDEX / write:INDEX grants";
+        const INVALID: &str = "invalid identity file, expected issuer, audience, an optional claim, 1 to 16 public ES256 or RS256 keys with unique kid and 1 to 64 roles mapping a group to admin, monitor, read:INDEX / write:INDEX grants, view:INDEX fields:LIST or filter:INDEX:FIELD:VALUE with optional fields:LIST, where VALUE may be ${CLAIM}";
         let text = read_private_file(path)?;
-        let provider = identity::Provider::parse(&text, |fields| provider_role(fields).is_some())
-            .ok_or(INVALID)?;
+        let provider = identity::Provider::parse(&text, |fields| {
+            provider_role(fields, |_| Some("x".into())).is_some()
+        })
+        .ok_or(INVALID)?;
         Ok(Self(
             Some(self.0.unwrap_or_default()),
             self.1,
@@ -520,6 +576,9 @@ impl Role {
         match self {
             Self::Admin => "admin",
             Self::Monitor => "monitor",
+            Self::Filtered(Filter {
+                condition: None, ..
+            }) => "view",
             Self::Filtered(_) => "filter",
             Self::Source(_) => "source",
             Self::Scoped { .. } => "scoped",
@@ -565,7 +624,8 @@ impl Role {
         }
         let grants = match (method, route) {
             (&Method::GET, (Some("_mapping"), Some("field"), Some(_)))
-            | (&Method::GET | &Method::POST, (Some("_field_caps"), None, None)) => read,
+            | (&Method::GET | &Method::POST, (Some("_field_caps"), None, None))
+            | (&Method::GET | &Method::POST, (Some("_validate"), Some("query"), None)) => read,
             (
                 &Method::GET | &Method::HEAD,
                 (None | Some("_mapping" | "_mappings" | "_settings"), None, None),
@@ -589,12 +649,29 @@ impl Role {
     }
 }
 
-/// The grants an identity provider group can map to.
-fn provider_role(fields: &[&str]) -> Option<Role> {
+/// The grants an identity provider group can map to. `claim` looks up one
+/// string of the verified token.
+fn provider_role(fields: &[&str], claim: impl Fn(&str) -> Option<String>) -> Option<Role> {
     match fields {
         ["admin"] => Some(Role::Admin),
         ["monitor"] => Some(Role::Monitor),
         [] => None,
+        [grant, list @ ..] if grant.starts_with("filter:") => {
+            let grant = &grant[7..];
+            let filter = match Filter::template(grant) {
+                Some((scope, name)) => Filter::bind(scope, &claim(name)?)?,
+                None => Filter::parse(grant)?,
+            };
+            Some(Role::Filtered(match list {
+                [] => filter,
+                [list] => filter.show(list.strip_prefix("fields:")?)?,
+                _ => return None,
+            }))
+        }
+        [grant, list] if grant.starts_with("view:") => Some(Role::Filtered(Filter::view(
+            &grant[5..],
+            list.strip_prefix("fields:")?,
+        )?)),
         _ => {
             let (mut read, mut write) = (vec![], vec![]);
             for grant in fields {
@@ -611,6 +688,40 @@ fn provider_role(fields: &[&str]) -> Option<Role> {
             Some(Role::Scoped { read, write })
         }
     }
+}
+
+/// Index grants of several groups add up. A filter or view stands alone:
+/// joined with any other grant it is ambiguous and refused.
+fn granted(identity: &identity::Identity) -> Option<Role> {
+    let claim = |name: &str| identity.claim(name);
+    let mut distinct: Vec<&Vec<String>> = Vec::new();
+    for grants in &identity.grants {
+        if grants.iter().any(|field| field == "admin") {
+            return Some(Role::Admin);
+        }
+        if !distinct.contains(&grants) {
+            distinct.push(grants);
+        }
+    }
+    if let [only] = distinct.as_slice() {
+        let fields: Vec<&str> = only.iter().map(String::as_str).collect();
+        return provider_role(&fields, claim);
+    }
+    // Only plain index grants may be joined.
+    let mut fields: Vec<&str> = distinct
+        .iter()
+        .flat_map(|g| g.iter())
+        .map(String::as_str)
+        .collect();
+    if fields
+        .iter()
+        .any(|field| !field.starts_with("read:") && !field.starts_with("write:"))
+    {
+        return None;
+    }
+    fields.sort_unstable();
+    fields.dedup();
+    provider_role(&fields, claim)
 }
 
 /// A bearer value that is not an auth file token: a provider token.
@@ -797,15 +908,7 @@ async fn authorize_request(
             (Some(found), _, _) => Some(found),
             (None, Some(provider), Some(token)) => match provider.verify(token) {
                 Ok(identity) => {
-                    let mut fields: Vec<&str> =
-                        identity.grants.iter().map(String::as_str).collect();
-                    fields.sort_unstable();
-                    fields.dedup();
-                    let role = if fields.contains(&"admin") {
-                        Some(Role::Admin)
-                    } else {
-                        provider_role(&fields)
-                    };
+                    let role = granted(&identity);
                     let Some(role) = role else {
                         return StatusCode::FORBIDDEN.into_response();
                     };
@@ -969,7 +1072,7 @@ mod filter_tests {
         }
         let filter = Filter::parse("tickets:owner.team:it-west:1")
             .unwrap_or_else(|| Filter::parse("tickets:owner.team:it-west").expect("valid grant"));
-        assert_eq!(filter.value, "it-west");
+        assert_eq!(filter.condition.as_ref().unwrap().1, "it-west");
         assert!(Filter::parse("tickets:team:a:b").is_none());
         let search = filter.route(&Method::POST, "/tickets/_search").unwrap();
         let count = filter.route(&Method::GET, "/tickets/_count").unwrap();

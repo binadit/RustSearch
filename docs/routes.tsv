@@ -382,7 +382,7 @@ GET /_template	indices.get_template.0	1.0	unverified	-
 GET /_template/{name}	indices.get_template.1	1.0	unverified	-
 GET /_tier/all	indices.list_tier_status.0	3.7	unverified	-
 GET /_upgrade	indices.get_upgrade.0	1.0	unverified	-
-GET /_validate/query	indices.validate_query.0	1.0	unverified	-
+GET /_validate/query	indices.validate_query.0	1.0	partial	benchmarks/validate-query.mjs
 GET /_wlm/query_group	wlm.get_query_group.0	2.17	unverified	-
 GET /_wlm/query_group/{name}	wlm.get_query_group.1	2.17	unverified	-
 GET /_wlm/stats	wlm.stats.0	2.18	unverified	-
@@ -430,7 +430,7 @@ GET /{index}/_termvectors	termvectors.0	1.0	unverified	-
 GET /{index}/_termvectors/{id}	termvectors.2	1.0	unverified	-
 GET /{index}/_tier	indices.get_tier_status.0	3.7	unverified	-
 GET /{index}/_upgrade	indices.get_upgrade.1	1.0	unverified	-
-GET /{index}/_validate/query	indices.validate_query.2	1.0	unverified	-
+GET /{index}/_validate/query	indices.validate_query.2	1.0	partial	benchmarks/validate-query.mjs
 GET /{index}/ingestion/_state	ingestion.get_state.0	3.1	unverified	-
 HEAD /	ping.0	1.0	partial	benchmarks/parity.mjs
 HEAD /_alias/{name}	indices.exists_alias.0	1.0	partial	benchmarks/aliases.mjs
@@ -637,7 +637,7 @@ POST /_template/{name}	indices.put_template.0	1.0	unverified	-
 POST /_tier/_cancel/{index}	indices.tier_cancel.0	3.7	unverified	-
 POST /_update_by_query/{task_id}/_rethrottle	update_by_query_rethrottle.0	1.0	unverified	-
 POST /_upgrade	indices.upgrade.0	1.0	unverified	-
-POST /_validate/query	indices.validate_query.1	1.0	unverified	-
+POST /_validate/query	indices.validate_query.1	1.0	partial	benchmarks/validate-query.mjs
 POST /views	views.create.0	3.0	unverified	-
 POST /views/{view_name}/_search	views.search.1	3.0	unverified	-
 POST /{alias}/_rollover	indices.rollover.0	1.0	partial	benchmarks/rollover.mjs
@@ -683,7 +683,7 @@ POST /{index}/_tier/warm	indices.tier_warm.0	2.16	unverified	-
 POST /{index}/_update/{id}	update.0	1.0	partial	benchmarks/client.cjs
 POST /{index}/_update_by_query	update_by_query.0	1.0	partial	benchmarks/document-reference.mjs
 POST /{index}/_upgrade	indices.upgrade.1	1.0	unverified	-
-POST /{index}/_validate/query	indices.validate_query.3	1.0	unverified	-
+POST /{index}/_validate/query	indices.validate_query.3	1.0	partial	benchmarks/validate-query.mjs
 POST /{index}/ingestion/_pause	ingestion.pause.0	3.1	unverified	-
 POST /{index}/ingestion/_resume	ingestion.resume.0	3.1	unverified	-
 PUT /_alias	indices.put_alias.0	1.0	unverified	-

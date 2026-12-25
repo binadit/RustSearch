@@ -29,7 +29,7 @@ Each line is an eight-digit checksum, a space and one JSON object.
 | seq | Counts from 1 without gaps. |
 | event | start, request, response or denied. |
 | caller | The grant's name, or `line-N` for the Nth grant of the auth file. For a token of an [identity provider](identity.md), `idp:` followed by the matched groups joined with `+`. null without a valid token. |
-| role | admin, monitor, scoped, filter or source. null without a valid token. |
+| role | admin, monitor, scoped, filter, view or source. null without a valid token. |
 | method | GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS or OTHER. |
 | index | The first path segment when it is one canonical index name. Otherwise null. |
 | action | The route keyword such as `_search`, `_doc` or `_cat`. Otherwise null. |
@@ -66,6 +66,29 @@ does nothing. A request that already ran returns HTTP 500 with type
 later request returns `audit_unavailable` until the operator fixes the
 storage and restarts the CLI.
 
+## Sign the trail
+
+The checksums detect damage. They do not stop someone who can write the file and recomputes them. With a key every record also carries an Ed25519 signature.
+
+```sh
+rustsearch --create-audit-key ./audit.key
+rustsearch --data ./data --auth-file ./keys --audit-file ./signed.log --audit-key ./audit.key
+```
+
+The first command creates a new file with mode 0600 and prints the public key. It never replaces a file. Keep the public key where the trail is reviewed. It verifies a trail and cannot write one.
+
+- Each line ends with a space and 128 hex characters. The signature covers the record, its checksum and the previous signature, so records of another trail or another moment do not fit.
+- A trail is signed from its first record to its last. The server refuses to continue a signed file without its key, with another key, or an unsigned file with a key. Start a new file to begin signing or to change the key.
+- The key is read once at start and needs the same private file mode as the auth file.
+
+```sh
+rustsearch --verify-audit ./signed.log --audit-public-key HEX --audit-checkpoint SEQ:SIGNATURE
+```
+
+`checkpoint` in the output is the number and signature of the last record. Store it on another machine after each review and pass it next time. Verification then fails when records up to that point were removed or the whole file was replaced by an older one. Without a checkpoint, removed records at the end go unnoticed.
+
+A signature proves that the holder of the key wrote the record. Someone who controls the server account can read the key and sign false records from then on. Records before the last stored checkpoint stay protected.
+
 ## Verify the file
 
 ```sh
@@ -73,7 +96,7 @@ rustsearch --verify-audit ./audit.log
 ```
 
 The command reads the file offline and prints the number of records, the
-last seq and the number of torn lines. It exits nonzero when a checksum,
+last seq, the number of torn lines, the bytes of an unfinished last line, whether signatures are `none`, `unchecked` or `valid`, and a checkpoint for a signed file. It exits nonzero when a checksum,
 a sequence number or the line structure does not fit. Each checksum
 covers the previous one, so an edited, removed, inserted or reordered
 record is detected.
@@ -102,7 +125,12 @@ disposable loopback servers with fresh tokens and synthetic data.
   record, a torn line in the middle and foreign text. The damaged file
   is left unchanged.
 
-Seven deliberate defects in the implementation each make the probe or
+- In a signed trail, a hidden refusal, a changed caller and stripped
+  signatures pass the recomputed checksums and fail with the public key.
+  A trail cut back to its first records fails with a checkpoint. The
+  server does not continue a signed file without its key.
+
+Ten deliberate defects in the implementation each make the probe or
 the unit tests fail. Run
 `cargo test --locked -p rustsearch-server --bin rustsearch trail::` for
 a failing device and the verification rules.
@@ -111,8 +139,12 @@ a failing device and the verification rules.
 
 - The checksum chain detects accidental damage and simple edits. It is
   not a signature. Someone who can write the file can recompute it, and
-  removing complete records from the end is not detected. Forward
-  records to separate storage when that matters.
+  removing complete records from the end is not detected. Sign the trail
+  and keep checkpoints elsewhere when that matters.
+- Records are not sent to another machine. Losing the disk loses the
+  trail.
+- A start with a key checks every signature in the file first. Start a
+  new file from time to time.
 - Synchronization uses the operating system's file sync on one local
   disk. Power loss has not been tested.
 - Each request waits for two synchronized writes. In 300 sequential
@@ -125,5 +157,4 @@ a failing device and the verification rules.
   index and not which document.
 - Members of a [local write group](cluster.md) each keep their own file.
   The embedded router and the MCP adapter record nothing.
-- No external identity provider, client certificates or native TLS. A
-  caller is whoever holds the token.
+- No client certificates. A caller is whoever holds the token.

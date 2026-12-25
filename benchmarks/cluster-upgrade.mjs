@@ -86,10 +86,13 @@ async function kill(node) {
 }
 
 async function call(node, method, path, body) {
+  // Outside the try, so that the overall deadline ends the run instead of
+  // looking like a member that does not answer.
+  const limit = remaining(15000);
   try {
     const response = await fetch(`http://127.0.0.1:${node.http}${path}`, {
       method, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'error',
-      signal: AbortSignal.timeout(remaining(15000)), headers: {'content-type': 'application/json'}
+      signal: AbortSignal.timeout(limit), headers: {'content-type': 'application/json'}
     });
     const text = await response.text();
     return {status: response.status, body: text ? JSON.parse(text) : null};

@@ -157,8 +157,9 @@ Limits that remain:
   matters.
 - Response time and the 400 error for an invalid query are the same as
   for any reader and are not hidden.
-- One exact value per token. No ranges, lists, templates per user or
-  external identity provider. The grant does not configure the
+- One exact value per token. No ranges or lists. With an
+  [identity provider](identity.md#give-every-person-or-tenant-their-own-documents)
+  the value can come from a claim of the token. The grant does not configure the
   embedded API, the MCP adapter or the OpenSearch Security plugin.
 - A document whose field changes moves between tokens at the next
   refresh. Revoke a token by removing it and restarting, as above.
@@ -198,7 +199,19 @@ the five documents of its team with exactly the three listed fields,
 finds them through listed fields only and is refused 17 requests that
 name a hidden field in a query, a sort, an aggregation or a highlight.
 None of its responses contains a hidden value. Nine deliberate defects in
-the list each make this check or its unit test fail.
+the list each make this check or its unit test fail. A token with a view
+grant gets all 14 documents with those three fields and is refused 20
+requests for hidden fields, other routes and the other index.
+
+### Show only selected fields of every document
+
+A view grant shows all documents of one physical index with the listed fields only. The list is mandatory.
+
+```text
+view:tickets fields:subject,opened,owner.name
+```
+
+It allows the same two routes as a filter grant, `/tickets/_search` and `/tickets/_count`, with the same limits on queries, sorts and options and the same null scores. The rules for the list are those above. There is no condition on documents, so the token sees how many documents match and all their IDs. Use one grant per token.
 
 What a list does not hide:
 

@@ -1,7 +1,7 @@
 //! Replicated writes for a group of local server processes on Unix.
 //! Every member keeps a full copy. A write is applied, on every member and
 //! in one order, only after a majority made it durable in the consensus log.
-//! Peers talk over loopback TCP with a shared secret. There is no TLS.
+//! Peers talk over loopback TCP with a shared secret and optional mutual TLS.
 use crate::{
     ApiError, Catalog, Changes, Entry, Result,
     consensus::{self, Hard, Message, Node, NodeId, Position, store::Store},
@@ -51,6 +51,7 @@ const IDENTITY: &str = ".cluster-identity";
 const RETAIN: u64 = 4096;
 
 mod snapshot;
+mod wire;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,6 +70,16 @@ struct File {
     members: Vec<Member>,
     retain: Option<u64>,
     join: Option<bool>,
+    tls: Option<TlsFiles>,
+}
+
+/// Paths, relative to the cluster file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TlsFiles {
+    cert: PathBuf,
+    key: PathBuf,
+    ca: PathBuf,
 }
 
 pub struct Config {
@@ -82,6 +93,8 @@ pub struct Config {
     join: bool,
     // Read from the data directory, 32 hexadecimal digits.
     identity: String,
+    tls: Option<wire::Tls>,
+    https: bool,
 }
 
 /// The voting members and the highest identity ever given out. An identity
@@ -266,15 +279,31 @@ impl Config {
                     .into(),
             );
         }
+        let base = path.parent().unwrap_or(Path::new("."));
+        let tls = file
+            .tls
+            .map(|tls| {
+                let [cert, key, ca] = [tls.cert, tls.key, tls.ca].map(|path| base.join(path));
+                wire::Tls::load(&cert, &key, &ca, group, file.id)
+            })
+            .transpose()?;
         Ok(Self {
             group,
+            tls,
             id: file.id,
             secret: file.secret.into_bytes(),
             members: file.members,
             retain: file.retain.unwrap_or(RETAIN),
             join: file.join == Some(true),
             identity: String::new(),
+            https: false,
         })
+    }
+
+    /// Clients reach every member of the group over HTTPS.
+    pub(crate) fn over_https(mut self) -> Self {
+        self.https = true;
+        self
     }
 }
 
@@ -414,6 +443,8 @@ pub(crate) enum Change {
 
 pub(crate) struct Handle {
     id: NodeId,
+    /// How clients reach the members, for the addresses this member names.
+    scheme: &'static str,
     events: mpsc::SyncSender<Event>,
     shared: Mutex<Shared>,
     /// Document writes share this lock. Index creation and deletion take it
@@ -495,13 +526,16 @@ impl Binding {
 }
 
 impl Handle {
-    fn hint(shared: &Shared) -> String {
-        shared
-            .leader
-            .and_then(|id| shared.roster.find(id))
-            .map_or("no leader is known yet".into(), |member| {
-                format!("send writes to the leader at http://{}", member.http)
-            })
+    fn hint(&self, shared: &Shared) -> String {
+        shared.leader.and_then(|id| shared.roster.find(id)).map_or(
+            "no leader is known yet".into(),
+            |member| {
+                format!(
+                    "send writes to the leader at {}://{}",
+                    self.scheme, member.http
+                )
+            },
+        )
     }
 
     /// Admit a write to this index only on a leader with nothing unresolved
@@ -515,7 +549,7 @@ impl Handle {
             ));
         }
         if !shared.leading {
-            return Err(unavailable("cluster_not_leader", Self::hint(&shared)));
+            return Err(unavailable("cluster_not_leader", self.hint(&shared)));
         }
         if shared.pending.contains_key(index) || shared.pending.contains_key("") {
             return Err(unavailable(
@@ -585,7 +619,7 @@ impl Handle {
                 ));
             }
             if !shared.leading {
-                return Err(unavailable("cluster_not_leader", Self::hint(&shared)));
+                return Err(unavailable("cluster_not_leader", self.hint(&shared)));
             }
             let mut wanted = shared.roster.clone();
             // Seats follow the log on every member, not this request.
@@ -638,7 +672,7 @@ impl Handle {
             .members
             .iter()
             .map(|member| {
-                serde_json::json!({"id": member.id, "http": format!("http://{}", member.http),
+                serde_json::json!({"id": member.id, "http": format!("{}://{}", self.scheme, member.http),
                 "seated": shared.roster.seats.contains_key(&member.id)})
             })
             .collect();
@@ -651,7 +685,7 @@ impl Handle {
             "role": if shared.leading { "leader" } else { "member" },
             "member": self.id,
             "term": shared.term,
-            "leader": leader.map(|address| format!("http://{address}")),
+            "leader": leader.map(|address| format!("{}://{address}", self.scheme)),
             "commit": shared.commit,
             "applied": shared.applied,
             "last": shared.last,
@@ -794,6 +828,7 @@ pub(crate) fn prepare(
     let (events, inbox) = mpsc::sync_channel(4096);
     let handle = Arc::new(Handle {
         id: config.id,
+        scheme: if config.https { "https" } else { "http" },
         events,
         shared: Mutex::new(Shared {
             term: hard.term,
@@ -890,12 +925,7 @@ async fn dial(
     mut queue: tokio::sync::mpsc::Receiver<Vec<u8>>,
 ) {
     loop {
-        let connected = tokio::time::timeout(
-            Duration::from_secs(1),
-            tokio::net::TcpStream::connect(member.peer),
-        )
-        .await;
-        let Ok(Ok(mut stream)) = connected else {
+        let Ok(mut stream) = wire::Wire::dial(config.tls.as_ref(), member).await else {
             tokio::time::sleep(Duration::from_millis(200)).await;
             // Election messages go stale quickly. Do not replay a backlog.
             while queue.try_recv().is_ok() {}
@@ -904,7 +934,6 @@ async fn dial(
             }
             continue;
         };
-        let _ = stream.set_nodelay(true);
         // Dialing a loopback port nobody listens on can connect a socket to
         // itself. Require the answer only the intended member gives.
         let mut answer = [0; 5];
@@ -912,6 +941,7 @@ async fn dial(
             .write_all(&hello(&config, member.id, MESSAGES))
             .await
             .is_ok()
+            && stream.flush().await.is_ok()
             && matches!(
                 tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut answer)).await,
                 Ok(Ok(_))
@@ -927,7 +957,10 @@ async fn dial(
         }
         while let Some(frame) = queue.recv().await {
             let length = (frame.len() as u32).to_be_bytes();
-            if stream.write_all(&length).await.is_err() || stream.write_all(&frame).await.is_err() {
+            if stream.write_all(&length).await.is_err()
+                || stream.write_all(&frame).await.is_err()
+                || stream.flush().await.is_err()
+            {
                 break;
             }
         }
@@ -967,12 +1000,15 @@ async fn accept(
 
 async fn receive(
     config: Arc<Config>,
-    mut stream: tokio::net::TcpStream,
+    stream: tokio::net::TcpStream,
     handle: Weak<Handle>,
     dir: PathBuf,
     receiving: Arc<std::sync::atomic::AtomicBool>,
 ) {
     use subtle::ConstantTimeEq;
+    let Ok(mut stream) = wire::Wire::accept(config.tls.as_ref(), stream).await else {
+        return;
+    };
     let expected = hello(&config, config.id, MESSAGES);
     let mut greeting = vec![0; expected.len()];
     let read = tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut greeting));
@@ -993,7 +1029,11 @@ async fn receive(
     // Who belongs to the group changes with its log. The secret admits a
     // sender, and the log decides what its messages are worth.
     let known = from != 0 && from != config.id;
-    if !bool::from(greeting.ct_eq(&expected)) || !known || !identity(&presented) {
+    if !bool::from(greeting.ct_eq(&expected))
+        || !known
+        || !identity(&presented)
+        || !stream.proves(config.tls.as_ref(), from)
+    {
         return;
     }
     // A member is the directory the group first heard under its number. A
@@ -1024,14 +1064,14 @@ async fn receive(
         shared.seen.insert(from, presented);
         handle.events.clone()
     };
-    if stream.write_all(&welcome(config.id)).await.is_err() {
+    if stream.write_all(&welcome(config.id)).await.is_err() || stream.flush().await.is_err() {
         return;
     }
     if transfer {
         if receiving.swap(true, Ordering::AcqRel) {
             return;
         }
-        if let Ok(stream) = stream.into_std() {
+        if let Ok(stream) = stream.into_blocking() {
             let _ = tokio::task::spawn_blocking(move || {
                 let _ = snapshot::receive(stream, from, &dir, &events);
             })

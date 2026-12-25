@@ -16,8 +16,8 @@ use tantivy::collector::sort_key::{SortBySimilarityScore, SortByStaticFastValue,
 use tantivy::query::Explanation as ScoreTree;
 
 use super::{
-    Boolean, Clause, Error, Explanation, FacetCounts, FieldType, Index, Result, Search,
-    SearchResult, cancel::Cancellation, date,
+    Boolean, Clause, DistinctValues, Error, Explanation, FacetCounts, FieldType, Index, Result,
+    Search, SearchResult, cancel::Cancellation, date,
 };
 
 fn exact(field: Field, kind: FieldType, value: &Value) -> Result<Term> {
@@ -593,6 +593,15 @@ impl Index {
         }))
     }
 
+    /// Compile the query clauses against the current snapshot and mapping
+    /// without scoring or collecting a document.
+    pub fn check_query(&self, request: &Search, cancelled: &dyn Fn() -> bool) -> Result<()> {
+        let cancel = Cancellation(Some(cancelled));
+        cancel.check()?;
+        self.compile_query(request, &self.reader.searcher(), cancel)?;
+        Ok(())
+    }
+
     pub fn search(&self, request: &Search) -> Result<SearchResult> {
         self.run_search(request, Cancellation::default(), false)
     }
@@ -651,6 +660,11 @@ impl Index {
                 .checked_sub(filter.metrics.len())
                 .ok_or_else(|| Error::Invalid("at most 16 child metrics across filters".into()))?;
         }
+        if request.distinct_values && request.cardinality.is_none() {
+            return Err(Error::Invalid(
+                "distinct_values requires cardinality".into(),
+            ));
+        }
         if let Some(key) = &request.cardinality {
             if request.distinct_by.is_some() {
                 return Err(Error::Invalid(
@@ -690,7 +704,7 @@ impl Index {
         } else {
             self.offset_page(request, &searcher, &query, cancel)?
         };
-        let (facets, variant_facets, metrics) =
+        let (facets, variant_facets, distinct_values, metrics) =
             self.aggregate(request, &searcher, &query, total, cancel)?;
         cancel.check()?;
         Ok(SearchResult {
@@ -698,6 +712,7 @@ impl Index {
             total,
             facets,
             variant_facets,
+            distinct_values,
             metrics,
         })
     }
@@ -794,7 +809,12 @@ impl Index {
         query: &dyn Query,
         total: usize,
         cancel: Cancellation<'_>,
-    ) -> Result<(FacetCounts, FacetCounts, BTreeMap<String, Value>)> {
+    ) -> Result<(
+        FacetCounts,
+        FacetCounts,
+        DistinctValues,
+        BTreeMap<String, Value>,
+    )> {
         if request.facets.is_empty()
             && request.metrics.is_empty()
             && request.filter_aggregations.is_empty()
@@ -813,6 +833,7 @@ impl Index {
         let grouped = request.distinct_by.is_some() || request.cardinality.is_some();
         let mut variants = DistinctCounts::default();
         let mut groups = DistinctCounts::default();
+        let mut listed = DistinctValues::new();
         let mut bytes_remaining = 64_000_000usize;
         let mut addresses: Vec<_> = cancel
             .collect(searcher, query, &DocSetCollector)?
@@ -827,12 +848,14 @@ impl Index {
             return Ok((
                 BTreeMap::new(),
                 BTreeMap::new(),
+                BTreeMap::new(),
                 BTreeMap::from([(group.name.clone(), result)]),
             ));
         }
         if let Some(page) = &request.composite {
             let result = page.collect(searcher, &addresses, &mut bytes_remaining, cancel)?;
             return Ok((
+                BTreeMap::new(),
                 BTreeMap::new(),
                 BTreeMap::new(),
                 BTreeMap::from([(page.name.clone(), result)]),
@@ -857,7 +880,7 @@ impl Index {
             metrics.insert(name.clone(), result);
         }
         if request.facets.is_empty() {
-            return Ok((BTreeMap::new(), BTreeMap::new(), metrics));
+            return Ok((BTreeMap::new(), BTreeMap::new(), BTreeMap::new(), metrics));
         }
         let mut work = 0usize;
         for addr in addresses {
@@ -924,6 +947,14 @@ impl Index {
                     record(&mut variants, &hit.id)?;
                     for key in &keys {
                         record(&mut groups, key)?;
+                        if request.distinct_values {
+                            listed
+                                .entry(field.clone())
+                                .or_default()
+                                .entry(label.to_owned())
+                                .or_default()
+                                .insert((*key).to_owned());
+                        }
                     }
                 }
             }
@@ -934,7 +965,7 @@ impl Index {
             raw.entry(field.clone()).or_default();
         }
         if !grouped {
-            return Ok((raw, BTreeMap::new(), metrics));
+            return Ok((raw, BTreeMap::new(), BTreeMap::new(), metrics));
         }
         let mut distinct = groups.counts();
         for (field, buckets) in &raw {
@@ -947,7 +978,7 @@ impl Index {
                 counts.entry(label.clone()).or_default();
             }
         }
-        Ok((distinct, raw, metrics))
+        Ok((distinct, raw, listed, metrics))
     }
 }
 

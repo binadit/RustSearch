@@ -11,9 +11,9 @@ use tokio::{
     sync::{Semaphore, mpsc},
 };
 use tokio_rustls::{
-    TlsAcceptor,
+    TlsAcceptor, TlsConnector,
     rustls::{
-        ServerConfig,
+        ClientConfig, RootCertStore, ServerConfig,
         crypto::ring::default_provider,
         pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
     },
@@ -40,6 +40,24 @@ pub fn load(cert: &Path, key: &Path) -> Result<TlsAcceptor, Box<dyn Error>> {
         .with_single_cert(chain, key)
         .map_err(|e| format!("TLS key and certificate do not match: {e}"))?;
     Ok(TlsAcceptor::from(Arc::new(config)))
+}
+
+/// Connect only to servers with a certificate of this PEM authority.
+pub fn trust(authority: &Path) -> Result<TlsConnector, Box<dyn Error + Send + Sync>> {
+    let mut roots = RootCertStore::empty();
+    for cert in CertificateDer::pem_file_iter(authority)
+        .map_err(|e| format!("cannot read the TLS authority: {e}"))?
+    {
+        roots.add(cert.map_err(|e| format!("invalid TLS authority: {e}"))?)?;
+    }
+    if roots.is_empty() {
+        return Err("the TLS authority file holds no certificate".into());
+    }
+    let config = ClientConfig::builder_with_provider(Arc::new(default_provider()))
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(TlsConnector::from(Arc::new(config)))
 }
 
 /// A listener for `axum::serve` that yields only completed TLS sessions.

@@ -271,6 +271,7 @@ impl Index {
             total,
             facets: BTreeMap::new(),
             variant_facets: BTreeMap::new(),
+            distinct_values: BTreeMap::new(),
             metrics: BTreeMap::new(),
         })
     }

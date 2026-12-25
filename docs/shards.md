@@ -4,7 +4,7 @@ RustSearch is designed as an alternative to OpenSearch for local full-text searc
 
 `--route FILE` starts a router. Behind it stand several [local write groups](cluster.md). Each group holds one shard of every index. The router sends a document to the shard that its ID names and merges searches, counts and reads of known IDs from all shards.
 
-This is an experimental building block for loopback tests. The number of shards is fixed when the first document is written. A change takes a copy while writes are stopped. There is no online rebalancing, no TLS and no test across hosts. Do not use it for data you cannot rebuild.
+This is an experimental building block for loopback tests. The number of shards is fixed when the first document is written. A change takes a copy while writes are stopped. There is no online rebalancing and no test across hosts. Do not use it for data you cannot rebuild.
 
 ## Start a router
 
@@ -22,8 +22,9 @@ rustsearch --route route.txt --bind 127.0.0.1:19200
 
 - A file names 1 to 64 shards, numbered from 0 without gaps, each with 1 to 7 members.
 - Every address is a distinct loopback address with a fixed port.
-- `--route` takes only `--bind`. A router has no data directory and no auth file.
+- `--route` takes only `--bind`, `--tls-cert` and `--tls-key`. A router has no data directory and no auth file.
 - The file is read once at start. Restart the router after a member was [replaced](cluster.md#replace-a-lost-member).
+- A line `tls-ca FILE` makes the router use [HTTPS to all members](tls.md#a-write-group-and-its-router).
 - Several routers can serve the same shards. They share nothing.
 
 The router keeps no documents, no credentials and no log. It passes the caller's `Authorization` header to the members, and the members decide. Give every member of every shard the same auth file. `GET /` and `GET /healthz` on the router answer without a token and name only the number of shards and members.
@@ -50,6 +51,7 @@ A write without an ID (`POST /{index}/_doc`) receives its ID from the router, wh
 | `POST /{index}/_mget` | Accepts `ids`. Asks each shard for its own IDs and answers in request order. |
 | `POST /{index}/_refresh` | Sends the request to every shard. |
 | `POST /{index}/_delete_by_query` | Sends the request to every shard and adds the results. `max_docs` is refused, because it would count per shard. |
+| `POST /{index}/_update_by_query` | As above. One shard can refuse a [script](update-by-query.md#script) that another applied. |
 
 Every other route answers 404 or 400 on the router. That includes point in time, scroll, multi-search, explain, aliases, templates and all global routes. Ask a member of one shard directly when a per-shard answer is what you need, and never read a router's refusal as an empty result.
 
@@ -68,11 +70,12 @@ Request bodies are limited to 8 MiB. A request with `Content-Encoding` is refuse
 The router merges `terms`, `histogram`, `date_histogram`, `min`, `max`, `sum`, `avg`, `stats` and `value_count`, and `filter` with these metrics as children. The answer is the one a single index gives, not an estimate:
 
 - For `terms` the router asks every shard for up to 10000 buckets, adds the counts and then applies `size`. A shard with more than 10000 different terms makes the request fail with 400. Narrow the query instead.
+- One `cardinality` child under `terms` is exact as well. A value can occur on several shards, so the shards return the values of each bucket and the router counts every value once. Each shard may return up to 16 MiB of bucket keys and values. A larger answer fails with 400. Members older than this feature refuse the request, so upgrade members before routers.
 - For `avg` it asks the shards for the sum and the count.
 - A histogram needs `min_doc_count` of at least 1. The threshold applies to the added counts. Empty buckets are not filled in.
 - Sums of long values are exact. Sums of double values are added per shard first, so the last digits can differ from one index.
 
-`cardinality`, children under `terms`, pipelines, `nested` and `composite` are refused with 400. A member's own limits, such as 100000 matches for aggregations, apply per shard.
+`cardinality` elsewhere, other children under `terms`, pipelines, `nested` and `composite` are refused with 400. A member's own limits, such as 100000 matches for aggregations, apply per shard.
 
 ## Which member answers
 
@@ -123,26 +126,26 @@ Use it only when the missing members cannot return. Stop what is left of them fi
 | --- | --- |
 | 503 `shard_unavailable` | No member of a shard accepted the request. It was not applied on that shard. |
 | 504 `shard_outcome_unknown` | A member received a write and did not answer in time. Read the affected documents before any retry. |
-| 502 `shards_disagree` | Shards gave different answers to one request for all of them, with `shard_statuses` in shard order. Part of it may be applied. |
+| 502 `shards_disagree` | Shards gave different answers to one request for all of them, with `shard_statuses` and the error types in `shard_errors`, both in shard order. Part of it may be applied. |
 | 500 `publication_uncertain` | Passed on from a member. See [the write group](cluster.md#failures). |
 
 - A bulk request answers 200 with one item per action. The items of a shard that failed carry status 503 or 504 and one of the error types above. Items of other shards are applied. Check `errors` and every item.
 - `PUT /{index}` on a set of shards where some already hold the index creates it on the others and compares the mappings of all shards. Equal mappings answer 200, so that a repeat finishes a partial creation. Different mappings answer 502 `shards_disagree`: delete the index through the router and create it again. A repeated `DELETE /{index}` finishes a partial removal in the same way.
-- A write is one shard's write. There is no transaction across shards: a bulk request or a delete by query can succeed on one shard and fail on another.
+- A write is one shard's write. There is no transaction across shards: a bulk request, a delete by query or an update by query can succeed on one shard and fail on another. After any answer but 200 to an update by query, read the documents before you repeat an increment.
 - The router never repeats a write that a member received.
 
 ## Limits
 
 - The number of shards is fixed. A change needs a full copy with stopped writes. There is no split in place, no move of a live shard and no automatic rebalancing.
-- Shards are loopback write groups. The router speaks plain HTTP to loopback addresses only.
+- Shards are loopback write groups. The router speaks to loopback addresses only.
 - After creation the router does not check that all shards still hold the same mapping. Create and change indexes only through the router.
 - The router discovers neither members nor leaders by itself. It learns the leader of a shard from the first write.
-- No distinct counts, pipelines, point in time, scroll, scores from shared statistics, custom routing or cross-shard transactions.
+- No pipelines, `nested` or `composite` aggregations, point in time, scroll, scores from shared statistics, custom routing or cross-shard transactions.
 - The hash was written from the published algorithm and checked against its published test values. Placement was not compared with a running OpenSearch.
 
 ## Evidence
 
-Unit tests check the hash against published values of MurmurHash3, the spread of 20000 IDs over 1 to 64 shards, refused route files, the order of sort values and the merging of aggregations, including exact long sums, shards without values and every refused form.
+Unit tests check the hash against published values of MurmurHash3, the spread of 20000 IDs over 1 to 64 shards, refused route files, the order of sort values and the merging of aggregations, including exact long sums, shards without values, values that occur on several shards and every refused form.
 
 `node benchmarks/shards.mjs target/debug/rustsearch` starts two shards of three members, one router and one unsharded server on fresh loopback data. Every member runs with the same `--auth-file`. It writes the same documents to both sides through single-document routes, generated IDs, updates, upserts, guarded writes, deletes and a bulk request of 300 actions. It then requires:
 

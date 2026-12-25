@@ -9,6 +9,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
+import {crc32} from 'node:zlib';
 
 const [binary, ...extra] = process.argv.slice(2);
 assert.ok(binary && extra.length === 0 && process.platform !== 'win32',
@@ -37,8 +38,8 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 function cli(args) {
   return spawnSync(resolve(binary), args, {encoding: 'utf8', timeout: 30000});
 }
-async function start(file = trail, auth = grants) {
-  const child = spawn(resolve(binary), ['--data', data, '--bind', '127.0.0.1:0', '--auth-file', auth, '--audit-file', file],
+async function start(file = trail, auth = grants, extra = []) {
+  const child = spawn(resolve(binary), ['--data', data, '--bind', '127.0.0.1:0', '--auth-file', auth, '--audit-file', file, ...extra],
     {stdio: ['ignore', 'pipe', 'pipe']});
   children.add(child);
   const stopped = new Promise(done => child.once('close', (code, signal) => {
@@ -167,6 +168,8 @@ try {
     }
   })();
   await delay(1500);
+  // A busy machine needs longer before the kill interrupts a running flood.
+  for (let waited = 0; answered <= 3 && waited < 60000; waited += 50) await delay(50);
   const exit = await server.stop('SIGKILL');
   assert.equal(exit.signal, 'SIGKILL');
   await flood;
@@ -236,8 +239,73 @@ try {
   }
   writeFileSync(trail, pristine);
   verify();
+
+  // 6. A signed trail also detects an attacker who recomputes the checksums.
+  const key = join(root, 'audit.key'), signed = join(root, 'signed.log');
+  const made = cli(['--create-audit-key', key]);
+  assert.equal(made.status, 0, made.stderr);
+  const publicKey = JSON.parse(made.stdout).public_key;
+  assert.match(publicKey, /^[0-9a-f]{64}$/);
+  assert.equal(statSync(key).mode & 0o7777, 0o600);
+  const seed = readFileSync(key, 'utf8').trim();
+  assert.notEqual(cli(['--create-audit-key', key]).status, 0, 'an existing key was replaced');
+  assert.equal(readFileSync(key, 'utf8').trim(), seed);
+  assert.notEqual(cli(['--data', data, '--bind', '127.0.0.1:0', '--auth-file', grants, '--audit-key', key]).status, 0, 'needs --audit-file');
+  const check = (...options) => cli(['--verify-audit', signed, ...options]);
+  const signing = ['--audit-key', key];
+  let checkpoint;
+  for (let round = 0; round < 2; round++) {
+    server = await start(signed, grants, signing);
+    assert.ok(server.port, 'server did not start with a key: ' + server.notes());
+    assert.equal(await server.send(tokens.writer, 'PUT', `/items/_doc/signed-${round}`, {n: round}), 201);
+    assert.equal(await server.send(tokens.reader, 'GET', '/items/_count'), 200);
+    assert.equal(await server.send(tokens.reader, 'DELETE', '/items'), 403);
+    assert.equal((await server.stop()).code, 0);
+    const result = check('--audit-public-key', publicKey, ...(checkpoint ? ['--audit-checkpoint', checkpoint] : []));
+    assert.equal(result.status, 0, result.stderr);
+    const found = JSON.parse(result.stdout);
+    assert.deepEqual([found.records, found.signatures], [6 * (round + 1), 'valid']);
+    checkpoint ??= found.checkpoint;
+  }
+  assert.equal(JSON.parse(check().stdout).signatures, 'unchecked');
+  const honest = readFileSync(signed, 'utf8');
+  assert.ok(!honest.includes(seed));
+  // Rebuild every checksum, as someone with write access to the file can.
+  const rebuild = rows => {
+    let previous = 0;
+    return rows.map(row => {
+      const [, body, rest] = /^[0-9a-f]{8} (\{.*\})(.*)$/.exec(row);
+      const bytes = Buffer.alloc(4);
+      bytes.writeUInt32BE(previous);
+      previous = crc32(body, crc32(bytes));
+      return previous.toString(16).padStart(8, '0') + ' ' + body + rest + '\n';
+    }).join('');
+  };
+  const rows = honest.trim().split('\n');
+  assert.equal(rebuild(rows), honest);
+  const forged = {
+    'hidden refusal': rebuild(rows.map(row => row.replace('"status":403', '"status":200'))),
+    'other caller': rebuild(rows.map(row => row.replace('"caller":"loader"', '"caller":"ops"'))),
+    'stripped signatures': rebuild(rows.map(row => row.replace(/ [0-9a-f]{128}$/, ''))),
+    'first run only': rows.slice(0, 5).join('\n') + '\n'
+  };
+  for (const [name, text] of Object.entries(forged)) {
+    writeFileSync(signed, text);
+    assert.equal(check().status, 0, `${name} should pass the checksum`);
+    const cut = name === 'first run only';
+    assert.equal(check('--audit-public-key', publicKey).status === 0, cut, name);
+    assert.notEqual(check('--audit-public-key', publicKey, '--audit-checkpoint', checkpoint).status, 0, name);
+    if (!cut) assert.equal((await start(signed, grants, signing)).port, undefined, `started on a trail with ${name}`);
+  }
+  // A trail is continued only the way it began.
+  writeFileSync(signed, honest);
+  assert.equal((await start(signed)).port, undefined, 'continued a signed trail without the key');
+  assert.equal((await start(trail, grants, signing)).port, undefined, 'signed an unsigned trail halfway');
+  chmodSync(key, 0o644);
+  assert.equal((await start(signed, grants, signing)).port, undefined, 'accepted a readable key');
+  assert.equal(readFileSync(signed, 'utf8'), honest);
   console.log(`Audit trail passed: ${all.length} chained records, ${answered} writes answered before SIGKILL all recorded, ` +
-    `${opened.size} interrupted requests without a response record, ${Object.keys(damages).length} kinds of damage refused`);
+    `${opened.size} interrupted requests without a response record, ${Object.keys(damages).length} kinds of damage refused, ${Object.keys(forged).length} forgeries of a signed trail detected`);
 } finally {
   for (const child of children) child.kill('SIGKILL');
   rmSync(root, {recursive: true, force: true});

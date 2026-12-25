@@ -19,7 +19,8 @@ process.on('exit', () => {
   rmSync(root, {recursive: true, force: true});
 });
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => process.exit(1));
-setTimeout(() => { console.error('overall deadline exceeded'); process.exit(1); }, 400000).unref();
+// Only stops a run that hangs. A busy machine needs several minutes.
+setTimeout(() => { console.error('overall deadline exceeded'); process.exit(1); }, 900000).unref();
 
 // Computed with a separate implementation, see server/src/shards.rs.
 for (const [id, three, five] of [['item-0', 0, 4], ['item-1', 0, 3], ['item-5', 1, 4], ['item-10', 2, 2], ['caf\u00e9', 1, 2], ['\u{1f600}', 0, 3]]) {

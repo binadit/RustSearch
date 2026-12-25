@@ -248,8 +248,19 @@ async fn cardinality_skips_missing_keys_and_deduplicates_keyword_lists() {
             {"key":"white","doc_count":1,"products":{"value":0}}
         ])
     );
-    body["aggregations"]["colors"]["aggregations"]["products"]["cardinality"]["field"] =
-        json!("size");
+    let child = &mut body["aggregations"]["colors"]["aggregations"]["products"]["cardinality"];
+    child["rustsearch_values"] = json!(true);
+    let result = request(&api, "POST", "/shoes/_search", &body, 200).await;
+    let buckets = &result["aggregations"]["colors"]["buckets"];
+    let listed = buckets[0]["products"]["values"].as_array().unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().all(Value::is_string));
+    assert_eq!(buckets[1]["products"], json!({"value":0,"values":[]}));
+    let child = &mut body["aggregations"]["colors"]["aggregations"]["products"]["cardinality"];
+    child["rustsearch_values"] = json!("yes");
+    request(&api, "POST", "/shoes/_search", &body, 400).await;
+    let child = &mut body["aggregations"]["colors"]["aggregations"]["products"]["cardinality"];
+    *child = json!({"field":"size"});
     request(&api, "POST", "/shoes/_search", &body, 400).await;
 }
 

@@ -2,7 +2,7 @@
 //! shard returns enough to compute the exact answer of one index. What
 //! cannot be merged exactly is refused.
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// The most buckets a member returns for one terms aggregation.
 const TERMS: u64 = 10_000;
@@ -17,7 +17,8 @@ pub enum Fault {
 
 #[derive(Debug)]
 enum Kind {
-    Terms(usize),
+    /// The buckets to show, and the name of a distinct count in each.
+    Terms(usize, Option<String>),
     /// Histograms, with the smallest count of a bucket that is shown.
     Histogram(u64),
     Min,
@@ -83,11 +84,15 @@ fn one(agg: &Value) -> Result<(Value, Kind), Fault> {
         }
         return Ok((Value::Object(part), Kind::Filter(merge)));
     }
-    if nested.is_some() {
-        return Err(Fault::Refused(
-            "the router merges child aggregations only under a filter",
-        ));
-    }
+    let distinct = match nested {
+        None => None,
+        Some((_, inner)) if kind == "terms" => Some(distinct(inner)?),
+        Some(_) => {
+            return Err(Fault::Refused(
+                "the router merges child aggregations only under a filter or terms",
+            ));
+        }
+    };
     let mut options = options.clone();
     let mut asked = kind.as_str();
     let kind = match asked {
@@ -100,7 +105,15 @@ fn one(agg: &Value) -> Result<(Value, Kind), Fault> {
                     .ok_or(Fault::Refused("invalid terms size"))?,
             };
             set(&mut options, "size", TERMS)?;
-            Kind::Terms(size as usize)
+            if let Some((name, field)) = distinct {
+                let child =
+                    json!({ (name): {"cardinality": {"field": field, "rustsearch_values": true}} });
+                return Ok((
+                    json!({"terms": options, "aggs": child}),
+                    Kind::Terms(size as usize, Some(name.to_owned())),
+                ));
+            }
+            Kind::Terms(size as usize, None)
         }
         "histogram" | "date_histogram" => {
             // Empty buckets between two shards' ranges would be missing.
@@ -126,6 +139,23 @@ fn one(agg: &Value) -> Result<(Value, Kind), Fault> {
         _ => return Err(unsupported),
     };
     Ok((json!({ (asked): options }), kind))
+}
+
+/// The name and field of one distinct count under terms. Counts of shards do
+/// not add up, because a value can occur on several of them.
+fn distinct(children: &Value) -> Result<(&str, &Value), Fault> {
+    let refused = Fault::Refused("the router merges only one cardinality child under terms");
+    let one = |value: &Value| value.as_object().is_some_and(|fields| fields.len() == 1);
+    if !one(children) {
+        return Err(refused);
+    }
+    let Some((name, child)) = children.as_object().and_then(|fields| fields.iter().next()) else {
+        return Err(refused);
+    };
+    if !one(child) || !one(&child["cardinality"]) || !child["cardinality"]["field"].is_string() {
+        return Err(refused);
+    }
+    Ok((name, &child["cardinality"]["field"]))
 }
 
 fn set(options: &mut Value, name: &str, value: u64) -> Result<(), Fault> {
@@ -225,9 +255,28 @@ fn buckets(parts: &[&Value]) -> Result<Vec<(u64, Value)>, Fault> {
     Ok(merged)
 }
 
+/// The distinct values of every bucket, over all shards.
+fn values<'a>(
+    parts: &[&'a Value],
+    name: &str,
+) -> Result<BTreeMap<&'a str, HashSet<&'a str>>, Fault> {
+    let mut all = BTreeMap::<_, HashSet<_>>::new();
+    for part in parts {
+        for bucket in part["buckets"].as_array().ok_or(Fault::Unreadable)? {
+            let key = bucket["key"].as_str().ok_or(Fault::Unreadable)?;
+            let found = bucket[name]["values"].as_array();
+            let values = all.entry(key).or_default();
+            for value in found.ok_or(Fault::Unreadable)? {
+                values.insert(value.as_str().ok_or(Fault::Unreadable)?);
+            }
+        }
+    }
+    Ok(all)
+}
+
 fn combine(kind: &Kind, parts: &[&Value]) -> Result<Value, Fault> {
     Ok(match kind {
-        Kind::Terms(size) => {
+        Kind::Terms(size, distinct) => {
             if total(parts, "sum_other_doc_count")? > 0 {
                 return Err(Fault::Refused(
                     "a shard has more than 10000 terms, narrow the query",
@@ -237,7 +286,15 @@ fn combine(kind: &Kind, parts: &[&Value]) -> Result<Value, Fault> {
             // Stable, so equal counts stay in key order.
             found.sort_by_key(|(count, _)| std::cmp::Reverse(*count));
             let other: u64 = found.iter().skip(*size).map(|(count, _)| count).sum();
-            let shown: Vec<_> = found.into_iter().take(*size).map(|(_, b)| b).collect();
+            let mut shown: Vec<_> = found.into_iter().take(*size).map(|(_, b)| b).collect();
+            if let Some(name) = distinct {
+                let mut values = values(parts, name)?;
+                for bucket in &mut shown {
+                    let key = bucket["key"].as_str().ok_or(Fault::Unreadable)?;
+                    let count = values.remove(key).map_or(0, |values| values.len());
+                    bucket[name] = json!({ "value": count });
+                }
+            }
             json!({"buckets": shown, "sum_other_doc_count": other})
         }
         Kind::Histogram(least) => {
@@ -300,6 +357,34 @@ mod tests {
     }
 
     #[test]
+    fn a_value_on_two_shards_counts_once() {
+        let aggs = json!({"k":{"terms":{"field":"k","size":2},"aggregations":{"p":{"cardinality":{"field":"g"}}}}});
+        let (asked, _) = prepare(&aggs).unwrap();
+        assert_eq!(
+            asked,
+            json!({"k":{"terms":{"field":"k","size":10000},
+                "aggs":{"p":{"cardinality":{"field":"g","rustsearch_values":true}}}}})
+        );
+        let part = |rows: &[(&str, u64, &[&str])]| {
+            let buckets: Vec<_> = rows
+                .iter()
+                .map(|(key, n, values)| json!({"key":key,"doc_count":n,"p":{"value":values.len(),"values":values}}))
+                .collect();
+            json!({"k":{"buckets":buckets,"sum_other_doc_count":0}})
+        };
+        let one = part(&[("a", 3, &["x", "y"]), ("b", 2, &[]), ("c", 1, &["x"])]);
+        let two = part(&[("a", 2, &["y", "z"])]);
+        assert_eq!(
+            run(aggs.clone(), &[one.clone(), two]).unwrap(),
+            json!({"k":{"buckets":[{"key":"a","doc_count":5,"p":{"value":3}},
+                {"key":"b","doc_count":2,"p":{"value":0}}],"sum_other_doc_count":1}})
+        );
+        // A member that returned only a count cannot be merged.
+        let old = json!({"k":{"buckets":[{"key":"a","doc_count":1,"p":{"value":1}}],"sum_other_doc_count":0}});
+        assert!(matches!(run(aggs, &[one, old]), Err(Fault::Unreadable)));
+    }
+
+    #[test]
     fn long_sums_are_exact_and_overflow_is_refused() {
         let aggs = json!({"s":{"sum":{"field":"n"}}});
         let part = |n: i64| json!({"s":{"value":n}});
@@ -336,7 +421,11 @@ mod tests {
     fn what_cannot_be_merged_exactly_is_refused() {
         for agg in [
             json!({"cardinality":{"field":"k"}}),
-            json!({"terms":{"field":"k"},"aggs":{"v":{"cardinality":{"field":"g"}}}}),
+            json!({"terms":{"field":"k"},"aggs":{}}),
+            json!({"terms":{"field":"k"},"aggs":{"v":{"cardinality":{"field":"g"}},"w":{"cardinality":{"field":"g"}}}}),
+            json!({"terms":{"field":"k"},"aggs":{"v":{"cardinality":{"field":"g","rustsearch_values":true}}}}),
+            json!({"terms":{"field":"k"},"aggs":{"v":{"cardinality":{"field":7}}}}),
+            json!({"terms":{"field":"k"},"aggs":{"v":{"min":{"field":"n"}}}}),
             json!({"terms":{"field":"k","size":0}}),
             json!({"terms":{"field":"k","size":10001}}),
             json!({"histogram":{"field":"n","interval":5}}),

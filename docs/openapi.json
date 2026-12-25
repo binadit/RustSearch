@@ -2229,7 +2229,7 @@
         "operationId": "getSearch",
         "summary": "Search and aggregate documents",
         "x-required-grant": "read:{index}",
-        "description": "Prefer POST for clients that cannot send GET bodies. Required grant when authentication is enabled: read:{index}. For comma-separated targets use admin authority, MultiIndexRequest and no URL options. Returns MultiIndexResponse. Do not retry denied calls with elevated credentials. Reading one stream with a long field, _id and _index in the sort uses the same page shape with ordinary stream read authority. SuggestionRequest requires read authority on one physical index, no URL parameters and at most 4096 bytes. No document hits. On main a token with the single grant filter:{index}:FIELD:VALUE may call this operation without URL parameters. The server adds an exact term condition on that field to the query, accepts only match_all, match, match_phrase, multi_match, term, terms, range and one flat bool of those, and returns null scores. Every other body field returns an empty 403.",
+        "description": "Prefer POST for clients that cannot send GET bodies. Required grant when authentication is enabled: read:{index}. For comma-separated targets use admin authority, MultiIndexRequest and no URL options. Returns MultiIndexResponse. Do not retry denied calls with elevated credentials. Reading one stream with a long field, _id and _index in the sort uses the same page shape with ordinary stream read authority. SuggestionRequest requires read authority on one physical index, no URL parameters and at most 4096 bytes. No document hits. On main a token with the single grant filter:{index}:FIELD:VALUE, or view:{index} with a field list, may call this operation without URL parameters. For a filter grant the server adds an exact term condition on that field to the query. It accepts only match_all, match, match_phrase, multi_match, term, terms, range and one flat bool of those, and returns null scores. Every other body field returns an empty 403.",
         "responses": {
           "200": {
             "description": "Success",
@@ -2414,7 +2414,7 @@
         "operationId": "postSearch",
         "summary": "Search and aggregate documents",
         "x-required-grant": "read:{index}",
-        "description": "Required grant when authentication is enabled: read:{index}. For comma-separated targets use admin authority, MultiIndexRequest and no URL options. Returns MultiIndexResponse. Do not retry denied calls with elevated credentials. Reading one stream with a long field, _id and _index in the sort uses the same page shape with ordinary stream read authority. SuggestionRequest requires read authority on one physical index, no URL parameters and at most 4096 bytes. No document hits. On main a token with the single grant filter:{index}:FIELD:VALUE may call this operation without URL parameters. The server adds an exact term condition on that field to the query, accepts only match_all, match, match_phrase, multi_match, term, terms, range and one flat bool of those, and returns null scores. Every other body field returns an empty 403.",
+        "description": "Required grant when authentication is enabled: read:{index}. For comma-separated targets use admin authority, MultiIndexRequest and no URL options. Returns MultiIndexResponse. Do not retry denied calls with elevated credentials. Reading one stream with a long field, _id and _index in the sort uses the same page shape with ordinary stream read authority. SuggestionRequest requires read authority on one physical index, no URL parameters and at most 4096 bytes. No document hits. On main a token with the single grant filter:{index}:FIELD:VALUE, or view:{index} with a field list, may call this operation without URL parameters. For a filter grant the server adds an exact term condition on that field to the query. It accepts only match_all, match, match_phrase, multi_match, term, terms, range and one flat bool of those, and returns null scores. Every other body field returns an empty 403.",
         "responses": {
           "200": {
             "description": "Success",
@@ -2740,7 +2740,7 @@
         "operationId": "getCount",
         "summary": "Count matching documents",
         "x-required-grant": "read:{index}",
-        "description": "A single name requires read:{index}. An explicit comma-separated list requires admin access. The count combines local readers without a cross-index transaction. An unavailable target fails the request. On main a token with the single grant filter:{index}:FIELD:VALUE may call this operation without URL parameters. The server adds an exact term condition on that field to the query, accepts only match_all, match, match_phrase, multi_match, term, terms, range and one flat bool of those, and returns null scores. Every other body field returns an empty 403.",
+        "description": "A single name requires read:{index}. An explicit comma-separated list requires admin access. The count combines local readers without a cross-index transaction. An unavailable target fails the request. On main a token with the single grant filter:{index}:FIELD:VALUE, or view:{index} with a field list, may call this operation without URL parameters. For a filter grant the server adds an exact term condition on that field to the query. It accepts only match_all, match, match_phrase, multi_match, term, terms, range and one flat bool of those, and returns null scores. Every other body field returns an empty 403.",
         "responses": {
           "200": {
             "description": "Success",
@@ -2815,7 +2815,7 @@
         "operationId": "postCount",
         "summary": "Count matching documents",
         "x-required-grant": "read:{index}",
-        "description": "A single name requires read:{index}. An explicit comma-separated list requires admin access. The count combines local readers without a cross-index transaction. An unavailable target fails the request. On main a token with the single grant filter:{index}:FIELD:VALUE may call this operation without URL parameters. The server adds an exact term condition on that field to the query, accepts only match_all, match, match_phrase, multi_match, term, terms, range and one flat bool of those, and returns null scores. Every other body field returns an empty 403.",
+        "description": "A single name requires read:{index}. An explicit comma-separated list requires admin access. The count combines local readers without a cross-index transaction. An unavailable target fails the request. On main a token with the single grant filter:{index}:FIELD:VALUE, or view:{index} with a field list, may call this operation without URL parameters. For a filter grant the server adds an exact term condition on that field to the query. It accepts only match_all, match, match_phrase, multi_match, term, terms, range and one flat bool of those, and returns null scores. Every other body field returns an empty 403.",
         "responses": {
           "200": {
             "description": "Success",
@@ -2904,6 +2904,219 @@
         ],
         "x-multi-index-grant": "admin",
         "x-filtered-grant": "filter:{index}:FIELD:VALUE"
+      }
+    },
+    "/{index}/_validate/query": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getValidateQuery",
+        "summary": "Validate a query (main only)",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}. The answer is valid when _count would run the same body. A refused query returns 200 with valid false. The name can be an index, alias or data stream. No documents or counts are returned.",
+        "responses": {
+          "200": {
+            "description": "Whether the query would run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidateQueryResponse"
+                },
+                "example": {
+                  "_shards": {
+                    "total": 1,
+                    "successful": 1,
+                    "failed": 0
+                  },
+                  "valid": true,
+                  "explanations": [
+                    {
+                      "index": "tickets",
+                      "valid": true
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CountRequest"
+              },
+              "example": {
+                "query": {
+                  "term": {
+                    "open": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "explain",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Add the reason of a refusal and a row per index.",
+            "example": true
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postValidateQuery",
+        "summary": "Validate a query (main only)",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}. The answer is valid when _count would run the same body. A refused query returns 200 with valid false. The name can be an index, alias or data stream. No documents or counts are returned.",
+        "responses": {
+          "200": {
+            "description": "Whether the query would run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidateQueryResponse"
+                },
+                "example": {
+                  "_shards": {
+                    "total": 1,
+                    "successful": 1,
+                    "failed": 0
+                  },
+                  "valid": true,
+                  "explanations": [
+                    {
+                      "index": "tickets",
+                      "valid": true
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CountRequest"
+              },
+              "example": {
+                "query": {
+                  "term": {
+                    "open": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "X-RustSearch-Physical-Read",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "type": "string"
+            },
+            "description": "Optional stricter local read mode for one existing physical index with exactly one matching read grant. No alias, stream, URL parameters or admin credential. Require confirmation in the response."
+          },
+          {
+            "name": "explain",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Add the reason of a refusal and a row per index.",
+            "example": true
+          }
+        ]
       }
     },
     "/{index}/_msearch": {
@@ -8631,6 +8844,166 @@
         ]
       }
     },
+    "/_validate/query": {
+      "get": {
+        "operationId": "getGlobalValidateQuery",
+        "summary": "Validate a query on all local indexes (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The answer is valid when every physical index accepts the query. No URL parameters.",
+        "responses": {
+          "200": {
+            "description": "Whether the query would run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidateQueryResponse"
+                },
+                "example": {
+                  "_shards": {
+                    "total": 1,
+                    "successful": 1,
+                    "failed": 0
+                  },
+                  "valid": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CountRequest"
+              },
+              "example": {
+                "query": {
+                  "match_all": {}
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postGlobalValidateQuery",
+        "summary": "Validate a query on all local indexes (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The answer is valid when every physical index accepts the query. No URL parameters.",
+        "responses": {
+          "200": {
+            "description": "Whether the query would run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidateQueryResponse"
+                },
+                "example": {
+                  "_shards": {
+                    "total": 1,
+                    "successful": 1,
+                    "failed": 0
+                  },
+                  "valid": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CountRequest"
+              },
+              "example": {
+                "query": {
+                  "match_all": {}
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
     "/_mapping": {
       "get": {
         "operationId": "globalMapping",
@@ -12148,6 +12521,11 @@
                   "minLength": 1,
                   "maxLength": 128,
                   "description": "Mapped field path, up to 128 UTF-8 bytes and 16 dot-separated segments."
+                },
+                "rustsearch_values": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "On main. RustSearch extension for combining several indexes. Every bucket also lists its distinct values, which count toward the 16 MiB limit for bucket keys. A shard router sets this itself and refuses it from clients."
                 }
               },
               "additionalProperties": false,
@@ -12867,6 +13245,14 @@
             "value": {
               "type": "integer",
               "minimum": 0
+            },
+            "values": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string"
+              },
+              "description": "Only with rustsearch_values on the cardinality child."
             }
           },
           "additionalProperties": false,
@@ -18030,6 +18416,66 @@
         "required": [
           "indices",
           "fields"
+        ],
+        "additionalProperties": false
+      },
+      "ValidateQueryResponse": {
+        "type": "object",
+        "description": "Without _shards the request itself was refused. With explain=true a refusal carries error, or explanations per index.",
+        "properties": {
+          "_shards": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "successful": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "const": 0
+              }
+            },
+            "required": [
+              "total",
+              "successful",
+              "failed"
+            ],
+            "additionalProperties": false
+          },
+          "valid": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "explanations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "string"
+                },
+                "valid": {
+                  "type": "boolean"
+                },
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "valid"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "valid"
         ],
         "additionalProperties": false
       }

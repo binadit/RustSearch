@@ -66,7 +66,7 @@ impl Waiting {
         let previous = self
             .bodies
             .current
-            .fetch_update(Relaxed, Relaxed, |used| {
+            .try_update(Relaxed, Relaxed, |used| {
                 used.checked_add(bytes)
                     .filter(|&n| n <= INDEXING_BODY_LIMIT)
             })

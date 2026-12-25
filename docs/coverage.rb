@@ -119,6 +119,7 @@ global_multi = ['GET /_msearch','POST /_msearch']
 multi = ['GET /{index}/_msearch', 'POST /{index}/_msearch']
 reference = ['POST /{index}/_delete_by_query', 'POST /{index}/_doc/{id}', 'GET /{index}/_settings', 'PUT /{index}/_mapping', 'POST /{index}/_mapping', 'POST /{index}/_update_by_query']
 field_caps = ['GET /{index}/_field_caps', 'POST /{index}/_field_caps', 'PUT /{index}/_mappings', 'POST /{index}/_mappings']
+validation = ['GET /_validate/query', 'POST /_validate/query', 'GET /{index}/_validate/query', 'POST /{index}/_validate/query']
 parity = [
   'HEAD /', 'HEAD /{index}/_source/{id}', 'GET /{index}/_refresh', 'POST /{index}/_refresh',
   'GET /', 'GET /_cluster/health', 'GET /_nodes', 'GET /_nodes/{node_id_or_metric}', 'GET /_cat/indices', 'GET /{index}',
@@ -161,10 +162,11 @@ register = routes.sort.map do |method, path, operation, version|
   evidence = 'benchmarks/parity.mjs' if parity.include?(key)
   evidence = 'benchmarks/document-reference.mjs' if reference.include?(key)
   evidence = 'benchmarks/field-caps.mjs' if field_caps.include?(key)
+  evidence = 'benchmarks/validate-query.mjs' if validation.include?(key)
   { route: key, operation: operation, added: version,
     status: evidence ? 'partial' : 'unverified', evidence: evidence }
 end
-missing = (reference + compared + writes + dynamic + client + multi + global_multi + global_get + global_bulk + ingest + search_pipelines + parity + copies + analysis + aliases + explanations + templates + components + refresh + cat_indices + global_count + global_mapping + field_mapping + segments + flush + cat_aliases + cat_count + stats + scroll + pit + rollover + direct + streams) - register.map { |row| row.fetch(:route) }
+missing = (reference + field_caps + validation + compared + writes + dynamic + client + multi + global_multi + global_get + global_bulk + ingest + search_pipelines + parity + copies + analysis + aliases + explanations + templates + components + refresh + cat_indices + global_count + global_mapping + field_mapping + segments + flush + cat_aliases + cat_count + stats + scroll + pit + rollover + direct + streams) - register.map { |row| row.fetch(:route) }
 abort "Reference routes changed: #{missing.join(', ')}" unless missing.empty?
 if tsv || ARGV[1] == '--tsv'
   output = HEADER + "\n"

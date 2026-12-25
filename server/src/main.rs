@@ -11,6 +11,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut audit_access = false;
     let mut audit_file = None;
     let mut verify_audit = None;
+    let (mut audit_key, mut create_audit_key) = (None, None);
+    let (mut audit_public, mut audit_checkpoint) = (None, None);
     let mut auth_file = None;
     let mut identity_file = None;
     let mut publish = None;
@@ -52,6 +54,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "--verify-audit" if verify_audit.is_none() => {
                 verify_audit = Some(PathBuf::from(value()?))
             }
+            "--audit-key" if audit_key.is_none() => audit_key = Some(PathBuf::from(value()?)),
+            "--create-audit-key" if create_audit_key.is_none() => {
+                create_audit_key = Some(PathBuf::from(value()?))
+            }
+            "--audit-public-key" if audit_public.is_none() => audit_public = Some(value()?),
+            "--audit-checkpoint" if audit_checkpoint.is_none() => audit_checkpoint = Some(value()?),
             "--auth-file" if auth_file.is_none() => auth_file = Some(PathBuf::from(value()?)),
             "--identity-file" if identity_file.is_none() => {
                 identity_file = Some(PathBuf::from(value()?))
@@ -70,7 +78,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--tls-cert PEM --tls-key PEM] [--auth-file PATH] [--identity-file PATH] [--audit-access] [--audit-file PATH] [--translog | --cluster FILE | --failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE [--expect-publisher ID]]\n       rustsearch --route FILE [--bind 127.0.0.1:9200]\n       rustsearch --data DIRECTORY --verify-index NAME\n       rustsearch --verify-audit PATH"
+                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--tls-cert PEM --tls-key PEM] [--auth-file PATH] [--identity-file PATH] [--audit-access] [--audit-file PATH [--audit-key PATH]] [--translog | --cluster FILE | --failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE [--expect-publisher ID]]\n       rustsearch --route FILE [--bind 127.0.0.1:9200] [--tls-cert PEM --tls-key PEM]\n       rustsearch --data DIRECTORY --verify-index NAME\n       rustsearch --verify-audit PATH [--audit-public-key HEX [--audit-checkpoint SEQ:SIGNATURE]]\n       rustsearch --create-audit-key PATH"
                 );
                 return Ok(());
             }
@@ -78,17 +86,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     }
     if let Some(file) = verify_audit {
-        if env::args().len() != 3 {
-            return Err(
-                "verify-audit is an offline operation, use only --verify-audit PATH".into(),
-            );
+        let options = [&audit_public, &audit_checkpoint];
+        if env::args().len() != 3 + 2 * options.iter().filter(|o| o.is_some()).count() {
+            return Err("verify-audit is an offline operation, use only --verify-audit PATH with --audit-public-key and --audit-checkpoint".into());
         }
-        let report = trail::verify(&file)?;
+        let demand = trail::Demand::parse(audit_public.as_deref(), audit_checkpoint.as_deref())?;
+        let report = trail::verify(&file, &demand)?;
+        let checkpoint = report.checkpoint();
+        let signatures = match (&checkpoint, &audit_public) {
+            (None, _) => "none",
+            (Some(_), None) => "unchecked",
+            (Some(_), Some(_)) => "valid",
+        };
         println!(
             "{}",
-            serde_json::json!({"records": report.records, "last_seq": report.last_seq, "torn": report.torn})
+            serde_json::json!({"records": report.records, "last_seq": report.last_seq, "torn": report.torn,
+                "unfinished_bytes": report.tail, "signatures": signatures, "checkpoint": checkpoint})
         );
         return Ok(());
+    }
+    if let Some(file) = create_audit_key {
+        if env::args().len() != 3 {
+            return Err("use only --create-audit-key PATH".into());
+        }
+        println!(
+            "{}",
+            serde_json::json!({"public_key": trail::Signer::create(&file)?})
+        );
+        return Ok(());
+    }
+    if audit_public.is_some() || audit_checkpoint.is_some() {
+        return Err("--audit-public-key and --audit-checkpoint require --verify-audit".into());
+    }
+    if audit_key.is_some() && audit_file.is_none() {
+        return Err("--audit-key requires --audit-file".into());
     }
     let authenticated = auth_file.is_some() || identity_file.is_some();
     if audit_file.is_some() && !authenticated {
@@ -116,9 +147,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let tls = match (tls_cert, tls_key) {
         (None, None) => None,
         (Some(cert), Some(key)) => {
-            // Peers and routers talk plain HTTP to each other.
-            if route.is_some() || cluster.is_some() || failover {
-                return Err("TLS is not available with --route, --cluster or --failover".into());
+            // The failover pair talks plain HTTP to each other.
+            if failover {
+                return Err("TLS is not available with --failover".into());
             }
             if verify.is_some() || restore.is_some() {
                 return Err("TLS applies to a listening server only".into());
@@ -129,20 +160,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     };
     if let Some(file) = route {
         // A router holds no data and no credentials of its own.
-        if env::args().len() != if bind_set { 5 } else { 3 } {
-            return Err("a router takes only --route FILE and --bind ADDRESS".into());
+        let expected = 3 + if bind_set { 2 } else { 0 } + if tls.is_some() { 4 } else { 0 };
+        if env::args().len() != expected {
+            return Err("a router takes only --route, --bind, --tls-cert and --tls-key".into());
         }
         let app = rustsearch_server::router_app(&file)?;
         let listener = TcpListener::bind(bind).await?;
         let stop = interrupt()?;
+        let scheme = if tls.is_some() { "https" } else { "http" };
         println!(
-            "RustSearch router listening on http://{}",
+            "RustSearch router listening on {scheme}://{}",
             listener.local_addr()?
         );
-        axum::serve(listener, app)
-            .with_graceful_shutdown(stop)
-            .await?;
-        return Ok(());
+        return Ok(serve(listener, app, tls, stop).await?);
     }
     let path = data.ok_or("specify --data DIRECTORY")?;
     if let Some(name) = verify {
@@ -228,11 +258,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             rustsearch_server::bound_publisher_app(&path, publish.ok_or("missing bound feed")?)?
         }
         #[cfg(unix)]
-        None if cluster.is_some() => rustsearch_server::cluster_app(
-            &path,
-            &cluster.ok_or("missing cluster file")?,
-            Some(bind),
-        )?,
+        None if cluster.is_some() => {
+            let file = cluster.ok_or("missing cluster file")?;
+            if tls.is_some() {
+                rustsearch_server::https_cluster_app(&path, &file, Some(bind))?
+            } else {
+                rustsearch_server::cluster_app(&path, &file, Some(bind))?
+            }
+        }
         #[cfg(not(unix))]
         None if cluster.is_some() => return Err("--cluster requires Unix".into()),
         None if translog => rustsearch_server::translog_app(&path)?,
@@ -243,7 +276,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         None => access,
     };
     let access = match audit_file {
-        Some(file) => access.audited(trail::Trail::open(&file)?),
+        Some(file) => {
+            let signer = audit_key
+                .map(|key| auth::Access::audit_signer(&key))
+                .transpose()?;
+            access.audited(trail::Trail::open(&file, signer)?)
+        }
         None => access,
     };
     let app = access.protect(app, listener.local_addr()?, tls.is_some());
@@ -259,23 +297,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         "RustSearch listening on {scheme}://{}",
         listener.local_addr()?
     );
+    serve(listener, app, tls, stop).await?;
+    if let Some(drain) = drain {
+        drain.finish();
+    }
+    Ok(())
+}
+
+async fn serve(
+    listener: TcpListener,
+    app: axum::Router,
+    tls: Option<tokio_rustls::TlsAcceptor>,
+    stop: impl std::future::Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
     match tls {
         Some(acceptor) => {
             let listener = rustsearch_server::tls::Listener::new(listener, acceptor);
             axum::serve(listener, app)
                 .with_graceful_shutdown(stop)
-                .await?
+                .await
         }
         None => {
             axum::serve(listener, app)
                 .with_graceful_shutdown(stop)
-                .await?
+                .await
         }
     }
-    if let Some(drain) = drain {
-        drain.finish();
-    }
-    Ok(())
 }
 
 /// Install the interrupt handler now, before the ready line is printed. A

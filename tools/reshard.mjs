@@ -36,6 +36,7 @@ export function parseRoute(text) {
   for (const line of text.split('\n').map(line => line.trim())) {
     if (line === '' || line.startsWith('#')) continue;
     const [word, number, ...members] = line.split(/\s+/);
+    if (word === 'tls-ca') stop('this tool speaks plain HTTP and does not support a route file with tls-ca');
     if (word !== 'shard' || number !== String(shards.length) || members.length < 1 || members.length > 7) stop('invalid route file');
     for (const member of members) {
       const [, port] = /^127\.0\.0\.1:([1-9]\d{0,4})$/.exec(member) ?? [];

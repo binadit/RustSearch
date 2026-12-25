@@ -4,7 +4,7 @@ RustSearch is designed as an alternative to OpenSearch for local full-text searc
 
 `--cluster FILE` starts one member of a group of RustSearch processes on Unix. Every member keeps a full copy of every index. One member leads. It applies a write only after a majority of members stored it in their [consensus log](replication.md#keep-a-members-term-vote-and-log-on-disk), and every member applies the same writes in the same order.
 
-This is an experimental building block for loopback tests. It has no TLS. A [router](shards.md) can spread an index over several groups. Members change one at a time, through the leader. Do not use it for data you cannot rebuild.
+This is an experimental building block for loopback tests. Members can [encrypt what they send each other](#encrypt-traffic-between-members). Clients use HTTP or [HTTPS](tls.md#a-write-group-and-its-router). A [router](shards.md) can spread an index over several groups. Members change one at a time, through the leader. Do not use it for data you cannot rebuild.
 
 ## Start three members
 
@@ -30,7 +30,7 @@ rustsearch --data data-1 --bind 127.0.0.1:19201 --cluster member-1.json
 
 - The file must be a regular file with mode 0600 of at most 64 KiB.
 - `group` is 32 hexadecimal digits and not all zero. Generate a new value per group.
-- `secret` has 32 to 1024 bytes. Peers send it in clear text over loopback and compare it in constant time.
+- `secret` has 32 to 1024 bytes. Peers send it to each other and compare it in constant time. Without `tls` it travels in clear text over loopback.
 - A new group has 1, 3, 5 or 7 members. Every `peer` and `http` address is a distinct loopback address with a fixed port.
 - `--bind` must equal the member's own `http` address.
 - Optional `retain` sets how many applied log entries a member keeps for peers that fall behind. The default is 4096. Allowed values are 1 to 1000000.
@@ -39,6 +39,34 @@ rustsearch --data data-1 --bind 127.0.0.1:19201 --cluster member-1.json
 A new member needs a data directory without indexes. It creates `.consensus` for its term, vote and log, `.cluster-applied` for its position and `.cluster-identity` with a random value. Afterwards the directory opens only with `--cluster`, the same group and the same member ID. Once members change, `.cluster-members` holds the current list.
 
 The file names the founders. After a change the log decides who is a member. A member reaches every member that its own file lists at the address in that file, and any other member at the address given when it was added.
+
+## Encrypt traffic between members
+
+With `tls` in the cluster file every connection between members uses TLS 1.3 with certificates on both sides. This covers log entries, votes and the transfer of a group's state.
+
+```json
+"tls": {"cert": "member-1.crt", "key": "member-1.key", "ca": "group-ca.crt"}
+```
+
+Paths are relative to the cluster file. Create one authority for the group and one certificate per member. Its subject alternative name must be `member-ID.group-GROUP`, with the ID and the group from the cluster file:
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+  -subj /CN=group -keyout group-ca.key -out group-ca.crt
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=member-1 \
+  -keyout member-1.key -out member-1.csr
+echo 'subjectAltName=DNS:member-1.group-5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e' > member-1.ext
+openssl x509 -req -in member-1.csr -CA group-ca.crt -CAkey group-ca.key -CAcreateserial \
+  -days 365 -extfile member-1.ext -out member-1.crt
+chmod 600 member-1.key
+```
+
+- A certificate speaks for one member of one group. A member that dials another checks that name, and a member that is dialed checks that the number in the greeting belongs to the certificate. The shared secret is checked as well.
+- A member does not start with a certificate of another member, group or authority, with a key that does not fit or with a key file that is not mode 0600.
+- Keep `group-ca.key` away from the members. Whoever holds it can create a member's certificate. Use an authority for this purpose only.
+- All members use `tls` or none does. A plain member and one with TLS do not exchange anything, so changing this setting needs a stop of the whole group. A member without `tls` still sends the shared secret in clear text to every address in its file. Choose a new secret when you turn `tls` on.
+- Files are read once at start. There is no revocation list. Replace certificates before they expire by restarting one member at a time. To change the authority, put the old and the new one together in the `ca` file first.
+- Requests of clients and of a [router](shards.md) are not covered. Members can serve them over [HTTPS](tls.md#a-write-group-and-its-router).
 
 ## A member is its directory
 
@@ -74,7 +102,7 @@ The leader accepts:
 
 - `PUT /{index}` with explicit mappings and `DELETE /{index}`
 - index-scoped `_doc`, `_create`, `_update` and `_bulk` writes, including `if_seq_no` and `if_primary_term`
-- [`_delete_by_query`](delete-by-query.md) on one index, one log entry per batch
+- [`_delete_by_query`](delete-by-query.md) and [`_update_by_query`](update-by-query.md) on one index, one log entry per batch
 
 Each request becomes one log entry of at most 32 MiB. `_version`, `_seq_no` and `_primary_term` are equal on all members, so a revision read from one leader guards a write on the next.
 
@@ -193,7 +221,7 @@ To fill an empty group from a snapshot, see the [group restore drill](restore-dr
 - A member that returns from an older copy of its directory is not detected.
 - A new member is a voter from the moment the change is logged, before it holds any data. Until it caught up, the group tolerates one failure less than its size suggests.
 - State transfer copies the whole catalog and needs free disk for it twice on the receiver.
-- All addresses are loopback. Peer traffic is neither encrypted nor authenticated beyond the shared secret.
+- All addresses are loopback. Peer traffic is encrypted only with `tls`, and client traffic only with `--tls-cert`.
 - One group holds every document of its indexes. A [router](shards.md) can place documents over several groups with a fixed shard count. No online rebalancing, snapshot transfer or cross-cluster search. Upgrades between different peer formats are not supported.
 - A burst of more than 32,768 deletions inside the deletion history window delays every member until the history expires.
 - Elections run on short fixed timers. On an overloaded machine the lead can change without a fault, and writes then get 503 `cluster_not_leader` more often. Offer such a write again to the new leader.
@@ -204,6 +232,8 @@ To fill an empty group from a snapshot, see the [group restore drill](restore-dr
 `server/tests/cluster.rs` runs three members in one process: refusal on a non-leader, equal documents and revision tokens on all members, loss and return of the leader, and refusal of unsafe files and foreign directories. With `retain` set to 4, a member that missed some 30 entries, an index removal and an index creation adopts the leader's state, later leads the group, honors a revision read before the transfer and continues the version of a deleted ID.
 
 Unit tests send a real stream and then replay it with a changed byte at every seventh offset and cut at every eleventh. Each one is refused and leaves no file. They also interrupt the directory replacement after each step and require the same final state.
+
+The same test runs a second time with `tls`, state transfer included. `node benchmarks/cluster-tls.mjs target/debug/rustsearch` creates certificates with the commands above and records everything three processes send each other. Without TLS the recording contains the shared secret, a field name and a document. With TLS it contains none of them, while a member that fell behind still adopts the state. A process with the right secret and number but without a certificate, or with one of another authority, hears no leader and receives no writes. Unit tests check that a certificate does not speak for another member or group. Deliberate defects that accepted any certificate for any number, asked for no client certificate or skipped the check at the start each made a test fail.
 
 `node benchmarks/cluster-partition.mjs target/debug/rustsearch` starts three processes on fresh loopback data and reaches every peer through a local relay. Every member runs with the same `--auth-file`, and a missing token, a reader's write and a reader's status request are refused on each. With four concurrent writers it isolates a follower, isolates the leader, cuts links in one direction, kills the leader, kills two members and kills all three with SIGKILL. After each fault it requires that all members hold identical documents and revisions, that every acknowledged write is present, that no refused write was applied and that an uncertain write was applied on all members or on none. The probe sets `retain` to 6. One round keeps a member down for 20 acknowledged writes and requires that it adopts the leader's state. Another kills that member six times at random moments within 600 ms of its start, during transfer and replacement. Every member must keep a bounded log.
 

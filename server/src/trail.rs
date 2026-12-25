@@ -2,6 +2,7 @@
 //! chained records. A request runs only after its record is on disk, and its
 //! response leaves only after the outcome is. No path beyond the index name
 //! and route keyword, no query, body, document ID or credential is written.
+use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use std::{
     fs::File,
     io::{self, BufRead, BufReader, Write},
@@ -16,6 +17,129 @@ use tokio::sync::{mpsc, oneshot};
 
 const INVALID: &str = "audit file is damaged, keep it and start with a new file";
 const PRIVATE: &str = "audit file must be a regular file with mode 0600 in an existing directory";
+
+const SIGNED: &str = "audit file is signed, continue it with its --audit-key";
+const UNSIGNED: &str = "audit file is not signed, start a new file with --audit-key";
+const SIGNATURE: usize = 64;
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Exactly N bytes of lowercase hex.
+fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
+    if text.len() != 2 * N
+        || !text
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    {
+        return None;
+    }
+    let mut out = [0; N];
+    for (at, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * at..2 * at + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+/// The private half stays on the server. Its public half verifies a trail
+/// elsewhere without being able to write one.
+pub struct Signer(Ed25519KeyPair);
+
+impl Signer {
+    /// Create a private key file that did not exist and return the public key.
+    #[cfg(unix)]
+    pub fn create(path: &Path) -> Result<String, &'static str> {
+        use std::os::unix::fs::OpenOptionsExt;
+        const ERROR: &str = "audit key must be a new file in an existing directory";
+        let mut seed = [0u8; 32];
+        getrandom::fill(&mut seed).map_err(|_| "no random numbers available")?;
+        let signer = Self::from_seed(&seed).ok_or(ERROR)?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|_| ERROR)?;
+        file.write_all(format!("{}\n", hex(&seed)).as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|_| ERROR)?;
+        Ok(signer.public())
+    }
+
+    #[cfg(not(unix))]
+    pub fn create(_: &Path) -> Result<String, &'static str> {
+        Err("--create-audit-key requires Unix")
+    }
+
+    /// The text of a private key file.
+    pub fn parse(text: &str) -> Result<Self, &'static str> {
+        unhex(text.trim_ascii_end())
+            .and_then(|seed: [u8; 32]| Self::from_seed(&seed))
+            .ok_or("invalid audit key, create one with --create-audit-key")
+    }
+
+    fn from_seed(seed: &[u8; 32]) -> Option<Self> {
+        Ed25519KeyPair::from_seed_unchecked(seed).ok().map(Self)
+    }
+
+    pub fn public(&self) -> String {
+        hex(self.0.public_key().as_ref())
+    }
+}
+
+/// What the next record builds on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Link {
+    crc: u32,
+    signature: [u8; SIGNATURE],
+}
+
+const FIRST: Link = Link {
+    crc: 0,
+    signature: [0; SIGNATURE],
+};
+
+/// Each signature covers the previous one, so signed records of another
+/// trail or another moment do not fit either.
+fn message(previous: &Link, crc: u32, body: &[u8]) -> Vec<u8> {
+    [
+        b"rustsearch-audit-v1\0",
+        previous.signature.as_slice(),
+        &crc.to_be_bytes(),
+        body,
+    ]
+    .concat()
+}
+
+/// What an offline verification demands beyond an intact chain.
+#[derive(Clone, Default)]
+pub struct Demand {
+    key: Option<[u8; 32]>,
+    checkpoint: Option<(u64, [u8; SIGNATURE])>,
+}
+
+impl Demand {
+    /// A public key in hex and a `SEQ:SIGNATURE` noted from an earlier report.
+    pub fn parse(key: Option<&str>, checkpoint: Option<&str>) -> Result<Self, &'static str> {
+        let key = key
+            .map(|key| unhex(key).ok_or("expected a public key of 64 lowercase hex characters"))
+            .transpose()?;
+        let checkpoint = checkpoint
+            .map(|text| {
+                text.split_once(':')
+                    .and_then(|(seq, signature)| {
+                        Some((seq.parse().ok().filter(|n| *n > 0)?, unhex(signature)?))
+                    })
+                    .ok_or("expected SEQ:SIGNATURE from an earlier verification")
+            })
+            .transpose()?;
+        if key.is_none() && checkpoint.is_some() {
+            return Err("--audit-checkpoint requires --audit-public-key");
+        }
+        Ok(Self { key, checkpoint })
+    }
+}
 
 /// A fixed word for the method, never the caller's own spelling.
 pub fn method(method: &axum::http::Method) -> &'static str {
@@ -46,7 +170,7 @@ pub struct Record {
 }
 
 impl Record {
-    fn line(&self, seq: u64, previous: u32) -> (Vec<u8>, u32) {
+    fn line(&self, seq: u64, previous: Link, signer: Option<&Signer>) -> (Vec<u8>, Link) {
         let unix_ms = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap_or_default()
@@ -61,19 +185,26 @@ impl Record {
         if let Some(request) = self.request {
             fields["request"] = request.into();
         }
-        chained(&fields, previous)
+        chained(&fields, previous, signer)
     }
 }
 
-fn chained(fields: &serde_json::Value, previous: u32) -> (Vec<u8>, u32) {
+fn chained(fields: &serde_json::Value, previous: Link, signer: Option<&Signer>) -> (Vec<u8>, Link) {
     let body = fields.to_string();
-    let crc = checksum(previous, body.as_bytes());
-    (format!("{crc:08x} {body}\n").into_bytes(), crc)
+    let crc = checksum(previous.crc, body.as_bytes());
+    let mut next = Link { crc, ..FIRST };
+    let Some(Signer(pair)) = signer else {
+        return (format!("{crc:08x} {body}\n").into_bytes(), next);
+    };
+    let signature = pair.sign(&message(&previous, crc, body.as_bytes()));
+    next.signature.copy_from_slice(signature.as_ref());
+    let line = format!("{crc:08x} {body} {}\n", hex(&next.signature));
+    (line.into_bytes(), next)
 }
 
 /// Each checksum covers the previous one, so records cannot be reordered,
-/// removed from the middle or edited without a mismatch. It is not a
-/// signature: someone who can write the file can recompute the chain.
+/// removed from the middle or edited without a mismatch. Without a signer
+/// someone who can write the file can recompute the chain.
 fn checksum(previous: u32, body: &[u8]) -> u32 {
     let mut hasher = crc32fast::Hasher::new();
     hasher.update(&previous.to_be_bytes());
@@ -87,20 +218,34 @@ pub struct Report {
     pub last_seq: u64,
     /// Lines cut off by a crash and acknowledged by the following start.
     pub torn: u64,
-    crc: u32,
     /// Bytes of a cut-off final line that no start has acknowledged yet.
-    tail: u64,
+    pub tail: u64,
+    /// Whether the records carry signatures. None: there are no records.
+    signed: Option<bool>,
+    link: Link,
 }
 
-/// Read the whole chain. Nothing is repaired.
-pub fn verify(path: &Path) -> Result<Report, &'static str> {
+impl Report {
+    /// `SEQ:SIGNATURE` of the last record, to keep outside this machine.
+    pub fn checkpoint(&self) -> Option<String> {
+        (self.signed == Some(true))
+            .then(|| format!("{}:{}", self.last_seq, hex(&self.link.signature)))
+    }
+}
+
+/// Read the whole chain. Nothing is repaired. Without a key signatures are
+/// not checked.
+pub fn verify(path: &Path, demand: &Demand) -> Result<Report, &'static str> {
+    let key = demand.key.map(|key| UnparsedPublicKey::new(&ED25519, key));
+    let mut found = false;
     let mut input = BufReader::new(File::open(path).map_err(|_| PRIVATE)?);
     let mut report = Report {
         records: 0,
         last_seq: 0,
         torn: 0,
-        crc: 0,
         tail: 0,
+        signed: None,
+        link: FIRST,
     };
     let mut line = Vec::new();
     // A line that does not fit, waiting for the start record that names it.
@@ -112,8 +257,8 @@ pub fn verify(path: &Path) -> Result<Report, &'static str> {
         }
         let complete = line.last() == Some(&b'\n');
         let text = &line[..line.len() - usize::from(complete)];
-        match (parse(text, report.last_seq + 1, report.crc), pending) {
-            (Some((crc, fields)), waiting) => {
+        match (parse(text, report.last_seq + 1, report.link.crc), pending) {
+            (Some((body, crc, fields, signature)), waiting) => {
                 let named = waiting.map_or(0, |(bytes, _)| bytes);
                 if !complete
                     || (fields["event"] == "start") != fields["torn"].is_u64()
@@ -124,8 +269,23 @@ pub fn verify(path: &Path) -> Result<Report, &'static str> {
                 }
                 report.torn += u64::from(waiting.is_some());
                 pending = None;
-                report.crc = crc;
+                // One trail is signed from its first record to its last.
+                if *report.signed.get_or_insert(signature.is_some()) != signature.is_some() {
+                    return Err(INVALID);
+                }
+                if let Some(key) = &key {
+                    let signature = signature.ok_or(UNSIGNED)?;
+                    key.verify(&message(&report.link, crc, body), &signature)
+                        .map_err(|_| "audit file does not fit this key, or it was changed")?;
+                }
+                report.link = Link {
+                    crc,
+                    signature: signature.unwrap_or(FIRST.signature),
+                };
                 report.last_seq += 1;
+                found |= demand
+                    .checkpoint
+                    .is_some_and(|at| at == (report.last_seq, report.link.signature));
                 report.records += 1;
             }
             (None, None) if !text.is_empty() => pending = Some((text.len() as u64, complete)),
@@ -138,11 +298,24 @@ pub fn verify(path: &Path) -> Result<Report, &'static str> {
         Some((bytes, false)) => report.tail = bytes,
         None => {}
     }
+    if demand.checkpoint.is_some() && !found {
+        return Err("audit file does not contain the checkpoint, records were removed or replaced");
+    }
     Ok(report)
 }
 
-fn parse(line: &[u8], seq: u64, previous: u32) -> Option<(u32, serde_json::Value)> {
+type Parsed<'a> = (&'a [u8], u32, serde_json::Value, Option<[u8; SIGNATURE]>);
+
+fn parse(line: &[u8], seq: u64, previous: u32) -> Option<Parsed<'_>> {
     let (crc, body) = (line.get(..8)?, line.get(9..)?);
+    // The JSON object ends with a brace. Only a signature can follow it.
+    let (body, signature) = match body.iter().rposition(|c| *c == b'}')? + 1 {
+        end if end == body.len() => (body, None),
+        end => {
+            let text = std::str::from_utf8(body.get(end..)?).ok()?;
+            (&body[..end], Some(unhex(text.strip_prefix(' ')?)?))
+        }
+    };
     if line[8] != b' '
         || !crc
             .iter()
@@ -153,7 +326,7 @@ fn parse(line: &[u8], seq: u64, previous: u32) -> Option<(u32, serde_json::Value
     let crc = u32::from_str_radix(std::str::from_utf8(crc).ok()?, 16).ok()?;
     let fields: serde_json::Value = serde_json::from_slice(body).ok()?;
     (crc == checksum(previous, body) && fields["seq"] == seq && fields.is_object())
-        .then_some((crc, fields))
+        .then_some((body, crc, fields, signature))
 }
 
 trait Sink: Send + 'static {
@@ -181,8 +354,12 @@ pub struct Trail {
 impl Trail {
     /// Verify or create the file, note the start and begin writing.
     #[cfg(unix)]
-    pub fn open(path: &Path) -> Result<Self, &'static str> {
+    pub fn open(path: &Path, signer: Option<Signer>) -> Result<Self, &'static str> {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let demand = Demand {
+            key: signer.as_ref().and_then(|signer| unhex(&signer.public())),
+            checkpoint: None,
+        };
         let mut options = std::fs::OpenOptions::new();
         options.append(true).mode(0o600);
         let (mut file, report) = match std::fs::symlink_metadata(path) {
@@ -190,7 +367,10 @@ impl Trail {
                 if !found.is_file() || found.mode() & 0o7777 != 0o600 {
                     return Err(PRIVATE);
                 }
-                let report = verify(path)?;
+                let report = verify(path, &demand)?;
+                if signer.is_none() && report.signed == Some(true) {
+                    return Err(SIGNED);
+                }
                 (options.open(path).map_err(|_| PRIVATE)?, report)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -199,7 +379,7 @@ impl Trail {
                 File::open(parent.unwrap_or(Path::new(".")))
                     .and_then(|directory| directory.sync_all())
                     .map_err(|_| PRIVATE)?;
-                (file, verify(path)?)
+                (file, verify(path, &demand)?)
             }
             Err(_) => return Err(PRIVATE),
         };
@@ -209,10 +389,11 @@ impl Trail {
         }
         // A cut-off line stays in the file. The start record names its length.
         let seq = report.last_seq + 1;
-        let (line, crc) = chained(
+        let (line, link) = chained(
             &serde_json::json!({"seq": seq, "event": "start", "version": 1, "torn": report.tail,
                 "unix_ms": SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64}),
-            report.crc,
+            report.link,
+            signer.as_ref(),
         );
         let mut bytes = if report.tail > 0 {
             vec![b'\n']
@@ -222,21 +403,21 @@ impl Trail {
         bytes.extend(line);
         file.append(&bytes)
             .map_err(|_| "audit file could not be written")?;
-        Self::spawn(file, seq, crc).map_err(|_| "audit writer could not start")
+        Self::spawn(file, seq, link, signer).map_err(|_| "audit writer could not start")
     }
 
     #[cfg(not(unix))]
-    pub fn open(_: &Path) -> Result<Self, &'static str> {
+    pub fn open(_: &Path, _: Option<Signer>) -> Result<Self, &'static str> {
         Err("--audit-file requires Unix")
     }
 
-    fn spawn(sink: impl Sink, seq: u64, crc: u32) -> io::Result<Self> {
+    fn spawn(sink: impl Sink, seq: u64, link: Link, signer: Option<Signer>) -> io::Result<Self> {
         let (jobs, queue) = mpsc::channel(1024);
         let failed = Arc::new(AtomicBool::new(false));
         let flag = failed.clone();
         std::thread::Builder::new()
             .name("audit-trail".into())
-            .spawn(move || write(queue, sink, seq, crc, flag))?;
+            .spawn(move || write(queue, sink, seq, link, signer, flag))?;
         Ok(Self { jobs, failed })
     }
 
@@ -257,7 +438,8 @@ fn write(
     mut queue: mpsc::Receiver<Job>,
     mut sink: impl Sink,
     mut seq: u64,
-    mut crc: u32,
+    mut link: Link,
+    signer: Option<Signer>,
     failed: Arc<AtomicBool>,
 ) {
     while let Some(first) = queue.blocking_recv() {
@@ -272,8 +454,8 @@ fn write(
             let mut bytes = Vec::new();
             for job in &jobs {
                 seq += 1;
-                let (line, next) = job.record.line(seq, crc);
-                crc = next;
+                let (line, next) = job.record.line(seq, link, signer.as_ref());
+                link = next;
                 bytes.extend(line);
             }
             if sink.append(&bytes).is_err() {
@@ -326,7 +508,7 @@ mod tests {
     async fn a_failed_write_is_reported_and_nothing_follows_it() {
         let memory = Memory::default();
         memory.0.lock().unwrap().1 = 2;
-        let trail = Trail::spawn(memory.clone(), 0, 0).unwrap();
+        let trail = Trail::spawn(memory.clone(), 0, FIRST, None).unwrap();
         assert_eq!(trail.record(request("a")).await, Some(1));
         assert_eq!(trail.record(request("b")).await, Some(2));
         let written = memory.0.lock().unwrap().0.len();
@@ -343,7 +525,8 @@ mod tests {
     async fn concurrent_records_get_distinct_consecutive_numbers() {
         let memory = Memory::default();
         memory.0.lock().unwrap().1 = usize::MAX;
-        let trail = Trail::spawn(memory.clone(), 7, 99).unwrap();
+        let from = Link { crc: 99, ..FIRST };
+        let trail = Trail::spawn(memory.clone(), 7, from, None).unwrap();
         let mut tasks = Vec::new();
         for at in 0..200 {
             let trail = trail.clone();
@@ -361,7 +544,7 @@ mod tests {
         let bytes = memory.0.lock().unwrap().0.clone();
         let (mut seq, mut crc) = (7, 99);
         for line in bytes.split(|c| *c == b'\n').filter(|line| !line.is_empty()) {
-            let (next, fields) = parse(line, seq + 1, crc).expect("valid record");
+            let (_, next, fields, _) = parse(line, seq + 1, crc).expect("valid record");
             assert_eq!(fields["event"], "request");
             seq += 1;
             crc = next;
@@ -375,9 +558,9 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("audit.log");
         let build = |records: &[serde_json::Value]| {
-            let (mut bytes, mut crc) = (Vec::new(), 0);
+            let (mut bytes, mut crc) = (Vec::new(), FIRST);
             for record in records {
-                let (line, next) = chained(record, crc);
+                let (line, next) = chained(record, crc, None);
                 crc = next;
                 bytes.extend(line);
             }
@@ -388,13 +571,14 @@ mod tests {
         let other = |seq: u64| serde_json::json!({"seq": seq, "event": "request"});
         // Numbers count without gaps even when the checksums fit.
         std::fs::write(&path, build(&[start(1, 0), other(3)])).unwrap();
-        assert!(verify(&path).is_err());
+        assert!(verify(&path, &Demand::default()).is_err());
         // A start may only claim a torn line that is really there.
         std::fs::write(&path, build(&[start(1, 0), start(2, 4)])).unwrap();
-        assert!(verify(&path).is_err());
+        assert!(verify(&path, &Demand::default()).is_err());
         let check = |bytes: &[u8]| {
             std::fs::write(&path, bytes).unwrap();
-            verify(&path).map(|report| (report.records, report.torn, report.tail))
+            verify(&path, &Demand::default())
+                .map(|report| (report.records, report.torn, report.tail))
         };
         assert_eq!(check(b""), Ok((0, 0, 0)));
         let good = build(&[start(1, 0), other(2), other(3)]);
@@ -405,9 +589,9 @@ mod tests {
         assert_eq!(check(cut), Ok((2, 0, tail as u64)));
         // A start record that names the torn line continues the chain.
         let (prefix, crc) = {
-            let (mut bytes, mut crc) = (Vec::new(), 0);
+            let (mut bytes, mut crc) = (Vec::new(), FIRST);
             for record in [start(1, 0), other(2)] {
-                let (line, next) = chained(&record, crc);
+                let (line, next) = chained(&record, crc, None);
                 crc = next;
                 bytes.extend(line);
             }
@@ -417,9 +601,9 @@ mod tests {
             let mut bytes = prefix.clone();
             bytes.extend(std::iter::repeat_n(b'x', torn as usize));
             bytes.push(b'\n');
-            let (line, next) = chained(&start(3, claimed), crc);
+            let (line, next) = chained(&start(3, claimed), crc, None);
             bytes.extend(line);
-            bytes.extend(chained(&other(4), next).0);
+            bytes.extend(chained(&other(4), next, None).0);
             bytes
         };
         assert_eq!(check(&resumed(12, 12)), Ok((4, 1, 0)));
@@ -445,5 +629,140 @@ mod tests {
                 String::from_utf8_lossy(&damaged)
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signed_trail_refuses_what_the_checksum_alone_accepts() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("audit.log");
+        let signer = |n: u8| Signer::from_seed(&[n; 32]).unwrap();
+        let record = |seq: u64, status: u64| {
+            if seq == 1 {
+                serde_json::json!({"seq": seq, "event": "start", "torn": 0, "status": status})
+            } else {
+                serde_json::json!({"seq": seq, "event": "request", "status": status})
+            }
+        };
+        // (record, key) pairs, chained from the first record on.
+        let build = |rows: &[(serde_json::Value, Option<u8>)]| {
+            let mut link = FIRST;
+            rows.iter()
+                .map(|(fields, key)| {
+                    let (line, next) = chained(fields, link, key.map(signer).as_ref());
+                    link = next;
+                    line
+                })
+                .collect::<Vec<_>>()
+        };
+        let own = |status: u64, count: u64| {
+            build(
+                &(1..=count)
+                    .map(|seq| (record(seq, status), Some(1)))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let public = signer(1).public();
+        let demand = |checkpoint: Option<&str>| Demand::parse(Some(&public), checkpoint).unwrap();
+        let check = |lines: &[Vec<u8>], demand: &Demand| {
+            std::fs::write(&path, lines.concat()).unwrap();
+            verify(&path, demand)
+        };
+        let good = own(200, 4);
+        let report = check(&good, &demand(None)).unwrap();
+        assert_eq!((report.records, report.signed), (4, Some(true)));
+        let checkpoint = report.checkpoint().unwrap();
+        assert!(check(&good, &demand(Some(&checkpoint))).is_ok());
+        assert!(check(&own(200, 6), &demand(Some(&checkpoint))).is_ok());
+        // Everything below is a perfect checksum chain.
+        let other = own(201, 4);
+        let unkeyed = Demand::default();
+        for (name, forged) in [
+            (
+                "another key",
+                build(
+                    &(1..=4)
+                        .map(|n| (record(n, 200), Some(2)))
+                        .collect::<Vec<_>>(),
+                ),
+            ),
+            (
+                "no signatures",
+                build(&(1..=4).map(|n| (record(n, 200), None)).collect::<Vec<_>>()),
+            ),
+        ] {
+            assert!(check(&forged, &unkeyed).is_ok(), "{name}");
+            assert!(check(&forged, &demand(None)).is_err(), "{name}");
+        }
+        let mixed = build(&[(record(1, 200), Some(1)), (record(2, 200), None)]);
+        assert!(check(&mixed, &unkeyed).is_err(), "partly signed");
+        // A recomputed checksum with the old signature behind it.
+        let text = String::from_utf8(good[3].clone())
+            .unwrap()
+            .replace("200", "403");
+        let (_, rest) = text.split_once(' ').unwrap();
+        let body = &rest[..rest.rfind('}').unwrap() + 1];
+        let previous =
+            u32::from_str_radix(std::str::from_utf8(&good[2][..8]).unwrap(), 16).unwrap();
+        let edited = format!("{:08x} {rest}", checksum(previous, body.as_bytes())).into_bytes();
+        let edited = [good[..3].to_vec(), vec![edited]].concat();
+        assert!(check(&edited, &unkeyed).is_ok());
+        assert!(check(&edited, &demand(None)).is_err());
+        // Signed records of another trail do not continue this one. Their
+        // signature covers what came before, even if the checksum is redone.
+        let (_, tail) = std::str::from_utf8(&other[3])
+            .unwrap()
+            .split_once(' ')
+            .unwrap();
+        let body = &tail[..tail.rfind('}').unwrap() + 1];
+        let moved = format!("{:08x} {tail}", checksum(previous, body.as_bytes())).into_bytes();
+        let moved = [good[..3].to_vec(), vec![moved]].concat();
+        assert!(check(&moved, &unkeyed).is_ok());
+        assert!(check(&moved, &demand(None)).is_err());
+        // A different earlier record can be made to give the same CRC32. The
+        // signature of the next record must still not fit behind it.
+        let behind = |status: u64| {
+            let (_, link) = chained(&record(1, status), FIRST, Some(&signer(1)));
+            Link { crc: 7, ..link }
+        };
+        let (line, _) = chained(&record(2, 200), behind(200), Some(&signer(1)));
+        let (body, crc, _, signature) = parse(line.trim_ascii_end(), 2, 7).unwrap();
+        let key = unhex::<32>(&public).unwrap();
+        let fits = |link: Link| {
+            UnparsedPublicKey::new(&ED25519, key)
+                .verify(&message(&link, crc, body), &signature.unwrap())
+                .is_ok()
+        };
+        assert!(fits(behind(200)));
+        assert!(!fits(behind(201)));
+        // Removing the end or replacing the whole file needs the checkpoint.
+        for shorter in [&good[..3], &other[..]] {
+            assert!(check(shorter, &demand(None)).is_ok());
+            assert!(check(shorter, &demand(Some(&checkpoint))).is_err());
+        }
+        for (key, at) in [
+            (None, Some(checkpoint.as_str())),
+            (Some("00"), None),
+            (Some(public.to_uppercase().as_str()), None),
+            (Some(public.as_str()), Some("4")),
+            (Some(public.as_str()), Some("0:00")),
+        ] {
+            assert!(Demand::parse(key, at).is_err());
+        }
+        // A server continues a trail only the way it began.
+        std::fs::write(&path, good.concat()).unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
+        assert_eq!(Trail::open(&path, None).err(), Some(SIGNED));
+        assert!(Trail::open(&path, Some(signer(2))).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), good.concat());
+        assert!(Trail::open(&path, Some(signer(1))).is_ok());
+        assert_eq!(
+            verify(&path, &demand(Some(&checkpoint))).unwrap().records,
+            5
+        );
+        let plain = build(&[(record(1, 200), None)]);
+        std::fs::write(&path, plain.concat()).unwrap();
+        assert_eq!(Trail::open(&path, Some(signer(1))).err(), Some(UNSIGNED));
     }
 }

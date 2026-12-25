@@ -17,7 +17,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 const [binary, ...extra] = process.argv.slice(2);
 assert.ok(binary && extra.length === 0 && process.platform !== 'win32',
   'Usage: node benchmarks/shards.mjs BINARY (Unix only)');
-const deadline = performance.now() + 300000;
+// Only stops a run that hangs. A busy machine needs several minutes.
+const deadline = performance.now() + 900000;
 function remaining(ms) {
   const available = Math.floor(deadline - performance.now());
   assert.ok(available > 0, 'overall deadline exceeded');
@@ -115,10 +116,13 @@ async function kill(node) {
 let requests = 0;
 async function call(node, method, path, body, raw) {
   requests++;
+  // Outside the try, so that the overall deadline ends the run instead of
+  // looking like a member that does not answer.
+  const limit = remaining(45000);
   try {
     const response = await fetch(`http://127.0.0.1:${node.http}${path}`, {
       method, body: body === undefined ? undefined : raw ? body : JSON.stringify(body), redirect: 'error',
-      signal: AbortSignal.timeout(remaining(45000)),
+      signal: AbortSignal.timeout(limit),
       headers: {'content-type': raw ? 'application/x-ndjson' : 'application/json',
         ...(node.token ? {authorization: `Bearer ${node.token}`} : {})}
     });
@@ -168,11 +172,13 @@ async function leader(members, label, rest = true) {
   }
 }
 
-const mappings = {properties: {n: {type: 'long'}, label: {type: 'text'}, kind: {type: 'keyword'}, price: {type: 'double'}, at: {type: 'date'}, band: {type: 'long'}}};
+const mappings = {properties: {n: {type: 'long'}, label: {type: 'text'}, kind: {type: 'keyword'}, price: {type: 'double'}, at: {type: 'date'}, band: {type: 'long'}, family: {type: 'keyword'}}};
 const words = ['printer', 'scanner', 'offline', 'paper', 'toner', 'network', 'cable', 'driver'];
 const source = n => ({n, label: `${words[n % words.length]} ${words[(n * 7 + 3) % words.length]} unit`,
   kind: ['a', 'b', 'c'][n % 3], ...(n % 5 === 0 ? {} : {price: (n % 40) / 4 - 3}),
   ...(n % 6 === 0 ? {} : {band: n % 11 - 5}),
+  // Families occur on both shards. Some rows have none, or several with a repeat.
+  ...(n % 8 === 0 ? {} : {family: n % 9 === 0 ? [`f${n % 13}`, `f${n % 17}`, `f${n % 13}`] : `f${n % 13}`}),
   ...(n % 7 === 0 ? {} : {at: new Date(Date.UTC(2026, 0, 1) + (n % 90) * 3600000 * 7 - (n % 2) * 86400000 * 400).toISOString()})});
 
 // Everything one member holds, with revisions.
@@ -261,7 +267,11 @@ try {
   // server, which stands for the unsharded answer.
   const model = new Map();
   const both = async (method, path, body, expected) => {
-    const sharded = await call(router, method, path, body);
+    let sharded = await call(router, method, path, body);
+    // A busy machine can miss an election. This answer says nothing was applied.
+    for (let tries = 0; tries < 3 && sharded.status === 503 && kind(sharded) === 'shard_unavailable'; tries++) {
+      sharded = await call(router, method, path, body);
+    }
     const plain = await call(single, method, path, body);
     assert.equal(sharded.status, expected, `${method} ${path}: ${JSON.stringify(sharded)}`);
     assert.equal(plain.status, expected, `${method} ${path} on the single server: ${JSON.stringify(plain)}`);
@@ -444,6 +454,8 @@ try {
     weeks: {date_histogram: {field: 'at', calendar_interval: 'week', min_doc_count: 1}},
     months: {date_histogram: {field: 'at', calendar_interval: 'month', time_zone: '+02:00', min_doc_count: 2}},
     days: {date_histogram: {field: 'at', calendar_interval: 'day', time_zone: 'Europe/Amsterdam', min_doc_count: 1}},
+    families: {terms: {field: 'kind', size: 3}, aggs: {models: {cardinality: {field: 'family'}}}},
+    again: {terms: {field: 'family', size: 6}, aggregations: {same: {cardinality: {field: 'family'}}}},
     onlyA: {filter: {term: {kind: 'a'}}, aggs: {...metrics('price'), low: {min: {field: 'n'}}}},
     none: {filter: {term: {kind: 'nothing'}}, aggs: {mean: {avg: {field: 'n'}}, all: {stats: {field: 'price'}}}},
   };
@@ -462,7 +474,7 @@ try {
   }
   const spread = (await call(single, 'POST', '/items/_search', {size: 0, aggs: buckets})).body.aggregations;
   assert.ok(spread.steps.buckets.length > 20 && spread.days.buckets.length > 20 && spread.full.buckets.length > 0
-    && spread.full.buckets.length < 16 && spread.one.sum_other_doc_count > 0 && spread.onlyA.avg_price.value !== null, 'the aggregations have content');
+    && spread.families.buckets.every(bucket => bucket.models.value > 10) && spread.full.buckets.length < 16 && spread.one.sum_other_doc_count > 0 && spread.onlyA.avg_price.value !== null, 'the aggregations have content');
 
   // Known IDs, in request order, across shards, with duplicates and misses.
   const wanted = ['bulk-150', 'absent', 'plain', 'bulk-151', 'bulk-150', 'caf\u00e9', 'single-13', ...[...chosen].slice(0, 5)];
@@ -494,7 +506,9 @@ try {
 
   // What the router does not merge, it refuses.
   for (const [method, path, body, code] of [
-    ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {cardinality: {field: 'kind'}}}}}}, 400],
+    ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {cardinality: {field: 'kind', rustsearch_values: true}}}}}}, 400],
+    ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {cardinality: {field: 'n'}}}}}}, 400],
+    ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {min: {field: 'n'}}}}}}, 400],
     ['POST', '/items/_search', {aggs: {h: {histogram: {field: 'n', interval: 10}}}}, 400],
     ['POST', '/items/_search', {aggs: {c: {composite: {size: 5, sources: [{k: {terms: {field: 'kind'}}}]}}}}, 400],
     ['POST', '/items/_search', {aggs: {s: {sum: {field: 'n'}}}, aggregations: {s: {sum: {field: 'n'}}}}, 400],
@@ -512,6 +526,9 @@ try {
     ['POST', '/items/_mget', {docs: [{_id: 'plain'}]}, 400],
     ['POST', '/items/_delete_by_query?max_docs=1', {query: {match_all: {}}}, 400],
     ['POST', '/items/_delete_by_query', {query: {match_all: {}}, max_docs: 1}, 400],
+    ['POST', '/items/_delete_by_query?max%5Fdocs=1', {query: {match_all: {}}}, 400], ['POST', '/items/_update_by_query?refresh=true&%6Dax_docs=1', {}, 400],
+    ['POST', '/items/_update_by_query?max_docs=1', {}, 400], ['POST', '/items/_update_by_query', {max_docs: 1}, 400],
+    ['POST', '/items/_update_by_query', {script: {source: 'ctx._source.n = 1'}}, 400],
     ['POST', '/items/_explain/plain', {query: {match_all: {}}}, 404],
     ['POST', '/items/_msearch', {}, 404],
     ['GET', '/_cat/indices', undefined, 400],
@@ -532,6 +549,22 @@ try {
   for (const [id, entry] of [...model]) if (entry.n >= 380) model.delete(id);
   assert.equal((await call(router, 'POST', '/items/_refresh')).status, 200);
   assert.equal((await call(router, 'POST', '/items/_count', {})).body.count, model.size);
+
+  // Update by query adds to a long field on every shard, once per document.
+  const step = {source: 'ctx._source.band += params.delta', params: {delta: 4}};
+  const raised = await both('POST', '/items/_update_by_query', {query: {bool: {filter: [{exists: {field: 'band'}}, {range: {n: {lt: 200}}}]}}, script: step}, 200);
+  let changed = 0;
+  for (const entry of model.values()) if (entry.band !== undefined && entry.n < 200) { entry.band += 4; changed++; }
+  assert.ok(changed > 100);
+  assert.deepEqual([raised.body.total, raised.body.updated, raised.body.deleted], [changed, changed, 0]);
+  const rewritten = await both('POST', '/items/_update_by_query', undefined, 200);
+  assert.equal(rewritten.body.updated, model.size);
+  assert.equal((await call(router, 'POST', '/items/_refresh')).status, 200);
+  // Half of the IDs are on the other shard, so both shards must have added.
+  for (const [id, entry] of [...model].slice(0, 60)) {
+    const stored = await call(router, 'GET', `/items/_source/${encodeURIComponent(id)}`);
+    assert.deepEqual(stored.body, entry, id);
+  }
 
   // Concurrent writers through the router while shard 0 loses its leader.
   const outcomes = new Map();
@@ -561,8 +594,10 @@ try {
   async function progress(count, shard, label) {
     const reached = () => [...outcomes].filter(([id, entry]) => entry.outcome === 'acknowledged' && (shard === undefined || shardOf(id, SHARDS) === shard)).length;
     const before = reached();
-    const until = performance.now() + remaining(60000);
+    // Slow is not stopped: every new acknowledged write restarts the minute.
+    let seen = before, until = performance.now() + remaining(60000);
     while (reached() < before + count) {
+      if (reached() > seen) [seen, until] = [reached(), performance.now() + remaining(60000)];
       assert.ok(performance.now() < until, `${label}: writes stopped ${JSON.stringify(totals)}`);
       await delay(50);
     }

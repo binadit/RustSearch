@@ -22,14 +22,26 @@ The file must be a private regular file with mode `0600`, like the auth file:
   "roles": {
     "support-readers": "read:tickets",
     "support-editors": "read:tickets write:tickets",
-    "search-operators": "admin"
+    "search-operators": "admin",
+    "customers": "filter:tickets:owner:${email} fields:subject,opened",
+    "planners": "view:tickets fields:subject,opened"
   }
 }
 ```
 
 - `keys` holds 1 to 16 public keys in JWK form with unique `kid`: P-256 keys for ES256 and RSA keys of 2048 to 8192 bits for RS256. Copy them from the provider's published key set. A key with private members, `use` other than `sig` or an `alg` that does not match is refused.
 - `claim` names the token claim with group names, `groups` by default. It may hold an array of strings or one string.
-- `roles` maps 1 to 64 group names to `admin`, `monitor` or a list of `read:INDEX` and `write:INDEX` grants. Filter and single-document grants are only available in the auth file.
+- `roles` maps 1 to 64 group names to `admin`, `monitor`, a list of `read:INDEX` and `write:INDEX` grants, one [filter grant](rotation.md#restrict-one-token-to-documents-with-one-field-value) or one [view grant](rotation.md#show-only-selected-fields-of-every-document). Single-document grants are only available in the auth file.
+
+## Give every person or tenant their own documents
+
+In this file the value of a filter grant may be `${CLAIM}`. RustSearch then takes the value from that claim of the verified token. One role such as `filter:tickets:owner:${sub}` or `filter:tickets:tenant:${tenant-id}` covers every person or tenant without a line for each.
+
+- The claim is a top-level member of the token with one string of 1 to 256 characters, without control characters. A missing claim, a list, a number or an empty string gives no grant and returns 403. There is never a grant without the condition.
+- The placeholder replaces the whole value. Text around it, a placeholder in the index or field name, or one in the auth file stops the start.
+- The value is compared as one exact term. It is never parsed as a query, so quotes, colons and braces have no special meaning. Map the field as `keyword`.
+- Use a claim that people cannot change themselves and that the provider never reassigns. `email` is often neither.
+- A filter or view grant stands alone. A person whose groups map to one of these and to any other grant gets 403, because adding them up would widen the narrow grant. `admin` still covers everything, and groups that map to the identical grant count once.
 
 Clients send the token as `Authorization: Bearer <token>`.
 
@@ -39,7 +51,7 @@ Clients send the token as `Authorization: Bearer <token>`.
 - A valid signature, `iss` equal to `issuer`, `aud` equal to or containing `audience`, a numeric `exp` and a nonempty `sub`. `exp` and `nbf` allow 60 seconds of clock difference.
 - Anything else returns HTTP 401. A valid token whose groups map to no grant returns HTTP 403. Groups that map to `monitor` together with index grants are ambiguous and also return 403. Grants of several groups add up, and `admin` covers everything.
 
-The [audit trail](audit-trail.md) names such a caller `idp:` followed by the matched groups, for example `idp:support-readers`. It never records the subject or the token. A [point in time](pit.md) or scroll opened with a provider token belongs to its issuer and subject: a later token of the same person can continue it, a token of another person gets 404.
+The [audit trail](audit-trail.md) names such a caller `idp:` followed by the matched groups, for example `idp:support-readers`. People with a filter on their own claim share that name. It never records the subject or the token. A [point in time](pit.md) or scroll opened with a provider token belongs to its issuer and subject: a later token of the same person can continue it, a token of another person gets 404.
 
 ## Limits
 
@@ -50,4 +62,4 @@ The [audit trail](audit-trail.md) names such a caller `idp:` followed by the mat
 
 ## Evidence
 
-`server/tests/identity.rs` checks the mapped grants, 23 invalid tokens, clock tolerance and 15 refused identity files. `node benchmarks/identity.mjs target/debug/rustsearch` starts the binary with an ES256 and an RS256 key created by Node.js. It checks reads and writes per group, 4 refused starts, 10 invalid tokens, PIT ownership per subject and the audit trail. A deliberate defect that skipped the RS256 signature made the probe fail.
+`server/tests/identity.rs` checks the mapped grants, 23 invalid tokens, clock tolerance and 26 refused identity files. It binds a filter to the subject and to a tenant claim for four people, one of them with query syntax as a name, refuses six unusable claim values and five combinations of narrow grants, and checks a view. `node benchmarks/identity.mjs target/debug/rustsearch` starts the binary with an ES256 and an RS256 key created by Node.js. It checks reads and writes per group, one role that gives two people only their own documents, a view, 4 refused starts, 10 invalid tokens, PIT ownership per subject and the audit trail. Deliberate defects that skipped the RS256 signature, ignored the claim value or let one of two narrow grants win each made the probe fail.

@@ -20,14 +20,15 @@ use std::{
     path::Path as FsPath,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::TcpStream,
 };
+use tokio_rustls::{TlsConnector, rustls::pki_types::ServerName};
 
 /// Request bodies the router reads, as on a member's bulk route.
 const BODY_LIMIT: usize = 8 * 1024 * 1024;
@@ -86,19 +87,31 @@ struct Shard {
     members: Vec<SocketAddr>,
     /// The member that last answered a write for this shard, asked first.
     preferred: AtomicUsize,
+    /// Present when members serve HTTPS.
+    tls: Option<TlsConnector>,
 }
 
 struct Plan {
     shards: Vec<Shard>,
+    /// The authority that vouches for the members' certificates.
+    authority: Option<String>,
 }
 
 impl Plan {
-    /// `shard N ADDRESS ADDRESS ...` per line, numbered from 0 without gaps.
+    /// `shard N ADDRESS ADDRESS ...` per line, numbered from 0 without gaps,
+    /// and optionally one `tls-ca FILE`.
     fn parse(text: &str) -> Result<Self, Failure> {
         let mut shards = Vec::new();
         let mut seen = HashSet::new();
+        let mut authority = None;
         for line in text.lines().map(str::trim) {
             if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(file) = line.strip_prefix("tls-ca ").map(str::trim) {
+                if authority.replace(file.to_owned()).is_some() {
+                    return Err("tls-ca appears twice".into());
+                }
                 continue;
             }
             let mut words = line.split_ascii_whitespace();
@@ -120,7 +133,7 @@ impl Plan {
                 return Err("a shard has 1 to 7 members".into());
             }
             for member in &members {
-                // The caller's token travels over plain HTTP.
+                // The caller's token passes through here.
                 if !member.ip().is_loopback() || member.port() == 0 {
                     return Err("only loopback member addresses with a port are supported".into());
                 }
@@ -131,14 +144,18 @@ impl Plan {
             shards.push(Shard {
                 members,
                 preferred: AtomicUsize::new(0),
+                tls: None,
             });
         }
         if shards.is_empty() || shards.len() > 64 {
             return Err("a route file names 1 to 64 shards".into());
         }
-        Ok(Self { shards })
+        Ok(Self { shards, authority })
     }
 }
+
+trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 
 struct Reply {
     status: u16,
@@ -166,7 +183,11 @@ fn header_safe(value: &[u8]) -> bool {
     value.iter().all(|byte| !matches!(byte, b'\r' | b'\n' | 0))
 }
 
-async fn exchange(member: SocketAddr, call: &Call<'_>) -> Result<Reply, Lost> {
+async fn exchange(
+    member: SocketAddr,
+    tls: Option<&TlsConnector>,
+    call: &Call<'_>,
+) -> Result<Reply, Lost> {
     if !call.target.starts_with('/')
         || call.target.bytes().any(|b| b <= b' ' || b == 0x7f)
         || !call.authorization.is_none_or(header_safe)
@@ -174,7 +195,24 @@ async fn exchange(member: SocketAddr, call: &Call<'_>) -> Result<Reply, Lost> {
     {
         return Err(Lost::Unsent);
     }
-    let mut stream = TcpStream::connect(member).await.map_err(|_| Lost::Unsent)?;
+    let tcp = TcpStream::connect(member).await.map_err(|_| Lost::Unsent)?;
+    let mut stream: Box<dyn Stream> = match tls {
+        None => Box::new(tcp),
+        // The certificate is checked before the token or a body is sent.
+        Some(tls) => Box::new(
+            tls.connect(ServerName::from(member.ip()), tcp)
+                .await
+                .map_err(|error| {
+                    // Callers only see that no member answered. Tell the
+                    // operator once why, without anything of the request.
+                    static TOLD: AtomicBool = AtomicBool::new(false);
+                    if !TOLD.swap(true, Ordering::Relaxed) {
+                        eprintln!("TLS with member {member} failed: {error}");
+                    }
+                    Lost::Unsent
+                })?,
+        ),
+    };
     let mut request = format!(
         "{} {} HTTP/1.1\r\nHost: {member}\r\nConnection: close\r\nContent-Length: {}\r\n",
         call.method,
@@ -199,6 +237,7 @@ async fn exchange(member: SocketAddr, call: &Call<'_>) -> Result<Reply, Lost> {
         .write_all(&request)
         .await
         .map_err(|_| Lost::Unknown)?;
+    stream.flush().await.map_err(|_| Lost::Unknown)?;
     let mut raw = Vec::new();
     let mut chunk = [0u8; 16 * 1024];
     loop {
@@ -264,7 +303,12 @@ impl Shard {
         loop {
             for step in 0..self.members.len() {
                 let at = (first + step) % self.members.len();
-                match tokio::time::timeout(EXCHANGE, exchange(self.members[at], call)).await {
+                match tokio::time::timeout(
+                    EXCHANGE,
+                    exchange(self.members[at], self.tls.as_ref(), call),
+                )
+                .await
+                {
                     Ok(Ok(reply)) if not_leader(&reply) => {}
                     Ok(Ok(reply)) => {
                         // Any member answers a read. Only an accepted write
@@ -487,11 +531,22 @@ fn uniform(replies: &[Reply], accept: &[u16]) -> Result<(), Response> {
 
 fn disagree(replies: &[Reply]) -> Response {
     let statuses: Vec<u16> = replies.iter().map(|reply| reply.status).collect();
+    // What a shard refused decides what to do next.
+    let errors: Vec<Value> = replies
+        .iter()
+        .map(|reply| {
+            serde_json::from_slice::<Value>(&reply.body)
+                .ok()
+                .filter(|_| reply.status >= 400)
+                .and_then(|body| body.pointer("/error/type").cloned())
+                .unwrap_or(Value::Null)
+        })
+        .collect();
     (
         StatusCode::BAD_GATEWAY,
         axum::Json(json!({"error":{"type":"shards_disagree",
             "reason":"the shards answered differently, the request may be applied on some of them",
-            "shard_statuses":statuses},"status":502})),
+            "shard_statuses":statuses,"shard_errors":errors},"status":502})),
     )
         .into_response()
 }
@@ -1093,18 +1148,26 @@ async fn collection(
                         .into_response(),
                 )
             }
-            ("_delete_by_query", &Method::POST) => {
-                let mut target = format!("/{index}/_delete_by_query");
+            ("_delete_by_query" | "_update_by_query", &Method::POST) => {
+                let mut target = format!("/{index}/{action}");
                 if let Some(query) = request.query.as_deref().filter(|query| !query.is_empty()) {
-                    if query.contains("max_docs") {
+                    // No known option name needs an escape, and one could
+                    // hide max_docs from this check.
+                    let hides = |pair: &str| {
+                        let name = pair.split('=').next().unwrap_or(pair);
+                        name.contains(['%', '+']) || name.contains("max_docs")
+                    };
+                    if query.split('&').any(hides) {
                         return Err(invalid(
-                            "max_docs counts per shard and is not accepted through the router",
+                            "max_docs counts per shard and an escaped option name is not read, neither is accepted through the router",
                         ));
                     }
                     target.push('?');
                     target.push_str(query);
                 }
-                if request.json()?.get("max_docs").is_some() {
+                // Rewriting every document needs no body.
+                let bare = action == "_update_by_query" && request.body.is_empty();
+                if !bare && request.json()?.get("max_docs").is_some() {
                     return Err(invalid(
                         "max_docs counts per shard and is not accepted through the router",
                     ));
@@ -1115,19 +1178,24 @@ async fn collection(
                         fan_out(&plan, &request, Method::POST, target, bodies, false, false).await,
                     )?;
                 uniform(&replies, &[200])?;
-                let (mut total, mut deleted, mut batches) = (0u64, 0u64, 0u64);
-                for reply in &replies {
-                    let body = parsed(reply)?;
-                    total += body["total"].as_u64().unwrap_or(0);
-                    deleted += body["deleted"].as_u64().unwrap_or(0);
-                    batches += body["batches"].as_u64().unwrap_or(0);
-                }
-                Ok(axum::Json(json!({
-                    "took": start.elapsed().as_millis() as u64, "timed_out": false, "total": total, "deleted": deleted,
-                    "batches": batches, "version_conflicts": 0, "noops": 0, "retries": {"bulk": 0, "search": 0},
+                let mut merged = json!({
+                    "took": start.elapsed().as_millis() as u64, "timed_out": false, "version_conflicts": 0, "noops": 0, "retries": {"bulk": 0, "search": 0},
                     "throttled_millis": 0, "requests_per_second": -1.0, "throttled_until_millis": 0, "failures": [],
-                }))
-                .into_response())
+                });
+                let mut counts = vec!["total", "deleted", "batches"];
+                if action == "_update_by_query" {
+                    counts.push("updated");
+                }
+                for name in counts {
+                    let mut sum = 0;
+                    for reply in &replies {
+                        sum += parsed(reply)?[name]
+                            .as_u64()
+                            .ok_or_else(|| lost(Lost::Unknown))?;
+                    }
+                    merged[name] = json!(sum);
+                }
+                Ok(axum::Json(merged).into_response())
             }
             _ => Err(refuse(
                 StatusCode::NOT_FOUND,
@@ -1155,7 +1223,15 @@ async fn identity(State(plan): State<Arc<Plan>>) -> Response {
 /// The router for the shards a route file names.
 pub fn router_app(file: &FsPath) -> Result<Router, Failure> {
     let text = std::fs::read_to_string(file)?;
-    let plan = Arc::new(Plan::parse(&text)?);
+    let mut plan = Plan::parse(&text)?;
+    if let Some(name) = &plan.authority {
+        let path = file.parent().unwrap_or(FsPath::new("")).join(name);
+        let connector = crate::tls::trust(&path)?;
+        for shard in &mut plan.shards {
+            shard.tls = Some(connector.clone());
+        }
+    }
+    let plan = Arc::new(plan);
     Ok(Router::new()
         .route("/", get(identity))
         .route("/healthz", get(|| async { StatusCode::OK }))

@@ -44,7 +44,7 @@ cargo metadata --offline --locked --format-version 1 --no-deps | jq -e '
   from_entries == {
     "rustsearch-facets":[],
     "rustsearch-core":["getrandom","jiff","rustsearch-facets","serde","serde_json","tantivy","thiserror","time"],
-    "rustsearch-server":["axum","crc32fast","flate2","getrandom","ring","rustls-pki-types","rustsearch-core","serde","serde_json","subtle","tempfile","tokio","tokio-rustls"]
+    "rustsearch-server":["axum","crc32fast","flate2","getrandom","ring","rustls-pki-types","rustls-webpki","rustsearch-core","serde","serde_json","subtle","tempfile","tokio","tokio-rustls"]
   }' >/dev/null
 # Keep the independent host and the broken replica outside the server build tree.
 copy_workspace() {

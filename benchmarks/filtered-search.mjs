@@ -14,12 +14,13 @@ assert.ok(binary && extra.length === 0 && process.platform !== 'win32',
   'Usage: node benchmarks/filtered-search.mjs BINARY (Unix only)');
 const root = mkdtempSync(join(tmpdir(), 'rustsearch-filter-'));
 const token = () => randomBytes(32).toString('hex');
-const tokens = {admin: token(), west: token(), east: token(), unmapped: token(), reader: token(), masked: token()};
+const tokens = {admin: token(), west: token(), east: token(), unmapped: token(), reader: token(), masked: token(), view: token()};
 const grants = join(root, 'tokens');
 writeFileSync(grants, [
   `${tokens.admin} admin`, `${tokens.west} filter:tickets:team:west`, `${tokens.east} filter:tickets:team:east`,
   `${tokens.unmapped} filter:tickets:absent:west`, `${tokens.reader} read:tickets`,
-  `${tokens.masked} filter:tickets:team:west fields:subject,n,owner.name name:west-masked`, ''
+  `${tokens.masked} filter:tickets:team:west fields:subject,n,owner.name name:west-masked`,
+  `${tokens.view} view:tickets fields:subject,n,owner.name`, ''
 ].join('\n'), {mode: 0o600});
 chmodSync(grants, 0o600);
 
@@ -29,13 +30,16 @@ try {
   for (const bad of ['filter:tickets:team', 'filter:tickets:team:we*st', 'filter:tickets:_id:x', 'filter:tickets:team:west read:tickets',
     'filter:tickets:team:west fields:', 'filter:tickets:team:west fields:subject,subject', 'filter:tickets:team:west fields:_id',
     'filter:tickets:team:west fields:sub*', 'filter:tickets:team:west fields:subject fields:n', 'filter:tickets:team:west subject',
-    'read:tickets fields:subject']) {
+    'filter:tickets:team:${sub}', 'view:tickets', 'view:tickets fields:', 'view:Tickets fields:subject', 'view:tickets fields:_id',
+    'view:tickets fields:subject read:tickets', 'read:tickets fields:subject']) {
     const file = join(root, 'bad');
     writeFileSync(file, `${token()} ${bad}\n`, {mode: 0o600});
     chmodSync(file, 0o600);
-    const failed = spawn(resolve(binary), ['--data', join(root, 'never'), '--bind', '127.0.0.1:0', '--auth-file', file], {stdio: 'ignore'});
+    const failed = spawn(resolve(binary), ['--data', join(root, 'never'), '--bind', '127.0.0.1:0', '--auth-file', file], {stdio: ['ignore', 'pipe', 'ignore']});
+    // A server that starts anyway would never exit by itself.
+    failed.stdout.once('data', () => failed.kill('SIGKILL'));
     const code = await new Promise(done => failed.once('close', done));
-    assert.notEqual(code, 0, bad);
+    assert.ok(code > 0, `started with ${bad}`);
   }
   child = spawn(resolve(binary), ['--data', join(root, 'data'), '--bind', '127.0.0.1:0', '--auth-file', grants],
     {stdio: ['ignore', 'pipe', 'ignore']});
@@ -176,8 +180,36 @@ try {
     const big = await send(bearer, 'POST', '/tickets/_search', '{"query":{"match":{"subject":"' + 'a'.repeat(1100000) + '"}}}');
     assert.equal(big.status, 413);
   }
-  // A grant with a field list shows the same documents with only those
-  // fields, and accepts no query or sort that names another field.
+  // A view shows every document of the index with the listed fields only.
+  {
+    const all = await send(tokens.view, 'POST', '/tickets/_search', {size: 100, sort: [{n: 'asc'}]});
+    assert.equal(all.status, 200, all.text);
+    assert.deepEqual(ids(all), rows.map(([id]) => id).sort());
+    assert.ok(all.body.hits.hits.every(hit => hit._score === null && Object.keys(hit._source).every(key => ['subject', 'n', 'owner'].includes(key))));
+    assert.equal((await send(tokens.view, 'GET', '/tickets/_count')).body.count, rows.length);
+    const zebras = {query: {bool: {should: [{match: {subject: 'zebra'}}]}}};
+    assert.deepEqual(ids(await send(tokens.view, 'POST', '/tickets/_search', zebras)), own.east);
+    assert.equal((await send(tokens.view, 'POST', '/tickets/_search', {query: {match: {subject: 'zebra'}}})).body.hits.max_score ?? null, null);
+  }
+  // A grant with a field list accepts no query or sort that names another
+  // field. The filtered token sees its own documents, the view sees all.
+  for (const bearer of [tokens.masked, tokens.view]) {
+    const hidden = [
+      ['/tickets/_search', {query: {term: {code: 'WEST-CODE-1'}}}], ['/tickets/_count', {query: {term: {team: 'west'}}}],
+      ['/tickets/_search', {query: {term: {'owner.phone': 'PHONE-1'}}}], ['/tickets/_search', {query: {multi_match: {query: 'WEST-CODE-1'}}}],
+      ['/tickets/_count', {query: {bool: {must_not: [{term: {'owner.phone': 'PHONE-1'}}]}}}], ['/tickets/_search', {sort: [{code: 'asc'}]}],
+      ['/tickets/_search', {aggs: {codes: {terms: {field: 'code'}}}}], ['/tickets/_search', {highlight: {fields: {code: {}}}}],
+      ['/tickets/_search', {query: {prefix: {subject: 'ze'}}}], ['/tickets/_validate/query', {}], ['/tickets/_field_caps?fields=*'],
+      ['/tickets/_mget', {ids: ['w0']}], ['/tickets/_explain/w0', {query: {match_all: {}}}], ['/other/_search', {}], ['/tickets/_search?size=1', {}]
+    ];
+    for (const [path, body] of hidden) {
+      const reply = await send(bearer, 'POST', path, body);
+      assert.deepEqual([reply.status, reply.text], [403, ''], `${path} ${JSON.stringify(body)}`);
+    }
+    for (const path of ['/tickets/_doc/w0', '/tickets/_source/w0', '/tickets/_mapping', '/tickets', '/other/_search']) {
+      assert.equal((await send(bearer, 'GET', path)).status, 403, path);
+    }
+  }
   {
     const bearer = tokens.masked;
     const all = await send(bearer, 'POST', '/tickets/_search', {size: 100, sort: [{n: 'asc'}]});
@@ -240,6 +272,7 @@ try {
     [tokens.west]: ['zebra', 'EAST-CODE', '"e0"', '"e6"', 'quokka', 'COAST-CODE', 'yak', 'NONE-CODE', 'okapi', 'OTHER-CODE'],
     [tokens.east]: ['walrus', 'WEST-CODE', '"w0"', '"w4"', 'quokka', 'COAST-CODE', 'yak', 'NONE-CODE', 'okapi', 'OTHER-CODE'],
     [tokens.unmapped]: ['zebra', 'walrus', 'quokka', 'yak', 'okapi', '-CODE-'],
+    [tokens.view]: ['-CODE-', 'PHONE-', 'team"', 'okapi'],
     [tokens.masked]: ['-CODE-', 'PHONE-', 'team', 'zebra', '"e0"', 'quokka', 'yak', 'okapi']
   };
   let checked = 0;
@@ -253,7 +286,7 @@ try {
   // The grant changes nothing for other roles.
   assert.equal((await send(tokens.reader, 'POST', '/tickets/_search', {size: 100, aggs: {teams: {terms: {field: 'team'}}}})).body.hits.total.value, 14);
   assert.equal((await send(tokens.admin, 'GET', '/tickets/_count')).body.count, 14);
-  console.log(`Filtered search grant passed: ${seen.length} responses for 4 filtered tokens, ${checked} checks for foreign content, every other route refused`);
+  console.log(`Filtered search grant passed: ${seen.length} responses for 5 filtered tokens, ${checked} checks for foreign content, every other route refused`);
 } finally {
   child?.kill('SIGKILL');
   rmSync(root, {recursive: true, force: true});

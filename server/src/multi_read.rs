@@ -1,6 +1,7 @@
 //! Read a stable set of live local indexes, excluding alias duplicates.
 use super::{
-    ApiError, Catalog, Entry, Result, ScopedGrant, admission, invalid, query, read_set, worker,
+    ApiError, Catalog, Entry, Result, ScopedGrant, admission, invalid, query, read_set, validate,
+    worker,
 };
 use axum::{
     Extension,
@@ -21,9 +22,10 @@ pub(super) async fn global(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response> {
-    let count = match uri.path() {
-        "/_count" => true,
-        "/_mapping" | "/_mappings" => false,
+    let action = match uri.path() {
+        "/_count" => "_count",
+        "/_validate/query" => "_validate",
+        "/_mapping" | "/_mappings" => "_mapping",
         _ => return Err(invalid("unsupported global read route")),
     };
     if scoped.is_some() || headers.contains_key("x-rustsearch-physical-read") {
@@ -36,10 +38,11 @@ pub(super) async fn global(
     if method == Method::HEAD || headers.contains_key("origin") || options.is_some() {
         return Err(invalid("unsupported global read request"));
     }
-    if !count && !bytes.is_empty() {
+    let query = action != "_mapping";
+    if !query && !bytes.is_empty() {
         return Err(invalid("mapping reads do not accept a body"));
     }
-    let slot = admission(&catalog.slots, &catalog.waiting, count).await?;
+    let slot = admission(&catalog.slots, &catalog.waiting, query).await?;
     worker(slot, move |cancelled| {
         // Keep the catalog stable through execution. Resolve live stream
         // generations once, including any unavailable slot as a hard failure.
@@ -48,12 +51,10 @@ pub(super) async fn global(
         let targets = indices
             .iter()
             .chain(streams.iter().flat_map(|stream| stream.targets()));
-        read_set(
-            if count { "_count" } else { "_mapping" },
-            targets,
-            &bytes,
-            cancelled,
-        )
+        if action == "_validate" {
+            return validate::query(targets, &bytes, false, cancelled);
+        }
+        read_set(action, targets, &bytes, cancelled)
     })
     .await
 }

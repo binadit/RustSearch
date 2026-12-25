@@ -2,7 +2,11 @@
 //! The sender streams frozen views of every index. The receiver spools and
 //! checks the stream, builds exact copies in a staging directory and hands
 //! them to its member thread, which decides whether to adopt them.
-use super::{Config, Event, Failure, Member, Roster, hello, welcome, write_cursor, write_roster};
+use super::{
+    Config, Event, Failure, Member, Roster, hello, welcome,
+    wire::{self, Duplex},
+    write_cursor, write_roster,
+};
 use crate::{
     consensus::{NodeId, Position},
     query::Schema,
@@ -12,10 +16,8 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
-    net::TcpStream,
     path::{Path, PathBuf},
     sync::mpsc,
-    time::Duration,
 };
 
 pub(super) const MAGIC: &[u8; 4] = b"RSS1";
@@ -23,7 +25,6 @@ const MARKER: &str = ".cluster-install";
 const STAGING: &str = ".installing-";
 const SPOOL: &str = ".snapshot-";
 const REPLACED: &str = ".replaced-";
-const IO_WAIT: Duration = Duration::from_secs(30);
 const MAX_RECORD: usize = 72 * 1024 * 1024;
 const END: u8 = 0;
 const INDEX: u8 = 1;
@@ -71,16 +72,15 @@ pub(super) fn send(
     members: &[u8],
     views: Vec<(String, Frozen)>,
 ) -> Result<(), Failure> {
-    let mut stream = TcpStream::connect_timeout(&peer.peer, Duration::from_secs(2))?;
-    stream.set_read_timeout(Some(IO_WAIT))?;
-    stream.set_write_timeout(Some(IO_WAIT))?;
+    let mut stream = wire::connect(config.tls.as_ref(), peer)?;
     stream.write_all(&hello(config, peer.id, MAGIC))?;
+    stream.flush()?;
     let mut answer = [0; 5];
     stream.read_exact(&mut answer)?;
     if answer != welcome(peer.id) {
         return Err("unexpected peer".into());
     }
-    let mut out = Summed(BufWriter::new(&stream), crc32fast::Hasher::new());
+    let mut out = Summed(BufWriter::new(&mut stream), crc32fast::Hasher::new());
     let mut start = [0; 24];
     start[..8].copy_from_slice(&term.to_be_bytes());
     start[8..16].copy_from_slice(&last.index.to_be_bytes());
@@ -148,14 +148,11 @@ pub(super) struct Offer {
 
 /// Receive one stream after the handshake and offer it to the member.
 pub(super) fn receive(
-    mut stream: TcpStream,
+    mut stream: Box<dyn Duplex>,
     from: NodeId,
     dir: &Path,
     events: &mpsc::SyncSender<Event>,
 ) -> Result<(), Failure> {
-    stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(IO_WAIT))?;
-    stream.set_write_timeout(Some(IO_WAIT))?;
     let mut start = [0; 24];
     stream.read_exact(&mut start)?;
     let number = |at: usize| u64::from_be_bytes(start[at..at + 8].try_into().unwrap_or([0; 8]));
@@ -172,7 +169,7 @@ pub(super) fn receive(
     sum.update(&start);
     let mut body = Vec::new();
     {
-        let mut input = BufReader::new(&stream);
+        let mut input = BufReader::new(&mut stream);
         let mut output = BufWriter::new(spool.as_file_mut());
         loop {
             let kind = read_record(&mut input, &mut body)?;
@@ -196,6 +193,7 @@ pub(super) fn receive(
     let (names, roster) = build(&mut BufReader::new(spool.as_file_mut()), staging.path())?;
     drop(spool);
     stream.write_all(&welcome(from))?;
+    stream.flush()?;
     let offer = Offer {
         from,
         term,
@@ -402,7 +400,7 @@ mod tests {
     use crate::cluster::{MESSAGES, read_cursor};
     use rustsearch_core::FieldType;
     use serde_json::json;
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
 
     fn config(peer: std::net::SocketAddr) -> (Config, Member) {
         let member = |id, peer| Member {
@@ -418,7 +416,9 @@ mod tests {
             members: members.clone(),
             retain: 4,
             join: false,
+            https: false,
             identity: "0123456789abcdef0123456789abcdef".into(),
+            tls: None,
         };
         (config, members[1])
     }
@@ -496,7 +496,7 @@ mod tests {
         client.write_all(bytes).unwrap();
         client.shutdown(std::net::Shutdown::Write).unwrap();
         let (events, inbox) = mpsc::sync_channel(1);
-        let result = receive(server, 1, dir, &events);
+        let result = receive(Box::new(server), 1, dir, &events);
         match inbox.try_recv() {
             Ok(Event::Snapshot(offer)) => {
                 assert!(result.is_ok());

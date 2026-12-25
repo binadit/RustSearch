@@ -50,6 +50,11 @@ impl Group {
     }
 
     fn new(size: usize, retain: u64) -> Self {
+        Self::with(size, retain, false)
+    }
+
+    /// With `tls` every member gets a certificate of one new authority.
+    fn with(size: usize, retain: u64, tls: bool) -> Self {
         // A failed test must not fail the ones after it.
         let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         // Reserve distinct loopback ports, then release them for the members.
@@ -72,9 +77,13 @@ impl Group {
             apps: (0..size).map(|_| None).collect(),
             _turn: turn,
         };
+        let authority = tls.then(Authority::new);
         for member in 0..size {
-            let config = json!({"group":"00112233445566778899aabbccddeeff","id":member+1,
+            let mut config = json!({"group":GROUP,"id":member+1,
                 "secret":"a shared secret of at least thirty-two bytes","members":members,"retain":retain});
+            if let Some(authority) = &authority {
+                config["tls"] = authority.issue(group.root.path(), member + 1, GROUP);
+            }
             write_private(&group.file(member), &config.to_string());
         }
         group
@@ -197,6 +206,32 @@ impl Group {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         panic!("members did not converge");
+    }
+}
+
+const GROUP: &str = "00112233445566778899aabbccddeeff";
+
+struct Authority(rcgen::Issuer<'static, rcgen::KeyPair>, String);
+
+impl Authority {
+    fn new() -> Self {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let mut params = rcgen::CertificateParams::new(Vec::new()).unwrap();
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let pem = params.self_signed(&key).unwrap().pem();
+        Self(rcgen::Issuer::new(params, key), pem)
+    }
+
+    /// Write files for one member and return its `tls` setting.
+    fn issue(&self, dir: &Path, id: usize, group: &str) -> Value {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let params =
+            rcgen::CertificateParams::new(vec![format!("member-{id}.group-{group}")]).unwrap();
+        let cert = params.signed_by(&key, &self.0).unwrap();
+        fs::write(dir.join(format!("{id}.crt")), cert.pem()).unwrap();
+        fs::write(dir.join(format!("{id}.ca")), &self.1).unwrap();
+        write_private(&dir.join(format!("{id}.key")), &key.serialize_pem());
+        json!({"cert":format!("{id}.crt"),"key":format!("{id}.key"),"ca":format!("{id}.ca")})
     }
 }
 
@@ -429,9 +464,63 @@ async fn refuse_unsafe_configuration_and_foreign_directories() {
     assert_eq!(call(&api, "GET", "/items/_count", "").await.1["count"], 1);
 }
 
+/// A member with TLS starts only on files every other member would accept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refuse_tls_files_that_do_not_prove_this_member() {
+    let group = Group::with(1, 4, true);
+    let root = group.root.path();
+    let start = |tls: &Value| {
+        let mut config: Value = serde_json::from_slice(&fs::read(group.file(0)).unwrap()).unwrap();
+        config["tls"] = tls.clone();
+        let file = root.join("other.json");
+        write_private(&file, &config.to_string());
+        cluster_app(&root.join("other"), &file, None).map(drop)
+    };
+    let authority = Authority::new();
+    let own = authority.issue(root, 1, GROUP);
+    let second = authority.issue(root, 2, GROUP);
+    let foreign = Authority::new().issue(root, 3, GROUP);
+    let mix = |key: &str, from: &Value| {
+        let mut tls = own.clone();
+        tls[key] = from[key].clone();
+        tls
+    };
+    let mut bad = vec![
+        ("another member", second.clone()),
+        ("another key", mix("key", &second)),
+        ("another authority", mix("ca", &foreign)),
+        ("a missing file", mix("cert", &json!({"cert":"absent.crt"}))),
+        (
+            "a key as certificate",
+            mix("cert", &json!({"cert":"1.key"})),
+        ),
+        ("a certificate as key", mix("key", &json!({"key":"1.crt"}))),
+        ("no authority", json!({"cert":"1.crt","key":"1.key"})),
+    ];
+    fs::copy(root.join("1.key"), root.join("open.key")).unwrap();
+    fs::set_permissions(root.join("open.key"), fs::Permissions::from_mode(0o640)).unwrap();
+    bad.push(("a readable key", mix("key", &json!({"key":"open.key"}))));
+    for (name, tls) in &bad {
+        assert!(start(tls).is_err(), "{name}");
+        assert!(!root.join("other").join(".consensus").exists(), "{name}");
+    }
+    let elsewhere = authority.issue(root, 1, "ffeeddccbbaa99887766554433221100");
+    assert!(start(&elsewhere).is_err(), "another group");
+    assert!(start(&authority.issue(root, 1, GROUP)).is_ok());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_member_behind_the_retained_log_adopts_the_leaders_state() {
-    let mut group = Group::new(3, 4);
+    adopt(Group::new(3, 4)).await;
+}
+
+/// The same faults with every connection, state transfers included, on TLS.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_group_with_tls_replicates_and_transfers_state() {
+    adopt(Group::with(3, 4, true)).await;
+}
+
+async fn adopt(mut group: Group) {
     for member in 0..3 {
         group.start(member);
     }
@@ -985,6 +1074,32 @@ async fn delete_by_query_removes_the_same_documents_on_every_member() {
             let path = format!("/items/_doc/{id}");
             assert_eq!(call(api, "GET", &path, "").await.0, status, "{member} {id}");
         }
+    }
+    // An increment by query is computed once and stored on every member.
+    let raise = json!({"query": {"range": {"n": {"lt": 10}}},
+        "script": {"source": "ctx._source.n += params.delta", "params": {"delta": 100}}})
+    .to_string();
+    let path = "/items/_update_by_query?scroll_size=4";
+    let refused = call(group.api(other), "POST", path, &raise).await;
+    assert_eq!(
+        (refused.0, &refused.1["error"]["type"]),
+        (503, &json!("cluster_not_leader"))
+    );
+    let raised = call(group.api(lead), "POST", path, &raise).await;
+    assert_eq!(raised.0, 200, "{}", raised.1);
+    assert_eq!(
+        (&raised.1["updated"], &raised.1["batches"]),
+        (&json!(10), &json!(3))
+    );
+    group.settled().await;
+    let before = call(group.api(lead), "GET", "/items/_doc/d9", "").await.1;
+    assert_eq!(
+        (&before["_source"]["n"], &before["_version"]),
+        (&json!(109), &json!(2))
+    );
+    for member in 0..3 {
+        let stored = call(group.api(member), "GET", "/items/_doc/d9", "").await.1;
+        assert_eq!(stored, before, "member {member}");
     }
     // A deleted ID continues its version on the next leader as well.
     group.apps[lead] = None;
