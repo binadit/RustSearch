@@ -103,6 +103,7 @@ Send writes to the leader. `GET /_rustsearch/replication` on any member reports 
 The leader accepts:
 
 - `PUT /{index}` with explicit mappings and `DELETE /{index}`
+- a [write block](block.md#in-a-write-group) with `PUT /{index}/_block/write` and its removal with `PUT /{index}/_settings`
 - index-scoped `_doc`, `_create`, `_update` and `_bulk` writes, including `if_seq_no` and `if_primary_term`
 - [`_delete_by_query`](delete-by-query.md) and [`_update_by_query`](update-by-query.md) on one index, one log entry per batch
 

@@ -45,6 +45,8 @@ const MEMBERS: u8 = 4;
 const ROSTER: &str = ".cluster-members";
 /// Records the identity of the process that first spoke for a member.
 const SEAT: u8 = 5;
+/// Sets or removes the write block of one index.
+const BLOCK: u8 = 6;
 /// A random value that is lost together with the directory.
 const IDENTITY: &str = ".cluster-identity";
 /// Applied entries kept for members that fall behind, unless configured.
@@ -350,6 +352,12 @@ struct Create {
 struct Delete {
     term: u64,
 }
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Block {
+    term: u64,
+    blocked: bool,
+}
 
 fn command(kind: u8, index: &str, body: &impl Serialize) -> Result<Vec<u8>> {
     struct Limited(Vec<u8>);
@@ -606,6 +614,13 @@ impl Handle {
 
     pub(crate) fn delete(&self, index: &str, term: u64) -> Result<()> {
         let payload = command(DELETE, index, &Delete { term })?;
+        self.submit(self.gate(index)?, payload).map(|_| ())
+    }
+
+    /// The caller holds the write guard of the index and was admitted under
+    /// it, so every earlier batch is applied and no later one can start.
+    pub(crate) fn block(&self, index: &str, term: u64, blocked: bool) -> Result<()> {
+        let payload = command(BLOCK, index, &Block { term, blocked })?;
         self.submit(self.gate(index)?, payload).map(|_| ())
     }
 
@@ -1530,7 +1545,7 @@ impl Runner {
                 let Ok(view) = entry.read().and_then(|g| Ok(g.index.freeze()?)) else {
                     return;
                 };
-                views.push((name.clone(), view));
+                views.push((name.clone(), view, entry.block.active()));
             }
         }
         let last = Position {
@@ -1816,6 +1831,21 @@ fn apply(
             if trash.close().is_err() {
                 eprintln!("unable to reclaim a deleted index directory");
             }
+            Ok(Outcome::Done)
+        }
+        BLOCK => {
+            let block: Block = serde_json::from_slice(body).map_err(|_| Fatal)?;
+            let indices = catalog.indices.read().map_err(|_| Fatal)?;
+            let Some(entry) = indices.get(name) else {
+                return refused(changed());
+            };
+            let clock = entry.read().map_err(|_| Fatal)?.index.clock();
+            if clock.primary_term != block.term {
+                return refused(changed());
+            }
+            // Setting the same state again after a restart changes nothing.
+            let root = catalog.dir.join(format!("index-{name}"));
+            entry.block.set(&root, block.blocked).map_err(|_| Fatal)?;
             Ok(Outcome::Done)
         }
         _ => Err(Fatal),

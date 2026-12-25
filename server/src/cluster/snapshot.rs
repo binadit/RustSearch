@@ -40,6 +40,9 @@ struct Head {
     name: String,
     schema: Schema,
     clock: Revision,
+    // Absent without a block, so that older members still understand it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    blocked: bool,
 }
 
 fn invalid(reason: &'static str) -> io::Error {
@@ -70,7 +73,8 @@ pub(super) fn send(
     term: u64,
     last: Position,
     members: &[u8],
-    views: Vec<(String, Frozen)>,
+    // Each with its write block at the same position.
+    views: Vec<(String, Frozen, bool)>,
 ) -> Result<(), Failure> {
     let mut stream = wire::connect(config.tls.as_ref(), peer)?;
     stream.write_all(&hello(config, peer.id, MAGIC))?;
@@ -88,11 +92,12 @@ pub(super) fn send(
     out.0.write_all(&start)?;
     out.1.update(&start);
     out.record(MEMBERS, &[members])?;
-    for (name, view) in views {
+    for (name, view, blocked) in views {
         let head = Head {
             name,
             schema: view.types.clone(),
             clock: view.clock,
+            blocked,
         };
         out.record(INDEX, &[&serde_json::to_vec(&head)?])?;
         let mut failure = None;
@@ -234,6 +239,11 @@ fn build(input: &mut impl Read, staging: &Path) -> Result<(Vec<String>, Roster),
                 }
                 let path = staging.join(format!("index-{}", head.name));
                 fs::create_dir(&path)?;
+                if head.blocked {
+                    crate::block::Block::default()
+                        .set(&path, true)
+                        .map_err(|_| "unable to store a write block")?;
+                }
                 current = Some(Index::exact(&path, head.schema, head.clock)?);
                 names.push(head.name);
             }
@@ -486,7 +496,7 @@ mod tests {
             stream.write_all(&welcome(2)).unwrap();
             bytes
         });
-        let views = vec![("items".to_owned(), index.freeze().unwrap())];
+        let views = vec![("items".to_owned(), index.freeze().unwrap(), true)];
         send(&config, peer, 5, last, members, views).unwrap();
         reader.join().unwrap()
     }
@@ -572,7 +582,9 @@ mod tests {
             assert!(offered(&other, &bad).is_none());
             assert!(fs::read_dir(&other).unwrap().next().is_none());
         }
-        let copy = Index::open(offer.staging.path().join("index-items")).unwrap();
+        let path = offer.staging.path().join("index-items");
+        assert!(crate::block::Block::open(&path).unwrap().active());
+        let copy = Index::open(path).unwrap();
         assert_eq!(copy.clock(), index.clock());
         for id in ["a", "b", "c"] {
             let strip = |row: Option<(serde_json::Value, Option<Revision>, u64)>| row;

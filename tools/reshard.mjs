@@ -1,7 +1,8 @@
 // Copy one index from the shards of one route file to the shards of another.
-// The source must not receive writes while this runs. The copy keeps IDs,
+// The source must not receive writes while this runs. With --block the tool
+// sees to that itself and leaves the source blocked. The copy keeps IDs,
 // sources and versions. Running it again continues an interrupted copy.
-// Usage: node tools/reshard.mjs OLD_ROUTE_FILE NEW_ROUTE_FILE NEW_ROUTER_PORT INDEX LONG_FIELD [--without-majority]
+// Usage: node tools/reshard.mjs OLD_ROUTE_FILE NEW_ROUTE_FILE NEW_ROUTER_PORT INDEX LONG_FIELD [--block | --without-majority]
 // An admin token, when needed, is read from RUSTSEARCH_TOKEN.
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
@@ -59,7 +60,7 @@ function canonical(value) {
 }
 const integer = value => JSON.isRawJSON(value) && /^-?\d+$/.test(value.rawJSON) ? Number(value.rawJSON) : undefined;
 
-export async function reshard({oldShards, newShards, port, index, field, token, salvage = false, log = () => {}}) {
+export async function reshard({oldShards, newShards, port, index, field, token, salvage = false, block = false, log = () => {}}) {
   const old = new Set(oldShards.flat());
   if (newShards.flat().some(member => old.has(member))) stop('the new shards must not use members of the old ones');
   async function call(address, method, path, body, type = 'application/json') {
@@ -122,6 +123,12 @@ export async function reshard({oldShards, newShards, port, index, field, token, 
   for (const address of targets) {
     const other = await mappingOf(address);
     if (!other || canonical(other) !== canonical(mapping)) stop('the new shards hold another mapping for this index');
+  }
+
+  // Confirmed only when no earlier write to that shard is still running.
+  if (block) for (const [shard, address] of sources.entries()) {
+    const reply = await call(address, 'PUT', `/${index}/_block/write`);
+    if (reply.status !== 200) stop(`cannot block old shard ${shard}, status ${reply.status}, run the same command again`);
   }
 
   const fetchAll = async (address, ids) => {
@@ -221,18 +228,18 @@ export async function reshard({oldShards, newShards, port, index, field, token, 
   const counts = await Promise.all(settled.map(async address => integer((await call(address, 'POST', `/${index}/_count`, {})).body?.count)));
   const total = counts.reduce((sum, count) => sum + count, 0);
   if (copied !== checked || total !== checked) stop('the totals differ, the source changed or the new shards hold other documents');
-  return {index, documents: checked, written, present, shards: counts,
+  return {index, documents: checked, written, present, shards: counts, ...(block ? {blocked: true} : {}),
     ...(salvage ? {salvaged: salvaged.sort((a, b) => a.shard - b.shard)} : {})};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [oldFile, newFile, port, index, field, flag, ...extra] = process.argv.slice(2);
   try {
-    if (!field || extra.length || (flag !== undefined && flag !== '--without-majority') || !/^[1-9]\d{0,4}$/.test(port) || !/^[a-z0-9][a-z0-9._-]*$/.test(index)) {
-      stop('usage: node tools/reshard.mjs OLD_ROUTE_FILE NEW_ROUTE_FILE NEW_ROUTER_PORT INDEX LONG_FIELD [--without-majority]');
+    if (!field || extra.length || (flag !== undefined && flag !== '--without-majority' && flag !== '--block') || !/^[1-9]\d{0,4}$/.test(port) || !/^[a-z0-9][a-z0-9._-]*$/.test(index)) {
+      stop('usage: node tools/reshard.mjs OLD_ROUTE_FILE NEW_ROUTE_FILE NEW_ROUTER_PORT INDEX LONG_FIELD [--block | --without-majority]');
     }
     console.log(JSON.stringify(await reshard({oldShards: parseRoute(readFileSync(oldFile, 'utf8')), newShards: parseRoute(readFileSync(newFile, 'utf8')),
-      port, index, field, token: process.env.RUSTSEARCH_TOKEN, salvage: flag !== undefined, log: text => console.error(text)})));
+      port, index, field, token: process.env.RUSTSEARCH_TOKEN, salvage: flag === '--without-majority', block: flag === '--block', log: text => console.error(text)})));
   } catch (error) {
     // Other errors can quote a document or an address.
     console.error(error instanceof Refused ? `Copy stopped: ${error.message}` : 'Copy stopped: a member or router did not answer, run the same command again');

@@ -25,6 +25,12 @@ All these requests need admin access.
 
 A block is not an access rule: any administrator can remove it. Version `0.2.0-beta.2` and older do not know the file and accept writes.
 
+## In a write group
+
+The leader of a [write group](cluster.md) accepts the block and its removal. The change goes through the group's log, so every member has it after the same writes. The next leader keeps it, and so does a member that adopts the group's state. After HTTP 500 with type `publication_uncertain` read `GET /{index}/_settings` on the leader before you decide.
+
+Upgrade every member before the first block. An older member does not know this log entry and stops applying the log.
+
 ## Clone
 
 `POST` or `PUT /{index}/_clone/{target}` copies a blocked index to a new name on the same server.
@@ -37,8 +43,8 @@ A block is not an access rule: any administrator can remove it. Version `0.2.0-b
 
 ## Limits
 
-Only one exact physical index at a time, without aliases, streams, patterns or URL options. No `read`, `read_only` or `metadata` block and no `_shrink` or `_split`. A [write group](cluster.md), a [shard router](shards.md) and a follower refuse both. Snapshots do not contain the block.
+Only one exact physical index at a time, without aliases, streams, patterns or URL options. No `read`, `read_only` or `metadata` block and no `_shrink` or `_split`. A follower and a [shard router](shards.md) refuse both, and a [write group](cluster.md) refuses the clone. Snapshots do not contain the block.
 
 ## Check
 
-`node benchmarks/block.mjs PORT` sends seven kinds of writes and four bulk actions to a blocked index, compares two clones with their source by document, version and revision, and removes the block in three ways. `server/tests/block.rs` adds restarts, an index with an inferred mapping, and four concurrent writers: in five rounds no write landed after the block was confirmed. A comparison with OpenSearch is still to be done.
+`node benchmarks/block.mjs PORT` sends seven kinds of writes and four bulk actions to a blocked index, compares two clones with their source by document, version and revision, and removes the block in three ways. `server/tests/block.rs` adds restarts, an index with an inferred mapping, and four concurrent writers: in five rounds no write landed after the block was confirmed. `node benchmarks/cluster-block.mjs BINARY` races writers with a block on three members and checks it through a change of leader, a state transfer and a restart of the whole group. A comparison with OpenSearch is still to be done.

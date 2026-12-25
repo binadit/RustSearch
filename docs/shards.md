@@ -94,17 +94,19 @@ Any member answers a read. A read through the router can therefore miss a write 
 [tools/reshard.mjs](../tools/reshard.mjs) copies one index from the shards of one route file to those of another. It needs Node.js 22.13 or newer.
 
 1. Start the new write groups and a router for them, with a new route file. No member may be in both files.
-2. Stop all writes to the index, through every router and directly. The tool cannot enforce this.
+2. Stop all writes to the index, through every router and directly. With `--block` in step 3 the tool does this itself: it sets a [write block](block.md) on every old shard before it copies.
 3. Run the copy. Put an admin token in `RUSTSEARCH_TOKEN` when authentication is on.
 
    ```sh
-   node tools/reshard.mjs old-route.txt new-route.txt 19210 items n
+   node tools/reshard.mjs old-route.txt new-route.txt 19210 items n --block
    ```
 
    `19210` is the port of the new router, `items` the index and `n` a field mapped as `long`. The tool pages by that field and the ID. Documents without a value are included.
 4. Send clients to the new router only after exit code 0. Keep the old groups until you accepted the result.
 
 The tool creates the index with the same mapping and writes every document with its version. Afterwards it reads the source again, compares each source and version with the new shard where the document belongs, and requires equal totals. It prints one JSON line with the number of documents per new shard.
+
+With `--block` clients get HTTP 403 for writes from the moment the copy starts, and every write acknowledged before is in the copy. The old shards stay blocked afterwards, also when the tool fails. To return to them, send `PUT /{index}/_settings` with `{"index.blocks.write": false}` to the leader of each old shard. Every old member must run a version that knows the block.
 
 After an interruption run the same command again. Documents that arrived are recognized by their version. A finished copy can be checked the same way.
 

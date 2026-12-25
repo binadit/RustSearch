@@ -112,7 +112,20 @@ pub(super) fn wanted(body: &Value) -> Result<bool> {
 async fn change(catalog: Arc<Catalog>, name: String, blocked: bool) -> Result<()> {
     let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
     worker(slot, move |_| {
-        catalog.mirror.require_writer()?;
+        #[cfg(unix)]
+        let group = catalog.cluster.as_ref().map(|owner| owner.0.clone());
+        #[cfg(unix)]
+        let _order = match &group {
+            Some(group) => Some(group.order.read().map_err(|_| ApiError::internal())?),
+            None => None,
+        };
+        #[cfg(unix)]
+        let grouped = group.is_some();
+        #[cfg(not(unix))]
+        let grouped = false;
+        if !grouped {
+            catalog.mirror.require_writer()?;
+        }
         // The guard keeps the index from being removed or replaced.
         let indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
         let Some(entry) = indices.get(&name) else {
@@ -126,6 +139,13 @@ async fn change(catalog: Arc<Catalog>, name: String, blocked: bool) -> Result<()
             ));
         };
         let _writes = entry.exclusive()?;
+        #[cfg(unix)]
+        if let Some(group) = &group {
+            // The log puts the block after every earlier write on each member.
+            let term = entry.read()?.index.clock().primary_term;
+            group.block(&name, term, blocked)?;
+            return Ok(StatusCode::OK.into_response());
+        }
         let root = catalog.dir.join(format!("index-{name}"));
         entry.block.set(&root, blocked)?;
         Ok(StatusCode::OK.into_response())

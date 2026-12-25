@@ -184,6 +184,39 @@ assert.equal((await tool(from, to)).code, 0);
 assert.equal((await put({n: 5}, kept.body._version + 2, 'external')).status, 200);
 refused(await tool(from, to), /differs from its source/);
 
+// With --block the tool stops the writers itself. Every write that was
+// acknowledged at any moment is then in the copy.
+const live = await cluster(3);
+let writing = true;
+const acknowledged = [], turned = [];
+const writers = [0, 1, 2].map(async writer => {
+  for (let n = 0; writing; n++) {
+    const id = `live-${writer}-${n}`;
+    const reply = await call(from.port, 'PUT', `/items/_doc/${id}`, {n});
+    if (reply.status === 201) acknowledged.push(id);
+    else {
+      assert.deepEqual([reply.status, reply.body.error.type], [403, 'cluster_block_exception']);
+      turned.push(id);
+      await new Promise(done => setTimeout(done, 20));
+    }
+  }
+});
+await new Promise(done => setTimeout(done, 500));
+const before = acknowledged.length;
+const frozen = await tool(from, live, {flags: ['--block']});
+writing = false;
+await Promise.all(writers);
+assert.equal(frozen.code, 0, frozen.err);
+assert.ok(before > 0 && turned.length > 0, `${before} landed, ${turned.length} refused`);
+assert.deepEqual([JSON.parse(frozen.out).blocked, JSON.parse(frozen.out).documents], [true, ids.length + acknowledged.length]);
+for (let at = 0; at < acknowledged.length; at += 200) {
+  const reply = await call(live.port, 'POST', '/items/_mget', {ids: acknowledged.slice(at, at + 200)});
+  assert.ok(reply.body.docs.every(doc => doc.found), 'an acknowledged write is missing');
+}
+// The source stays blocked until somebody decides otherwise.
+assert.equal((await call(from.port, 'PUT', '/items/_doc/later', {n: 1})).status, 403);
+for (const member of from.members) assert.equal((await call(member, 'PUT', '/items/_settings', {'index.blocks.write': false})).status, 200);
+
 // An index with another mapping on the new shards, and an old shard that
 // holds a document of another shard.
 const other = await cluster(1);
@@ -251,5 +284,5 @@ assert.equal(JSON.parse(whole.out).documents, 301);
 assert.equal((await call(better.port, 'GET', '/items/_doc/late')).status, 200);
 refused(await tool(triple, better, {flags: ['--force']}), /usage/);
 
-console.log(`Reshard checks passed: ${report.documents} documents from 2 to 3 shards (${expected.join(', ')}), killed at ${partial} and continued, versions and exact integers kept, 13 refusals, one survivor of three copied into a new group`);
+console.log(`Reshard checks passed: ${report.documents} documents from 2 to 3 shards (${expected.join(', ')}), killed at ${partial} and continued, versions and exact integers kept, 13 refusals, ${acknowledged.length} concurrent writes kept by --block, one survivor of three copied into a new group`);
 process.exit(0);
