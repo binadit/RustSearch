@@ -16557,6 +16557,11 @@
                 "minimum": 0,
                 "description": "How often this process replaced its indexes by a peer's applied state."
               },
+              "reused": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Documents that the latest adoption took from this member's own files."
+              },
               "error": {
                 "type": "boolean",
                 "description": "True after the member stopped applying its log."
@@ -16622,6 +16627,7 @@
               "last",
               "base",
               "adopted",
+              "reused",
               "members",
               "voter",
               "rejected",
@@ -18267,6 +18273,16 @@
               }
             ],
             "description": "On main. The total is always counted exactly. True reports it, false leaves hits.total out, and a count reports at most that many with relation gte when there are more. Not for multi-index, stream, vector or suggest searches."
+          },
+          "version": {
+            "type": "boolean",
+            "default": false,
+            "description": "On main. True adds _version to every hit. Refused for multi-index, stream, vector, suggest and point-in-time searches and for filter and view grants."
+          },
+          "seq_no_primary_term": {
+            "type": "boolean",
+            "default": false,
+            "description": "On main. True adds _seq_no and _primary_term to every hit, for a guarded write. The same limits as version."
           }
         },
         "additionalProperties": false,
@@ -18570,6 +18586,18 @@
                 "hits"
               ]
             }
+          },
+          "_version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9223372036854775807,
+            "description": "Only with version true."
+          },
+          "_seq_no": {
+            "$ref": "#/components/schemas/SequenceNumber"
+          },
+          "_primary_term": {
+            "$ref": "#/components/schemas/PrimaryTerm"
           }
         },
         "additionalProperties": false,

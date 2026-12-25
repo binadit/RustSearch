@@ -1,8 +1,9 @@
 // Copy one index from the shards of one route file to the shards of another.
 // The source must not receive writes while this runs. With --block the tool
-// sees to that itself and leaves the source blocked. The copy keeps IDs,
-// sources and versions. Running it again continues an interrupted copy.
-// Usage: node tools/reshard.mjs OLD_ROUTE_FILE NEW_ROUTE_FILE NEW_ROUTER_PORT INDEX LONG_FIELD [--block | --without-majority]
+// sees to that itself and leaves the source blocked. With --live it blocks
+// only at the end, for what changed since. The copy keeps IDs, sources and
+// versions. Running it again continues an interrupted copy.
+// Usage: node tools/reshard.mjs OLD_ROUTE_FILE NEW_ROUTE_FILE NEW_ROUTER_PORT INDEX LONG_FIELD [--block | --live | --without-majority]
 // An admin token, when needed, is read from RUSTSEARCH_TOKEN.
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
@@ -60,7 +61,7 @@ function canonical(value) {
 }
 const integer = value => JSON.isRawJSON(value) && /^-?\d+$/.test(value.rawJSON) ? Number(value.rawJSON) : undefined;
 
-export async function reshard({oldShards, newShards, port, index, field, token, salvage = false, block = false, log = () => {}}) {
+export async function reshard({oldShards, newShards, port, index, field, token, salvage = false, block = false, live = false, log = () => {}}) {
   const old = new Set(oldShards.flat());
   if (newShards.flat().some(member => old.has(member))) stop('the new shards must not use members of the old ones');
   async function call(address, method, path, body, type = 'application/json') {
@@ -71,17 +72,17 @@ export async function reshard({oldShards, newShards, port, index, field, token, 
     return {status: response.status, body: text ? exact(text) : null};
   }
   // Reads come from a leader that applied its whole log.
-  async function leader(members, label) {
+  async function leader(members, label, rest = true) {
     for (let attempt = 0; attempt < 100; attempt++) {
       for (const member of members) {
         const state = await call(member, 'GET', '/_rustsearch/replication').catch(() => null);
         if (state?.status === 401 || state?.status === 403) stop('an admin token is required');
         if (state?.status === 200 && state.body.role === 'leader' && state.body.error === false
-          && canonical(state.body.applied) === canonical(state.body.last)) return member;
+          && (!rest || canonical(state.body.applied) === canonical(state.body.last))) return member;
       }
       await new Promise(done => setTimeout(done, 100));
     }
-    stop(`${label} has no leader at rest`);
+    stop(`${label} has no leader${rest ? ' at rest' : ''}`);
   }
   // A shard whose group lost its majority for good. The member that applied
   // most is read. What it lacks is lost, also when it was acknowledged.
@@ -100,8 +101,8 @@ export async function reshard({oldShards, newShards, port, index, field, token, 
     salvaged.push({shard, applied: best.applied, logged: best.last});
     return best.member;
   }
-  const leaders = (shards, label) => Promise.all(shards.map((members, n) => leader(members, `${label} shard ${n}`)));
-  const sources = salvage ? await Promise.all(oldShards.map(survivor)) : await leaders(oldShards, 'old');
+  const leaders = (shards, label, rest) => Promise.all(shards.map((members, n) => leader(members, `${label} shard ${n}`, rest)));
+  const sources = salvage ? await Promise.all(oldShards.map(survivor)) : await leaders(oldShards, 'old', !live);
   const targets = await leaders(newShards, 'new');
   const router = `127.0.0.1:${port}`;
   const identity = await call(router, 'GET', '/');
@@ -126,10 +127,13 @@ export async function reshard({oldShards, newShards, port, index, field, token, 
   }
 
   // Confirmed only when no earlier write to that shard is still running.
-  if (block) for (const [shard, address] of sources.entries()) {
-    const reply = await call(address, 'PUT', `/${index}/_block/write`);
-    if (reply.status !== 200) stop(`cannot block old shard ${shard}, status ${reply.status}, run the same command again`);
-  }
+  const freeze = async addresses => {
+    for (const [shard, address] of addresses.entries()) {
+      const reply = await call(address, 'PUT', `/${index}/_block/write`);
+      if (reply.status !== 200) stop(`cannot block old shard ${shard}, status ${reply.status}, run the same command again`);
+    }
+  };
+  if (block) await freeze(sources);
 
   const fetchAll = async (address, ids) => {
     const reply = await call(address, 'POST', `/${index}/_mget`, {ids});
@@ -184,7 +188,7 @@ export async function reshard({oldShards, newShards, port, index, field, token, 
       else stop(`a write was refused with status ${status}, run the same command again`);
     }
   }
-  const copied = await scan(async docs => {
+  const copy = async docs => {
     let lines = [], ids = [], bytes = 0;
     for (const doc of docs) {
       const line = `${JSON.stringify({index: {_id: doc._id, version: doc._version, version_type: 'external'}})}\n${JSON.stringify(doc._source)}\n`;
@@ -196,50 +200,190 @@ export async function reshard({oldShards, newShards, port, index, field, token, 
       ids.push(doc._id);
       bytes += Buffer.byteLength(line);
     }
-    await send(lines, ids);
+    if (ids.length) await send(lines, ids);
     log(`${written + present} documents sent`);
-  });
-  const refreshed = await call(router, 'POST', `/${index}/_refresh`);
-  if (refreshed.status !== 200) stop('cannot refresh the new shards');
-
-  // Read the source a second time and compare with the shard each document
-  // belongs to. The totals then exclude anything extra.
-  const settled = await leaders(newShards, 'new');
-  const checked = await scan(async docs => {
-    const groups = newShards.map(() => []);
+  };
+  const refresh = async () => {
+    const reply = await call(router, 'POST', `/${index}/_refresh`);
+    if (reply.status !== 200) stop('cannot refresh the new shards');
+  };
+  // Which of these the new shards do not hold as they are here.
+  async function differing(docs, addresses) {
+    const groups = newShards.map(() => []), wrong = [];
     for (const doc of docs) groups[shardOf(doc._id, newShards.length)].push(doc);
     for (const [shard, group] of groups.entries()) {
       for (let at = 0; at < group.length;) {
         let take = group.length - at, found = null;
-        while (!(found = await fetchAll(settled[shard], group.slice(at, at + take).map(doc => doc._id)))) {
+        while (!(found = await fetchAll(addresses[shard], group.slice(at, at + take).map(doc => doc._id)))) {
           if (take === 1) stop(`cannot read new shard ${shard}`);
           take = Math.ceil(take / 4);
         }
         for (const [n, doc] of found.entries()) {
           const expected = group[at + n];
-          if (doc.found !== true || canonical(doc._version) !== canonical(expected._version) || canonical(doc._source) !== canonical(expected._source)) {
-            stop('a copied document differs from its source, use new empty shards');
-          }
+          if (doc.found !== true || canonical(doc._version) !== canonical(expected._version) || canonical(doc._source) !== canonical(expected._source)) wrong.push(expected);
         }
         at += take;
       }
     }
+    return wrong;
+  }
+  const counted = async addresses => Promise.all(addresses.map(async address => integer((await call(address, 'POST', `/${index}/_count`, {})).body?.count)));
+  const sum = counts => counts.reduce((total, count) => total + count, 0);
+  const differs = 'a copied document differs from its source, use new empty shards';
+  if (live) return catchUp();
+
+  const copied = await scan(copy);
+  await refresh();
+
+  // Read the source a second time and compare with the shard each document
+  // belongs to. The totals then exclude anything extra.
+  const settled = await leaders(newShards, 'new');
+  const checked = await scan(async docs => {
+    if ((await differing(docs, settled)).length) stop(differs);
   });
-  const counts = await Promise.all(settled.map(async address => integer((await call(address, 'POST', `/${index}/_count`, {})).body?.count)));
-  const total = counts.reduce((sum, count) => sum + count, 0);
+  const counts = await counted(settled), total = sum(counts);
   if (copied !== checked || total !== checked) stop('the totals differ, the source changed or the new shards hold other documents');
   return {index, documents: checked, written, present, shards: counts, ...(block ? {blocked: true} : {}),
     ...(salvage ? {salvaged: salvaged.sort((a, b) => a.shard - b.shard)} : {})};
+
+  // Copy and compare while clients write, until little is left. Then block
+  // and settle the rest. A sequence number is never given out twice, so a
+  // document that kept its number since it was compared is still the same.
+  // A version is not enough: it starts again some time after a delete.
+  async function catchUp() {
+    const held = new Map(), terms = [];
+    let from = sources, to = targets;
+
+    // Every ID with its number, in pages of an address.
+    async function* list(address, what) {
+      let after, size = 5000;
+      for (;;) {
+        const page = await call(address, 'POST', `/${index}/_search`, {size, query: {match_all: {}}, _source: false, seq_no_primary_term: true,
+          sort: [{[field]: 'asc'}, {_id: 'asc'}], ...(after ? {search_after: after} : {})});
+        if (page.status === 400 && size > 1) {
+          size = Math.ceil(size / 4);
+          continue;
+        }
+        if (page.status !== 200) stop(`cannot read ${what}, status ${page.status}`);
+        const hits = page.body.hits.hits;
+        if (hits.length === 0) return;
+        yield hits;
+        after = hits.at(-1).sort;
+        size = Math.min(5000, size * 2);
+      }
+    }
+    const number = (row, shard) => {
+      const [seq, term] = [integer(row._seq_no), integer(row._primary_term)];
+      if (seq === undefined || term === undefined) stop('a document has no revision, use --block');
+      if ((terms[shard] ??= term) !== term) stop('the source index was replaced during the copy');
+      return seq;
+    };
+    async function transfer(address, shard, ids, quiet) {
+      for (let at = 0; at < ids.length;) {
+        let take = Math.min(256, ids.length - at), rows = null;
+        while (!(rows = await fetchAll(address, ids.slice(at, at + take)))) {
+          if (take === 1) stop(`cannot read a document of old shard ${shard}`);
+          take = Math.ceil(take / 4);
+        }
+        at += take;
+        const docs = rows.filter(row => row.found === true);
+        if (quiet && docs.length !== rows.length) stop('the source changed although it is blocked');
+        await copy(docs);
+        let wrong = await differing(docs, to);
+        if (wrong.length) {
+          // The lead may have moved to another member.
+          to = await leaders(newShards, 'new');
+          wrong = await differing(wrong, to);
+        }
+        if (wrong.length) await replace(wrong);
+        for (const doc of docs) held.set(doc._id, number(doc, shard));
+      }
+    }
+    // Deleted and created again, so its versions started over. The new shard
+    // refuses a lower version until it forgets the delete, after a minute.
+    async function replace(docs) {
+      if (docs.some(doc => !held.has(doc._id))) stop(differs);
+      await remove(docs.map(doc => doc._id));
+      for (const until = Date.now() + 90000; docs.length; docs = await differing(docs, to)) {
+        if (Date.now() > until) stop(differs);
+        await new Promise(done => setTimeout(done, 1000));
+        await copy(docs);
+      }
+    }
+    async function remove(ids) {
+      for (let at = 0; at < ids.length; at += 1000) {
+        const part = ids.slice(at, at + 1000);
+        const reply = await call(router, 'POST', `/${index}/_bulk`, part.map(id => `${JSON.stringify({delete: {_id: id}})}\n`).join(''), 'application/x-ndjson');
+        if (reply.status !== 200 || reply.body.items.some(item => ![200, 404].includes(integer(item.delete.status)))) stop('a delete was refused, run the same command again');
+      }
+    }
+    async function pass(quiet) {
+      const seen = quiet ? new Set() : null;
+      let changed = 0;
+      for (const [shard, address] of from.entries()) {
+        for await (const hits of list(address, `old shard ${shard}`)) {
+          const ids = [];
+          for (const hit of hits) {
+            if (shardOf(hit._id, oldShards.length) !== shard) stop('an old shard holds a document of another shard, check the old route file');
+            if (held.get(hit._id) !== number(hit, shard)) ids.push(hit._id);
+            seen?.add(hit._id);
+          }
+          await transfer(address, shard, ids, quiet);
+          changed += ids.length;
+        }
+      }
+      return {seen, changed};
+    }
+
+    let passes = 0;
+    for (let before = Infinity; passes < 10;) {
+      from = await leaders(oldShards, 'old', false);
+      const {changed} = await pass(false);
+      if (++passes === 1) {
+        // This tool removes only what it wrote itself in this run. Find
+        // anything else now, not after the writers were stopped.
+        await refresh();
+        if (sum(await counted(to)) > held.size) for (const [shard, address] of to.entries()) {
+          for await (const hits of list(address, `new shard ${shard}`)) {
+            for (const id of hits.map(hit => hit._id).filter(id => !held.has(id))) {
+              const row = await fetchAll(from[shardOf(id, oldShards.length)], [id]);
+              if (row?.[0].found === false) stop('the new shards hold documents that the source lacks, use new empty shards');
+            }
+          }
+        }
+      }
+      log(`pass ${passes} copied ${changed} documents`);
+      if (changed <= Math.max(100, held.size / 1000) || changed > before / 2) break;
+      before = changed;
+    }
+
+    const began = Date.now();
+    from = await leaders(oldShards, 'old', false);
+    await freeze(from);
+    // The block is in the log behind every write, so a leader at rest holds
+    // them all.
+    from = await leaders(oldShards, 'old');
+    for (const address of from) if ((await call(address, 'POST', `/${index}/_refresh`)).status !== 200) stop('cannot refresh the old shards');
+    const {seen, changed} = await pass(true);
+    const gone = [...held.keys()].filter(id => !seen.has(id));
+    await remove(gone);
+    await refresh();
+    to = await leaders(newShards, 'new');
+    const counts = await counted(to);
+    if (sum(counts) !== seen.size) stop('the totals differ, the new shards hold other documents');
+    return {index, documents: seen.size, written, present, shards: counts, blocked: true, passes,
+      while_blocked: {written: changed, removed: gone.length, milliseconds: Date.now() - began}};
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [oldFile, newFile, port, index, field, flag, ...extra] = process.argv.slice(2);
   try {
-    if (!field || extra.length || (flag !== undefined && flag !== '--without-majority' && flag !== '--block') || !/^[1-9]\d{0,4}$/.test(port) || !/^[a-z0-9][a-z0-9._-]*$/.test(index)) {
-      stop('usage: node tools/reshard.mjs OLD_ROUTE_FILE NEW_ROUTE_FILE NEW_ROUTER_PORT INDEX LONG_FIELD [--block | --without-majority]');
+    if (!field || extra.length || (flag !== undefined && !['--without-majority', '--block', '--live'].includes(flag)) || !/^[1-9]\d{0,4}$/.test(port) || !/^[a-z0-9][a-z0-9._-]*$/.test(index)) {
+      stop('usage: node tools/reshard.mjs OLD_ROUTE_FILE NEW_ROUTE_FILE NEW_ROUTER_PORT INDEX LONG_FIELD [--block | --live | --without-majority]');
     }
     console.log(JSON.stringify(await reshard({oldShards: parseRoute(readFileSync(oldFile, 'utf8')), newShards: parseRoute(readFileSync(newFile, 'utf8')),
-      port, index, field, token: process.env.RUSTSEARCH_TOKEN, salvage: flag === '--without-majority', block: flag === '--block', log: text => console.error(text)})));
+      port, index, field, token: process.env.RUSTSEARCH_TOKEN, salvage: flag === '--without-majority', block: flag === '--block', live: flag === '--live', log: text => console.error(text)})));
   } catch (error) {
     // Other errors can quote a document or an address.
     console.error(error instanceof Refused ? `Copy stopped: ${error.message}` : 'Copy stopped: a member or router did not answer, run the same command again');

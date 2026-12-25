@@ -628,6 +628,8 @@ async fn adopt(mut group: Group) {
     group.settled().await;
     let status = group.status(behind).await;
     assert_eq!(status["adopted"], 1, "{status}");
+    // Two documents did not change while it was away.
+    assert_eq!(status["reused"], 2, "{status}");
     assert_eq!(group.status(lead).await["adopted"], 0);
     let ids: Vec<String> = (0..4)
         .map(|n| format!("early-{n}"))
@@ -1286,4 +1288,71 @@ async fn bulk_updates_store_the_same_merged_documents_on_every_member() {
         let path = "/items/_doc/absent";
         assert_eq!(call(api, "GET", path, "").await.0, 404, "{member}");
     }
+}
+
+/// The copy of a member differs from the group under the same sequence
+/// numbers, as after damage. Nothing of it may reach the adopted state.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_copy_that_differs_is_replaced_completely() {
+    use rustsearch_core::Index;
+    let mut group = Group::new(3, 4);
+    for member in 0..3 {
+        group.start(member);
+    }
+    assert_eq!(group.write("PUT", "/items", MAPPING).await.0, 200);
+    for n in 0..5 {
+        let body = format!(r#"{{"n":{n},"label":"early"}}"#);
+        let path = format!("/items/_doc/{n}");
+        assert_eq!(group.write("PUT", &path, &body).await.0, 201);
+    }
+    group.settled().await;
+    let behind = (group.leader().await + 1) % 3;
+    group.apps[behind] = None;
+    for n in 0..20 {
+        let body = format!(r#"{{"n":{n},"label":"late"}}"#);
+        let path = format!("/items/_doc/late-{n}");
+        assert_eq!(group.write("PUT", &path, &body).await.0, 201);
+    }
+    group.settled().await;
+    let own = group.data(behind).join("index-items");
+    let other = group.root.path().join("other");
+    // The stopped member closes its files in the background.
+    let mut index = Index::open(&own);
+    for _ in 0..100 {
+        if index.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        index = Index::open(&own);
+    }
+    let index = index.unwrap();
+    let view = index.freeze().unwrap();
+    let mut copy = Index::exact(&other, view.types.clone(), view.clock).unwrap();
+    view.visit(|id, source, version, seq_no| {
+        let mut source: Value = serde_json::from_slice(source).unwrap();
+        if id == "3" {
+            source["n"] = json!(333);
+        }
+        copy.add(id, source, version, seq_no)
+    })
+    .unwrap();
+    copy.finish(view.history.clone()).unwrap().close().unwrap();
+    drop(view);
+    index.close().unwrap();
+    fs::remove_dir_all(&own).unwrap();
+    fs::rename(&other, &own).unwrap();
+    group.start(behind);
+    group.settled().await;
+    let status = group.status(behind).await;
+    assert_eq!(
+        (&status["adopted"], &status["reused"]),
+        (&json!(1), &json!(0))
+    );
+    let ask = r#"{"ids":["0","1","2","3","4","late-0","late-19"]}"#;
+    let expected = call(group.api(group.leader().await), "POST", "/items/_mget", ask).await;
+    assert_eq!(expected.1["docs"][3]["_source"]["n"], 3);
+    assert_eq!(
+        call(group.api(behind), "POST", "/items/_mget", ask).await,
+        expected
+    );
 }

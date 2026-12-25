@@ -94,7 +94,7 @@ Any member answers a read. A read through the router can therefore miss a write 
 [tools/reshard.mjs](../tools/reshard.mjs) copies one index from the shards of one route file to those of another. It needs Node.js 22.13 or newer.
 
 1. Start the new write groups and a router for them, with a new route file. No member may be in both files.
-2. Stop all writes to the index, through every router and directly. With `--block` in step 3 the tool does this itself: it sets a [write block](block.md) on every old shard before it copies.
+2. Stop all writes to the index, through every router and directly. With `--block` in step 3 the tool does this itself: it sets a [write block](block.md) on every old shard before it copies. With `--live` clients keep writing and the tool [blocks only at the end](#copy-while-clients-write).
 3. Run the copy. Put an admin token in `RUSTSEARCH_TOKEN` when authentication is on.
 
    ```sh
@@ -113,6 +113,24 @@ After an interruption run the same command again. Documents that arrived are rec
 Exit code 1 means that the copy is not accepted. The message names the reason without IDs or contents. When a copied document differs or the totals differ, start again with new empty shards. The tool deletes nothing.
 
 `_seq_no` and `_primary_term` are new after the copy, so clients must read a document again before a guarded write. The versions of deleted documents are not copied. An index without a `long` field cannot be copied this way.
+
+### Copy while clients write
+
+```sh
+node tools/reshard.mjs old-route.txt new-route.txt 19210 items n --live
+```
+
+1. The tool copies all documents in passes and compares each with its new shard. A later pass takes only documents whose `_seq_no` changed since.
+2. When a pass finds little left, or no longer gets ahead of the writers, it blocks every old shard, exactly as `--block` does.
+3. It copies what changed in the meantime, removes what was deleted and requires equal totals. Then it exits with code 0 and the clients can move to the new router.
+
+Clients get HTTP 403 for writes only from step 2. The result reports `while_blocked` with the number of documents written and removed then, and the milliseconds from the first block to the end. That time still grows with the index, because the tool lists every ID once more. A document that was deleted and created again during the copy can add about a minute: the new shard refuses its lower version until it forgets the delete.
+
+The tool removes only documents that it wrote in the same run. If the new shards hold a document that the old ones lack, it stops before the block. After an interruption that happens when a document was deleted in between. Start again with new empty shards.
+
+In one run on a busy Apple laptop, with a release build, 100,000 documents of 20 words, two old and three new shards of one member each and one client that kept writing, writes were refused for 133 seconds with `--block` and for 3.7 seconds with `--live`. The whole copy took 133 and 174 seconds. `node benchmarks/reshard.mjs BINARY` checks the outcome with three writers that add, change, delete and re-create documents, and `--reborn` adds documents whose versions started over.
+
+It keeps every ID in memory. All documents need a revision. The old members must run a version of main from 25 December 2026 or later, which can return it in a search.
 
 ## Rescue an index from a group without a majority
 
@@ -163,7 +181,7 @@ A [scroll](scroll.md) over all shards takes the same requests as on one server a
 
 ## Limits
 
-- The number of shards is fixed. A change needs a full copy with stopped writes. There is no split in place, no move of a live shard and no automatic rebalancing.
+- The number of shards is fixed. A change needs a full copy into new groups and a short stop of the writes at its end. There is no split in place, no move of a live shard and no automatic rebalancing.
 - Shards are loopback write groups. The router speaks to loopback addresses only.
 - After creation the router does not check that all shards still hold the same mapping. Create and change indexes only through the router.
 - The router discovers neither members nor leaders by itself. It learns the leader of a shard from the first write.

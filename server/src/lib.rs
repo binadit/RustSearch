@@ -21,6 +21,7 @@ mod field_mapping;
 mod flush;
 mod global_bulk;
 mod highlight;
+mod hit_revision;
 mod increment;
 mod infer;
 mod ingest;
@@ -1931,6 +1932,7 @@ async fn handle(
                 }
                 page.prepare(&mut body)?;
                 let source = source_filter::Filter::take(&mut body)?;
+                let revision = hit_revision::Wanted::take(&mut body)?;
                 let highlight = highlight::take(index, &mut body)?;
                 let (mut query, mut terms) = query::parse(&body, false)?;
                 if let Some(pipeline) = pipeline {
@@ -1940,8 +1942,10 @@ async fn handle(
                     query::type_keys(&mut query, &mut terms, index.schema())?;
                 }
                 let result = index.search_with_long_keys(&query, cancelled)?;
+                let revision = revision.note(&result);
                 let mut out =
                     query::output(&query, name, result, terms, start.elapsed().as_millis())?;
+                revision.apply(&mut out)?;
                 if let Some(highlight) = highlight {
                     highlight.apply(index, &mut out, cancelled)?;
                 }

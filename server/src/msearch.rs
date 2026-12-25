@@ -100,9 +100,10 @@ fn run(
         let line = lines.next().ok_or_else(|| invalid("missing search body"))?;
         let mut body = parse_json(line.as_bytes())?;
         let source = super::source_filter::Filter::take(&mut body)?;
+        let revision = super::hit_revision::Wanted::take(&mut body)?;
         let query = query::parse(&body, false)?;
         targets.entry(name.to_owned()).or_insert(None);
-        searches.push((name.to_owned(), query, source));
+        searches.push((name.to_owned(), query, (source, revision)));
     }
     // Resolve only after validating every header. Pin each logical target
     // once, even if an alias switches while the batch is executing.
@@ -116,7 +117,7 @@ fn run(
         searches,
         start,
         &cancelled,
-        |(logical, (query, aggs), source)| {
+        |(logical, (query, aggs), (source, revision))| {
             let name = targets
                 .get(&logical)
                 .and_then(Option::as_deref)
@@ -131,7 +132,9 @@ fn run(
                     .index
                     .search_with_long_keys(&query, &cancelled)?
             };
+            let revision = revision.note(&result);
             let mut out = query::output(&query, name, result, aggs, now.elapsed().as_millis())?;
+            revision.apply(&mut out)?;
             source.apply(&mut out)?;
             Ok(out)
         },

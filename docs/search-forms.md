@@ -1,8 +1,8 @@
-# exists, total tracking, URL paging and string sorts (main only)
+# exists, total tracking, URL paging, string sorts and hit revisions (main only)
 
 RustSearch is designed as an alternative to OpenSearch for local full-text search.
 
-Four request forms that OpenSearch clients send with a search work on
+Five request forms that OpenSearch clients send with a search work on
 the current `main` checkout, on `POST` and `GET /{index}/_search` of one
 physical index.
 
@@ -64,14 +64,31 @@ value has `null` and comes last in both directions.
 `{"minutes": "asc"}`. The existing rules for sort fields and the `_id`
 tie-breaker apply.
 
+## version and seq_no_primary_term
+
+```json
+{"query": {"term": {"kind": "invoice"}}, "version": true, "seq_no_primary_term": true}
+```
+
+The first adds `_version` to every hit, the second `_seq_no` and
+`_primary_term`. With that pair a client can
+[guard a write](versions.md) to a hit without reading it again. The hit
+can be older than the document, and the guarded write then answers 409.
+Both also work in `_msearch` of one index and through a
+[shard router](shards.md). A document from before revisions existed has no
+pair until it is replaced. OpenSearch reports placeholder numbers for it.
+
 ## Limits
 
 - Multi-index, data stream, vector and suggest searches accept none of
   the URL options and no `track_total_hits`.
 - A token with a filter grant sends no URL options. It pages and tracks
   totals in the body.
-- No `q`, `terminate_after`, `timeout`, `min_score`, `version`,
-  `seq_no_primary_term`, `filter_path` or `pretty`.
+- `version` and `seq_no_primary_term` belong in the body. Multi-index, data
+  stream, vector, suggest and point-in-time searches refuse them, and a
+  token with a filter or view grant gets 403.
+- No `q`, `terminate_after`, `timeout`, `min_score`, `filter_path` or
+  `pretty`.
 
 ## Evidence
 
@@ -87,7 +104,9 @@ on its own cycle, into a disposable loopback server.
 - Six pages are equal whether `size` and `from` come from the body, the
   URL or one from each.
 - String sorts return the same hits as their object forms.
-- 47 requests are refused: malformed and repeated options, an option in
+- 360 hits from search and from multi-search per combination carry exactly
+  the version and revision that a read by ID returns, or none.
+- 52 requests are refused: malformed and repeated options, an option in
   both places, paging options on other routes and the filter grant's
   limits.
 

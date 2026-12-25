@@ -84,7 +84,7 @@ This matters when a member loses its disk. Started again on an empty directory i
 Send writes to the leader. `GET /_rustsearch/replication` on any member reports it.
 
 ```json
-{"role":"member","member":2,"term":4,"leader":"http://127.0.0.1:19201","commit":21,"applied":21,"last":21,"base":0,"adopted":0,"members":[{"id":1,"http":"http://127.0.0.1:19201","seated":true},{"id":2,"http":"http://127.0.0.1:19202","seated":true},{"id":3,"http":"http://127.0.0.1:19203","seated":true}],"voter":true,"rejected":[],"error":false}
+{"role":"member","member":2,"term":4,"leader":"http://127.0.0.1:19201","commit":21,"applied":21,"last":21,"base":0,"adopted":0,"reused":0,"members":[{"id":1,"http":"http://127.0.0.1:19201","seated":true},{"id":2,"http":"http://127.0.0.1:19202","seated":true},{"id":3,"http":"http://127.0.0.1:19203","seated":true}],"voter":true,"rejected":[],"error":false}
 ```
 
 | Field | Meaning |
@@ -94,6 +94,7 @@ Send writes to the leader. `GET /_rustsearch/replication` on any member reports 
 | commit, applied, last | Log positions: confirmed by a majority, applied to the local indexes and stored locally. |
 | base | Position of the last log entry this member dropped. |
 | adopted | How often this process replaced its indexes by a peer's state. |
+| reused | How many documents the latest adoption took from this member's own files. |
 | members | The members as this one knows them, including a change that is logged but not confirmed. `seated` tells whether the group recorded the member's identity. |
 | voter | False on a member that was removed, and on a new one until it adopted the group's state. |
 | rejected | Members whose latest connection to this one presented a wrong identity. Each member reports only what it saw itself. |
@@ -208,24 +209,31 @@ Once a member has applied twice `retain` entries beyond its base, it drops all b
 A member that needs entries the leader dropped receives the leader's applied state instead:
 
 1. The leader freezes a consistent view of every index between two applied entries and streams it over a separate peer connection, with one checksum over the whole stream.
-2. The receiver stores the stream in its data directory, checks it and builds an exact copy of every index in a staging directory: documents, `_version`, `_seq_no`, `_primary_term`, deletion history and sequence counter.
-3. Its member thread adopts the copy only if the position is beyond what it committed and its own log does not already hold it. It then records the decision, replaces its consensus log, replaces all index directories and records the position.
-4. A restart at any point finishes the replacement or discards the staged copy. The member never serves a mix.
+2. The receiver first says up to which sequence number it has each index. The leader then sends only newer documents, and for the rest just the sequence numbers that still exist. An index the receiver lacks, or that was removed and created again, is sent whole.
+3. The receiver stores the stream in its data directory, checks it and builds an exact copy of every index in a staging directory: documents, `_version`, `_seq_no`, `_primary_term`, deletion history and sequence counter.
+4. Its member thread adopts the copy only if the position is beyond what it committed and its own log does not already hold it. It then records the decision, replaces its consensus log, replaces all index directories and records the position.
+5. A restart at any point finishes the replacement or discards the staged copy. The member never serves a mix.
 
 Adoption removes every local index, including ones the leader no longer has. Open point-in-time views end. A write that this member logged as a former leader and that falls at or below the adopted position reports `publication_uncertain`.
 
-The transfer holds one stream of the complete catalog on the receiver's disk next to the staged copy and the current indexes. It is not incremental and not resumable. A leader sends to one peer at a time per member and retries after a second. While a member waits for the state it keeps hearing its leader, so a transfer may take longer than the time after which a member asks for votes. The `0.2.0-beta.2` prerelease and builds of main before 25 December 2026 lack this: a transfer of more than about a second could then fail over and over and keep replacing the leader.
+The copy of an index that the receiver already had starts from hard links to its own segment files, so unchanged documents are neither sent, stored nor indexed again. The leader sends a count and a checksum over the ID, source, version and sequence number of every document. If the result does not match, the receiver throws it away and asks for everything the next time. The leader still reads all of its documents for this.
+
+The stream and what is new in the copy need disk on the receiver next to the current indexes. For a member that starts empty that is twice the catalog. A transfer that breaks off starts again. A leader sends to one peer at a time per member and retries after a second. While a member waits for the state it keeps hearing its leader, so a transfer may take longer than the time after which a member asks for votes. The `0.2.0-beta.2` prerelease and builds of main before 25 December 2026 lack this: a transfer of more than about a second could then fail over and over and keep replacing the leader.
 
 To fill an empty group from a snapshot, see the [group restore drill](restore-drill.md#restore-onto-an-empty-local-write-group-main-only).
+
+Earlier versions, `0.2.0-beta.2` among them, know only complete states. A leader notices that and sends one, and such a leader sends one to every member.
+
+`node benchmarks/cluster-transfer.mjs BINARY DOCUMENTS` measures a transfer to an empty member and one to a member that missed changes to 1% of the documents. With a release build and 200,000 documents of 20 words on a busy Apple laptop these took 5.8 and 1.9 seconds, including the start of the process. That is one run, not a benchmark. The second transfer took 197,999 documents from the member's own files. A second binary as third argument runs the other two members on another version.
 
 ## Limits
 
 - Members change one at a time and only through a leader with a majority. A group that lost its majority for good cannot be repaired in place. There is no forced change. What a remaining member holds can be [copied into a new group](shards.md#rescue-an-index-from-a-group-without-a-majority), possibly without the last acknowledged writes.
 - A member that returns from an older copy of its directory is [detected only by the leader](#a-member-is-its-directory) that heard it confirm the missing entries.
 - A new member is a voter from the moment the change is logged, before it holds any data. Until it caught up, the group tolerates one failure less than its size suggests.
-- State transfer copies the whole catalog and needs free disk for it twice on the receiver.
+- State transfer to an empty member copies the whole catalog and needs free disk for it twice on the receiver.
 - All addresses are loopback. Peer traffic is encrypted only with `tls`, and client traffic only with `--tls-cert`.
-- One group holds every document of its indexes. A [router](shards.md) can place documents over several groups with a fixed shard count. No online rebalancing, snapshot transfer or cross-cluster search. Upgrades between different peer formats are not supported.
+- One group holds every document of its indexes. A [router](shards.md) can place documents over several groups with a fixed shard count. No automatic rebalancing, snapshot transfer or cross-cluster search. Upgrades between different peer formats are not supported.
 - A burst of more than 32,768 deletions inside the deletion history window delays every member until the history expires.
 - Elections run on short fixed timers. On an overloaded machine the lead can change without a fault, and writes then get 503 `cluster_not_leader` more often. Offer such a write again to the new leader.
 - One unresolved entry blocks writes per index, so throughput is one confirmed request at a time per index.

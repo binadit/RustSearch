@@ -148,7 +148,25 @@ for (const [asString, asObject] of [['n', [{n: 'asc'}]], [['n'], [{n: 'asc'}]], 
   assert.deepEqual(left.body.hits.hits, right.body.hits.hits, JSON.stringify(asString));
 }
 
-// 5. Refused whole.
+// 5. The version and revision of a hit are those of a read by ID.
+for (const [flags, fields] of [[{version: true}, ['_version']], [{seq_no_primary_term: true}, ['_seq_no', '_primary_term']],
+  [{version: true, seq_no_primary_term: true}, ['_version', '_seq_no', '_primary_term']], [{version: false, seq_no_primary_term: false}, []]]) {
+  for (const more of [{}, {_source: false}, {highlight: {fields: {title: {}}, encoder: 'html', number_of_fragments: 0}}]) {
+    const body = {query: {match: {title: 'row'}}, size: 30, from: 5, ...more, ...flags};
+    const batch = await send(reader, 'POST', '/items/_msearch', `{}\n${JSON.stringify({...body, highlight: undefined})}\n`, true);
+    const single = await search(body);
+    assert.equal(single.status, 200, single.text);
+    for (const {hits: {hits}} of [single.body, batch.body.responses[0]]) {
+      assert.equal(hits.length, 30);
+      for (const hit of hits) {
+        const row = (await send(reader, 'GET', `/items/_doc/${hit._id}`)).body;
+        for (const name of ['_version', '_seq_no', '_primary_term']) assert.equal(hit[name], fields.includes(name) ? row[name] : undefined, name);
+      }
+    }
+  }
+}
+
+// 6. Refused whole.
 const refusedUrls = ['?size=-1', '?size=x', '?size=', '?from=-1', '?size=1&size=2', '?from=0&from=0', '?size=10001', '?from=10000&size=1', '?track_total_hits=0',
   '?track_total_hits=-1', '?track_total_hits=maybe', '?track_total_hits=true&track_total_hits=true', '?rest_total_hits_as_int=1',
   '?rest_total_hits_as_int=true&track_total_hits=false', '?rest_total_hits_as_int=true&track_total_hits=5', '?terminate_after=1', '?q=row'];
@@ -161,7 +179,7 @@ const refusedBodies = [
   [{query: even, track_total_hits: false}, '?rest_total_hits_as_int=true'], [{query: even, track_total_hits: 3}, '?rest_total_hits_as_int=true'],
   [{query: even, track_total_hits: 0}, ''], [{query: even, track_total_hits: -1}, ''], [{query: even, track_total_hits: 'true'}, ''],
   [{query: even, track_total_hits: 1.5}, ''], [{query: even, track_total_hits: null}, ''], [{query: even, sort: ['absent']}, ''], [{query: even, sort: [7]}, ''],
-  [{query: even, sort: ['n', 'kind']}, '']
+  [{query: even, sort: ['n', 'kind']}, ''], [{query: even, version: 1}, ''], [{query: even, seq_no_primary_term: 'true'}, ''], [{query: even, version: true}, '?version=true']
 ];
 for (const [body, query] of refusedBodies) {
   const reply = await search(body, query);
@@ -172,7 +190,7 @@ for (const path of ['/items/_count?size=1', '/items/_count?track_total_hits=true
   assert.equal((await send(reader, 'GET', path)).status, 400, path);
 }
 
-// 6. A filter grant keeps its limits: total tracking works, exists is refused.
+// 7. A filter grant keeps its limits: total tracking works, exists is refused.
 const own = await search({query: {match_all: {}}, size: 2, sort: [{n: 'asc'}], track_total_hits: 50}, '', confined);
 assert.deepEqual([own.status, own.body.hits.total], [200, {value: 50, relation: 'gte'}], own.text);
 assert.ok(own.body.hits.hits.every(hit => hit._source.kind === 'even'));
@@ -183,5 +201,7 @@ for (const query of ['?size=3', '?track_total_hits=true', '?rest_total_hits_as_i
   assert.equal((await search({query: {match_all: {}}}, query, confined)).status, 403, query);
 }
 assert.equal((await search({query: {exists: {field: 'color'}}}, '', confined)).status, 403);
-console.log(`Search forms passed: ${sets} exists result sets equal to the generated rows, total tracking, URL paging, string sorts and ${refusedUrls.length + refusedBodies.length + 17} refusals over ${requests} requests`);
+// A revision tells how often others write.
+for (const name of ['version', 'seq_no_primary_term']) assert.equal((await search({query: even, [name]: true}, '', confined)).status, 403, name);
+console.log(`Search forms passed: ${sets} exists result sets equal to the generated rows, total tracking, URL paging, string sorts and ${refusedUrls.length + refusedBodies.length + 19} refusals over ${requests} requests`);
 child.kill('SIGKILL');

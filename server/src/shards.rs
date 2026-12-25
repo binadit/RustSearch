@@ -944,6 +944,8 @@ async fn search(
             "sort",
             "search_after",
             "_source",
+            "version",
+            "seq_no_primary_term",
             "aggs",
             "aggregations",
         ],

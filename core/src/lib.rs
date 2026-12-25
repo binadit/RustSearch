@@ -21,6 +21,7 @@ mod autocomplete;
 mod bm25;
 pub use bm25::Bm25;
 mod boost;
+mod branch;
 mod cancel;
 mod collapse;
 mod composite;
@@ -313,6 +314,9 @@ pub struct Hit {
     pub id: String,
     pub source: Value,
     pub score: f32,
+    /// The version and, except on old documents, the revision of this hit.
+    #[serde(skip)]
+    pub stored: (u64, Option<Revision>),
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sort: Option<(i64, String)>,
     /// The value a keyword, double or date sort ordered this hit by. Null
@@ -467,6 +471,10 @@ pub struct Exact {
 }
 
 impl Exact {
+    pub fn schema(&self) -> &BTreeMap<String, FieldType> {
+        self.index.schema()
+    }
+
     /// Add one live document under the revision it had in the frozen view.
     /// The caller supplies each ID at most once.
     pub fn add(&mut self, id: &str, source: Value, version: u64, seq_no: u64) -> Result<()> {
@@ -1328,6 +1336,10 @@ impl Index {
             id,
             source,
             score,
+            stored: (
+                Revision::version(doc, self.source)?,
+                Revision::from_doc(doc, self.source)?,
+            ),
             sort_value: None,
             collapse_key: None,
             members: None,

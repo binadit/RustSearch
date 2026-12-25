@@ -68,7 +68,7 @@ async function round(tls) {
   // A stranger's own greeting is its own to protect, so it is kept apart.
   const seen = [], visits = [], relays = [];
   let visiting = false;
-  const held = {member: 0, magic: Buffer.from('RSS1'), ms: 6000, count: 0};
+  const held = {member: 0, magic: /^RSS[12]$/, ms: 6000, count: 0};
   for (const id of ids) {
     const relay = createServer(async socket => {
       if (held.member === id) {
@@ -77,7 +77,7 @@ async function round(tls) {
         if (!first) return;
         socket.pause();
         socket.unshift(first);
-        if (first.subarray(0, 4).equals(held.magic)) {
+        if (held.magic.test(first.toString('latin1', 0, 4))) {
           held.count++;
           await delay(held.ms);
         }

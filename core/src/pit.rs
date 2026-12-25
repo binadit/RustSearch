@@ -176,6 +176,8 @@ impl Snapshot {
                 sort_value: None,
                 collapse_key: None,
                 members: None,
+                // A frozen view does not keep them.
+                stored: (0, None),
                 score: 0.,
             });
         }

@@ -10,8 +10,10 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {shardOf} from '../tools/reshard.mjs';
 
-const [binary, ...extra] = process.argv.slice(2);
-assert.ok(binary && extra.length === 0 && process.platform !== 'win32', 'Usage: node benchmarks/reshard.mjs BINARY (Unix only)');
+// With --reborn it also waits until the servers forget a deleted version,
+// which takes another two minutes.
+const [binary, reborn, ...extra] = process.argv.slice(2);
+assert.ok(binary && [undefined, '--reborn'].includes(reborn) && extra.length === 0 && process.platform !== 'win32', 'Usage: node benchmarks/reshard.mjs BINARY [--reborn] (Unix only)');
 const root = mkdtempSync(join(tmpdir(), 'rustsearch-reshard-'));
 const children = new Set();
 process.on('exit', () => {
@@ -71,7 +73,7 @@ async function cluster(shards) {
   await launch(['--route', route, '--bind', `127.0.0.1:${port}`]);
   return {route, port, members};
 }
-function tool(from, to, {field = 'n', index = 'items', auth = token, port = to.port, killAfter, flags = []} = {}) {
+function tool(from, to, {field = 'n', index = 'items', auth = token, port = to.port, killAfter, flags = [], pause} = {}) {
   const child = spawn(process.execPath, [resolve('tools/reshard.mjs'), from.route, to.route, String(port), index, field, ...flags],
     {env: {PATH: process.env.PATH, RUSTSEARCH_TOKEN: auth}, stdio: ['ignore', 'pipe', 'pipe']});
   children.add(child);
@@ -80,6 +82,12 @@ function tool(from, to, {field = 'n', index = 'items', auth = token, port = to.p
   child.stderr.on('data', data => {
     err += data;
     if (killAfter && err.split('\n').length > killAfter) child.kill('SIGKILL');
+    if (pause && err.includes('documents sent')) {
+      const change = pause;
+      pause = undefined;
+      child.kill('SIGSTOP');
+      change().catch(error => { console.error(error); process.exit(1); }).then(() => child.kill('SIGCONT'));
+    }
   });
   return new Promise(done => child.once('close', (code, signal) => { children.delete(child); done({code, signal, out, err}); }));
 }
@@ -201,7 +209,7 @@ const writers = [0, 1, 2].map(async writer => {
     }
   }
 });
-await new Promise(done => setTimeout(done, 500));
+while (acknowledged.length < 3) await new Promise(done => setTimeout(done, 50));
 const before = acknowledged.length;
 const frozen = await tool(from, live, {flags: ['--block']});
 writing = false;
@@ -216,6 +224,87 @@ for (let at = 0; at < acknowledged.length; at += 200) {
 // The source stays blocked until somebody decides otherwise.
 assert.equal((await call(from.port, 'PUT', '/items/_doc/later', {n: 1})).status, 403);
 for (const member of from.members) assert.equal((await call(member, 'PUT', '/items/_settings', {'index.blocks.write': false})).status, 200);
+
+// With --live clients keep writing during the copy. Judge the result against
+// the source itself: every document, version and number of documents.
+const strip = text => text.replace(/"_(seq_no|primary_term)":\d+,?/g, '').replace(/,}/g, '}');
+async function same(side, wanted) {
+  for (const one of [from, side]) assert.equal((await call(one.port, 'POST', '/items/_refresh')).status, 200);
+  const counts = await Promise.all([from, side].map(async one => (await call(one.port, 'POST', '/items/_count', {})).body.count));
+  assert.equal(counts[1], counts[0]);
+  for (let at = 0; at < wanted.length; at += 200) {
+    const part = {ids: wanted.slice(at, at + 200)};
+    const [left, right] = await Promise.all([from, side].map(one => call(one.port, 'POST', '/items/_mget', part)));
+    assert.equal(left.status, 200);
+    assert.equal(strip(right.text), strip(left.text));
+  }
+}
+const unblock = async () => { for (const member of from.members) assert.equal((await call(member, 'PUT', '/items/_settings', {'index.blocks.write': false})).status, 200); };
+const moving = await cluster(3), touched = [...ids];
+let busy = true, changes = 0, halted = 0;
+const editors = [0, 1, 2].map(async writer => {
+  for (let n = 0; busy; n++) {
+    // Each writer has its own documents. The sort value moves too.
+    const own = ids[(n * 3 + writer) % ids.length], fresh = `moving-${writer}-${n}`;
+    const [method, path, body] = [['PUT', `/items/_doc/${fresh}`, {n}], ['POST', `/items/_update/${encodeURIComponent(own)}`, {doc: {n: (n * 7) % 90, code: `m${n}`}}],
+      ['DELETE', `/items/_doc/${encodeURIComponent(own)}`], ['PUT', `/items/_doc/${encodeURIComponent(own)}`, {n: n % 50, code: 'back'}]][n % 4];
+    if (n % 4 === 0) touched.push(fresh);
+    const reply = await call(from.port, method, path, body);
+    if (reply.status === 403) { halted++; await new Promise(done => setTimeout(done, 20)); }
+    else { assert.ok([200, 201, 404].includes(reply.status), reply.text); changes++; }
+  }
+});
+while (changes < 3) await new Promise(done => setTimeout(done, 50));
+const flowing = await tool(from, moving, {flags: ['--live']});
+busy = false;
+await Promise.all(editors);
+assert.equal(flowing.code, 0, flowing.err);
+const flow = JSON.parse(flowing.out);
+assert.ok(flow.blocked && flow.passes >= 1 && halted > 0 && changes > 10, `${flowing.out} ${changes} changes`);
+await same(moving, touched);
+await unblock();
+
+// Held still after its first page: what it copied is then changed, deleted
+// and, with --reborn, deleted, forgotten and created again.
+const still = await cluster(2);
+let hit = [];
+const paused = await tool(from, still, {flags: ['--live'], pause: async () => {
+  await call(still.port, 'POST', '/items/_refresh');
+  const found = [];
+  for (let at = 0; at < touched.length; at += 200) found.push(...(await call(still.port, 'POST', '/items/_mget', {ids: touched.slice(at, at + 200)})).body.docs.filter(doc => doc.found));
+  assert.ok(found.length >= 20, `only ${found.length} copied before the pause`);
+  hit = found.slice(0, 20).map(doc => doc._id);
+  const path = id => `/items/_doc/${encodeURIComponent(id)}`;
+  for (const id of hit.slice(0, 5)) assert.equal((await call(from.port, 'PUT', path(id), {n: 1, code: 'changed'})).status, 200);
+  for (const id of hit.slice(5)) assert.equal((await call(from.port, 'DELETE', path(id))).status, 200);
+  if (reborn) await new Promise(done => setTimeout(done, 62000));
+  for (const id of hit.slice(10)) assert.equal((await call(from.port, 'PUT', path(id), {n: 2, code: 'again'})).status, 201);
+  if (reborn) assert.equal((await call(from.port, 'GET', path(hit[10]))).body._version, 1);
+}});
+assert.equal(paused.code, 0, paused.err);
+assert.ok(JSON.parse(paused.out).while_blocked.removed >= 5, paused.out);
+await same(still, touched);
+for (const id of hit.slice(5, 10)) assert.equal((await call(still.port, 'HEAD', `/items/_doc/${encodeURIComponent(id)}`)).status, 404);
+await unblock();
+
+// A repeat recognizes what is there. A document that only the new shards
+// have is found before the writers are stopped.
+const repeat = await tool(from, still, {flags: ['--live']});
+assert.equal(repeat.code, 0, repeat.err);
+assert.equal(JSON.parse(repeat.out).written, 0);
+await unblock();
+// Neither does it replace a document that it did not write in this run.
+const odd = `/items/_doc/${encodeURIComponent(hit[0])}`, right = (await call(from.port, 'GET', odd)).body;
+const overwrite = source => call(still.port, 'PUT', `${odd}?version=${right._version}&version_type=external_gte`, source);
+assert.equal((await overwrite({n: 1, code: 'foreign'})).status, 200);
+refused(await tool(from, still, {flags: ['--live']}), /differs from its source/);
+assert.equal((await call(still.port, 'GET', odd)).body._source.code, 'foreign');
+assert.equal((await overwrite(right._source)).status, 200);
+assert.equal((await call(still.port, 'PUT', '/items/_doc/stray', {n: 1})).status, 201);
+refused(await tool(from, still, {flags: ['--live']}), /documents that the source lacks/);
+assert.equal((await call(still.port, 'HEAD', '/items/_doc/stray')).status, 200, 'it removed a document that it did not write');
+assert.equal((await call(from.port, 'PUT', '/items/_doc/open', {n: 1})).status, 201, 'the source was blocked for nothing');
+assert.equal((await call(from.port, 'DELETE', '/items/_doc/open')).status, 200);
 
 // An index with another mapping on the new shards, and an old shard that
 // holds a document of another shard.
@@ -284,5 +373,5 @@ assert.equal(JSON.parse(whole.out).documents, 301);
 assert.equal((await call(better.port, 'GET', '/items/_doc/late')).status, 200);
 refused(await tool(triple, better, {flags: ['--force']}), /usage/);
 
-console.log(`Reshard checks passed: ${report.documents} documents from 2 to 3 shards (${expected.join(', ')}), killed at ${partial} and continued, versions and exact integers kept, 13 refusals, ${acknowledged.length} concurrent writes kept by --block, one survivor of three copied into a new group`);
+console.log(`Reshard checks passed: ${report.documents} documents from 2 to 3 shards (${expected.join(', ')}), killed at ${partial} and continued, versions and exact integers kept, 15 refusals, ${acknowledged.length} concurrent writes kept by --block, ${changes} changes during --live with ${flow.while_blocked.milliseconds} ms blocked${reborn ? ', 10 documents forgotten and created again' : ''}, one survivor of three copied into a new group`);
 process.exit(0);

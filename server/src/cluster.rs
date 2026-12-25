@@ -431,6 +431,7 @@ struct Shared {
     last: u64,
     base: u64,
     adopted: u64,
+    reused: u64,
     // Logged commands not yet applied, by index name. Empty names count
     // commands that change the set of indexes and block every write.
     pending: HashMap<String, usize>,
@@ -708,6 +709,7 @@ impl Handle {
             "last": shared.last,
             "base": shared.base,
             "adopted": shared.adopted,
+            "reused": shared.reused,
             "members": members,
             "voter": shared.roster.find(self.id).is_some(),
             "rejected": rejected,
@@ -895,6 +897,7 @@ pub(crate) fn start(
         listener,
         Arc::downgrade(handle),
         catalog.dir.clone(),
+        Arc::downgrade(catalog),
     )));
     *handle.tasks.lock().map_err(|_| "task registry")? = tasks;
     let mut member = Runner {
@@ -908,6 +911,7 @@ pub(crate) fn start(
         config,
         sending: Arc::new(Mutex::new(BTreeMap::new())),
         adopted: 0,
+        reused: 0,
         seating: None,
         asked: false,
         effective: durable.clone(),
@@ -995,9 +999,13 @@ async fn accept(
     listener: tokio::net::TcpListener,
     handle: Weak<Handle>,
     dir: PathBuf,
+    catalog: Weak<Catalog>,
 ) {
-    // One incoming state transfer at a time bounds the disk it can take.
-    let receiving = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let receiving = Arc::new(Receiving {
+        catalog,
+        busy: Default::default(),
+        whole: Default::default(),
+    });
     let mut connections = tokio::task::JoinSet::new();
     loop {
         let Ok((stream, _)) = listener.accept().await else {
@@ -1018,12 +1026,59 @@ async fn accept(
     }
 }
 
+/// What incoming state transfers share.
+struct Receiving {
+    catalog: Weak<Catalog>,
+    // One at a time bounds the disk they can take.
+    busy: std::sync::atomic::AtomicBool,
+    // The last one could not continue from this member's own copies. Ask
+    // for everything instead of failing the same way again.
+    whole: std::sync::atomic::AtomicBool,
+}
+
+impl Receiving {
+    /// Link every index this member can continue from.
+    fn held(&self, staging: &Path) -> Vec<snapshot::Held> {
+        let mut held = Vec::new();
+        if self.whole.load(Ordering::Acquire) {
+            return held;
+        }
+        let Some(catalog) = self.catalog.upgrade() else {
+            return held;
+        };
+        let Ok(indices) = catalog.indices.read() else {
+            return held;
+        };
+        for (name, entry) in indices.iter() {
+            let directory = format!("index-{name}");
+            let to = staging.join(&directory);
+            let linked = entry
+                .read()
+                .ok()
+                .filter(|generation| generation.path.is_none())
+                .and_then(|generation| {
+                    let from = catalog.dir.join(&directory);
+                    generation.index.branch(&from, &to).ok()
+                });
+            match linked {
+                Some(clock) => held.push(snapshot::Held {
+                    name: name.clone(),
+                    clock,
+                }),
+                // The sender supplies this one completely.
+                None => drop(fs::remove_dir_all(&to)),
+            }
+        }
+        held
+    }
+}
+
 async fn receive(
     config: Arc<Config>,
     stream: tokio::net::TcpStream,
     handle: Weak<Handle>,
     dir: PathBuf,
-    receiving: Arc<std::sync::atomic::AtomicBool>,
+    receiving: Arc<Receiving>,
 ) {
     use subtle::ConstantTimeEq;
     let Ok(mut stream) = wire::Wire::accept(config.tls.as_ref(), stream).await else {
@@ -1042,7 +1097,8 @@ async fn receive(
     let presented = String::from_utf8_lossy(&greeting[tail..]).into_owned();
     greeting[tail..].copy_from_slice(config.identity.as_bytes());
     // The purpose of the connection is not a secret.
-    let transfer = greeting[..4] == snapshot::MAGIC[..];
+    let delta = greeting[..4] == snapshot::MAGIC_DELTA[..];
+    let transfer = delta || greeting[..4] == snapshot::MAGIC[..];
     if transfer {
         greeting[..4].copy_from_slice(MESSAGES);
     }
@@ -1088,16 +1144,24 @@ async fn receive(
         return;
     }
     if transfer {
-        if receiving.swap(true, Ordering::AcqRel) {
+        if receiving.busy.swap(true, Ordering::AcqRel) {
             return;
         }
         if let Ok(stream) = stream.into_blocking() {
+            let shared = receiving.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                let _ = snapshot::receive(stream, from, &dir, &events);
+                let mut linked = false;
+                let held = delta.then_some(|staging: &Path| {
+                    let held = shared.held(staging);
+                    linked = !held.is_empty();
+                    held
+                });
+                let failed = snapshot::receive(stream, from, &dir, &events, held).is_err();
+                shared.whole.store(failed && linked, Ordering::Release);
             })
             .await;
         }
-        receiving.store(false, Ordering::Release);
+        receiving.busy.store(false, Ordering::Release);
         return;
     }
     loop {
@@ -1277,6 +1341,8 @@ struct Runner {
     // Peers with a state transfer under way, and when the last one began.
     sending: Arc<Mutex<BTreeMap<NodeId, (bool, Instant)>>>,
     adopted: u64,
+    // Documents the last adoption took from this member's own files.
+    reused: u64,
     // The log position and term of a seat this leader proposed, and whether
     // a request to propose one is in the inbox.
     seating: Option<Position>,
@@ -1382,8 +1448,9 @@ impl Runner {
                     // be part of the adopted state. Its outcome is unknown.
                     self.waiting.retain(|index, _| *index > last.index);
                     let members = offer.roster.clone();
+                    let reused = offer.reused;
                     match snapshot::intend(&self.dir, offer) {
-                        Ok((staging, names)) => Some((staging, names, last, members)),
+                        Ok((staging, names)) => Some((staging, names, last, members, reused)),
                         Err(_) => return self.fail(),
                     }
                 }
@@ -1403,7 +1470,7 @@ impl Runner {
                 }
                 kept
             });
-            if let Some((staging, names, last, members)) = adopting {
+            if let Some((staging, names, last, members, reused)) = adopting {
                 let Some(catalog) = self.catalog.upgrade() else {
                     return;
                 };
@@ -1415,6 +1482,7 @@ impl Runner {
                 }
                 applied = last.index;
                 self.adopted += 1;
+                self.reused = reused;
                 self.durable = members;
             }
             // A change of members decides at once whom this one talks to.
@@ -1657,6 +1725,7 @@ impl Runner {
             shared.last = self.node.last_index();
             shared.base = self.node.base().index;
             shared.adopted = self.adopted;
+            shared.reused = self.reused;
             let rolled_back = self.node.rolled_back();
             for id in &rolled_back {
                 if !shared.rolled_back.contains(id) {
