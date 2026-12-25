@@ -55,7 +55,8 @@ alter later pages. Use a stationary index for a consistent export.
   unchanged. The same aggregation works in single-reader multi-search items.
 - Use one source and one top-level aggregation. No children, siblings,
   `distinct_by`, candidate queries, nested fields, scripts, missing buckets,
-  descending order or multi-reader searches.
+  descending order or multi-reader searches. A [shard router](shards.md#merged-aggregations)
+  merges the pages of one index over its shards.
 - Use an exact keyword field, including a mapped `.keyword` subfield.
   The source uses bytewise UTF-8 order. Case and leading zeroes matter.
   The aggregation and source names are nonblank and at most 128 UTF-8

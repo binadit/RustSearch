@@ -61,17 +61,25 @@ fn global(catalog: &Catalog, bytes: &[u8], cancelled: impl Fn() -> bool) -> Resu
         }
         match indices.get(name) {
             Some(entry) => document(&entry.read()?.index, name, id),
-            None => Ok(json!({
-                "_index": name,
-                "_id": id,
-                "error": {
-                    "type": "index_not_found_exception",
-                    "reason": format!("no such index [{name}]"),
-                    "index": name
-                }
-            })),
+            None => Ok(missing(name, Some(id))),
         }
     }))
+}
+
+/// The row for a document whose index does not exist.
+pub(super) fn missing(name: &str, id: Option<&str>) -> Value {
+    let mut row = json!({
+        "_index": name,
+        "error": {
+            "type": "index_not_found_exception",
+            "reason": format!("no such index [{name}]"),
+            "index": name
+        }
+    });
+    if let Some(id) = id {
+        row["_id"] = json!(id);
+    }
+    row
 }
 
 pub(super) fn multi_get(index: &Index, name: &str, bytes: &[u8]) -> Result<Response> {
@@ -123,7 +131,7 @@ impl Write for Buffer {
     }
 }
 
-fn collect(rows: impl Iterator<Item = Result<Value>>) -> Result<Response> {
+pub(super) fn collect(rows: impl Iterator<Item = Result<Value>>) -> Result<Response> {
     let mut buffer = Buffer(br#"{"docs":["#.to_vec());
     for (i, row) in rows.enumerate() {
         if i != 0 {

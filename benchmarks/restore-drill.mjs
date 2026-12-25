@@ -7,6 +7,7 @@ import {copyFileSync,existsSync,mkdirSync,mkdtempSync,realpathSync,readFileSync,
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {createInterface} from 'node:readline';
+import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {pack,unpack,send,receive} from './restore-stream.mjs';
 
@@ -190,10 +191,18 @@ async function recover({before,original,freeze_to_last_ack_ms}){
       readers.push(await start(path,['--follow',outbox]));
     }
     for (const read of readers) {
-      const replica=await read('GET','/_rustsearch/replication');
-      assert.equal(replica.role,'replica');
-      assert.equal(replica.error,false);
-      assert.equal(replica.generation,publisher.generation);
+      // The refused PUT can publish another generation while the readers start.
+      // They must reach the one the publisher has now.
+      const end=performance.now()+20000;
+      for(;;){
+        const replica=await read('GET','/_rustsearch/replication');
+        assert.equal(replica.role,'replica');
+        assert.equal(replica.error,false);
+        const {generation}=await call('GET','/_rustsearch/replication');
+        if(replica.generation===generation)break;
+        assert.ok(mode!=='--peer'&&performance.now()<end,`replica at ${replica.generation}, publisher at ${generation}`);
+        await delay(100);
+      }
       await read('DELETE','/items/_doc/0',undefined,403);
       refusals++;
       await verify(latest,read);
@@ -285,8 +294,9 @@ try{
     const {call,...report}=await recover(await seed());
     console.log(JSON.stringify(report));
   }
-}catch{
-  process.stderr.write('Recovery drill failed.\n');
+}catch(error){
+  // All data is synthetic. Only the token must not be shown.
+  process.stderr.write(`Recovery drill failed. ${String(error?.stack??error).replaceAll(token,'TOKEN').slice(0,2000)}\n`);
   process.exitCode=1;
 }
 finally {

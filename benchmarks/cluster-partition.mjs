@@ -345,15 +345,26 @@ async function progress(control, label, count = 3) {
   }
 }
 
+// Setup without a fault. An election on a busy machine can still refuse a
+// write with 503, which says that nothing was applied. Any other answer counts.
+async function settle(method, path, body) {
+  const until = performance.now() + remaining(60000);
+  for (;;) {
+    const reply = await call(await leader(), method, path, body);
+    if (classify(reply, `${method} ${path}`) !== 'refused') return reply;
+    assert.ok(performance.now() < until, `${method} ${path} stays refused`);
+    await delay(100);
+  }
+}
+
 try {
   for (const member of members) await start(member);
-  let lead = await leader();
   const mapping = {mappings: {properties: {n: {type: 'long'}, label: {type: 'text'}}}};
-  assert.equal((await call(lead, 'PUT', '/items', mapping)).status, 200);
+  assert.equal((await settle('PUT', '/items', mapping)).status, 200);
 
   // Grants hold on every member, leader or not.
-  assert.equal((await call(lead, 'PUT', '/items/_doc/grant', {n: 0})).status, 201);
-  assert.equal((await call(lead, 'DELETE', '/items/_doc/grant')).status, 200);
+  assert.equal((await settle('PUT', '/items/_doc/grant', {n: 0})).status, 201);
+  assert.equal((await settle('DELETE', '/items/_doc/grant')).status, 200);
   await converge('grants');
   for (const member of members) {
     assert.equal((await call(member, 'GET', '/items/_count', undefined, null)).status, 401);
@@ -367,15 +378,14 @@ try {
 
   // A member that was down replays index removal and re-creation in order.
   {
-    const down = follower(lead);
-    assert.equal((await call(lead, 'PUT', '/scratch', mapping)).status, 200);
-    assert.equal((await call(lead, 'PUT', '/scratch/_doc/old', {n: 1})).status, 201);
+    const down = follower(await leader());
+    assert.equal((await settle('PUT', '/scratch', mapping)).status, 200);
+    assert.equal((await settle('PUT', '/scratch/_doc/old', {n: 1})).status, 201);
     await converge('setup');
     await kill(down);
-    lead = await leader();
-    assert.equal((await call(lead, 'DELETE', '/scratch')).status, 200);
-    assert.equal((await call(lead, 'PUT', '/scratch', mapping)).status, 200);
-    const fresh = await call(lead, 'PUT', '/scratch/_doc/new', {n: 2});
+    assert.equal((await settle('DELETE', '/scratch')).status, 200);
+    assert.equal((await settle('PUT', '/scratch', mapping)).status, 200);
+    const fresh = await settle('PUT', '/scratch/_doc/new', {n: 2});
     assert.equal(fresh.status, 201);
     await converge('index replay');
     for (const member of members) {
@@ -383,8 +393,7 @@ try {
       const doc = (await call(member, 'GET', '/scratch/_doc/new')).body;
       assert.deepEqual([doc._seq_no, doc._primary_term], [fresh.body._seq_no, fresh.body._primary_term]);
     }
-    lead = await leader();
-    assert.equal((await call(lead, 'DELETE', '/scratch')).status, 200);
+    assert.equal((await settle('DELETE', '/scratch')).status, 200);
     await converge('index removal');
     for (const member of members) {
       assert.equal((await call(member, 'GET', '/scratch/_count')).status, 404);
@@ -403,6 +412,7 @@ try {
     await progress(control, 'isolated follower');
   });
 
+  let resolved = 0;
   await round('isolated leader', async control => {
     const old = await leader();
     isolate(old, true);
@@ -416,8 +426,18 @@ try {
     // Logged without a majority, or refused behind another writer's
     // unresolved entry for this index. Never acknowledged.
     const reply = await stale;
-    assert.notEqual(classify(reply, 'deposed leader write'), 'ack', 'a leader without a majority acknowledged a write');
-    const blocked = await call(old, 'PUT', '/items/_doc/direct-leader', source);
+    const first = classify(reply, 'deposed leader write');
+    assert.notEqual(first, 'ack', 'a leader without a majority acknowledged a write');
+    let blocked = await call(old, 'PUT', '/items/_doc/direct-leader', source);
+    if (blocked.status === 500) {
+      // The entry that refused the first write was confirmed by answers that
+      // were already under way. Then this write is the one that waits. With
+      // the first write in the log, the server may never take a second one.
+      assert.equal(first, 'refused', 'a second write was logged behind an unresolved one');
+      assert.equal(classify(blocked, 'second deposed leader write'), 'uncertain');
+      resolved++;
+      blocked = await call(old, 'PUT', '/items/_doc/direct-leader', source);
+    }
     assert.equal(blocked.status, 503);
     assert.equal(blocked.body.error.type, 'cluster_write_pending');
     // Only the majority side may have changed anything the old leader serves.

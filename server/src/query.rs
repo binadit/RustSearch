@@ -569,7 +569,7 @@ pub struct Terms {
     cardinality_name: Option<String>,
 }
 
-fn composite(name: &str, agg: &Value) -> Result<rustsearch_core::Composite> {
+pub(super) fn composite(name: &str, agg: &Value) -> Result<rustsearch_core::Composite> {
     object(agg, &["composite"])?;
     let opts = object(&agg["composite"], &["size", "sources", "after"])?;
     let [source] = opts
@@ -616,7 +616,10 @@ fn composite(name: &str, agg: &Value) -> Result<rustsearch_core::Composite> {
     })
 }
 
-fn nested_aggregation(name: &str, agg: &Value) -> Result<rustsearch_core::NestedAggregation> {
+pub(super) fn nested_aggregation(
+    name: &str,
+    agg: &Value,
+) -> Result<rustsearch_core::NestedAggregation> {
     let definition = object(agg, &["nested", "aggs", "aggregations"])?;
     object(&agg["nested"], &["path"])?;
     let path = string(&agg["nested"]["path"])?;

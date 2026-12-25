@@ -184,13 +184,15 @@ async function leader(members, label, rest = true) {
   }
 }
 
-const mappings = {properties: {n: {type: 'long'}, label: {type: 'text'}, kind: {type: 'keyword'}, price: {type: 'double'}, at: {type: 'date'}, band: {type: 'long'}, family: {type: 'keyword'}}};
+const mappings = {properties: {n: {type: 'long'}, label: {type: 'text'}, kind: {type: 'keyword'}, price: {type: 'double'}, at: {type: 'date'}, band: {type: 'long'}, family: {type: 'keyword'},
+  parts: {type: 'nested', properties: {tag: {type: 'keyword'}, size: {type: 'long'}}}}};
 const words = ['printer', 'scanner', 'offline', 'paper', 'toner', 'network', 'cable', 'driver'];
 const source = n => ({n, label: `${words[n % words.length]} ${words[(n * 7 + 3) % words.length]} unit`,
   kind: ['a', 'b', 'c'][n % 3], ...(n % 5 === 0 ? {} : {price: (n % 40) / 4 - 3}),
   ...(n % 6 === 0 ? {} : {band: n % 11 - 5}),
   // Families occur on both shards. Some rows have none, or several with a repeat.
   ...(n % 8 === 0 ? {} : {family: n % 9 === 0 ? [`f${n % 13}`, `f${n % 17}`, `f${n % 13}`] : `f${n % 13}`}),
+  ...(n % 4 === 0 ? {} : {parts: Array.from({length: n % 4}, (_, i) => ({tag: i === 1 ? ['t1', `t${n % 9}`, 't1'] : `t${(n + i) % 9}`, size: n + i}))}),
   ...(n % 7 === 0 ? {} : {at: new Date(Date.UTC(2026, 0, 1) + (n % 90) * 3600000 * 7 - (n % 2) * 86400000 * 400).toISOString()})});
 
 // Everything one member holds, with revisions.
@@ -630,6 +632,31 @@ try {
       }
     }
   }
+  // Every key once, page by page, and the objects inside the documents.
+  let keyPages = 0;
+  for (const query of queries) {
+    for (const size of [3, 1000]) {
+      for (let after, seen = new Set();; keyPages++) {
+        const body = {query, size: 0, aggs: {keys: {composite: {size, sources: [{name: {terms: {field: 'family'}}}], ...(after ? {after} : {})}}}};
+        const {keys} = (await both('POST', '/items/_search', body, 200)).body.aggregations;
+        assert.deepEqual(keys, (await call(single, 'POST', '/items/_search', body)).body.aggregations.keys, JSON.stringify(body));
+        for (const bucket of keys.buckets) {
+          assert.ok(!seen.has(bucket.key.name));
+          seen.add(bucket.key.name);
+        }
+        if (!keys.buckets.length) break;
+        after = keys.after_key;
+      }
+    }
+    for (const inner of [{}, {aggs: {tags: {terms: {field: 'parts.tag', size: 4}}}}]) {
+      const body = {query, size: 0, aggs: {parts: {nested: {path: 'parts'}, ...inner}}};
+      const sharded = (await both('POST', '/items/_search', body, 200)).body.aggregations;
+      assert.deepEqual(sharded, (await call(single, 'POST', '/items/_search', body)).body.aggregations, JSON.stringify(body));
+      if (query.match_all && inner.aggs) assert.ok(sharded.parts.doc_count > 100 && sharded.parts.tags.sum_other_doc_count > 0 && sharded.parts.tags.buckets.length === 4, JSON.stringify(sharded));
+      groupings++;
+    }
+  }
+  assert.ok(keyPages > 20, `${keyPages} pages of keys`);
   const spread = (await call(single, 'POST', '/items/_search', {size: 0, aggs: buckets})).body.aggregations;
   const whole = (await call(single, 'POST', '/items/_search', {size: 0, aggs: filled})).body.aggregations;
   const derived = (await call(single, 'POST', '/items/_search', {size: 0, aggs: pipelines})).body.aggregations;
@@ -674,7 +701,9 @@ try {
     ['POST', '/items/_search', {aggs: {h: {histogram: {field: 'n', interval: 10}}, s: {sum_bucket: {buckets_path: 'other>_count'}}}}, 400],
     ['POST', '/items/_search', {aggs: {h: {histogram: {field: 'n', interval: 10, min_doc_count: 1}, aggs: {r: {cumulative_sum: {buckets_path: '_count'}}}}}}, 400],
     ['POST', '/items/_search', {aggs: {h: {date_histogram: {field: 'at', calendar_interval: 'day'}, aggs: {r: {cumulative_sum: {buckets_path: '_count'}}}}}}, 400],
-    ['POST', '/items/_search', {aggs: {c: {composite: {size: 5, sources: [{k: {terms: {field: 'kind'}}}]}}}}, 400],
+    ['POST', '/items/_search', {aggs: {c: {composite: {size: 5, sources: [{k: {terms: {field: 'kind'}}}]}}, m: {min: {field: 'n'}}}}, 400],
+    ['POST', '/items/_search', {aggs: {c: {composite: {size: 1001, sources: [{k: {terms: {field: 'kind'}}}]}}}}, 400],
+    ['POST', '/items/_search', {aggs: {p: {nested: {path: 'kind'}}}}, 400],
     ['POST', '/items/_search', {aggs: {s: {sum: {field: 'n'}}}, aggregations: {s: {sum: {field: 'n'}}}}, 400],
     ['POST', '/items/_search', {aggs: {s: {sum: {field: 'absent'}}}}, 400],
     ['POST', '/items/_search', {query: {match_all: {}}, search_after: [1]}, 400],
@@ -880,7 +909,7 @@ try {
   assert.equal(packed.status, 415);
 
   console.log(`Shard checks passed: ${SHARDS} shards of 3 members, ${stored.size} documents placed by ID (${perShard.join(' and ')} before the writers), `
-    + `${pages} sorted pages, ${queries.length} counts, ${groupings} aggregations, ${walked} hits behind cursors and ${viewed} hits of a point in time or scroll equal to one unsharded server, ${totals.acknowledged} writes acknowledged, `
+    + `${pages} sorted pages, ${queries.length} counts, ${groupings} aggregations, ${keyPages} pages of keys, ${walked} hits behind cursors and ${viewed} hits of a point in time or scroll equal to one unsharded server, ${totals.acknowledged} writes acknowledged, `
     + `${totals.unavailable} refused and ${totals.unknown} without an answer (${landed} of them stored) across a lost leader and a lost majority, ${requests} requests`);
 } finally {
   for (const child of children) child.kill('SIGKILL');

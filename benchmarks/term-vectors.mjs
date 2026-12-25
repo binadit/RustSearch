@@ -59,6 +59,20 @@ for (const port of ports) {
     assert.deepEqual(await ask('GET', `/${name}/_termvectors/9?fields=t`), {_index: name, _id: '9', _version: 0, found: false});
     const supplied = await ask('POST', `/${name}/_termvectors`, {doc: {t: 'red car'}, fields: ['t']});
     assert.deepEqual([supplied.found, supplied.term_vectors], [true, {t: {field_statistics: statistics, terms: terms(words('red car'))}}]);
+    const plain = async (path, body) => {
+      const reply = await send('POST', path, body);
+      assert.equal(reply.status, 200, JSON.stringify(reply.data));
+      for (const row of reply.data.docs) if (!row.error) { assert.equal(typeof row.took, 'number'); delete row.took; }
+      answers++;
+      return reply.data;
+    };
+    const row = (id, extra = {}) => ({_index: name, _id: String(id), _version: 1, found: true, term_vectors: {t: {terms: terms(all[id])}}, ...extra});
+    assert.deepEqual(await plain(`/${name}/_mtermvectors`, {ids: ['2', '9', '0'], parameters: {fields: ['t'], field_statistics: false}}),
+      {docs: [row(2), {_index: name, _id: '9', _version: 0, found: false}, row(0)]});
+    const mixed = (await plain('/_mtermvectors', {docs: [{_index: name, _id: '1', fields: ['t'], field_statistics: false},
+      {_index: 'absent-' + name, _id: '1', fields: ['t']}, {_index: name, _id: '3', fields: ['t']}]})).docs;
+    assert.deepEqual([mixed[0], mixed[2]], [row(1), row(3, {term_vectors: {t: {field_statistics: statistics, terms: terms(all[3])}}})]);
+    assert.deepEqual([mixed[1]._index, mixed[1]._id, mixed[1].error.type], ['absent-' + name, '1', 'index_not_found_exception']);
     const missing = await send('GET', `/absent-${name}/_termvectors/1?fields=t`);
     assert.deepEqual([missing.status, missing.data.error.type], [404, 'index_not_found_exception']);
   } finally {

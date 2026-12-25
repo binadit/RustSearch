@@ -45,7 +45,7 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | Inspect all field definitions (main only) | [Global mappings](docs/global-mapping.md) | Admin only. Prefer the scoped mapping route for one name. |
 | Inspect searchable segments (main only) | [Segments](docs/segments.md) | Admin only. Logical bytes exclude disk overhead. |
 | Measure search quality with rated documents (main only) | [POST /{index}/_rank_eval](docs/rank-eval.md) | Use a read grant. Ratings come from a person. Never invent ratings to improve a score, and check unrated_docs before comparing two queries. |
-| See which terms a document was indexed under (main only) | [GET /{index}/_termvectors/{id}?fields=...](docs/term-vectors.md) | Use a read grant and name the fields. HTTP 200 also covers a missing document, so read found. |
+| See which terms a document was indexed under (main only) | [GET /{index}/_termvectors/{id}?fields=...](docs/term-vectors.md) | Use a read grant and name the fields. HTTP 200 also covers a missing document, so read found. For up to 64 documents use POST /{index}/_mtermvectors with ids and parameters. |
 | List shards or segments as rows (main only) | [GET /_cat/shards, /_cat/segments or /_cat/health](docs/cat-shards.md) | Admin only, with format=json. Sizes are logical. Health is green while readers are open and says nothing about disks or replication. |
 | Merge segments (main only) | [POST /{index}/_forcemerge](docs/forcemerge.md) | Admin only, for an index that no longer changes. Writes to it wait. Check free disk space first. Never repeat it in a loop. |
 | Synchronize committed directories (main only) | [Flush](docs/flush.md) | Unix writer, admin only. A flush cannot resolve an uncertain publication. |

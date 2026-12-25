@@ -4821,6 +4821,537 @@
         }
       }
     },
+    "/{index}/_mtermvectors": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getMultiTermVectors",
+        "summary": "List the indexed terms of several documents (main only)",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}. Up to 64 stored or supplied documents, answered in the order of the request.",
+        "parameters": [
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "Default for items without their own fields. 1 to 16 full names, separated by commas.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "subject"
+          },
+          {
+            "name": "positions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "offsets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "payloads",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "description": "Accepted without effect. No payloads are indexed."
+            }
+          },
+          {
+            "name": "field_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "term_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MultiTermVectorsRequest"
+              },
+              "example": {
+                "ids": [
+                  "1",
+                  "missing"
+                ],
+                "parameters": {
+                  "fields": [
+                    "subject"
+                  ],
+                  "term_statistics": true
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "200": {
+            "description": "One row per item. found is false for a missing document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiTermVectorsResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postMultiTermVectors",
+        "summary": "List the indexed terms of several documents (main only)",
+        "x-required-grant": "read:{index}",
+        "description": "Required grant when authentication is enabled: read:{index}. Up to 64 stored or supplied documents, answered in the order of the request.",
+        "parameters": [
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "Default for items without their own fields. 1 to 16 full names, separated by commas.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "subject"
+          },
+          {
+            "name": "positions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "offsets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "payloads",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "description": "Accepted without effect. No payloads are indexed."
+            }
+          },
+          {
+            "name": "field_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "term_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MultiTermVectorsRequest"
+              },
+              "example": {
+                "ids": [
+                  "1",
+                  "missing"
+                ],
+                "parameters": {
+                  "fields": [
+                    "subject"
+                  ],
+                  "term_statistics": true
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "200": {
+            "description": "One row per item. found is false for a missing document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiTermVectorsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/_mtermvectors": {
+      "get": {
+        "operationId": "getGlobalMultiTermVectors",
+        "summary": "List the indexed terms of several documents in several indexes (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Up to 64 items, each with an _index. An unknown index gives an error in its own item.",
+        "parameters": [
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "Default for items without their own fields. 1 to 16 full names, separated by commas.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "subject"
+          },
+          {
+            "name": "positions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "offsets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "payloads",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "description": "Accepted without effect. No payloads are indexed."
+            }
+          },
+          {
+            "name": "field_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "term_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalMultiTermVectorsRequest"
+              },
+              "example": {
+                "docs": [
+                  {
+                    "_index": "tickets",
+                    "_id": "1"
+                  },
+                  {
+                    "_index": "not-here",
+                    "_id": "1"
+                  }
+                ],
+                "parameters": {
+                  "fields": [
+                    "subject"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "200": {
+            "description": "One row per item. found is false for a missing document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalMultiTermVectorsResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postGlobalMultiTermVectors",
+        "summary": "List the indexed terms of several documents in several indexes (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Up to 64 items, each with an _index. An unknown index gives an error in its own item.",
+        "parameters": [
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "Default for items without their own fields. 1 to 16 full names, separated by commas.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "subject"
+          },
+          {
+            "name": "positions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "offsets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "payloads",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "description": "Accepted without effect. No payloads are indexed."
+            }
+          },
+          {
+            "name": "field_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "term_statistics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalMultiTermVectorsRequest"
+              },
+              "example": {
+                "docs": [
+                  {
+                    "_index": "tickets",
+                    "_id": "1"
+                  },
+                  {
+                    "_index": "not-here",
+                    "_id": "1"
+                  }
+                ],
+                "parameters": {
+                  "fields": [
+                    "subject"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "200": {
+            "description": "One row per item. found is false for a missing document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalMultiTermVectorsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/_index_template/{name}": {
       "parameters": [
         {
@@ -20830,6 +21361,316 @@
             "pri": {
               "type": "string",
               "pattern": "^[0-9]+$"
+            }
+          }
+        }
+      },
+      "MultiTermVectorsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "docs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Either _id or doc. Options given here replace the defaults for this item.",
+              "properties": {
+                "_index": {
+                  "type": "string",
+                  "description": "Only the index of the path."
+                },
+                "_id": {
+                  "type": "string"
+                },
+                "doc": {
+                  "type": "object",
+                  "description": "A document that is not stored."
+                },
+                "fields": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "positions": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "offsets": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "payloads": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Accepted without effect. No payloads are indexed."
+                },
+                "field_statistics": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "term_statistics": {
+                  "type": "boolean",
+                  "default": false
+                }
+              },
+              "oneOf": [
+                {
+                  "required": [
+                    "_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "doc"
+                  ]
+                }
+              ]
+            }
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Defaults for every item.",
+            "properties": {
+              "fields": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "positions": {
+                "type": "boolean",
+                "default": true
+              },
+              "offsets": {
+                "type": "boolean",
+                "default": true
+              },
+              "payloads": {
+                "type": "boolean",
+                "default": true,
+                "description": "Accepted without effect. No payloads are indexed."
+              },
+              "field_statistics": {
+                "type": "boolean",
+                "default": true
+              },
+              "term_statistics": {
+                "type": "boolean",
+                "default": false
+              }
+            }
+          },
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "docs"
+            ]
+          },
+          {
+            "required": [
+              "ids"
+            ]
+          }
+        ]
+      },
+      "GlobalMultiTermVectorsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "docs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Either _id or doc. Options given here replace the defaults for this item.",
+              "properties": {
+                "_index": {
+                  "type": "string",
+                  "description": "One index or read alias."
+                },
+                "_id": {
+                  "type": "string"
+                },
+                "doc": {
+                  "type": "object",
+                  "description": "A document that is not stored."
+                },
+                "fields": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "positions": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "offsets": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "payloads": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Accepted without effect. No payloads are indexed."
+                },
+                "field_statistics": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "term_statistics": {
+                  "type": "boolean",
+                  "default": false
+                }
+              },
+              "oneOf": [
+                {
+                  "required": [
+                    "_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "doc"
+                  ]
+                }
+              ],
+              "required": [
+                "_index"
+              ]
+            }
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Defaults for every item.",
+            "properties": {
+              "fields": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "positions": {
+                "type": "boolean",
+                "default": true
+              },
+              "offsets": {
+                "type": "boolean",
+                "default": true
+              },
+              "payloads": {
+                "type": "boolean",
+                "default": true,
+                "description": "Accepted without effect. No payloads are indexed."
+              },
+              "field_statistics": {
+                "type": "boolean",
+                "default": true
+              },
+              "term_statistics": {
+                "type": "boolean",
+                "default": false
+              }
+            }
+          }
+        },
+        "required": [
+          "docs"
+        ]
+      },
+      "MultiTermVectorsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "docs"
+        ],
+        "properties": {
+          "docs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TermVectorsResponse"
+            }
+          }
+        }
+      },
+      "GlobalMultiTermVectorsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "docs"
+        ],
+        "properties": {
+          "docs": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TermVectorsResponse"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "_index",
+                    "error"
+                  ],
+                  "properties": {
+                    "_index": {
+                      "type": "string"
+                    },
+                    "_id": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "type",
+                        "reason"
+                      ],
+                      "properties": {
+                        "type": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "index": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
             }
           }
         }

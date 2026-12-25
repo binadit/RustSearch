@@ -23,6 +23,22 @@ RustSearch is designed as an alternative to OpenSearch for local full-text searc
 
 Give an option in the URL or in the body, not in both. `payloads` is accepted without effect, because none are indexed.
 
+## Several documents
+
+`POST /{index}/_mtermvectors` answers up to 64 documents in one request, in the order of the request.
+
+```json
+{"ids": ["a", "b"], "parameters": {"fields": ["subject"], "term_statistics": true}}
+```
+
+Use `docs` instead of `ids` to give an item its own options, or a `doc` that is not stored. Options in the URL or in `parameters` are the defaults, and an option in an item replaces only that one.
+
+```json
+{"docs": [{"_id": "a", "fields": ["subject"]}, {"doc": {"subject": "red car"}, "fields": ["subject"]}]}
+```
+
+`POST /_mtermvectors` needs an `_index` in every item and admin access. An unknown index gives an `error` in its own item. The route of one index refuses an item that names another one. A wrong item refuses the whole request with 400, before a document is read.
+
 ## Limits
 
 - `fields` is required: 1 to 16 full names of text or keyword fields. Other names are left out of the answer. Patterns return 400.
@@ -36,4 +52,4 @@ Give an option in the URL or in the body, not in both. `payloads` is accepted wi
 
 ## Evidence
 
-`core/tests/term_vectors.rs` checks terms, places and statistics over several segments, a list, a stemmed field and cancellation. `server/tests/term_vectors.rs` checks both forms, an alias, the options and 14 refused requests. `node benchmarks/term-vectors.mjs RUST_PORT [OPENSEARCH_PORT]` compares 13 answers with counts that it makes itself from the texts. It follows recorded answers of OpenSearch 3.9.0 and has so far run on main only.
+`core/tests/term_vectors.rs` checks terms, places and statistics over several segments, a list, a stemmed field and cancellation. `server/tests/term_vectors.rs` checks both forms, an alias, the options and the refused requests, and that several documents get the answers of single requests. `node benchmarks/term-vectors.mjs RUST_PORT [OPENSEARCH_PORT]` compares 15 answers with counts that it makes itself from the texts. It follows recorded answers of OpenSearch 3.9.0 and has so far run on main only.

@@ -901,7 +901,7 @@ impl Role {
             | (&Method::GET, (Some("_settings" | "_setting"), Some(_), None))
             | (
                 &Method::GET | &Method::POST,
-                (Some("_field_caps" | "_rank_eval" | "_termvectors"), None, None),
+                (Some("_field_caps" | "_rank_eval" | "_termvectors" | "_mtermvectors"), None, None),
             )
             | (&Method::GET | &Method::POST, (Some("_termvectors"), Some(_), None))
             | (&Method::GET | &Method::POST, (Some("_validate"), Some("query"), None)) => read,

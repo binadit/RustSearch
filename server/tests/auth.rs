@@ -481,6 +481,13 @@ fn cli_enforces_bearer_scopes() {
         let terms = "/catalog/_termvectors/none?fields=x";
         send(method, terms, &reader, "", "", 200);
         send(method, terms, &writer, "", "", 403);
+        let ids = r#"{"ids":["none"],"parameters":{"fields":["x"]}}"#;
+        send(method, "/catalog/_mtermvectors", &reader, "", ids, 200);
+        send(method, "/catalog/_mtermvectors", &writer, "", ids, 403);
+        send(method, "/other/_mtermvectors", &reader, "", ids, 403);
+        send(method, "/_mtermvectors", &reader, "", ids, 403);
+        let astray = r#"{"docs":[{"_index":"other","_id":"none","fields":["x"]}]}"#;
+        send(method, "/catalog/_mtermvectors", &reader, "", astray, 400);
         let foreign = "/other/_termvectors/none?fields=x";
         send(method, foreign, &reader, "", "", 403);
         send(method, "/catalog/_rank_eval", &writer, "", judged, 403);

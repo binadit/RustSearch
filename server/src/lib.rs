@@ -1095,6 +1095,18 @@ fn router(catalog: Arc<Catalog>) -> Router {
                 .layer(DefaultBodyLimit::max(65536)),
         )
         .route(
+            "/{index}/_mtermvectors",
+            get(term_vectors::many)
+                .post(term_vectors::many)
+                .layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route(
+            "/_mtermvectors",
+            get(term_vectors::everywhere)
+                .post(term_vectors::everywhere)
+                .layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route(
             "/{index}/_termvectors",
             get(term_vectors::supplied)
                 .post(term_vectors::supplied)

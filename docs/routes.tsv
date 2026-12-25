@@ -178,7 +178,7 @@ GET /_mappings	indices.get_mapping.2	1.0	partial	benchmarks/global-mapping.mjs
 GET /_mget	mget.0	1.0	partial	benchmarks/global-mget.mjs
 GET /_msearch	msearch.0	1.0	partial	benchmarks/global-msearch.mjs
 GET /_msearch/template	msearch_template.0	1.0	unverified	-
-GET /_mtermvectors	mtermvectors.0	1.0	unverified	-
+GET /_mtermvectors	mtermvectors.0	1.0	partial	benchmarks/term-vectors.mjs
 GET /_nodes	nodes.info.0	1.0	partial	benchmarks/parity.mjs
 GET /_nodes/hot_threads	nodes.hot_threads.4	1.0	unverified	-
 GET /_nodes/stats	nodes.stats.0	1.0	unverified	-
@@ -411,7 +411,7 @@ GET /{index}/_mappings	indices.get_mapping.3	1.0	partial	benchmarks/global-mappi
 GET /{index}/_mget	mget.2	1.0	partial	benchmarks/parity.mjs
 GET /{index}/_msearch	msearch.2	1.0	partial	benchmarks/msearch.mjs
 GET /{index}/_msearch/template	msearch_template.2	1.0	unverified	-
-GET /{index}/_mtermvectors	mtermvectors.2	1.0	unverified	-
+GET /{index}/_mtermvectors	mtermvectors.2	1.0	partial	benchmarks/term-vectors.mjs
 GET /{index}/_rank_eval	rank_eval.2	1.0	partial	benchmarks/rank-eval.mjs
 GET /{index}/_recovery	indices.recovery.1	1.0	unverified	-
 GET /{index}/_refresh	indices.refresh.2	1.0	partial	benchmarks/parity.mjs
@@ -503,7 +503,7 @@ POST /_ltr/{store}/_featureset/{name}/_createmodel	ltr.create_model_from_set.1	2
 POST /_mget	mget.1	1.0	partial	benchmarks/global-mget.mjs
 POST /_msearch	msearch.1	1.0	partial	benchmarks/global-msearch.mjs
 POST /_msearch/template	msearch_template.1	1.0	unverified	-
-POST /_mtermvectors	mtermvectors.1	1.0	unverified	-
+POST /_mtermvectors	mtermvectors.1	1.0	partial	benchmarks/term-vectors.mjs
 POST /_nodes/reload_secure_settings	nodes.reload_secure_settings.0	1.0	unverified	-
 POST /_nodes/{node_id}/reload_secure_settings	nodes.reload_secure_settings.1	1.0	unverified	-
 POST /_open	indices.open.1	1.0	unverified	-
@@ -665,7 +665,7 @@ POST /{index}/_mappings	indices.put_mapping.2	1.0	partial	benchmarks/field-caps.
 POST /{index}/_mget	mget.3	1.0	partial	benchmarks/dynamic.mjs
 POST /{index}/_msearch	msearch.3	1.0	partial	benchmarks/msearch.mjs
 POST /{index}/_msearch/template	msearch_template.3	1.0	unverified	-
-POST /{index}/_mtermvectors	mtermvectors.3	1.0	unverified	-
+POST /{index}/_mtermvectors	mtermvectors.3	1.0	partial	benchmarks/term-vectors.mjs
 POST /{index}/_open	indices.open.0	1.0	unverified	-
 POST /{index}/_rank_eval	rank_eval.3	1.0	partial	benchmarks/rank-eval.mjs
 POST /{index}/_refresh	indices.refresh.3	1.0	partial	benchmarks/parity.mjs

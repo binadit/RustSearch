@@ -45,7 +45,7 @@ fn limit(path: &str) -> usize {
         _ if path == "/_cat/indices" || path.starts_with("/_cat/indices/") => 1024,
         "/_reindex" => 16 * 1024,
         _ if path.starts_with("/_search/pipeline") => 16 * 1024,
-        "/_msearch" => 1024 * 1024,
+        "/_msearch" | "/_mtermvectors" => 1024 * 1024,
         _ if path.starts_with("/_ingest/") => 1024 * 1024,
         _ if path.starts_with("/_rustsearch/streams/") => 1024,
         "/_mapping" | "/_mappings" | "/_refresh" | "/_data_stream" | "/_rustsearch/admission" => {
@@ -64,7 +64,7 @@ fn limit(path: &str) -> usize {
             Some("_alias" | "_aliases" | "_flush" | "_forcemerge" | "_segments") => 1024,
             Some("_rollover") => 128 * 1024,
             Some("_analyze" | "_termvectors") => 65536,
-            Some("_msearch" | "_rank_eval") => 1024 * 1024,
+            Some("_msearch" | "_rank_eval" | "_mtermvectors") => 1024 * 1024,
             _ => 8 * 1024 * 1024,
         },
     }

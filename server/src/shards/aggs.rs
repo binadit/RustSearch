@@ -2,7 +2,7 @@
 //! shard returns enough to compute the exact answer of one index. What
 //! cannot be merged exactly is refused.
 use crate::query::bucket::{Pipeline, Series};
-use rustsearch_core::MetricKind;
+use rustsearch_core::{Composite, MetricKind, NestedAggregation};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
 
@@ -12,6 +12,8 @@ const LABELS: usize = 16 * 1024 * 1024;
 
 /// The most buckets a member returns for one terms aggregation.
 const TERMS: u64 = 10_000;
+/// The same for the terms of nested objects.
+const NESTED_TERMS: usize = 1000;
 
 #[derive(Debug)]
 pub enum Fault {
@@ -39,6 +41,10 @@ enum Kind {
     Avg,
     Stats,
     Filter(Merge),
+    /// Pages of keys in ascending order.
+    Composite(Composite),
+    /// Counts of objects inside the matching documents.
+    Nested(NestedAggregation),
 }
 
 /// How to merge each result, and what to compute from the merged buckets.
@@ -92,11 +98,26 @@ fn named(aggs: &Value) -> Result<&Map<String, Value>, Fault> {
 
 fn one(name: &str, agg: &Value, remaining: &mut usize) -> Result<(Value, Kind), Fault> {
     let unsupported = Fault::Refused(
-        "the router merges terms, histogram, date_histogram, filter, min, max, sum, avg, stats and value_count aggregations",
+        "the router merges terms, histogram, date_histogram, composite, nested, filter, min, max, sum, avg, stats and value_count aggregations",
     );
     let spec = agg.as_object().ok_or(Fault::Refused(
         "expected one aggregation type with its options",
     ))?;
+    if spec.contains_key("composite") {
+        // The first keys behind the cursor on every shard contain the first
+        // ones of all shards, each with everything a shard counted for it.
+        let page = crate::query::composite(name, agg).map_err(refused)?;
+        return Ok((agg.clone(), Kind::Composite(page)));
+    }
+    if spec.contains_key("nested") {
+        let mut group = crate::query::nested_aggregation(name, agg).map_err(refused)?;
+        let mut part = json!({"nested": {"path": group.path}});
+        if let Some(terms) = &mut group.terms {
+            part["aggs"] =
+                json!({(&terms.name): {"terms": {"field": terms.field, "size": NESTED_TERMS}}});
+        }
+        return Ok((part, Kind::Nested(group)));
+    }
     let nested = children(spec)?;
     let mut types = spec
         .iter()
@@ -374,6 +395,41 @@ fn combine(kind: Kind, parts: &[&Value]) -> Result<Value, Fault> {
             let filled = kind.fill(&counted);
             json!({ "buckets": filled.map_err(|e| Fault::Invalid(e.to_string()))? })
         }
+        Kind::Composite(page) => {
+            let mut counts = BTreeMap::<&str, u64>::new();
+            for part in parts {
+                for bucket in part["buckets"].as_array().ok_or(Fault::Unreadable)? {
+                    let key = bucket["key"][&page.source].as_str();
+                    *counts.entry(key.ok_or(Fault::Unreadable)?).or_default() +=
+                        count(&bucket["doc_count"])?;
+                }
+            }
+            let key = |key: &str| json!({ (&page.source): key });
+            let shown: Vec<_> = counts.into_iter().take(page.size).collect();
+            let mut out = json!({"buckets": shown
+                .iter()
+                .map(|(name, count)| json!({"key": key(name), "doc_count": count}))
+                .collect::<Vec<_>>()});
+            if let Some((last, _)) = shown.last() {
+                out["after_key"] = key(last);
+            }
+            out
+        }
+        Kind::Nested(group) => {
+            let mut out = json!({"doc_count": total(parts, "doc_count")?});
+            if let Some(terms) = group.terms {
+                let inner: Vec<_> = parts.iter().map(|part| &part[&terms.name]).collect();
+                if total(&inner, "sum_other_doc_count")? > 0 {
+                    return Err(Fault::Refused(
+                        "a shard has more than 1000 nested terms, narrow the query",
+                    ));
+                }
+                let mut found = combine(Kind::Terms(terms.size, None), &inner)?;
+                found["doc_count_error_upper_bound"] = json!(0);
+                out[&terms.name] = found;
+            }
+            out
+        }
         Kind::Min => json!({"value": extreme(parts, "value", false)}),
         Kind::Max => json!({"value": extreme(parts, "value", true)}),
         Kind::Sum => json!({"value": sum(parts, "value")?}),
@@ -549,6 +605,58 @@ mod tests {
     }
 
     #[test]
+    fn a_page_of_keys_is_complete_and_continues_behind_its_last_key() {
+        let aggs = json!({"c":{"composite":{"size":2,"sources":[{"s":{"terms":{"field":"k"}}}]}}});
+        assert_eq!(prepare(&aggs).unwrap().0, aggs);
+        let part = |rows: &[(&str, u64)]| {
+            json!({"c":{"buckets":rows.iter()
+            .map(|(key, n)| json!({"key":{"s":key},"doc_count":n})).collect::<Vec<_>>()}})
+        };
+        let parts = [part(&[("b", 1), ("c", 5)]), part(&[("", 2), ("b", 3)])];
+        assert_eq!(
+            run(aggs.clone(), &parts).unwrap()["c"],
+            json!({"buckets":[{"key":{"s":""},"doc_count":2},{"key":{"s":"b"},"doc_count":4}],"after_key":{"s":"b"}})
+        );
+        assert_eq!(
+            run(aggs, &[part(&[]), part(&[])]).unwrap()["c"],
+            json!({"buckets":[]})
+        );
+    }
+
+    #[test]
+    fn nested_objects_and_their_terms_add_up() {
+        let aggs =
+            json!({"v":{"nested":{"path":"v"},"aggs":{"t":{"terms":{"field":"v.k","size":1}}}}});
+        let (asked, _) = prepare(&aggs).unwrap();
+        assert_eq!(asked["v"]["aggs"]["t"]["terms"]["size"], 1000);
+        let part = |objects: u64, rows: &[(&str, u64)], other: u64| {
+            json!({"v":{"doc_count":objects,"t":{"doc_count_error_upper_bound":0,"sum_other_doc_count":other,
+            "buckets":rows.iter().map(|(key, n)| json!({"key":key,"doc_count":n})).collect::<Vec<_>>()}}})
+        };
+        assert_eq!(
+            run(
+                aggs.clone(),
+                &[part(5, &[("a", 3), ("z", 2)], 0), part(2, &[("z", 2)], 0)]
+            )
+            .unwrap()["v"],
+            json!({"doc_count":7,"t":{"doc_count_error_upper_bound":0,"sum_other_doc_count":3,"buckets":[{"key":"z","doc_count":4}]}})
+        );
+        assert!(matches!(
+            run(aggs, &[part(1, &[], 0), part(9, &[("a", 1)], 8)]),
+            Err(Fault::Refused(reason)) if reason.contains("1000 nested")
+        ));
+        let alone = json!({"v":{"nested":{"path":"v"}}});
+        assert_eq!(
+            run(
+                alone,
+                &[json!({"v":{"doc_count":1}}), json!({"v":{"doc_count":2}})]
+            )
+            .unwrap(),
+            json!({"v":{"doc_count":3}})
+        );
+    }
+
+    #[test]
     fn every_ordinal_is_found_again_from_its_key() {
         for width in [0.1, 0.3, 1.7, 1e-9, 7.0, 1e300] {
             let kind = MetricKind::Histogram {
@@ -613,7 +721,8 @@ mod tests {
             json!({"filter":{"term":{"k":"a"}},"aggs":{"c":{"sum_bucket":{"buckets_path":"x>_count"}}}}),
             json!({"histogram":{"field":"n","interval":5,"min_doc_count":1},"aggs":{}}),
             json!({"composite":{"sources":[]}}),
-            json!({"nested":{"path":"v"}}),
+            json!({"nested":{"path":7}}),
+            json!({"nested":{"path":"v"},"aggs":{"c":{"terms":{"field":"v.k","size":1001}}}}),
             json!({"sum_bucket":{"buckets_path":"h>_count"}}),
             json!({"filter":{"term":{"k":"a"}},"aggs":{"c":{"cardinality":{"field":"k"}}}}),
             json!({"filter":{"term":{"k":"a"}},"aggs":{},"aggregations":{}}),
