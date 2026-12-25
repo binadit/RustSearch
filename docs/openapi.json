@@ -15895,6 +15895,490 @@
           }
         }
       }
+    },
+    "/_stats": {
+      "get": {
+        "operationId": "getGlobalStats",
+        "summary": "Read document counts and sizes (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. No options. Sizes are logical bytes of the searchable segments. Other sections of OpenSearch are absent.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_search_shards": {
+      "get": {
+        "operationId": "getGlobalSearchShards",
+        "summary": "Tell where a search goes (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. No options or body. Every index is one started primary shard on this server.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchShards"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postGlobalSearchShards",
+        "summary": "Tell where a search goes (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. No options or body. Every index is one started primary shard on this server.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchShards"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cache/clear": {
+      "post": {
+        "operationId": "clearGlobalCache",
+        "summary": "Clear caches, of which there are none (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The server keeps no query, request or field data cache, so nothing changes.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "_shards"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "_shards": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "successful": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "failed": {
+                          "const": 0
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "successful",
+                        "failed"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Accepted without effect."
+          },
+          {
+            "name": "request",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Accepted without effect."
+          },
+          {
+            "name": "fielddata",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Accepted without effect."
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Accepted without effect."
+          }
+        ]
+      }
+    },
+    "/{index}/_stats": {
+      "get": {
+        "operationId": "getStats",
+        "summary": "Read document counts and sizes (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. No options. Sizes are logical bytes of the searchable segments. Other sections of OpenSearch are absent.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/Index"
+          }
+        ]
+      }
+    },
+    "/{index}/_search_shards": {
+      "get": {
+        "operationId": "getSearchShards",
+        "summary": "Tell where a search goes (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. No options or body. Every index is one started primary shard on this server.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchShards"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/Index"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postSearchShards",
+        "summary": "Tell where a search goes (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. No options or body. Every index is one started primary shard on this server.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchShards"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/Index"
+          }
+        ]
+      }
+    },
+    "/{index}/_cache/clear": {
+      "post": {
+        "operationId": "clearCache",
+        "summary": "Clear caches, of which there are none (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The server keeps no query, request or field data cache, so nothing changes.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "_shards"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "_shards": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "successful": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "failed": {
+                          "const": 0
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "successful",
+                        "failed"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/Index"
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Accepted without effect."
+          },
+          {
+            "name": "request",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Accepted without effect."
+          },
+          {
+            "name": "fielddata",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Accepted without effect."
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Accepted without effect."
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -24976,6 +25460,243 @@
           },
           "settings": {
             "type": "object"
+          }
+        }
+      },
+      "IndexStats": {
+        "type": "object",
+        "required": [
+          "primaries",
+          "total"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "primaries": {
+            "type": "object",
+            "required": [
+              "docs",
+              "store"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "docs": {
+                "type": "object",
+                "required": [
+                  "count",
+                  "deleted"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "deleted": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "store": {
+                "type": "object",
+                "required": [
+                  "size_in_bytes"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "size_in_bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Logical bytes of the searchable segments, not disk use."
+                  }
+                }
+              }
+            }
+          },
+          "total": {
+            "type": "object",
+            "required": [
+              "docs",
+              "store"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "docs": {
+                "type": "object",
+                "required": [
+                  "count",
+                  "deleted"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "deleted": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "store": {
+                "type": "object",
+                "required": [
+                  "size_in_bytes"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "size_in_bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Logical bytes of the searchable segments, not disk use."
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "AllStats": {
+        "type": "object",
+        "required": [
+          "_shards",
+          "_all",
+          "indices"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "_shards": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "successful": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "const": 0
+              }
+            },
+            "required": [
+              "total",
+              "successful",
+              "failed"
+            ],
+            "additionalProperties": false
+          },
+          "_all": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IndexStats"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "primaries": {
+                    "type": "object",
+                    "maxProperties": 0
+                  },
+                  "total": {
+                    "type": "object",
+                    "maxProperties": 0
+                  }
+                },
+                "required": [
+                  "primaries",
+                  "total"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "indices": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/IndexStats"
+            }
+          }
+        }
+      },
+      "SearchShards": {
+        "type": "object",
+        "required": [
+          "nodes",
+          "indices",
+          "shards"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "nodes": {
+            "type": "object",
+            "required": [
+              "local"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "local": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "const": "RustSearch"
+                  }
+                }
+              }
+            }
+          },
+          "indices": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "maxProperties": 0
+            }
+          },
+          "shards": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "state",
+                  "primary",
+                  "node",
+                  "relocating_node",
+                  "shard",
+                  "index"
+                ],
+                "properties": {
+                  "state": {
+                    "const": "STARTED"
+                  },
+                  "primary": {
+                    "const": true
+                  },
+                  "node": {
+                    "const": "local"
+                  },
+                  "relocating_node": {
+                    "type": "null"
+                  },
+                  "shard": {
+                    "const": 0
+                  },
+                  "index": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           }
         }
       }

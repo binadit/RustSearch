@@ -171,3 +171,117 @@ async fn health_counts_the_shards_of_one_name() {
         assert_eq!(call(&api, "GET", path, "").await.0, status, "{path}");
     }
 }
+
+#[tokio::test]
+async fn statistics_search_targets_and_caches_name_every_index_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let none = json!({"total":0,"successful":0,"failed":0});
+    assert_eq!(
+        call(&api, "GET", "/_stats", "").await,
+        (
+            200,
+            json!({"_shards":none,"_all":{"primaries":{},"total":{}},"indices":{}})
+        )
+    );
+    for path in ["/b/_doc/1", "/b/_doc/2", "/a/_doc/1"] {
+        assert_eq!(call(&api, "PUT", path, r#"{"n":1}"#).await.0, 201);
+    }
+    assert_eq!(call(&api, "DELETE", "/b/_doc/2", "").await.0, 200);
+    assert_eq!(call(&api, "PUT", "/b/_alias/live", "").await.0, 200);
+
+    let all = call(&api, "GET", "/_stats", "").await.1;
+    let docs = call(&api, "GET", "/_stats/docs", "").await.1;
+    let segments = call(&api, "GET", "/_segments", "").await.1;
+    let mut sum = 0;
+    for name in ["a", "b"] {
+        let one = &all["indices"][name];
+        assert_eq!(one["primaries"], one["total"]);
+        assert_eq!(one["total"]["docs"], docs["indices"][name]["total"]["docs"]);
+        let size: u64 = segments["indices"][name]["shards"]["0"][0]["segments"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|segment| segment["size_in_bytes"].as_u64().unwrap())
+            .sum();
+        assert!(size > 0);
+        assert_eq!(one["total"]["store"], json!({"size_in_bytes":size}));
+        sum += size;
+    }
+    assert_eq!(all["indices"].as_object().unwrap().len(), 2);
+    assert_eq!(all["_all"]["total"]["store"]["size_in_bytes"], sum);
+    assert_eq!(all["_all"]["total"]["docs"], docs["_all"]["total"]["docs"]);
+    for name in ["b", "live"] {
+        let one = call(&api, "GET", &format!("/{name}/_stats"), "").await.1;
+        assert_eq!(one["indices"], json!({"b":all["indices"]["b"]}));
+        assert_eq!(one["_all"], all["indices"]["b"]);
+    }
+
+    let shard = |name: &str| json!([{"state":"STARTED","primary":true,"node":"local","relocating_node":null,"shard":0,"index":name}]);
+    let nodes = json!({"local":{"name":"RustSearch"}});
+    for method in ["GET", "POST"] {
+        assert_eq!(
+            call(&api, method, "/_search_shards", "").await,
+            (
+                200,
+                json!({"nodes":nodes,"indices":{"a":{},"b":{}},"shards":[shard("a"),shard("b")]})
+            )
+        );
+        assert_eq!(
+            call(&api, method, "/live/_search_shards", "").await,
+            (
+                200,
+                json!({"nodes":nodes,"indices":{"b":{}},"shards":[shard("b")]})
+            )
+        );
+    }
+    let cleared = |n: u64| {
+        (
+            200,
+            json!({"_shards":{"total":n,"successful":n,"failed":0}}),
+        )
+    };
+    for (path, n) in [
+        ("/_cache/clear", 2),
+        ("/_cache/clear?query=true&request=false&fielddata=true", 2),
+        ("/live/_cache/clear?file=true", 1),
+    ] {
+        assert_eq!(call(&api, "POST", path, "").await, cleared(n));
+    }
+    for (method, path, body, status) in [
+        ("GET", "/none/_stats", "", 404),
+        ("GET", "/none/_search_shards", "", 404),
+        ("POST", "/none/_cache/clear", "", 404),
+        ("GET", "/a,b/_stats", "", 400),
+        ("GET", "/_stats?level=shards", "", 400),
+        ("GET", "/_stats?query=true", "", 400),
+        ("GET", "/a/_search_shards?routing=x", "", 400),
+        (
+            "POST",
+            "/a/_search_shards",
+            r#"{"slice":{"id":0,"max":2}}"#,
+            400,
+        ),
+        ("POST", "/a/_cache/clear?query=yes", "", 400),
+        ("POST", "/a/_cache/clear?query=true&query=true", "", 400),
+        ("POST", "/a/_cache/clear?fields=n", "", 400),
+        ("GET", "/_cache/clear", "", 405),
+    ] {
+        let reply = call(&api, method, path, body).await;
+        assert_eq!(reply.0, status, "{method} {path}");
+    }
+    for (method, path) in [
+        ("GET", "/a/_stats"),
+        ("GET", "/_search_shards"),
+        ("POST", "/a/_cache/clear"),
+    ] {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Body::empty())
+            .unwrap();
+        request.extensions_mut().insert(ScopedGrant);
+        let reply = api.clone().oneshot(request).await.unwrap();
+        assert_eq!(reply.status().as_u16(), 403);
+    }
+}

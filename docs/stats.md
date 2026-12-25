@@ -35,6 +35,29 @@ for both aggregate branches. An empty index returns zero counts.
   reconstruct deletion history, infer retained version markers or compare
   the completeness of two different engines.
 
+## Sizes and search targets (main only)
+
+These need admin access, take one exact index, alias or data stream or none,
+and accept no body.
+
+| Request | Answer |
+| --- | --- |
+| `GET /_stats`, `GET /{index}/_stats` | The counts above plus `store.size_in_bytes` |
+| `GET` or `POST /_search_shards`, `/{index}/_search_shards` | One started primary shard per physical index, on the node `local` |
+| `POST /_cache/clear`, `/{index}/_cache/clear` | The number of indexes in `_shards` |
+
+- `store.size_in_bytes` adds up the logical sizes in the
+  [segment inventory](segments.md). It is not disk use. The other sections of
+  OpenSearch, such as indexing, search and merge counters, are absent
+  because RustSearch does not keep them.
+- There is no cache of queries, requests or field data. Clearing one
+  succeeds and changes nothing. The booleans `query`, `request`,
+  `fielddata` and `file` are accepted.
+- All other options return 400, among them `level`, `routing` and `slice`.
+
+These eight have run on RustSearch only. `node benchmarks/inventory.mjs PORT`
+checks them, and a comparison with OpenSearch is still to be done.
+
 To compare disposable loopback instances without authentication, run
 `node benchmarks/stats.mjs 19264 19263`. The probe creates one random index
 per server, inserts two documents, deletes one, checks both routes and

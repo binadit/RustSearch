@@ -25,6 +25,7 @@ mod hit_revision;
 mod increment;
 mod infer;
 mod ingest;
+mod inventory;
 #[cfg(unix)]
 pub mod journal;
 mod layout;
@@ -1156,6 +1157,28 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .route("/_cat/shards/{index}", get(layout::handle))
         .route("/_cat/segments", get(layout::handle))
         .route("/_cat/segments/{index}", get(layout::handle))
+        .route("/_stats", get(inventory::handle))
+        .route("/{index}/_stats", get(inventory::handle))
+        .route(
+            "/_search_shards",
+            get(inventory::handle)
+                .post(inventory::handle)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/{index}/_search_shards",
+            get(inventory::handle)
+                .post(inventory::handle)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/_cache/clear",
+            post(inventory::handle).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/{index}/_cache/clear",
+            post(inventory::handle).layer(DefaultBodyLimit::max(1024)),
+        )
         .route("/_stats/docs", get(stats::global))
         .route("/{index}/_stats/docs", get(handle))
         .route("/{index}/_source/{id}", get(handle))

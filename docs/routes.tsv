@@ -362,7 +362,7 @@ GET /_search/point_in_time/_all	get_all_pits.0	2.4	unverified	-
 GET /_search/scroll	scroll.0	1.0	partial	benchmarks/scroll.mjs
 GET /_search/scroll/{scroll_id}	scroll.2	1.0	unverified	-
 GET /_search/template	search_template.0	1.0	unverified	-
-GET /_search_shards	search_shards.0	1.0	unverified	-
+GET /_search_shards	search_shards.0	1.0	partial	benchmarks/inventory.mjs
 GET /_segments	indices.segments.0	1.0	partial	benchmarks/segments.mjs
 GET /_settings	indices.get_settings.0	1.0	partial	benchmarks/document-reference.mjs
 GET /_settings/{name}	indices.get_settings.1	1.0	partial	benchmarks/document-reference.mjs
@@ -374,7 +374,7 @@ GET /_snapshot/{repository}/_status	snapshot.status.1	1.0	unverified	-
 GET /_snapshot/{repository}/{snapshot}	snapshot.get.0	1.0	unverified	-
 GET /_snapshot/{repository}/{snapshot}/_status	snapshot.status.2	1.0	unverified	-
 GET /_snapshot/{repository}/{snapshot}/{index}/_status	snapshot.status.3	2.17	unverified	-
-GET /_stats	indices.stats.0	1.0	unverified	-
+GET /_stats	indices.stats.0	1.0	partial	benchmarks/inventory.mjs
 GET /_stats/{metric}	indices.stats.1	1.0	partial	benchmarks/stats.mjs
 GET /_tasks	tasks.list.0	1.0	unverified	-
 GET /_tasks/{task_id}	tasks.get.0	1.0	unverified	-
@@ -417,14 +417,14 @@ GET /{index}/_recovery	indices.recovery.1	1.0	unverified	-
 GET /{index}/_refresh	indices.refresh.2	1.0	partial	benchmarks/parity.mjs
 GET /{index}/_search	search.2	1.0	partial	benchmarks/parity.mjs
 GET /{index}/_search/template	search_template.2	1.0	partial	benchmarks/search-template.mjs
-GET /{index}/_search_shards	search_shards.2	1.0	unverified	-
+GET /{index}/_search_shards	search_shards.2	1.0	partial	benchmarks/inventory.mjs
 GET /{index}/_segments	indices.segments.1	1.0	partial	benchmarks/segments.mjs
 GET /{index}/_setting/{name}	indices.get_settings.4	1.0	partial	benchmarks/document-reference.mjs
 GET /{index}/_settings	indices.get_settings.2	1.0	partial	benchmarks/document-reference.mjs
 GET /{index}/_settings/{name}	indices.get_settings.3	1.0	partial	benchmarks/document-reference.mjs
 GET /{index}/_shard_stores	indices.shard_stores.1	1.0	unverified	-
 GET /{index}/_source/{id}	get_source.0	1.0	partial	benchmarks/dynamic.mjs
-GET /{index}/_stats	indices.stats.2	1.0	unverified	-
+GET /{index}/_stats	indices.stats.2	1.0	partial	benchmarks/inventory.mjs
 GET /{index}/_stats/{metric}	indices.stats.3	1.0	partial	benchmarks/stats.mjs
 GET /{index}/_termvectors	termvectors.0	1.0	partial	benchmarks/term-vectors.mjs
 GET /{index}/_termvectors/{id}	termvectors.2	1.0	partial	benchmarks/term-vectors.mjs
@@ -466,7 +466,7 @@ POST /_analyze	indices.analyze.1	1.0	partial	benchmarks/analyze.mjs
 POST /_blockcache/prune	block_cache.prune.0	3.7	unverified	-
 POST /_bulk	bulk.0	1.0	partial	benchmarks/global-bulk.mjs
 POST /_bulk/stream	bulk_stream.0	2.17	unverified	-
-POST /_cache/clear	indices.clear_cache.0	1.0	unverified	-
+POST /_cache/clear	indices.clear_cache.0	1.0	partial	benchmarks/inventory.mjs
 POST /_close	indices.close.1	1.0	unverified	-
 POST /_cluster/allocation/explain	cluster.allocation_explain.1	1.0	unverified	-
 POST /_cluster/reroute	cluster.reroute.0	1.0	unverified	-
@@ -625,7 +625,7 @@ POST /_search	search.1	1.0	partial	benchmarks/pit.mjs
 POST /_search/scroll	scroll.1	1.0	partial	benchmarks/scroll.mjs
 POST /_search/scroll/{scroll_id}	scroll.3	1.0	unverified	-
 POST /_search/template	search_template.1	1.0	unverified	-
-POST /_search_shards	search_shards.1	1.0	unverified	-
+POST /_search_shards	search_shards.1	1.0	partial	benchmarks/inventory.mjs
 POST /_snapshot/{repository}	snapshot.create_repository.0	1.0	unverified	-
 POST /_snapshot/{repository}/_cleanup	snapshot.cleanup_repository.0	1.0	unverified	-
 POST /_snapshot/{repository}/_verify	snapshot.verify_repository.0	1.0	unverified	-
@@ -647,7 +647,7 @@ POST /{index}/_aliases/{name}	indices.put_alias.9	1.0	partial	benchmarks/write-a
 POST /{index}/_analyze	indices.analyze.3	1.0	partial	benchmarks/analyze.mjs
 POST /{index}/_bulk	bulk.2	1.0	partial	benchmarks/catalog.mjs
 POST /{index}/_bulk/stream	bulk_stream.2	2.17	unverified	-
-POST /{index}/_cache/clear	indices.clear_cache.1	1.0	unverified	-
+POST /{index}/_cache/clear	indices.clear_cache.1	1.0	partial	benchmarks/inventory.mjs
 POST /{index}/_clone/{target}	indices.clone.0	1.0	partial	benchmarks/block.mjs
 POST /{index}/_close	indices.close.0	1.0	partial	benchmarks/closed.mjs
 POST /{index}/_count	count.3	1.0	partial	benchmarks/catalog.mjs
@@ -673,7 +673,7 @@ POST /{index}/_scale	indices.scale.0	3.0	unverified	-
 POST /{index}/_search	search.3	1.0	partial	benchmarks/catalog.mjs
 POST /{index}/_search/point_in_time	create_pit.0	2.4	partial	benchmarks/pit.mjs
 POST /{index}/_search/template	search_template.3	1.0	partial	benchmarks/search-template.mjs
-POST /{index}/_search_shards	search_shards.3	1.0	unverified	-
+POST /{index}/_search_shards	search_shards.3	1.0	partial	benchmarks/inventory.mjs
 POST /{index}/_shrink/{target}	indices.shrink.0	1.0	unverified	-
 POST /{index}/_split/{target}	indices.split.0	1.0	unverified	-
 POST /{index}/_termvectors	termvectors.1	1.0	partial	benchmarks/term-vectors.mjs

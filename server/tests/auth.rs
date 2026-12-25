@@ -452,6 +452,10 @@ fn cli_enforces_bearer_scopes() {
     }
     for route in [
         "/_stats/docs",
+        "/_stats",
+        "/catalog/_stats",
+        "/_search_shards",
+        "/catalog/_search_shards",
         "/_cluster/health",
         "/_cluster/health/catalog",
         "/_cat/health?format=json",
