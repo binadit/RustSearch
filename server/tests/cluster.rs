@@ -136,6 +136,22 @@ impl Group {
         }
     }
 
+    /// Write through whoever leads. A busy machine can move the lead
+    /// between two requests. Its answer says that nothing was applied, so
+    /// the new leader may be asked. Any other answer is returned.
+    async fn write(&self, method: &str, path: &str, body: &str) -> (u16, Value) {
+        for _ in 0..50 {
+            let reply = call(self.api(self.leader().await), method, path, body).await;
+            let kind = reply.1["error"]["type"].as_str().unwrap_or_default();
+            if reply.0 != 503 || !["cluster_not_leader", "cluster_write_pending"].contains(&kind) {
+                return reply;
+            }
+            eprintln!("asking again after {kind}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("no leader accepted {method} {path}");
+    }
+
     fn api(&self, member: usize) -> &Router {
         self.apps[member].as_ref().unwrap()
     }
@@ -731,20 +747,17 @@ async fn a_lost_member_is_replaced_by_a_new_one_that_votes() {
     for member in 0..3 {
         group.start(member);
     }
-    let lead = group.leader().await;
-    assert_eq!(call(group.api(lead), "PUT", "/items", MAPPING).await.0, 200);
+    assert_eq!(group.write("PUT", "/items", MAPPING).await.0, 200);
     for n in 0..12 {
         let body = json!({"n": n, "label": "before"}).to_string();
         let path = format!("/items/_doc/d{n}");
-        assert_eq!(call(group.api(lead), "PUT", &path, &body).await.0, 201);
+        let reply = group.write("PUT", &path, &body).await;
+        assert_eq!(reply.0, 201, "{}", reply.1);
     }
-    assert_eq!(
-        call(group.api(lead), "DELETE", "/items/_doc/d3", "")
-            .await
-            .0,
-        200
-    );
+    let reply = group.write("DELETE", "/items/_doc/d3", "").await;
+    assert_eq!(reply.0, 200, "{}", reply.1);
     group.settled().await;
+    let lead = group.leader().await;
     let status = group.status(lead).await;
     assert_eq!(status["members"].as_array().unwrap().len(), 3);
     assert_eq!(status["voter"], true);

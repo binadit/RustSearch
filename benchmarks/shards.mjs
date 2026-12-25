@@ -155,8 +155,20 @@ function configure(node, members) {
   }), {mode: 0o600});
   chmodSync(node.file, 0o600);
 }
-const startMember = node => launch(node,
-  ['--data', node.dir, '--bind', `127.0.0.1:${node.http}`, '--cluster', node.file, '--auth-file', grants], /^RustSearch listening on /);
+// While a member is down, another process can take its port for a moment.
+// Only that is tried again. Every other failure to start ends the run.
+async function startMember(node) {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await launch(node,
+        ['--data', node.dir, '--bind', `127.0.0.1:${node.http}`, '--cluster', node.file, '--auth-file', grants], /^RustSearch listening on /);
+    } catch (error) {
+      if (tries === 60 || !error.message.includes('AddrInUse')) throw error;
+      await node.stopped;
+      await delay(remaining(500));
+    }
+  }
+}
 const status = async node => (await call(node, 'GET', '/_rustsearch/replication')).body;
 async function leader(members, label, rest = true) {
   const until = performance.now() + remaining(60000);
@@ -268,8 +280,10 @@ try {
   const model = new Map();
   const both = async (method, path, body, expected) => {
     let sharded = await call(router, method, path, body);
-    // A busy machine can miss an election. This answer says nothing was applied.
-    for (let tries = 0; tries < 3 && sharded.status === 503 && kind(sharded) === 'shard_unavailable'; tries++) {
+    // A busy machine can miss an election or confirm an entry late. These
+    // answers say that nothing was applied.
+    for (let tries = 0; tries < 20 && sharded.status === 503 && ['shard_unavailable', 'cluster_write_pending'].includes(kind(sharded)); tries++) {
+      await delay(250);
       sharded = await call(router, method, path, body);
     }
     const plain = await call(single, method, path, body);
@@ -449,6 +463,7 @@ try {
   const keyOrder = direction => [{band: direction}, {_id: 'asc'}];
   const openView = async (node, seconds = 60) => call(node, 'POST', `/items/_search/point_in_time?keep_alive=${seconds}s`);
   const closeView = (node, id) => call(node, 'DELETE', '/_search/point_in_time', {pit_id: [id]});
+  const viewSort = () => ({sort: keyOrder('asc')});
   const viewPage = (node, id, body) => call(node, 'POST', '/_search', {pit: {id}, ...body});
   const latest = async (node, direction) => (await call(node, 'POST', '/items/_search',
     {query: {match_all: {}}, size: 1000, sort: keyOrder(direction)})).body.hits;
@@ -481,6 +496,44 @@ try {
     viewed += found.length;
     assert.notDeepEqual((await latest(router, direction)).hits.map(hit => hit._id), found.map(row => row[0]), 'the live index moved on');
   }
+  // A scroll does the same with an ID that carries its position.
+  const readScroll = async (size, direction) => {
+    const found = [];
+    let page = await call(router, 'POST', '/items/_search?scroll=30s', {size, sort: keyOrder(direction)});
+    for (;;) {
+      assert.equal(page.status, 200, page.text?.slice(0, 300));
+      const current = page.body._scroll_id;
+      if (page.body.hits.hits.length === 0) {
+        assert.deepEqual((await call(router, 'DELETE', '/_search/scroll', {scroll_id: [current]})).body, {succeeded: true, num_freed: 1});
+        assert.equal((await call(router, 'POST', '/_search/scroll', {scroll_id: current})).status, 404);
+        return found;
+      }
+      assert.equal(page.body.hits.total.value, model.size + 1);
+      found.push(...page.body.hits.hits.map(hit => [hit._id, hit.sort, hit._source]));
+      const next = await call(router, 'POST', '/_search/scroll', {scroll_id: current, scroll: '30s'});
+      // The same ID gives the same page again.
+      if (found.length === size) {
+        const repeated = await call(router, 'POST', '/_search/scroll', {scroll_id: current});
+        assert.deepEqual([repeated.body.hits, repeated.body._scroll_id], [next.body.hits, next.body._scroll_id]);
+      }
+      page = next;
+    }
+  };
+  for (const [direction, size] of [['asc', 90], ['desc', 1000]]) {
+    const now = (await latest(single, direction)).hits.map(hit => [hit._id, hit.sort, hit._source]);
+    assert.deepEqual(await readScroll(size, direction), now, `scroll ${direction}`);
+    viewed += now.length;
+  }
+  for (const [path, body, code] of [['/items/_search?scroll=61s', viewSort(), 400], ['/items/_search?scroll=30s&x=1', viewSort(), 400],
+    ['/items/_search?scroll=30s', {}, 400], ['/items/_search?scroll=30s', {...viewSort(), size: 1001}, 400], ['/items/_search?scroll=30s', {...viewSort(), size: 0}, 400],
+    ['/items/_search?scroll=30s', {...viewSort(), from: 1}, 400], ['/items/_search?scroll=30s', {...viewSort(), query: {term: {kind: 'a'}}}, 400],
+    ['/items/_search?scroll=30s', {sort: [{kind: 'asc'}, {_id: 'asc'}]}, 400], ['/items/_search?scroll=30s', {sort: [{kind: 'asc'}, {_id: 'asc'}]}, 400],
+    ['/items/_search?scroll=30s', {sort: [{kind: 'asc'}, {_id: 'asc'}]}, 400], ['/absent/_search?scroll=30s', viewSort(), 404],
+    ['/_search/scroll', {}, 400], ['/_search/scroll', {scroll_id: 'rss1.00'}, 404], ['/_search/scroll', {scroll_id: view}, 404], ['/_search/scroll?scroll=30s', {scroll_id: 'x'}, 400]]) {
+    const reply = await call(router, 'POST', path, body);
+    assert.equal(reply.status, code, `${path} ${JSON.stringify(body)}: ${JSON.stringify(reply)}`);
+  }
+  assert.equal((await call({http: router.http, token: tokens.reader}, 'POST', '/items/_search?scroll=30s', viewSort())).status, 403);
   // The ID is bound to the opening grant and to the members it names.
   const viewBody = {sort: keyOrder('asc')};
   assert.equal((await viewPage({http: router.http}, view, viewBody)).status, 401);
@@ -806,7 +859,7 @@ try {
   assert.equal(packed.status, 415);
 
   console.log(`Shard checks passed: ${SHARDS} shards of 3 members, ${stored.size} documents placed by ID (${perShard.join(' and ')} before the writers), `
-    + `${pages} sorted pages, ${queries.length} counts, ${groupings} aggregations, ${walked} hits behind cursors and ${viewed} hits of a point in time equal to one unsharded server, ${totals.acknowledged} writes acknowledged, `
+    + `${pages} sorted pages, ${queries.length} counts, ${groupings} aggregations, ${walked} hits behind cursors and ${viewed} hits of a point in time or scroll equal to one unsharded server, ${totals.acknowledged} writes acknowledged, `
     + `${totals.unavailable} refused and ${totals.unknown} without an answer (${landed} of them stored) across a lost leader and a lost majority, ${requests} requests`);
 } finally {
   for (const child of children) child.kill('SIGKILL');

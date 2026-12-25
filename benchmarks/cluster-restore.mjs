@@ -3,12 +3,13 @@
 // synthetic documents. No existing server or data directory is accepted.
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
-import {chmodSync, copyFileSync, mkdtempSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
 
 const [binary, ...extra] = process.argv.slice(2);
 assert.ok(binary && extra.length === 0 && process.platform !== 'win32',
@@ -238,13 +239,41 @@ try {
   await settled();
   await verify(reconciled, 'after member loss');
 
+  // 6. The origin goes on and publishes a second snapshot. The group
+  // follows with the differences only. The three replayed writes are
+  // already there, with the same versions.
+  writer = await start(['--data', origin, '--bind', '127.0.0.1:0', '--publish', feed]);
+  const edits = [];
+  for (let i = 100; i < 160; i++) edits.push([{_id: `items-${i}`}, {...source('items', i), title: `Later item ${i}`}]);
+  for (let i = 0; i < 20; i++) edits.push([{_id: `items-new-${i}`}, source('items', 5000 + i)]);
+  accepted(await writer.call('POST', '/items/_bulk', bulk(edits)));
+  for (let i = 200; i < 210; i++) await writer.call('DELETE', `/items/_doc/items-${i}`);
+  await writer.call('PUT', '/notes/_doc/last', source('notes', 9999));
+  const newer = join(root, 'newer.rsnap');
+  while (!readFileSync(join(feed, 'current.rsnap'), 'utf8').includes('"last"')) await delay(Math.min(200, remaining(60000)));
+  copyFileSync(join(feed, 'current.rsnap'), newer);
+  const ahead = {};
+  for (const index of Object.keys(INDEXES)) ahead[index] = await contents(writer.call, index);
+  await writer.stop();
+  lead = await settled();
+  const tool = fileURLToPath(new URL('../tools/advance-rs2.mjs', import.meta.url));
+  const before = performance.now();
+  const run = spawnSync(process.execPath, [tool, backup, newer, String(lead.port), '--apply'],
+    {encoding: 'utf8', timeout: remaining(120000), env: {...process.env, RUSTSEARCH_TOKEN: undefined}});
+  assert.equal(run.status, 0, run.stderr);
+  const advanced = performance.now() - before;
+  const report = JSON.parse(run.stdout);
+  assert.deepEqual([report.written, report.deleted, report.already, report.verified], [81, 10, 3, ahead.items.size + ahead.notes.size]);
+  await settled();
+  await verify(ahead, 'advanced');
+
   const ms = value => Math.round(value);
   console.log(JSON.stringify({
     snapshot_bytes: statSync(backup).size, restored_documents: copied, members: ids.length,
     offline_restore_ms: ms(offline - began), group_start_ms: ms(formed - offline), copy_and_confirm_ms: ms(finished - formed),
-    total_ms: ms(finished - began), acknowledged_writes_outside_snapshot: 3
+    total_ms: ms(finished - began), acknowledged_writes_outside_snapshot: 3, advance_ms: ms(advanced)
   }));
-  console.log(`Restore onto an empty write group passed: ${copied} documents with versions on ${ids.length} members, 3 later writes absent and then reconciled`);
+  console.log(`Restore onto an empty write group passed: ${copied} documents with versions on ${ids.length} members, 3 later writes absent and then reconciled, 91 differences of a second snapshot applied`);
 } finally {
   for (const child of children) child.kill('SIGKILL');
   rmSync(root, {recursive: true, force: true});

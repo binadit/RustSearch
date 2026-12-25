@@ -101,10 +101,10 @@ GET /_cat/recovery/{index}	cat.recovery.1	1.0	unverified	-
 GET /_cat/repositories	cat.repositories.0	1.0	unverified	-
 GET /_cat/segment_replication	cat.segment_replication.0	2.6	unverified	-
 GET /_cat/segment_replication/{index}	cat.segment_replication.1	2.6	unverified	-
-GET /_cat/segments	cat.segments.0	1.0	unverified	-
-GET /_cat/segments/{index}	cat.segments.1	1.0	unverified	-
-GET /_cat/shards	cat.shards.0	1.0	unverified	-
-GET /_cat/shards/{index}	cat.shards.1	1.0	unverified	-
+GET /_cat/segments	cat.segments.0	1.0	partial	benchmarks/cat-shards.mjs
+GET /_cat/segments/{index}	cat.segments.1	1.0	partial	benchmarks/cat-shards.mjs
+GET /_cat/shards	cat.shards.0	1.0	partial	benchmarks/cat-shards.mjs
+GET /_cat/shards/{index}	cat.shards.1	1.0	partial	benchmarks/cat-shards.mjs
 GET /_cat/snapshots	cat.snapshots.0	1.0	unverified	-
 GET /_cat/snapshots/{repository}	cat.snapshots.1	1.0	unverified	-
 GET /_cat/tasks	cat.tasks.0	1.0	unverified	-
@@ -115,7 +115,7 @@ GET /_cat/thread_pool/{thread_pool_patterns}	cat.thread_pool.1	1.0	unverified	-
 GET /_cluster/allocation/explain	cluster.allocation_explain.0	1.0	unverified	-
 GET /_cluster/decommission/awareness/{awareness_attribute_name}/_status	cluster.get_decommission_awareness.0	1.0	unverified	-
 GET /_cluster/health	cluster.health.0	1.0	partial	benchmarks/parity.mjs
-GET /_cluster/health/{index}	cluster.health.1	1.0	unverified	-
+GET /_cluster/health/{index}	cluster.health.1	1.0	partial	benchmarks/cat-shards.mjs
 GET /_cluster/nodes/hot_threads	nodes.hot_threads.0	1.0	unverified	-
 GET /_cluster/nodes/{node_id}/hot_threads	nodes.hot_threads.2	1.0	unverified	-
 GET /_cluster/pending_tasks	cluster.pending_tasks.0	1.0	unverified	-
@@ -412,7 +412,7 @@ GET /{index}/_mget	mget.2	1.0	partial	benchmarks/parity.mjs
 GET /{index}/_msearch	msearch.2	1.0	partial	benchmarks/msearch.mjs
 GET /{index}/_msearch/template	msearch_template.2	1.0	unverified	-
 GET /{index}/_mtermvectors	mtermvectors.2	1.0	unverified	-
-GET /{index}/_rank_eval	rank_eval.2	1.0	unverified	-
+GET /{index}/_rank_eval	rank_eval.2	1.0	partial	benchmarks/rank-eval.mjs
 GET /{index}/_recovery	indices.recovery.1	1.0	unverified	-
 GET /{index}/_refresh	indices.refresh.2	1.0	partial	benchmarks/parity.mjs
 GET /{index}/_search	search.2	1.0	partial	benchmarks/parity.mjs
@@ -667,7 +667,7 @@ POST /{index}/_msearch	msearch.3	1.0	partial	benchmarks/msearch.mjs
 POST /{index}/_msearch/template	msearch_template.3	1.0	unverified	-
 POST /{index}/_mtermvectors	mtermvectors.3	1.0	unverified	-
 POST /{index}/_open	indices.open.0	1.0	unverified	-
-POST /{index}/_rank_eval	rank_eval.3	1.0	unverified	-
+POST /{index}/_rank_eval	rank_eval.3	1.0	partial	benchmarks/rank-eval.mjs
 POST /{index}/_refresh	indices.refresh.3	1.0	partial	benchmarks/parity.mjs
 POST /{index}/_scale	indices.scale.0	3.0	unverified	-
 POST /{index}/_search	search.3	1.0	partial	benchmarks/catalog.mjs

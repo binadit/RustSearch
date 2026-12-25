@@ -565,6 +565,13 @@ fn date(value: &Value) -> Option<tantivy::DateTime> {
     ))
 }
 
+/// The caller only learns that a commit is uncertain. Tell the operator why.
+/// Storage errors name files of the index, never documents.
+fn uncertain(error: &dyn std::fmt::Display) -> Error {
+    eprintln!("RustSearch could not confirm a commit: {error}");
+    Error::PublicationUncertain
+}
+
 impl Index {
     pub fn create(path: impl AsRef<Path>, types: BTreeMap<String, FieldType>) -> Result<Self> {
         mapping::validate_mapping(&types)?;
@@ -1086,7 +1093,7 @@ impl Index {
         prepared.set_payload(payload);
         // An error from the publication step need not imply the old metadata
         // is still current. Do not recover by replaying the old writer clock.
-        prepared.commit().map_err(|_| Error::PublicationUncertain)?;
+        prepared.commit().map_err(|error| uncertain(&error))?;
         // Tantivy 0.26 syncs the directory before replacing meta.json.
         // Confirm the replacement too, independently of optional file GC.
         use tantivy::Directory;
@@ -1094,7 +1101,7 @@ impl Index {
             .index()
             .directory()
             .sync_directory()
-            .map_err(|_| Error::PublicationUncertain)
+            .map_err(|error| uncertain(&error))
     }
 
     fn write_changes(

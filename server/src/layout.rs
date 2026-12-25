@@ -1,0 +1,149 @@
+//! Admin tables of shards and searchable segments, one row each. Every
+//! index of this server is one shard without replicas.
+use super::{
+    ApiError, Catalog, Result, ScopedGrant, admission, cat, invalid, multi_read, valid_name, worker,
+};
+use axum::{
+    Extension, Json,
+    body::Bytes,
+    extract::{Path, Query, State},
+    http::{StatusCode, Uri},
+    response::{IntoResponse, Response},
+};
+use serde_json::{Map, Value};
+use std::{collections::HashMap, sync::Arc};
+
+pub(super) async fn handle(
+    State(catalog): State<Arc<Catalog>>,
+    Path(path): Path<HashMap<String, String>>,
+    Query(mut options): Query<Vec<(String, String)>>,
+    scoped: Option<Extension<ScopedGrant>>,
+    uri: Uri,
+    body: Bytes,
+) -> Result<Response> {
+    if scoped.is_some() {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "security_exception",
+            "shard and segment tables require admin".into(),
+        ));
+    }
+    let target = path.get("index").cloned();
+    if !body.is_empty() || target.as_deref().is_some_and(|name| !valid_name(name)) {
+        return Err(invalid("expected at most one exact name and no body"));
+    }
+    let segments = uri.path().starts_with("/_cat/segments");
+    // Plain byte counts on request, as numbers to calculate with.
+    let plain = segments
+        && options
+            .iter()
+            .any(|(key, value)| key == "bytes" && value == "b");
+    if plain {
+        let before = options.len();
+        options.retain(|(key, _)| key != "bytes");
+        if options.len() + 1 != before {
+            return Err(invalid("unsupported or repeated CAT parameter"));
+        }
+    }
+    let table = if segments {
+        cat::Table::Segments
+    } else {
+        cat::Table::Shards
+    };
+    let columns = table.columns(&options)?;
+    let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
+    worker(slot, move |cancelled| {
+        multi_read::with_readers(&catalog, target.as_deref(), |readers| {
+            let mut rows = Vec::new();
+            let mut push = |name: &str, values: &[(&str, String)]| -> Result<()> {
+                let mut row = Map::new();
+                for &(label, kind) in &columns {
+                    let value = match kind {
+                        "index" => name,
+                        "shard" => "0",
+                        "prirep" => "p",
+                        "state" => "STARTED",
+                        "node" => "RustSearch",
+                        "searchable" => "true",
+                        _ => values
+                            .iter()
+                            .find(|(key, _)| *key == kind)
+                            .map(|(_, value)| value.as_str())
+                            .ok_or_else(ApiError::internal)?,
+                    };
+                    row.insert(label.to_owned(), Value::from(value));
+                }
+                rows.push(row);
+                Ok(())
+            };
+            for (name, entry) in readers {
+                if cancelled() {
+                    return Err(ApiError::internal());
+                }
+                let entry = entry.read()?;
+                if !segments {
+                    push(name, &[("docs", entry.index.num_docs().to_string())])?;
+                    continue;
+                }
+                for segment in entry.index.segment_stats(cancelled)? {
+                    let size = if plain {
+                        segment.size_in_bytes.to_string()
+                    } else {
+                        human(segment.size_in_bytes)
+                    };
+                    push(
+                        name,
+                        &[
+                            ("segment", segment.id),
+                            ("docs.count", segment.num_docs.to_string()),
+                            ("docs.deleted", segment.deleted_docs.to_string()),
+                            ("size", size),
+                        ],
+                    )?;
+                }
+            }
+            Ok(Json(rows).into_response())
+        })
+    })
+    .await
+}
+
+/// One decimal, cut off instead of rounded, and none when it is zero.
+fn human(bytes: u64) -> String {
+    let (mut unit, mut scale) = ("b", 1u64);
+    for (name, size) in [
+        ("kb", 1 << 10),
+        ("mb", 1 << 20),
+        ("gb", 1 << 30),
+        ("tb", 1 << 40),
+    ] {
+        if bytes >= size {
+            (unit, scale) = (name, size);
+        }
+    }
+    let tenths = u128::from(bytes) * 10 / u128::from(scale);
+    match tenths % 10 {
+        0 => format!("{}{unit}", tenths / 10),
+        rest => format!("{}.{rest}{unit}", tenths / 10),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::human;
+    #[test]
+    fn sizes_are_cut_to_one_decimal() {
+        for (bytes, text) in [
+            (0, "0b"),
+            (1023, "1023b"),
+            (1024, "1kb"),
+            (3958, "3.8kb"),
+            (1048575, "1023.9kb"),
+            (1048576, "1mb"),
+            (5 << 30, "5gb"),
+            (u64::MAX, "16777215.9tb"),
+        ] {
+            assert_eq!(human(bytes), text);
+        }
+    }
+}

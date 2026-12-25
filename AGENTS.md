@@ -44,6 +44,8 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | Count all readers (main only) | [Global count](docs/global-count.md) | Admin only. Each physical reader counts once. |
 | Inspect all field definitions (main only) | [Global mappings](docs/global-mapping.md) | Admin only. Prefer the scoped mapping route for one name. |
 | Inspect searchable segments (main only) | [Segments](docs/segments.md) | Admin only. Logical bytes exclude disk overhead. |
+| Measure search quality with rated documents (main only) | [POST /{index}/_rank_eval](docs/rank-eval.md) | Use a read grant. Ratings come from a person. Never invent ratings to improve a score, and check unrated_docs before comparing two queries. |
+| List shards or segments as rows (main only) | [GET /_cat/shards or /_cat/segments](docs/cat-shards.md) | Admin only, with format=json. Sizes are logical. Health is green while readers are open and says nothing about disks or replication. |
 | Merge segments (main only) | [POST /{index}/_forcemerge](docs/forcemerge.md) | Admin only, for an index that no longer changes. Writes to it wait. Check free disk space first. Never repeat it in a loop. |
 | Synchronize committed directories (main only) | [Flush](docs/flush.md) | Unix writer, admin only. A flush cannot resolve an uncertain publication. |
 | Tell what a name or pattern stands for (main only) | [GET /_resolve/index/{names}](docs/resolve-index.md) | Admin only. Unknown names are left out with HTTP 200. |
@@ -158,6 +160,8 @@ For code changes, reproduce a failure first. Run `./check.sh` on local hardware.
 For a stopped local catalog on main, [verify one physical index](docs/verify-index.md) with rustsearch --data DIRECTORY --verify-index NAME. Treat a failed check as inconclusive until the path, lock and data have been inspected. Never delete or rebuild data automatically.
 
 Upgrade snapshot readers before publishers. Current readers accept rs1 and rs2. Verify the generation and error status on both sides. Refresh concurrency tokens after restore.
+
+To move a restored copy to a later rs2 snapshot, use the [incremental restore tool](docs/advance-rs2.md) on an idle target. Run it without --apply first. Never use it to undo writes that a target received from elsewhere, and never edit a snapshot to get past a refusal.
 
 For [ordered changes](docs/versions.md), use strictly increasing source versions with stable IDs. Never switch to external_gte to bypass a conflict. Persist source ordering outside the index across retention expiry and snapshot restore.
 

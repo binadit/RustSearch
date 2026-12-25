@@ -1,10 +1,12 @@
-//! Strict JSON column selection shared by the count, index and alias tables.
+//! Strict JSON column selection shared by the CAT tables.
 use super::{Result, invalid};
 
 pub(super) enum Table {
     Count,
     Indices,
     Aliases,
+    Shards,
+    Segments,
 }
 
 impl Table {
@@ -22,6 +24,24 @@ impl Table {
                 &["epoch", "t", "time"],
                 &["timestamp", "ts", "hms", "hhmmss"],
                 &["count", "dc", "docs.count", "docsCount"],
+            ],
+            Self::Shards => &[
+                &["index", "i", "idx"],
+                &["shard", "s", "sh"],
+                &["prirep", "p", "pr", "primaryOrReplica"],
+                &["state", "st"],
+                &["docs", "d", "dc"],
+                &["node", "n"],
+            ],
+            Self::Segments => &[
+                &["index", "i", "idx"],
+                &["shard", "s", "sh"],
+                &["prirep", "p", "pr", "primaryOrReplica"],
+                &["segment", "seg"],
+                &["docs.count", "dc", "docsCount"],
+                &["docs.deleted", "dd", "docsDeleted"],
+                &["size", "si"],
+                &["searchable", "is", "isSearchable"],
             ],
             Self::Aliases => &[
                 &["alias", "a"],

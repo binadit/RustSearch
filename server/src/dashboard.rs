@@ -5,7 +5,7 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{StatusCode, Uri, header, uri::Authority},
+    http::{StatusCode, header, uri::Authority},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
@@ -27,7 +27,8 @@ pub(super) fn routes() -> Router<Arc<Catalog>> {
             "/_dashboard/app.js",
             get(|| async { asset("text/javascript", include_str!("dashboard.js")) }),
         )
-        .route("/_cluster/health", get(inventory))
+        .route("/_cluster/health", get(health))
+        .route("/_cluster/health/{index}", get(health))
         .route(
             "/_cat/indices",
             get(indices).layer(DefaultBodyLimit::max(1024)),
@@ -89,9 +90,62 @@ async fn local(req: Request, next: Next) -> Response {
     res
 }
 
+/// Every open reader is one started primary, so the status is always green
+/// and nothing has to be waited for.
+async fn health(
+    State(catalog): State<Arc<Catalog>>,
+    Path(path): Path<HashMap<String, String>>,
+    Query(options): Query<Vec<(String, String)>>,
+) -> Result<Json<Value>> {
+    let target = path.get("index").cloned();
+    if target
+        .as_deref()
+        .is_some_and(|name| !super::valid_name(name))
+    {
+        return Err(invalid("expected one exact index, alias or data stream"));
+    }
+    let mut seen = Vec::new();
+    for (key, value) in &options {
+        let known = match key.as_str() {
+            "wait_for_status" => matches!(value.as_str(), "green" | "yellow"),
+            "timeout" => value
+                .strip_suffix("ms")
+                .or_else(|| value.strip_suffix('s'))
+                .or_else(|| value.strip_suffix('m'))
+                .is_some_and(|n| {
+                    (1..=9).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
+                }),
+            _ => false,
+        };
+        if !known || seen.contains(&key) {
+            return Err(invalid("unsupported health parameter"));
+        }
+        seen.push(key);
+    }
+    let slot = admission(&catalog.slots, &catalog.waiting, false).await?;
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        super::multi_read::with_readers(&catalog, target.as_deref(), |readers| {
+            // A reader that cannot be used fails the request.
+            for (_, entry) in &readers {
+                drop(entry.read()?);
+            }
+            let count = readers.len();
+            Ok(Json(json!({
+                "cluster_name":"rustsearch-local","scope":"local_readers","status":"green",
+                "timed_out":false,"number_of_nodes":1,"number_of_data_nodes":1,
+                "number_of_indices":count,"active_primary_shards":count,"active_shards":count,
+                "relocating_shards":0,"initializing_shards":0,"unassigned_shards":0,
+                "active_shards_percent_as_number":100.0
+            })))
+        })
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+}
+
 async fn inventory(
     State(catalog): State<Arc<Catalog>>,
-    uri: Uri,
     Query(options): Query<Vec<(String, String)>>,
 ) -> Result<Json<Value>> {
     if !options.is_empty() {
@@ -112,16 +166,11 @@ async fn inventory(
         }
         let count = entries.len() + streams.iter().map(|s| s.len()).sum::<usize>();
         drop(entries);
-        let value = if uri.path() == "/_cluster/health" {
-            json!({"cluster_name":"rustsearch-local","scope":"local_readers","status":"green",
-                "number_of_nodes":1,"number_of_data_nodes":1,"number_of_indices":count,
-                "timed_out":false})
-        } else {
+        Ok(Json(
             json!({"cluster_name":"rustsearch-local","_nodes":{"total":1,"successful":1,"failed":0},
                 "nodes":{"local":{"name":"RustSearch","version":env!("CARGO_PKG_VERSION"),
-                    "roles":["data"],"indices":{"count":count,"docs":{"count":total}}}}})
-        };
-        Ok(Json(value))
+                    "roles":["data"],"indices":{"count":count,"docs":{"count":total}}}}}),
+        ))
     })
     .await
     .map_err(|_| ApiError::internal())?

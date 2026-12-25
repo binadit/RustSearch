@@ -47,6 +47,8 @@ Clearing one ID returns `{"succeeded":true,"num_freed":1}`. Bulk clear,
 - Standalone server or publisher only. The CLI with authentication requires
   the same admin credential throughout. Scoped grants cannot open, advance
   or clear scrolls. Without authentication, local clients share an identity.
+- A [shard router](shards.md#scroll) offers the same requests over all shards,
+  with IDs that can be repeated. A member of a write group refuses a scroll.
 - One physical index, no aliases, streams, merged readers or followers.
   Omit the query or use `match_all`. Sort by a long field then ascending
   `_id`. Ascending uses array minima and descending uses maxima. Missing

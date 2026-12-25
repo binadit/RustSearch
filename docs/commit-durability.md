@@ -16,6 +16,8 @@ when there are no files to reclaim.
 
 ## When a write returns HTTP 500 with error.type publication_uncertain
 
+On main the server also writes the storage error behind an uncertain commit to standard error, for example a failed directory sync. The line names no document. The HTTP answer stays the same.
+
 A commit error can occur after metadata replacement. The caller also gets
 this error when directory sync or reader reload fails after commit. The
 core reports `Error::PublicationUncertain` and disables the affected writer.

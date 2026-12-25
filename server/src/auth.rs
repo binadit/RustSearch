@@ -849,7 +849,7 @@ impl Role {
         let grants = match (method, route) {
             (&Method::GET, (Some("_mapping"), Some("field"), Some(_)))
             | (&Method::GET, (Some("_settings" | "_setting"), Some(_), None))
-            | (&Method::GET | &Method::POST, (Some("_field_caps"), None, None))
+            | (&Method::GET | &Method::POST, (Some("_field_caps" | "_rank_eval"), None, None))
             | (&Method::GET | &Method::POST, (Some("_validate"), Some("query"), None)) => read,
             (
                 &Method::GET | &Method::HEAD,

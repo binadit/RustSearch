@@ -22,6 +22,7 @@ mod infer;
 mod ingest;
 #[cfg(unix)]
 pub mod journal;
+mod layout;
 mod mget;
 mod msearch;
 mod multi_count;
@@ -36,6 +37,7 @@ pub use pit::PitOwner;
 pub use pressure::AdminAdmission;
 use pressure::admission;
 mod query;
+mod rank_eval;
 mod refresh;
 mod reindex;
 mod replication;
@@ -1068,6 +1070,16 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .route("/_cat/aliases/{name}", get(aliases::cat_aliases))
         .route("/_cat/count", get(stats::cat_count))
         .route("/_cat/count/{index}", get(stats::cat_count))
+        .route(
+            "/{index}/_rank_eval",
+            get(rank_eval::handle)
+                .post(rank_eval::handle)
+                .layer(DefaultBodyLimit::max(1024 * 1024)),
+        )
+        .route("/_cat/shards", get(layout::handle))
+        .route("/_cat/shards/{index}", get(layout::handle))
+        .route("/_cat/segments", get(layout::handle))
+        .route("/_cat/segments/{index}", get(layout::handle))
         .route("/_stats/docs", get(stats::global))
         .route("/{index}/_stats/docs", get(handle))
         .route("/{index}/_source/{id}", get(handle))

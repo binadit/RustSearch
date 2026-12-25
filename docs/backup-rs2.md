@@ -97,4 +97,6 @@ bytes and added 119,823. A third save of the unchanged second snapshot
 added no payload bytes. Reuse depends on document ordering, segment
 merges and data shape. Measure it on representative disposable data.
 
+To bring a restored copy forward to a later snapshot without rebuilding it, see [incremental restore](advance-rs2.md).
+
 For a second offline store, see [verified transfer](transfer-rs2.md). Network transfer uses a full snapshot even when the receiver reuses stored chunks.

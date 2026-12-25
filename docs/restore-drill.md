@@ -197,5 +197,11 @@ functional drill, not a capacity measurement.
 The copy keeps sources and versions. It does not keep revision tokens or
 the deletion history, and it needs the staging copy next to the group.
 The group must be empty and must not take other writes during the copy.
-Remote storage, incremental restore, several hosts and large catalogs
-remain untested.
+
+5. The origin then changes 60 documents, adds 21 and deletes 10, and
+   publishes a second snapshot. [Incremental restore](advance-rs2.md)
+   writes these 91 differences to the group and leaves the three replayed
+   writes alone. Every member must equal the second snapshot, with
+   versions.
+
+Remote storage, several hosts and large catalogs remain untested.

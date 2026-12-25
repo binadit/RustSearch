@@ -1079,6 +1079,14 @@ async fn collection(
         let shards = plan.shards.len();
         match (action.as_str(), &method) {
             ("_bulk", &Method::POST | &Method::PUT) => bulk(&plan, &index, request, start).await,
+            ("_search", &Method::POST | &Method::GET)
+                if request
+                    .query
+                    .as_deref()
+                    .is_some_and(|query| query.starts_with("scroll=")) =>
+            {
+                pit::scroll(&plan, &index, request, start).await
+            }
             ("_search", &Method::POST | &Method::GET) => {
                 search(&plan, &index, request, start).await
             }
@@ -1268,6 +1276,10 @@ pub fn router_app(file: &FsPath) -> Result<Router, Failure> {
         .route(
             "/{index}/_search/point_in_time",
             axum::routing::post(pit::open),
+        )
+        .route(
+            "/_search/scroll",
+            get(pit::scrolled).post(pit::scrolled).delete(pit::scrolled),
         )
         .route("/{index}", any(whole_index))
         .route("/{index}/_doc", axum::routing::post(document))

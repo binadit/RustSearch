@@ -247,7 +247,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 
 **Replicate writes across local processes (main only).** `--cluster FILE` starts one member of a loopback [write group](docs/cluster.md) on Unix. The leader applies explicit index creation, removal and document writes after a majority of full copies logged them. Other members refuse writes with HTTP 503 and name the leader. A member that falls behind the retained log adopts an exact copy of the leader's indexes. A lost member is [replaced](docs/cluster.md#replace-a-lost-member) by one with a new ID, and a process that returns under an old ID without its directory is ignored. This is experimental and has no TLS.
 
-**Spread an index over write groups (main only).** `--route FILE` starts a [router](docs/shards.md) in front of several loopback write groups, one per shard. It places each document by a hash of its ID, splits bulk requests and merges searches, counts, reads of known IDs, common aggregations and pages of a point in time. The shard count is fixed, a failed shard fails the whole read, and scroll is refused. A [copy tool](docs/shards.md#change-the-number-of-shards) changes the shard count while writes are stopped. This is experimental: no online rebalancing and no test across hosts.
+**Spread an index over write groups (main only).** `--route FILE` starts a [router](docs/shards.md) in front of several loopback write groups, one per shard. It places each document by a hash of its ID, splits bulk requests and merges searches, counts, reads of known IDs, common aggregations and pages of a point in time or scroll. The shard count is fixed and a failed shard fails the whole read. A [copy tool](docs/shards.md#change-the-number-of-shards) changes the shard count while writes are stopped. This is experimental: no online rebalancing and no test across hosts.
 
 **Prevent lost changes (main only).** Read `GET /tickets/_doc/1` from the writer. Copy both returned integers into the query string of a PUT, DELETE or partial update. For example, if the response contains `"_seq_no":17` and `"_primary_term":4`, use `POST /tickets/_update/1?if_seq_no=17&if_primary_term=4` with `{"doc":{"open":false}}`. On HTTP 409 fetch again and reconcile the change. See the [agent guide](AGENTS.md) for missing tokens and retries.
 
@@ -331,7 +331,7 @@ During a burst, up to 160 search or count requests with bodies of at most 64 KiB
 
 Open [the local dashboard](http://127.0.0.1:19264/_dashboard) at the demo port. Browse indexes, document counts and field types. Edit a JSON query, press Ctrl+Enter or Command+Enter to run it and copy the JSON response. If authentication is enabled, enter an admin token. Lock the dashboard or reload the page to clear it from memory.
 
-For scripted checks, use `GET /_cat/indices?format=json`, `GET /_nodes`, `GET /_nodes/_local` and `GET /_cluster/health`. Health describes local open readers. Check disk health and replication separately.
+For scripted checks, use `GET /_cat/indices?format=json`, `GET /_nodes`, `GET /_nodes/_local` and `GET /_cluster/health`. Main also has [shard and segment tables and the health of one index](docs/cat-shards.md). Health describes local open readers. Check disk health and replication separately.
 
 ## Connect an AI client with MCP
 

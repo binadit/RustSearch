@@ -50,11 +50,12 @@ A write without an ID (`POST /{index}/_doc`) receives its ID from the router, wh
 | `POST /{index}/_count` | Accepts `query`. Adds the counts. |
 | `POST /{index}/_mget` | Accepts `ids`. Asks each shard for its own IDs and answers in request order. |
 | `POST /{index}/_search/point_in_time`, `POST /_search`, `DELETE /_search/point_in_time` | See [point in time](#point-in-time). |
+| `POST /{index}/_search?scroll=30s`, `/_search/scroll` | See [scroll](#scroll). |
 | `POST /{index}/_refresh` | Sends the request to every shard. |
 | `POST /{index}/_delete_by_query` | Sends the request to every shard and adds the results. `max_docs` is refused, because it would count per shard. |
 | `POST /{index}/_update_by_query` | As above. One shard can refuse a [script](update-by-query.md#script) that another applied. |
 
-Every other route answers 404 or 400 on the router. That includes scroll, multi-search, explain, aliases, templates and all global routes. Ask a member of one shard directly when a per-shard answer is what you need, and never read a router's refusal as an empty result.
+Every other route answers 404 or 400 on the router. That includes multi-search, explain, aliases, templates and all global routes. Ask a member of one shard directly when a per-shard answer is what you need, and never read a router's refusal as an empty result.
 
 Request bodies are limited to 8 MiB. A request with `Content-Encoding` is refused with 415.
 
@@ -146,13 +147,21 @@ A [point in time](pit.md) over all shards has the same requests, options and lim
 - When the member that holds a part stops, the answer is 503. After its restart the answer is 404. Open a new point in time and start again from the first page.
 - 429 means that a member already holds two views of this index or eight in all.
 
+## Scroll
+
+A [scroll](scroll.md) over all shards takes the same requests as on one server and reads a point in time over the shards. Three things differ:
+
+- The `_scroll_id` is longer. It holds the views, the sort, the page size and the key and ID of the last hit in readable form. Treat it as private and send it in a request body only.
+- An ID is not used up. The same ID gives the same page again, so a lost answer can be asked for once more.
+- The scroll ends 60 seconds after its start. The `scroll` value is checked, but it neither shortens nor extends that. Clear the scroll when you are done, because it takes one of the two places per index on a member.
+
 ## Limits
 
 - The number of shards is fixed. A change needs a full copy with stopped writes. There is no split in place, no move of a live shard and no automatic rebalancing.
 - Shards are loopback write groups. The router speaks to loopback addresses only.
 - After creation the router does not check that all shards still hold the same mapping. Create and change indexes only through the router.
 - The router discovers neither members nor leaders by itself. It learns the leader of a shard from the first write.
-- No pipelines, `nested` or `composite` aggregations, scroll, scores from shared statistics, custom routing or cross-shard transactions.
+- No pipelines, `nested` or `composite` aggregations, scores from shared statistics, custom routing or cross-shard transactions.
 - The hash was written from the published algorithm and checked against its published test values. Placement was not compared with a running OpenSearch.
 
 ## Evidence

@@ -451,6 +451,11 @@ fn cli_enforces_bearer_scopes() {
     for route in [
         "/_stats/docs",
         "/_cluster/health",
+        "/_cluster/health/catalog",
+        "/_cat/shards?format=json",
+        "/_cat/shards/catalog?format=json",
+        "/_cat/segments?format=json",
+        "/_cat/segments/catalog?format=json",
         "/_nodes",
         "/_cat/indices?format=json",
         "/_cat/indices/catalog?format=json&h=i,dc",
@@ -469,7 +474,11 @@ fn cli_enforces_bearer_scopes() {
         send(method, path, &reader, "", "{}", 403);
         send(method, path, &writer, "", r#"{"name":"new"}"#, 201);
     }
+    let judged = r#"{"requests":[{"id":"q","request":{"query":{"match_all":{}}},"ratings":[]}],"metric":{"recall":{}}}"#;
     for method in ["GET", "POST"] {
+        send(method, "/catalog/_rank_eval", &reader, "", judged, 200);
+        send(method, "/catalog/_rank_eval", &writer, "", judged, 403);
+        send(method, "/other/_rank_eval", &reader, "", judged, 403);
         send(method, "/catalog/_msearch", &reader, "", "{}\n{}\n", 200);
         send(method, "/catalog/_msearch", &writer, "", "{}\n{}\n", 403);
         send(
