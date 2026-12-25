@@ -18,7 +18,7 @@ from openapi_spec_validator import validate
 SPEC = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
 # Examples share the tickets index. Read after creating, before deleting.
 ORDER = """
-getServer ping health clusterHealth listIndices nodes localNode replicationStatus changeClusterMembers getAdmission headAdmission
+getServer ping health clusterHealth listIndices nodes localNode catNodes catClusterManager catMaster catPlugins catPendingTasks pendingTasks clusterSettings replicationStatus changeClusterMembers getAdmission headAdmission
 putSearchPipeline getSearchPipeline listSearchPipelines deleteSearchPipeline
 putPipeline getPipeline listPipelines getInlineSimulation postInlineSimulation getIngestSimulation postIngestSimulation deletePipeline
 putComponentTemplate postComponentTemplate componentTemplateExists getComponentTemplate listComponentTemplates
@@ -101,7 +101,7 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         url = path.format(index="tickets", target=name.lower())
     if name in ("catTemplates","catNamedTemplate"):
         url+="?format=json"
-    if name in ("catHealth","catShards","catIndexShards","catSegments","catIndexSegments"):
+    if name in ("catNodes","catClusterManager","catMaster","catPlugins","catPendingTasks","catHealth","catShards","catIndexShards","catSegments","catIndexSegments"):
         url += "?format=json"
     if name in ("catCount","catIndexCount"):
         url += "?format=json" if name=="catCount" else "?format=json&h=count"

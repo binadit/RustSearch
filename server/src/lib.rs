@@ -1144,6 +1144,13 @@ fn router(catalog: Arc<Catalog>) -> Router {
                 .layer(DefaultBodyLimit::max(1024 * 1024)),
         )
         .route("/_cat/health", get(layout::health))
+        .route("/_cat/nodes", get(layout::server))
+        .route("/_cat/cluster_manager", get(layout::server))
+        .route("/_cat/master", get(layout::server))
+        .route("/_cat/plugins", get(layout::server))
+        .route("/_cat/pending_tasks", get(layout::server))
+        .route("/_cluster/pending_tasks", get(layout::server))
+        .route("/_cluster/settings", get(layout::server))
         .route("/_cat/shards", get(layout::handle))
         .route("/_cat/shards/{index}", get(layout::handle))
         .route("/_cat/segments", get(layout::handle))

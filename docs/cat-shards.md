@@ -22,6 +22,20 @@ Every index of a server is one started primary shard without replicas. These adm
 
 `GET /_cat/health?format=json` gives `epoch`, `timestamp` in UTC, `cluster`, `status`, `node.total`, `node.data`, `shards`, `pri`, `relo`, `init`, `unassign` and `active_shards_percent` for the whole server. `ts=false` leaves out the first two. The columns `discovered_cluster_manager`, `pending_tasks` and `max_task_wait_time` are absent, because there is nothing to report in them.
 
+## The server itself
+
+Clients and management tools ask for these before they do anything else. All need admin access and `format=json` for the `_cat` routes.
+
+| Request | Answer |
+| --- | --- |
+| `GET /_cat/nodes` | One row: `node.role`, `node.roles`, `cluster_manager`, `name`, `version` |
+| `GET /_cat/cluster_manager`, `GET /_cat/master` | One row: `id`, `node` |
+| `GET /_cat/plugins`, `GET /_cat/pending_tasks` | `[]` |
+| `GET /_cluster/pending_tasks` | `{"tasks":[]}` |
+| `GET /_cluster/settings` | `{"persistent":{},"transient":{}}` |
+
+They describe the server that answers. In a [write group](cluster.md) that is not the leader or the whole group: read `GET /_rustsearch/replication` instead. There are no columns for an address, memory, processor use or load, and asking for one returns 400. The last three lines are empty because RustSearch loads no plugins, queues no cluster tasks and has no settings that change for the whole server at run time. `PUT /_cluster/settings` is not supported. [Admission](admission.md) reports requests that wait. These seven have run on RustSearch only. A comparison with OpenSearch is still to be done.
+
 ## Health of one index
 
 `GET /_cluster/health/{index}` counts the readers behind one name and `GET /_cluster/health` those of the whole server. `active_primary_shards` and `active_shards` are equal, and no shard moves or waits. A reader that cannot be used fails the request instead of giving another colour.

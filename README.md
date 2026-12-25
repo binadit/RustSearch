@@ -221,6 +221,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Phrase proximity](docs/phrase.md) (main only) | Two text tokens with slop 1 to 8 | Each match must occur in a single value. Local scoring differs from Lucene. |
 | [Typo tolerance](docs/fuzzy.md) (main only) | One explicit fuzzy clause | Up to two edits. Search responses mark approximate candidates. |
 | [Cursor pagination](docs/search-after.md) (main only) | search_after with a long and _id | No shared snapshot across pages. |
+| [Server tables](docs/cat-shards.md#the-server-itself) (main only) | GET `/_cat/nodes`, `/_cat/cluster_manager`, `/_cat/master`, `/_cat/plugins`, `/_cat/pending_tasks`, `/_cluster/pending_tasks`, `/_cluster/settings` | Admin only. Describes the server that answers. No memory, processor or address columns. |
 | [Close and open](docs/close.md) (main only) | POST `/{index}/_close`, POST `/{index}/_open` | Admin only, on a standalone server. Keeps the files and frees one of the 32 open places. |
 | [Write block and clone](docs/block.md) (main only) | PUT `/{index}/_block/write`, PUT or POST `/{index}/_clone/{target}` | Admin only. Refuses document writes until removed. A clone keeps versions and revisions. |
 | [Search templates](docs/search-template.md) (main only) | Stored or inline Mustache templates for `_search` and `_msearch` | A bounded part of Mustache. Values are always escaped as JSON. Storing and rendering need admin access. |

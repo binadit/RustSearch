@@ -11,7 +11,7 @@ use axum::{
     http::{StatusCode, Uri},
     response::{IntoResponse, Response},
 };
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::{collections::HashMap, sync::Arc};
 
 pub(super) async fn handle(
@@ -154,6 +154,62 @@ pub(super) async fn health(
         })
     })
     .await
+}
+
+/// Tables about this server that need no index: itself, and what it never
+/// has, plugins and queued tasks.
+pub(super) async fn server(
+    Query(options): Query<Vec<(String, String)>>,
+    scoped: Option<Extension<ScopedGrant>>,
+    uri: Uri,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    if scoped.is_some() {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "security_exception",
+            "tables about the server require admin".into(),
+        ));
+    }
+    if !body.is_empty() {
+        return Err(invalid("expected no body"));
+    }
+    let (table, present) = match uri.path() {
+        "/_cat/nodes" => (cat::Table::Nodes, true),
+        "/_cat/cluster_manager" | "/_cat/master" => (cat::Table::Manager, true),
+        "/_cat/plugins" => (cat::Table::Plugins, false),
+        "/_cat/pending_tasks" => (cat::Table::Pending, false),
+        path => {
+            if !options.is_empty() {
+                return Err(invalid("cluster settings and tasks take no options"));
+            }
+            return match path {
+                // Nothing can be set for the whole server at run time.
+                "/_cluster/settings" => Ok(Json(json!({"persistent":{},"transient":{}}))),
+                "/_cluster/pending_tasks" => Ok(Json(json!({"tasks":[]}))),
+                _ => Err(ApiError::internal()),
+            };
+        }
+    };
+    let columns = table.columns(&options)?;
+    let mut rows = Vec::new();
+    if present {
+        let mut row = Map::new();
+        for (label, kind) in columns {
+            let value = match kind {
+                "id" => "local",
+                "name" | "node" => "RustSearch",
+                "node.role" => "dim",
+                "node.roles" => "cluster_manager,data,ingest",
+                "cluster_manager" => "*",
+                "version" => env!("CARGO_PKG_VERSION"),
+                _ => return Err(ApiError::internal()),
+            };
+            row.insert(label.to_owned(), Value::from(value));
+        }
+        rows.push(Value::Object(row));
+    }
+    Ok(Json(Value::Array(rows)))
 }
 
 /// One decimal, cut off instead of rounded, and none when it is zero.

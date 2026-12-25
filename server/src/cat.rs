@@ -9,6 +9,10 @@ pub(super) enum Table {
     Segments,
     Health,
     Templates,
+    Nodes,
+    Manager,
+    Plugins,
+    Pending,
 }
 
 impl Table {
@@ -47,6 +51,26 @@ impl Table {
                 &["order", "o", "p"],
                 &["version", "v"],
                 &["composed_of", "c"],
+            ],
+            Self::Nodes => &[
+                &["node.role", "r", "role", "nodeRole"],
+                &["node.roles", "rs", "all.roles", "nodeRoles"],
+                &["cluster_manager", "cm", "m"],
+                &["name", "n"],
+                &["version", "v"],
+            ],
+            Self::Manager => &[&["id"], &["node", "n"]],
+            Self::Plugins => &[
+                &["name", "n"],
+                &["component", "c"],
+                &["version", "v"],
+                &["description", "d"],
+            ],
+            Self::Pending => &[
+                &["insertOrder", "o"],
+                &["timeInQueue", "t"],
+                &["priority", "p"],
+                &["source", "s"],
             ],
             Self::Shards => &[
                 &["index", "i", "idx"],

@@ -79,6 +79,12 @@ async fn one_shard_per_index_and_one_row_per_segment() {
         ("/_cat/health", 400),
         ("/_cat/health?format=json&h=pending_tasks", 400),
         ("/_cat/health?format=json&ts=no", 400),
+        ("/_cat/nodes?format=json&h=ip", 400),
+        ("/_cat/master", 400),
+        ("/_cat/plugins", 400),
+        ("/_cat/pending_tasks?format=json&ts=true", 400),
+        ("/_cluster/settings?flat_settings=true", 400),
+        ("/_cluster/pending_tasks?local=true", 400),
         ("/_cat/health?format=json&ts=false&h=epoch", 400),
         ("/_cat/shards", 400),
         ("/_cat/shards?format=text", 400),
@@ -97,6 +103,8 @@ async fn one_shard_per_index_and_one_row_per_segment() {
         "/_cat/health?format=json",
         "/_cat/shards?format=json",
         "/_cat/segments/a?format=json",
+        "/_cat/nodes?format=json",
+        "/_cluster/settings",
     ] {
         assert_eq!(call(&api, "GET", path, "{}").await.0, 400);
         let mut request = Request::get(path).body(Body::empty()).unwrap();
