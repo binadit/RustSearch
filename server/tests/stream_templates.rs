@@ -86,3 +86,27 @@ async fn stream_date_is_checked_on_the_effective_component_mapping() {
         "date"
     );
 }
+
+#[tokio::test]
+async fn a_simulated_definition_must_keep_existing_streams_covered() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    ok(&api, "PUT", NAMED, definition()).await;
+    ok(&api, "PUT", "/_data_stream/events-a", "").await;
+    let mut away = definition();
+    away["index_patterns"] = json!(["other-*"]);
+    let mut plain = definition();
+    plain.as_object_mut().unwrap().remove("data_stream");
+    // The same answer as storing it, for a replacement and for a new
+    // definition that would win from the template of the stream.
+    let named = "/_index_template/_simulate/events";
+    for body in [&away, &plain] {
+        assert_eq!(call(&api, "POST", named, body).await.0, 400);
+        assert_eq!(call(&api, "PUT", NAMED, body).await.0, 400);
+    }
+    plain["priority"] = json!(9);
+    let free = "/_index_template/_simulate";
+    assert_eq!(call(&api, "POST", free, &plain).await.0, 400);
+    ok(&api, "POST", free, &away).await;
+    ok(&api, "POST", named, definition()).await;
+}

@@ -82,6 +82,12 @@ contains at most 256 fields. Scoped tokens cannot access this metadata.
 Inline candidate templates, wildcard targets and simulation by template
 name are outside this subset.
 
+## Preview a definition before storing it
+
+On main, `POST /_index_template/_simulate` takes a complete index template and answers the same form: the mapping with its components applied, and the stored templates that overlap with it. It refuses with HTTP 400 what storing would refuse, such as an unknown component, an overlap with equal priority or a definition that leaves a data stream without a template. Nothing is stored.
+
+`POST /_index_template/_simulate/{name}` without a body resolves the stored template of that name. With a body it answers for the definition as if it replaced that template. A missing name without a body gives HTTP 400, not 404. Neither route accepts query parameters. Both need admin access. They have run on RustSearch only. A comparison with OpenSearch is still to be done.
+
 ## Manage a template
 
 | Request | Effect |
@@ -90,6 +96,8 @@ name are outside this subset.
 | `GET /_index_template/{name}` | Read a named definition in the `index_templates` array. |
 | `HEAD /_index_template/{name}` | Check existence without retrieving the definition. An absent name returns HTTP 404. |
 | `POST /_index_template/_simulate_index/{name}` | Preview the resolved mapping for a prospective index. |
+| `POST /_index_template/_simulate` | Preview the definition in the body. |
+| `POST /_index_template/_simulate/{name}` | Preview the stored definition, or the one in the body as its replacement. |
 | `GET /_index_template` | Read all definitions sorted by name. Treat the response as administrative data. |
 | `DELETE /_index_template/{name}` | Remove the definition for future index creation. |
 

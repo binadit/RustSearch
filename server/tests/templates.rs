@@ -440,6 +440,71 @@ async fn simulate_winning_mapping_without_creating_an_index() {
 }
 
 #[tokio::test]
+async fn simulate_a_definition_without_storing_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let (free, named) = (
+        "/_index_template/_simulate",
+        "/_index_template/_simulate/draft",
+    );
+    let fields = |reply: &Value| reply["template"]["mappings"]["properties"].clone();
+    // Neither a name nor a definition, and a name that is not stored.
+    assert_eq!(call(&api, "POST", free, "").await.0, 400);
+    assert_eq!(call(&api, "POST", named, "").await.0, 400);
+    ok(
+        &api,
+        "PUT",
+        "/_component_template/ids",
+        json!({"template":{"mappings":{"properties":{"sku":{"type":"keyword"}}}}}),
+    )
+    .await;
+    ok(
+        &api,
+        "PUT",
+        "/_index_template/low",
+        template("ord*", 1, "long"),
+    )
+    .await;
+    let before = ok(&api, "GET", "/_index_template", "").await;
+    let mut draft = template("orders-*", 5, "keyword");
+    draft["composed_of"] = json!(["ids"]);
+    let low = json!([{"name":"low","index_patterns":["ord*"]}]);
+    for path in [free, named] {
+        let reply = ok(&api, "POST", path, draft.clone()).await;
+        assert_eq!(
+            fields(&reply),
+            json!({"code":{"type":"keyword"},"sku":{"type":"keyword"}})
+        );
+        assert_eq!(reply["overlapping"], low);
+        // What storing it would refuse: equal priority and a missing part.
+        let equal = template("orders-*", 1, "keyword");
+        assert_eq!(call(&api, "POST", path, equal).await.0, 400);
+        let mut missing = draft.clone();
+        missing["composed_of"] = json!(["absent"]);
+        assert_eq!(call(&api, "POST", path, missing).await.0, 400);
+        for body in ["{}", "null", "[]", "{"] {
+            assert_eq!(call(&api, "POST", path, body).await.0, 400);
+        }
+        let target = format!("{path}?create=true");
+        assert_eq!(call(&api, "POST", &target, draft.clone()).await.0, 400);
+    }
+    assert_eq!(ok(&api, "GET", "/_index_template", "").await, before);
+    // A stored name: its own definition, or the one that would replace it.
+    let stored = "/_index_template/_simulate/low";
+    let reply = ok(&api, "POST", stored, "").await;
+    assert_eq!(fields(&reply), json!({"code":{"type":"long"}}));
+    assert_eq!(reply["overlapping"], json!([]));
+    let replaced = ok(&api, "POST", stored, template("ord*", 1, "text")).await;
+    assert_eq!(fields(&replaced), json!({"code":{"type":"text"}}));
+    assert_eq!(replaced["overlapping"], json!([]));
+    assert_eq!(ok(&api, "GET", "/_index_template", "").await, before);
+    for name in ["*", "Upper", "a%2Fb"] {
+        let target = format!("/_index_template/_simulate/{name}");
+        assert_eq!(call(&api, "POST", &target, "").await.0, 400);
+    }
+}
+
+#[tokio::test]
 async fn templates_are_listed_as_rows() {
     let dir = tempfile::tempdir().unwrap();
     let api = app(dir.path()).unwrap();

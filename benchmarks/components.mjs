@@ -12,7 +12,7 @@ async function probe(port) {
   const stock = prefix + '-stock';
   const comp = '/_component_template/';
   const parent = '/_index_template/' + prefix;
-  const simulate = '/_index_template/_simulate_index/';
+  const simulate = '/_index_template/_simulate_index/', draft = '/_index_template/_simulate';
   const owned = new Set();
   async function send(method, path, body, expected = 200) {
     const bulk = typeof body === 'string';
@@ -22,7 +22,7 @@ async function probe(port) {
       body: bulk ? body : JSON.stringify(body)
     });
     const text = await response.text();
-    if (response.ok && !path.startsWith(simulate) && ['PUT', 'POST'].includes(method)) owned.add(path.split('/_bulk')[0].split('/_doc/')[0]);
+    if (response.ok && !path.startsWith(draft) && ['PUT', 'POST'].includes(method)) owned.add(path.split('/_bulk')[0].split('/_doc/')[0]);
     if (response.ok && method === 'DELETE') owned.delete(path);
     assert.equal(response.status, expected, method + ' ' + path + ' returned ' + response.status);
     return text ? JSON.parse(text) : null;
@@ -71,6 +71,24 @@ async function probe(port) {
       await send('HEAD', path, undefined, 404);
       await send('PUT', path, {index_patterns:other.index_patterns, priority:412 + i*2, ...initial});
     }
+    await preview(previous, original, overlaps);
+    // A definition is previewed by itself, under a new name and as the
+    // replacement of a stored one. None of these stores anything.
+    const own = reply => {
+      assert.deepEqual([reply.template.settings, reply.template.aliases], [{}, {}]);
+      return [reply.template.mappings.properties, reply.overlapping.filter(t => t.name.startsWith(prefix)).sort((a, b) => a.name.localeCompare(b.name))];
+    };
+    const change = {...body, priority: 499, ...component({state: {type: 'keyword'}})};
+    const merged = {sku: {type: 'keyword'}, state: {type: 'keyword'}};
+    const everything = [{name: prefix, index_patterns: body.index_patterns}, ...overlaps].sort((a, b) => a.name.localeCompare(b.name));
+    assert.deepEqual(own(await send('POST', draft + '/' + prefix)), [original, overlaps]);
+    assert.deepEqual(own(await send('POST', draft + '/' + prefix, change)), [merged, overlaps]);
+    assert.deepEqual(own(await send('POST', draft + '/' + prefix + '-new', change)), [merged, everything]);
+    assert.deepEqual(own(await send('POST', draft, change)), [merged, everything]);
+    await send('POST', draft, body, 400);
+    await send('POST', draft, {...change, composed_of: [prefix + '-absent']}, 400);
+    await send('POST', draft + '/' + prefix + '-new', undefined, 400);
+    await send('HEAD', '/_index_template/' + prefix + '-new', undefined, 404);
     await preview(previous, original, overlaps);
     await send('PUT', '/' + previous + '/_doc/1', {sku: '0042'}, 201);
     await verify(previous, original);

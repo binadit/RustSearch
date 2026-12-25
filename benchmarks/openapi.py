@@ -22,7 +22,7 @@ getServer ping health clusterHealth listIndices nodes localNode replicationStatu
 putSearchPipeline getSearchPipeline listSearchPipelines deleteSearchPipeline
 putPipeline getPipeline listPipelines getInlineSimulation postInlineSimulation getIngestSimulation postIngestSimulation deletePipeline
 putComponentTemplate postComponentTemplate componentTemplateExists getComponentTemplate listComponentTemplates
-putTemplate postTemplate templateExists getTemplate listTemplates catTemplates catNamedTemplate simulateIndexTemplate deleteTemplate deleteComponentTemplate
+putTemplate postTemplate templateExists getTemplate listTemplates catTemplates catNamedTemplate simulateIndexTemplate simulateTemplate simulateNamedTemplate deleteTemplate deleteComponentTemplate
 createIndex getIndex indexExists getMapping getFieldMapping getMappings getSettings getNamedSettings getNamedSetting globalSettings globalNamedSettings resolveIndex putMapping postMapping putMappings postMappings getFieldCaps postFieldCaps getRankEval postRankEval getStoredTermVectors postStoredTermVectors getSuppliedTermVectors postSuppliedTermVectors getMultiTermVectors postMultiTermVectors getGlobalMultiTermVectors postGlobalMultiTermVectors catHealth catShards catIndexShards catSegments catIndexSegments indexHealth getGlobalFieldCaps postGlobalFieldCaps globalMapping globalMappings getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument postIndexDocument addDocument
 putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getExplain postExplain documentExists sourceExists listNamedIndices getSegments getGlobalSegments postForceMerge postGlobalForceMerge postFlush getFlush postGlobalFlush getGlobalFlush postRefresh getRefresh postGlobalRefresh getGlobalRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
@@ -398,7 +398,7 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         entries = response["component_templates"]
         if len(entries) != 1 or entries[0]["name"] != "current" or entries[0]["component_template"]["template"]["mappings"]["properties"]["sku"]["type"] != "keyword":
             raise AssertionError("Unexpected component template")
-    if name == "simulateIndexTemplate" and response["template"]["mappings"]["properties"]["sku"]["type"] != "keyword":
+    if name in ("simulateIndexTemplate", "simulateTemplate", "simulateNamedTemplate") and response["template"]["mappings"]["properties"]["sku"]["type"] != "keyword":
         raise AssertionError("Unexpected simulated mapping")
     if name in ("getTemplate", "listTemplates"):
         if response["index_templates"][0]["index_template"]["composed_of"] != ["current"]:

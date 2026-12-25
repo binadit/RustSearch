@@ -172,14 +172,20 @@ impl Template {
         if !valid_name(&name) || (items.len() >= MAX && !items.contains_key(&name)) {
             return Err(invalid("expected at most 64 named index templates"));
         }
-        for (key, other) in items.iter() {
-            if *key != name && self.priority == other.priority && self.overlaps(other) {
+        self.distinct(items, &name)?;
+        items.insert(name, Arc::new(self));
+        Ok(())
+    }
+
+    /// Two templates that can match one name need different priorities.
+    fn distinct(&self, items: &Map, name: &str) -> Result<()> {
+        for (key, other) in items {
+            if key != name && self.priority == other.priority && self.overlaps(other) {
                 return Err(invalid(
                     "overlapping templates must have different priorities",
                 ));
             }
         }
-        items.insert(name, Arc::new(self));
         Ok(())
     }
 }
@@ -264,6 +270,43 @@ impl StateData {
         let Some((id, winner)) = self.winner(name) else {
             return Ok(json!({}));
         };
+        self.preview(id, winner)
+    }
+
+    /// A stored definition, or the one in the body as if it were stored
+    /// under this name now. Works on a copy that is dropped afterwards.
+    fn simulate_template(
+        mut self,
+        name: Option<String>,
+        body: Option<Value>,
+        streams: impl FnOnce() -> Result<Vec<String>>,
+    ) -> Result<Value> {
+        let id = match (name, body) {
+            (None, None) => return Err(invalid("expected a template name or a definition")),
+            (Some(name), None) => name,
+            (Some(name), Some(value)) => {
+                self.insert_index(name.clone(), &value)?;
+                name
+            }
+            (None, Some(value)) => {
+                let template = Template::parse(&value)?;
+                // No stored template can have an empty name.
+                template.distinct(&self.indices, "")?;
+                self.indices.insert(String::new(), Arc::new(template));
+                String::new()
+            }
+        };
+        let template = self
+            .indices
+            .get(&id)
+            .ok_or_else(|| invalid("cannot simulate a missing index template"))?;
+        for stream in streams()? {
+            self.stream_winner(&stream)?;
+        }
+        self.preview(&id, template)
+    }
+
+    fn preview(&self, id: &str, winner: &Template) -> Result<Value> {
         let schema = winner.resolve(&self.components)?;
         // At most 256 mapped fields and 63 other templates, each with at
         // most 16 bounded patterns. No dependent definitions are expanded.
@@ -423,6 +466,14 @@ pub(super) fn routes() -> Router<Arc<Catalog>> {
             "/_index_template/_simulate_index/{name}",
             post(simulate).layer(DefaultBodyLimit::max(1024)),
         )
+        .route(
+            "/_index_template/_simulate",
+            post(simulate_template).layer(DefaultBodyLimit::max(128 * 1024)),
+        )
+        .route(
+            "/_index_template/_simulate/{name}",
+            post(simulate_template).layer(DefaultBodyLimit::max(128 * 1024)),
+        )
 }
 
 /// The index templates as rows. Components are not listed, as in OpenSearch.
@@ -486,6 +537,40 @@ async fn simulate(
         let _slot = slot;
         let data = c.templates.0.read().map_err(|_| ApiError::internal())?;
         Ok(Json(data.simulate(&name)?))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+}
+
+async fn simulate_template(
+    State(c): State<Arc<Catalog>>,
+    Path(mut path): Path<BTreeMap<String, String>>,
+    RawQuery(options): RawQuery,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    let name = path.remove("name");
+    if options.is_some()
+        || headers.contains_key("origin")
+        || name.as_deref().is_some_and(|name| !valid_name(name))
+    {
+        return Err(invalid(
+            "expected at most one exact template name without parameters",
+        ));
+    }
+    let slot = admission(&c.slots, &c.waiting, false).await?;
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        let body = (!body.is_empty()).then(|| parse_json(&body)).transpose()?;
+        let data = c
+            .templates
+            .0
+            .read()
+            .map_err(|_| ApiError::internal())?
+            .clone();
+        Ok(Json(
+            data.simulate_template(name, body, || c.stream_names())?,
+        ))
     })
     .await
     .map_err(|_| ApiError::internal())?

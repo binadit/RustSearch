@@ -8439,6 +8439,163 @@
         ]
       }
     },
+    "/_index_template/_simulate": {
+      "post": {
+        "operationId": "simulateTemplate",
+        "summary": "Preview an index template before storing it",
+        "x-required-grant": "admin",
+        "description": "Admin only. No query parameters. The body is a complete index template. Answers its resolved mapping and the stored templates that overlap with it. Refuses what storing it would refuse and stores nothing. The request size limit is 128 KiB.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexTemplate"
+              },
+              "example": {
+                "index_patterns": [
+                  "draft-*"
+                ],
+                "priority": 3,
+                "template": {
+                  "mappings": {
+                    "properties": {
+                      "sku": {
+                        "type": "keyword"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplatePreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_index_template/_simulate/{name}": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+            "description": "Lowercase template name, excluding healthz.",
+            "not": {
+              "const": "healthz"
+            }
+          }
+        }
+      ],
+      "post": {
+        "operationId": "simulateNamedTemplate",
+        "summary": "Preview a stored index template or its replacement",
+        "x-required-grant": "admin",
+        "description": "Admin only. No query parameters. Without a body the stored template of this name is resolved, and HTTP 400 means that it does not exist. With a body the definition is resolved as if it were stored under this name. Stores nothing. The request size limit is 128 KiB.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexTemplate"
+              },
+              "example": {
+                "index_patterns": [
+                  "draft-*"
+                ],
+                "priority": 3,
+                "template": {
+                  "mappings": {
+                    "properties": {
+                      "sku": {
+                        "type": "keyword"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplatePreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
     "/{index}/_search/point_in_time": {
       "parameters": [
         {
@@ -20513,7 +20670,7 @@
               },
               "overlapping": {
                 "type": "array",
-                "maxItems": 63,
+                "maxItems": 64,
                 "items": {
                   "type": "object",
                   "properties": {

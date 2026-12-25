@@ -117,6 +117,8 @@ async fn compressed_and_expanded_limits_reject_even_valid_json_before_execution(
         ("/_aliases", 128 * 1024),
         ("/_index_template/_simulate_index/catalog", 1024),
         ("/_index_template/catalog", 128 * 1024),
+        ("/_index_template/_simulate", 128 * 1024),
+        ("/_index_template/_simulate/catalog", 128 * 1024),
         ("/_count", 64 * 1024),
         ("/_flush", 1024),
         ("/_segments", 1024),
