@@ -9,7 +9,6 @@ assert.ok(ports.length, 'Usage: node benchmarks/validate-query.mjs PORT [SECOND_
 const shards = {total: 1, successful: 1, failed: 0};
 const valid = [
   undefined,
-  {},
   {query: {match_all: {}}},
   {query: {term: {k: 'a'}}},
   {query: {terms: {k: ['a', 'b']}}},
@@ -76,6 +75,12 @@ for (const port of ports) {
       const all = await send(method, '/_validate/query');
       assert.deepEqual([all.status, all.data.valid, all.data._shards.failed], [200, true, 0]);
       assert.ok(all.data._shards.total >= 1);
+    }
+    // No body asks for every document, an empty object is a mistake.
+    for (const options of ['', '?explain=true']) {
+      const empty = await send('POST', path + options, {});
+      assert.deepEqual([empty.status, empty.data.error.type, empty.data.error.reason],
+        [400, 'action_request_validation_exception', 'Validation Failed: 1: query cannot be null;']);
     }
     const missing = await send('GET', `/missing-${randomUUID()}/_validate/query`);
     assert.deepEqual([missing.status, missing.data.error.type], [404, 'index_not_found_exception']);

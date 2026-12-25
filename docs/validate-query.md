@@ -15,7 +15,7 @@ curl -sS 'http://127.0.0.1:19264/tickets/_validate/query?explain=true' \
 - Otherwise `_shards` counts the physical indexes that were asked. With `explain=true` there is one row per index in `explanations`, with `error` on a refusal.
 - An alias or data stream is valid only when every physical index behind it accepts the query. Needs a read grant for the name. Unknown names return 404.
 - `/_validate/query` asks every physical index. It requires admin access and takes no URL options.
-- An empty body means `match_all`. The body limit is 64 KiB.
+- No body means `match_all`. The object `{}` without a query returns 400, unlike in `_count`. The body limit is 64 KiB.
 
 ## Differences from OpenSearch
 
@@ -26,4 +26,4 @@ curl -sS 'http://127.0.0.1:19264/tickets/_validate/query?explain=true' \
 
 ## Evidence
 
-`server/tests/validate.rs` compares 15 bodies with the outcome of `_count` and checks an alias over two mappings that disagree. `server/tests/auth.rs` checks the grants. `node benchmarks/validate-query.mjs PORT [SECOND_PORT]` checks 11 accepted and 9 refused queries with fixed expectations.
+`server/tests/validate.rs` compares 14 bodies with the outcome of `_count` and checks an alias over two mappings that disagree. `server/tests/auth.rs` checks the grants. `node benchmarks/validate-query.mjs PORT [SECOND_PORT]` checks 10 accepted and 9 refused queries and the empty object with fixed expectations. It passed on main and on the official OpenSearch 3.9.0 container image. That comparison found the different answer to `{}`, which main first accepted.

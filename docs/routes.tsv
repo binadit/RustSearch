@@ -347,7 +347,7 @@ GET /_remotestore/stats/{index}	remote_store.stats.0	2.10	unverified	-
 GET /_remotestore/stats/{index}/{shard_id}	remote_store.stats.1	2.10	unverified	-
 GET /_render/template	render_search_template.0	1.0	unverified	-
 GET /_render/template/{id}	render_search_template.2	1.0	unverified	-
-GET /_resolve/index/{name}	indices.resolve_index.0	1.0	unverified	-
+GET /_resolve/index/{name}	indices.resolve_index.0	1.0	partial	benchmarks/resolve-index.mjs
 GET /_rules/{feature_type}/	rules.list.0	3.1	unverified	-
 GET /_rules/{feature_type}/{id}	rules.get.0	3.1	unverified	-
 GET /_script_context	get_script_context.0	1.0	unverified	-

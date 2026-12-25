@@ -116,7 +116,7 @@ index name or ID can expose a replacement document. Revoke the grant before
 reallocating a name, repurposing a field or changing ownership. Keep private
 fields out of selected scalar values. This feature does not inspect their
 contents. Restrict access to all writers and trust only local operators.
-Grant changes need a restart. Older binaries reject this file syntax.
+Grant changes need a [reload](#reload-grants-without-a-restart) or a restart. Older binaries reject this file syntax.
 
 Run `node benchmarks/source-grant.mjs target/debug/rustsearch` on a
 disposable local process to exercise the selection, denials, alias,
@@ -181,7 +181,7 @@ Limits that remain:
   the value can come from a claim of the token. The grant does not configure the
   embedded API, the MCP adapter or the OpenSearch Security plugin.
 - A document whose field changes moves between tokens at the next
-  refresh. Revoke a token by removing it and restarting, as above.
+  refresh. Revoke a token by removing it and [reloading](#reload-grants-without-a-restart) or restarting.
 
 ### Show only selected fields to a filtered token
 
@@ -219,8 +219,9 @@ finds them through listed fields only and is refused 17 requests that
 name a hidden field in a query, a sort, an aggregation or a highlight.
 None of its responses contains a hidden value. Nine deliberate defects in
 the list each make this check or its unit test fail. A token with a view
-grant gets all 14 documents with those three fields and is refused 20
-requests for hidden fields, other routes and the other index.
+grant gets all 14 documents with those three fields, by search and by ID,
+and is refused 30 requests for hidden fields, other routes and the other
+index.
 
 ### Show only selected fields of every document
 
@@ -230,7 +231,14 @@ A view grant shows all documents of one physical index with the listed fields on
 view:tickets fields:subject,opened,owner.name
 ```
 
-It allows the same two routes as a filter grant, `/tickets/_search` and `/tickets/_count`, with the same limits on queries, sorts and options and the same null scores. The rules for the list are those above. There is no condition on documents, so the token sees how many documents match and all their IDs. Use one grant per token.
+It allows `/tickets/_search` and `/tickets/_count` like a filter grant, with the same limits on queries, sorts and options and the same null scores. The rules for the list are those above. There is no condition on documents, so the token sees how many documents match and all their IDs. Use one grant per token.
+
+The token can also read documents whose ID it knows, with `GET /tickets/_doc/{id}`, `GET /tickets/_source/{id}` and `/tickets/_mget` with `{"ids":[...]}`:
+
+- Only the listed parts of the source come back. A document without any of them has an empty source.
+- `_version`, `_seq_no` and `_primary_term` are left out. They would tell when a hidden field changed. Such a token cannot prepare a conditional write.
+- URL parameters are refused, and so is `HEAD`: the length of the reply would tell the length of hidden fields.
+- A filter grant still has no reads by ID. It can search with a `term` query on `_id`, which keeps its condition.
 
 What a list does not hide:
 

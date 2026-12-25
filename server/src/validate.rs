@@ -37,7 +37,17 @@ pub(super) fn query<'a>(
     let parsed = if bytes.is_empty() {
         Ok(json!({}))
     } else {
-        parse_json(bytes)
+        let body = parse_json(bytes);
+        // No body stands for every document, but an object without a query
+        // is a mistake in the request itself.
+        if matches!(&body, Ok(Value::Object(fields)) if fields.is_empty()) {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "action_request_validation_exception",
+                "Validation Failed: 1: query cannot be null;".into(),
+            ));
+        }
+        body
     }
     .and_then(|body| Ok(query::parse(&body, true)?.0));
     let request = match refusal(parsed)? {

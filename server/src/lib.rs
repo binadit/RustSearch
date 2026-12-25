@@ -39,6 +39,7 @@ mod query;
 mod refresh;
 mod reindex;
 mod replication;
+mod resolve;
 mod search_pipeline;
 mod segments;
 mod settings;
@@ -1044,6 +1045,7 @@ fn router(catalog: Arc<Catalog>) -> Router {
         )
         .route("/{index}/_mappings", get(handle).put(handle).post(handle))
         .route("/{index}/_settings", get(handle))
+        .route("/_resolve/index/{name}", get(resolve::handle))
         .route("/_settings", get(settings::handle))
         .route("/_settings/{name}", get(settings::handle))
         .route("/{index}/_settings/{name}", get(settings::handle))

@@ -31,7 +31,6 @@ async fn a_query_is_valid_exactly_when_count_runs_it() {
     let (mut good, mut bad) = (0, 0);
     for body in [
         "",
-        "{}",
         r#"{"query":{"match_all":{}}}"#,
         r#"{"query":{"term":{"k":"a"}}}"#,
         r#"{"query":{"match":{"t":"bike"}}}"#,
@@ -64,7 +63,20 @@ async fn a_query_is_valid_exactly_when_count_runs_it() {
             assert!(reason.is_string(), "{body}: {why}");
         }
     }
-    assert!(good >= 7 && bad >= 6, "{good} {bad}");
+    assert!(good >= 6 && bad >= 6, "{good} {bad}");
+    // An object without a query is a mistake in the request, unlike no body.
+    for path in [
+        "/items/_validate/query",
+        "/items/_validate/query?explain=true",
+        "/_validate/query",
+    ] {
+        let (status, answer) = call(&api, "POST", path, "{}").await;
+        assert_eq!(status, 400, "{path}: {answer}");
+        assert_eq!(
+            answer["error"]["type"],
+            "action_request_validation_exception"
+        );
+    }
 }
 
 #[tokio::test]

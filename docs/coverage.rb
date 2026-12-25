@@ -163,6 +163,7 @@ register = routes.sort.map do |method, path, operation, version|
   evidence = 'benchmarks/document-reference.mjs' if reference.include?(key)
   evidence = 'benchmarks/field-caps.mjs' if field_caps.include?(key)
   evidence = 'benchmarks/validate-query.mjs' if validation.include?(key)
+  evidence = 'benchmarks/resolve-index.mjs' if key == 'GET /_resolve/index/{name}'
   { route: key, operation: operation, added: version,
     status: evidence ? 'partial' : 'unverified', evidence: evidence }
 end

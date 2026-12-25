@@ -25,4 +25,4 @@ OpenSearch also returns fields such as `uuid`, `creation_date` and `version`. Ru
 
 ## Evidence
 
-`server/tests/settings.rs` checks six accepted spellings and thirteen refused ones, eleven selections by name and four refused requests. `node benchmarks/document-reference.mjs RUSTSEARCH_PORT OPENSEARCH_PORT` compares creation with one shard and no replicas, the three returned values and the error for a missing index. It passed on main and on the official OpenSearch 3.9.0 container image. The reads by name and across all indexes were added later. They pass on main and have not been compared with OpenSearch yet.
+`server/tests/settings.rs` checks six accepted spellings and thirteen refused ones, eleven selections by name and four refused requests. `node benchmarks/document-reference.mjs RUSTSEARCH_PORT OPENSEARCH_PORT` compares creation with one shard and no replicas, the three returned values, the reads by name and across all indexes and the error for a missing index. It passed on main and on the official OpenSearch 3.9.0 container image.

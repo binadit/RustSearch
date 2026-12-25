@@ -191,6 +191,29 @@ try {
     assert.deepEqual(ids(await send(tokens.view, 'POST', '/tickets/_search', zebras)), own.east);
     assert.equal((await send(tokens.view, 'POST', '/tickets/_search', {query: {match: {subject: 'zebra'}}})).body.hits.max_score ?? null, null);
   }
+  // The view reads the same fields by ID. Its HEAD is refused, because the
+  // length of a reply tells that of the hidden fields.
+  {
+    const shown = ([id, doc]) => [id, {subject: doc.subject, n: doc.n, ...(doc.owner ? {owner: {name: doc.owner.name}} : {})}];
+    for (const [id, source] of rows.map(shown)) {
+      assert.deepEqual((await send(tokens.view, 'GET', `/tickets/_doc/${id}`)).body, {_index: 'tickets', _id: id, found: true, _source: source});
+      assert.deepEqual((await send(tokens.view, 'GET', `/tickets/_source/${id}`)).body, source);
+    }
+    const listed = await send(tokens.view, 'POST', '/tickets/_mget', {ids: [...rows.map(([id]) => id), 'absent']});
+    assert.deepEqual(listed.body, {docs: [...rows.map(shown).map(([_id, _source]) => ({_index: 'tickets', _id, found: true, _source})),
+      {_index: 'tickets', _id: 'absent', found: false}]});
+    assert.deepEqual([(await send(tokens.view, 'GET', '/tickets/_doc/absent')).status, (await send(tokens.view, 'GET', '/tickets/_source/absent')).status], [404, 404]);
+    for (const path of ['/tickets/_doc/w0', '/tickets/_source/w0']) {
+      const head = await fetch(`http://127.0.0.1:${port}${path}`, {method: 'HEAD', headers: {authorization: `Bearer ${tokens.view}`}, signal: AbortSignal.timeout(20000)});
+      assert.deepEqual([head.status, Number(head.headers.get('content-length') ?? 0)], [403, 0], path);
+      assert.equal((await send(tokens.masked, 'GET', path)).status, 403, path);
+    }
+    assert.equal((await send(tokens.masked, 'POST', '/tickets/_mget', {ids: ['w0']})).status, 403);
+    // Reading by ID does not wait for anything a search would.
+    assert.equal((await send(tokens.admin, 'PUT', '/tickets/_doc/late', {subject: 'late', code: 'LATE-CODE-1', team: 'east', n: 300})).status, 201);
+    assert.deepEqual((await send(tokens.view, 'GET', '/tickets/_source/late')).body, {subject: 'late', n: 300});
+    assert.equal((await send(tokens.admin, 'DELETE', '/tickets/_doc/late')).status, 200);
+  }
   // A grant with a field list accepts no query or sort that names another
   // field. The filtered token sees its own documents, the view sees all.
   for (const bearer of [tokens.masked, tokens.view]) {
@@ -200,13 +223,16 @@ try {
       ['/tickets/_count', {query: {bool: {must_not: [{term: {'owner.phone': 'PHONE-1'}}]}}}], ['/tickets/_search', {sort: [{code: 'asc'}]}],
       ['/tickets/_search', {aggs: {codes: {terms: {field: 'code'}}}}], ['/tickets/_search', {highlight: {fields: {code: {}}}}],
       ['/tickets/_search', {query: {prefix: {subject: 'ze'}}}], ['/tickets/_validate/query', {}], ['/tickets/_field_caps?fields=*'],
-      ['/tickets/_mget', {ids: ['w0']}], ['/tickets/_explain/w0', {query: {match_all: {}}}], ['/other/_search', {}], ['/tickets/_search?size=1', {}]
+      ['/tickets/_mget', {docs: [{_index: 'other', _id: 'o1'}]}], ['/tickets/_mget?_source=true', {ids: ['w0']}], ['/other/_mget', {ids: ['o1']}],
+      ['/tickets/_doc/w0', {subject: 'x'}], ['/tickets/_update/w0', {doc: {subject: 'x'}}],
+      ['/tickets/_explain/w0', {query: {match_all: {}}}], ['/other/_search', {}], ['/tickets/_search?size=1', {}]
     ];
     for (const [path, body] of hidden) {
       const reply = await send(bearer, 'POST', path, body);
       assert.deepEqual([reply.status, reply.text], [403, ''], `${path} ${JSON.stringify(body)}`);
     }
-    for (const path of ['/tickets/_doc/w0', '/tickets/_source/w0', '/tickets/_mapping', '/tickets', '/other/_search']) {
+    for (const path of ['/tickets/_mapping', '/tickets', '/other/_search', '/other/_doc/o1', '/other/_source/o1',
+      '/tickets/_doc/w0?_source=code', '/tickets/_source/w0?_source_includes=code', '/tickets/_doc/w0/_source', '/tickets/_termvectors/w0']) {
       assert.equal((await send(bearer, 'GET', path)).status, 403, path);
     }
   }

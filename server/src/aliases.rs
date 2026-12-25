@@ -64,6 +64,12 @@ impl Map {
     pub(super) fn single(&self, name: &str) -> Result<Option<&String>> {
         self.0.get(name).map(Binding::single).transpose()
     }
+    /// Every alias in name order with the physical indexes behind it.
+    pub(super) fn each(&self) -> impl Iterator<Item = (&String, &Vec<String>)> {
+        self.0
+            .iter()
+            .map(|(name, binding)| (name, &binding.indices))
+    }
     fn persist(&self, file: &mut tempfile::NamedTempFile) -> Result<()> {
         // Preserve both legacy encodings. Old readers reject the plural form.
         let mut values = BTreeMap::new();

@@ -115,6 +115,7 @@ node benchmarks/increment.mjs "$port"
 node benchmarks/document-reference.mjs "$port"
 node benchmarks/field-caps.mjs "$port"
 node benchmarks/validate-query.mjs "$port"
+node benchmarks/resolve-index.mjs "$port"
 node benchmarks/versions.mjs --full "$port"
 node benchmarks/compare.mjs --self-test
 node benchmarks/import.mjs

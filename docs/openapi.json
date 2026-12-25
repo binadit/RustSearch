@@ -2916,7 +2916,7 @@
         "operationId": "getValidateQuery",
         "summary": "Validate a query (main only)",
         "x-required-grant": "read:{index}",
-        "description": "Required grant when authentication is enabled: read:{index}. The answer is valid when _count would run the same body. A refused query returns 200 with valid false. The name can be an index, alias or data stream. No documents or counts are returned.",
+        "description": "Required grant when authentication is enabled: read:{index}. The answer is valid when _count would run the same body. Send no body for all documents. An empty object returns 400. A refused query returns 200 with valid false. The name can be an index, alias or data stream. No documents or counts are returned.",
         "responses": {
           "200": {
             "description": "Whether the query would run",
@@ -3014,7 +3014,7 @@
         "operationId": "postValidateQuery",
         "summary": "Validate a query (main only)",
         "x-required-grant": "read:{index}",
-        "description": "Required grant when authentication is enabled: read:{index}. The answer is valid when _count would run the same body. A refused query returns 200 with valid false. The name can be an index, alias or data stream. No documents or counts are returned.",
+        "description": "Required grant when authentication is enabled: read:{index}. The answer is valid when _count would run the same body. Send no body for all documents. An empty object returns 400. A refused query returns 200 with valid false. The name can be an index, alias or data stream. No documents or counts are returned.",
         "responses": {
           "200": {
             "description": "Whether the query would run",
@@ -9369,6 +9369,73 @@
           },
           "404": {
             "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_resolve/index/{name}": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "description": "Comma-separated index, alias or data stream names or patterns with *.",
+          "schema": {
+            "type": "string"
+          },
+          "example": "tickets"
+        }
+      ],
+      "get": {
+        "operationId": "resolveIndex",
+        "summary": "Tell what a list of names stands for",
+        "x-required-grant": "admin",
+        "description": "Admin only. On main. Takes up to 64 comma-separated names or patterns with *. Unknown names are left out. Exclusions with a leading minus, query options and a body return 400.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedNames"
+                },
+                "example": {
+                  "indices": [
+                    {
+                      "name": "tickets",
+                      "attributes": [
+                        "open"
+                      ]
+                    }
+                  ],
+                  "aliases": [],
+                  "data_streams": []
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -18796,6 +18863,100 @@
             "settings"
           ],
           "additionalProperties": false
+        }
+      },
+      "ResolvedNames": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "indices",
+          "aliases",
+          "data_streams"
+        ],
+        "properties": {
+          "indices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "attributes"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "aliases": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "attributes": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "hidden",
+                      "open"
+                    ]
+                  }
+                },
+                "data_stream": {
+                  "type": "string",
+                  "description": "The stream this hidden index belongs to."
+                }
+              }
+            }
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "indices"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "indices": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "data_streams": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "backing_indices",
+                "timestamp_field"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "backing_indices": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "timestamp_field": {
+                  "const": "@timestamp"
+                }
+              }
+            }
+          }
         }
       }
     }

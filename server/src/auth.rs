@@ -39,6 +39,17 @@ struct Filter {
     visible: Option<Vec<String>>,
 }
 
+/// What a filtered request asks for, which decides how its reply is cut.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Asked {
+    /// A search or count with these keys in its body.
+    Query(&'static [&'static str]),
+    /// One document with its metadata, one bare source, or a list of IDs.
+    Document,
+    Source,
+    Documents,
+}
+
 fn plain_field(text: &str) -> bool {
     (1..=64).contains(&text.len())
         && text
@@ -175,7 +186,7 @@ impl Filter {
             }
     }
 
-    fn route(&self, method: &Method, path: &str) -> Option<&'static [&'static str]> {
+    fn route(&self, method: &Method, path: &str) -> Option<Asked> {
         let action = path.strip_prefix('/')?.strip_prefix(self.index.as_str())?;
         if !matches!(*method, Method::GET | Method::POST) {
             return None;
@@ -183,23 +194,48 @@ impl Filter {
         // Nothing that reads beyond the matching documents is accepted:
         // no aggregations, suggestions, vectors, cursors or pipelines.
         match action {
-            "/_search" => Some(&[
-                "query",
-                "size",
-                "from",
-                "sort",
-                "_source",
-                "track_total_hits",
-                "search_after",
-            ]),
-            "/_count" => Some(&["query"]),
+            "/_search" => {
+                return Some(Asked::Query(&[
+                    "query",
+                    "size",
+                    "from",
+                    "sort",
+                    "_source",
+                    "track_total_hits",
+                    "search_after",
+                ]));
+            }
+            "/_count" => return Some(Asked::Query(&["query"])),
+            _ => {}
+        }
+        // A view has no condition that a read by ID could step around. HEAD
+        // stays out, because its length would tell that of hidden fields.
+        if self.condition.is_some() || self.visible.is_none() {
+            return None;
+        }
+        if action == "/_mget" {
+            return Some(Asked::Documents);
+        }
+        let (kind, id) = action.strip_prefix('/')?.split_once('/')?;
+        match kind {
+            _ if *method != Method::GET || id.is_empty() || id.contains('/') => None,
+            "_doc" => Some(Asked::Document),
+            "_source" => Some(Asked::Source),
             _ => None,
         }
     }
 
     /// Add the grant's condition to the caller's query. None refuses the body.
-    fn confine(&self, body: &[u8], allowed: &[&str]) -> Option<Vec<u8>> {
+    fn confine(&self, body: &[u8], asked: Asked) -> Option<Vec<u8>> {
         use serde_json::{Value, json};
+        let allowed = match asked {
+            Asked::Query(allowed) => allowed,
+            Asked::Document | Asked::Source => return body.is_empty().then(Vec::new),
+            Asked::Documents => {
+                let request: serde_json::Map<String, Value> = serde_json::from_slice(body).ok()?;
+                return (request.len() == 1 && request.contains_key("ids")).then(|| body.to_vec());
+            }
+        };
         let mut request = if body.iter().all(u8::is_ascii_whitespace) {
             serde_json::Map::new()
         } else {
@@ -363,6 +399,38 @@ fn unscored(body: &[u8], visible: Option<&[String]>) -> Option<Vec<u8>> {
                     }
                     project(source, "", visible);
                 }
+            }
+        }
+    }
+    serde_json::to_vec(&reply).ok()
+}
+
+/// Cut the reply to a read by ID. The version and revision go as well: they
+/// would tell when a hidden field changed.
+fn masked(body: &[u8], asked: Asked, visible: &[String]) -> Option<Vec<u8>> {
+    use serde_json::Value;
+    let cut = |row: &mut Value| -> Option<()> {
+        let row = row.as_object_mut()?;
+        row.retain(|key, _| matches!(key.as_str(), "_index" | "_id" | "found" | "_source"));
+        if let Some(source) = row.get_mut("_source") {
+            source.as_object()?;
+            project(source, "", visible);
+        }
+        Some(())
+    };
+    let mut reply: Value = serde_json::from_slice(body).ok()?;
+    match asked {
+        Asked::Query(_) => return None,
+        Asked::Source => {
+            reply.as_object()?;
+            project(&mut reply, "", visible);
+        }
+        Asked::Document => cut(&mut reply)?,
+        Asked::Documents => {
+            let reply = reply.as_object_mut()?;
+            reply.retain(|key, _| key == "docs");
+            for row in reply.get_mut("docs")?.as_array_mut()? {
+                cut(row)?;
             }
         }
     }
@@ -1055,7 +1123,7 @@ async fn authorize_request(
         }
         if let Role::Filtered(filter) = &key.role {
             // Parameters and encodings could carry a query past the wrapper.
-            let Some(allowed) = filter.route(req.method(), path) else {
+            let Some(asked) = filter.route(req.method(), path) else {
                 return StatusCode::FORBIDDEN.into_response();
             };
             if req.uri().query().is_some()
@@ -1068,7 +1136,7 @@ async fn authorize_request(
             let Ok(bytes) = axum::body::to_bytes(body, 1024 * 1024).await else {
                 return StatusCode::PAYLOAD_TOO_LARGE.into_response();
             };
-            let Some(confined) = filter.confine(&bytes, allowed) else {
+            let Some(confined) = filter.confine(&bytes, asked) else {
                 return StatusCode::FORBIDDEN.into_response();
             };
             parts.headers.remove(header::CONTENT_LENGTH);
@@ -1083,7 +1151,7 @@ async fn authorize_request(
             req.extensions_mut()
                 .insert(rustsearch_server::PitOwner(ordinal));
             req.extensions_mut().insert(rustsearch_server::ScopedGrant);
-            filtered = Some(filter.visible.clone());
+            filtered = Some((asked, filter.visible.clone()));
         } else if let Role::Source(grant) = &key.role {
             if req.uri().query().is_some() {
                 return StatusCode::FORBIDDEN.into_response();
@@ -1117,12 +1185,16 @@ async fn authorize_request(
         audit.record.request = Some(seq);
     }
     let mut response = next.run(req).await;
-    if let Some(visible) = filtered
+    if let Some((asked, visible)) = filtered
         && response.status() == StatusCode::OK
     {
         let (mut parts, body) = response.into_parts();
         let rewritten = match axum::body::to_bytes(body, 32 * 1024 * 1024).await {
-            Ok(bytes) => unscored(&bytes, visible.as_deref()),
+            Ok(bytes) => match (asked, visible.as_deref()) {
+                (Asked::Query(_), visible) => unscored(&bytes, visible),
+                (_, Some(visible)) => masked(&bytes, asked, visible),
+                (_, None) => None,
+            },
             Err(_) => None,
         };
         let Some(rewritten) = rewritten else {
@@ -1156,6 +1228,92 @@ async fn authorize_request(
 mod filter_tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn a_view_reads_by_id_without_hidden_fields() {
+        let view = Filter::view("tickets", "subject,owner.name").unwrap();
+        let get = |path: &str| view.route(&Method::GET, path);
+        assert_eq!(get("/tickets/_doc/a%2Fb"), Some(Asked::Document));
+        assert_eq!(get("/tickets/_source/1"), Some(Asked::Source));
+        assert_eq!(
+            view.route(&Method::POST, "/tickets/_mget"),
+            Some(Asked::Documents)
+        );
+        for (method, path) in [
+            (Method::HEAD, "/tickets/_doc/1"),
+            (Method::HEAD, "/tickets/_source/1"),
+            (Method::POST, "/tickets/_doc/1"),
+            (Method::PUT, "/tickets/_doc/1"),
+            (Method::DELETE, "/tickets/_doc/1"),
+            (Method::POST, "/tickets/_source/1"),
+            (Method::GET, "/tickets/_doc/"),
+            (Method::GET, "/tickets/_doc/1/x"),
+            (Method::GET, "/tickets/_explain/1"),
+            (Method::GET, "/tickets/_settings/x"),
+            (Method::GET, "/other/_doc/1"),
+            (Method::GET, "/_mget"),
+        ] {
+            assert_eq!(view.route(&method, path), None, "{method} {path}");
+        }
+        // A condition on documents would have to be checked for each ID.
+        let filtered = Filter::parse("tickets:team:west").unwrap();
+        for filter in [
+            filtered,
+            Filter::parse("tickets:team:west")
+                .unwrap()
+                .show("subject")
+                .unwrap(),
+        ] {
+            for path in ["/tickets/_doc/1", "/tickets/_source/1", "/tickets/_mget"] {
+                assert_eq!(filter.route(&Method::GET, path), None, "{path}");
+            }
+        }
+        assert!(
+            view.confine(br#"{"ids":["1"]}"#, Asked::Documents)
+                .is_some()
+        );
+        for body in [
+            "",
+            "[]",
+            r#"{"docs":[]}"#,
+            r#"{"ids":["1"],"_source":true}"#,
+        ] {
+            assert!(
+                view.confine(body.as_bytes(), Asked::Documents).is_none(),
+                "{body}"
+            );
+        }
+        assert!(view.confine(b"", Asked::Document).is_some());
+        assert!(view.confine(b"{}", Asked::Source).is_none());
+        let source = json!({"subject": "s", "code": "HIDDEN", "owner": {"name": "n", "phone": "HIDDEN"},
+            "owner.phone": "HIDDEN"});
+        let row = json!({"_index": "tickets", "_id": "1", "found": true, "_version": 7, "_seq_no": 9,
+            "_primary_term": 1, "_source": source, "fields": {"code": "HIDDEN"}});
+        let kept = json!({"subject": "s", "owner": {"name": "n"}});
+        let clean = json!({"_index": "tickets", "_id": "1", "found": true, "_source": kept});
+        let gone = json!({"_index": "tickets", "_id": "2", "found": false});
+        let list = view.visible.as_deref().unwrap();
+        for (asked, reply, expected) in [
+            (Asked::Source, source, kept),
+            (Asked::Document, row.clone(), clean.clone()),
+            (
+                Asked::Documents,
+                json!({"docs": [row, gone]}),
+                json!({"docs": [clean, gone]}),
+            ),
+        ] {
+            let cut = masked(reply.to_string().as_bytes(), asked, list).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&cut).unwrap(), expected);
+        }
+        // A reply of another form is never passed on.
+        for reply in ["[]", "7", r#"{"_source":"HIDDEN"}"#] {
+            assert!(
+                masked(reply.as_bytes(), Asked::Document, list).is_none(),
+                "{reply}"
+            );
+        }
+        assert!(masked(b"{}", Asked::Documents, list).is_none());
+    }
 
     #[test]
     fn a_filter_grant_wraps_every_query_and_refuses_everything_else() {
