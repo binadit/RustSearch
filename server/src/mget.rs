@@ -75,11 +75,16 @@ fn global(catalog: &Catalog, bytes: &[u8], cancelled: impl Fn() -> bool) -> Resu
 }
 
 pub(super) fn multi_get(index: &Index, name: &str, bytes: &[u8]) -> Result<Response> {
+    rows(bytes, |id| document(index, name, id))
+}
+
+/// One row per requested ID, in the order of the request.
+pub(super) fn rows(bytes: &[u8], read: impl Fn(&str) -> Result<Value>) -> Result<Response> {
     let body = parse_json(bytes)?;
     collect(
         items(&body, "ids")?
             .iter()
-            .map(|id| document(index, name, query::string(id)?)),
+            .map(|id| read(query::string(id)?)),
     )
 }
 

@@ -263,11 +263,7 @@ impl Filter {
             "/_count" => return Some(Asked::Query(&["query"])),
             _ => {}
         }
-        // A view has no condition that a read by ID could step around. HEAD
-        // stays out, because its length would tell that of hidden fields.
-        if self.condition.is_some() || self.visible.is_none() {
-            return None;
-        }
+        // HEAD stays out, because its length would tell that of hidden fields.
         if action == "/_mget" {
             return Some(Asked::Documents);
         }
@@ -467,14 +463,19 @@ fn unscored(body: &[u8], visible: Option<&[String]>) -> Option<Vec<u8>> {
 
 /// Cut the reply to a read by ID. The version and revision go as well: they
 /// would tell when a hidden field changed.
-fn masked(body: &[u8], asked: Asked, visible: &[String]) -> Option<Vec<u8>> {
+fn masked(body: &[u8], asked: Asked, visible: Option<&[String]>) -> Option<Vec<u8>> {
     use serde_json::Value;
+    let cover = |source: &mut Value| {
+        if let Some(visible) = visible {
+            project(source, "", visible);
+        }
+    };
     let cut = |row: &mut Value| -> Option<()> {
         let row = row.as_object_mut()?;
         row.retain(|key, _| matches!(key.as_str(), "_index" | "_id" | "found" | "_source"));
         if let Some(source) = row.get_mut("_source") {
             source.as_object()?;
-            project(source, "", visible);
+            cover(source);
         }
         Some(())
     };
@@ -483,7 +484,7 @@ fn masked(body: &[u8], asked: Asked, visible: &[String]) -> Option<Vec<u8>> {
         Asked::Query(_) => return None,
         Asked::Source => {
             reply.as_object()?;
-            project(&mut reply, "", visible);
+            cover(&mut reply);
         }
         Asked::Document => cut(&mut reply)?,
         Asked::Documents => {
@@ -1211,7 +1212,19 @@ async fn authorize_request(
             req.extensions_mut()
                 .insert(rustsearch_server::PitOwner(ordinal));
             req.extensions_mut().insert(rustsearch_server::ScopedGrant);
-            filtered = Some((asked, filter.visible.clone()));
+            // A read by ID has no query to carry the condition.
+            let condition = match (asked, &filter.condition) {
+                (Asked::Query(_), _) | (_, None) => None,
+                (_, Some((field, value))) => Some(rustsearch_server::DocumentCondition {
+                    field: field.clone(),
+                    value: value.clone(),
+                }),
+            };
+            let conditioned = condition.is_some();
+            if let Some(condition) = condition {
+                req.extensions_mut().insert(condition);
+            }
+            filtered = Some((asked, filter.visible.clone(), conditioned));
         } else if let Role::Source(grant) = &key.role {
             if req.uri().query().is_some() {
                 return StatusCode::FORBIDDEN.into_response();
@@ -1245,15 +1258,22 @@ async fn authorize_request(
         audit.record.request = Some(seq);
     }
     let mut response = next.run(req).await;
-    if let Some((asked, visible)) = filtered
+    if let Some((asked, visible, conditioned)) = filtered
         && response.status() == StatusCode::OK
     {
+        if conditioned
+            && response
+                .extensions()
+                .get::<rustsearch_server::Conditioned>()
+                .is_none()
+        {
+            return StatusCode::FORBIDDEN.into_response();
+        }
         let (mut parts, body) = response.into_parts();
         let rewritten = match axum::body::to_bytes(body, 32 * 1024 * 1024).await {
             Ok(bytes) => match (asked, visible.as_deref()) {
                 (Asked::Query(_), visible) => unscored(&bytes, visible),
-                (_, Some(visible)) => masked(&bytes, asked, visible),
-                (_, None) => None,
+                (_, visible) => masked(&bytes, asked, visible),
             },
             Err(_) => None,
         };
@@ -1366,7 +1386,7 @@ mod filter_tests {
         ] {
             assert_eq!(view.route(&method, path), None, "{method} {path}");
         }
-        // A condition on documents would have to be checked for each ID.
+        // The handler checks the condition for each ID.
         let filtered = Filter::parse("tickets:team:west").unwrap();
         for filter in [
             filtered,
@@ -1375,9 +1395,16 @@ mod filter_tests {
                 .show("subject")
                 .unwrap(),
         ] {
-            for path in ["/tickets/_doc/1", "/tickets/_source/1", "/tickets/_mget"] {
-                assert_eq!(filter.route(&Method::GET, path), None, "{path}");
+            for (path, asked) in [
+                ("/tickets/_doc/1", Asked::Document),
+                ("/tickets/_source/1", Asked::Source),
+                ("/tickets/_mget", Asked::Documents),
+            ] {
+                assert_eq!(filter.route(&Method::GET, path), Some(asked), "{path}");
+                assert_eq!(filter.route(&Method::HEAD, path), None, "{path}");
+                assert_eq!(filter.route(&Method::DELETE, path), None, "{path}");
             }
+            assert_eq!(filter.route(&Method::GET, "/other/_doc/1"), None);
         }
         assert!(
             view.confine(br#"{"ids":["1"]}"#, Asked::Documents)
@@ -1403,7 +1430,7 @@ mod filter_tests {
         let kept = json!({"subject": "s", "owner": {"name": "n"}});
         let clean = json!({"_index": "tickets", "_id": "1", "found": true, "_source": kept});
         let gone = json!({"_index": "tickets", "_id": "2", "found": false});
-        let list = view.visible.as_deref().unwrap();
+        let list = view.visible.as_deref();
         for (asked, reply, expected) in [
             (Asked::Source, source, kept),
             (Asked::Document, row.clone(), clean.clone()),
@@ -1449,9 +1476,9 @@ mod filter_tests {
         let count = filter.route(&Method::GET, "/tickets/_count").unwrap();
         for (method, path) in [
             (Method::POST, "/tickets/_msearch"),
-            (Method::POST, "/tickets/_mget"),
-            (Method::GET, "/tickets/_doc/1"),
-            (Method::GET, "/tickets/_source/1"),
+            (Method::PUT, "/tickets/_mget"),
+            (Method::PUT, "/tickets/_doc/1"),
+            (Method::HEAD, "/tickets/_source/1"),
             (Method::POST, "/tickets/_explain/1"),
             (Method::GET, "/tickets/_mapping"),
             (Method::GET, "/tickets/_settings"),

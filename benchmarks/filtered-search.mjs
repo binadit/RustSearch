@@ -50,7 +50,8 @@ try {
   assert.ok(port, 'server did not start');
 
   const seen = [];
-  async function send(bearer, method, path, body, headers = {}) {
+  // A reply that repeats the IDs of the request names foreign ones by itself.
+  async function send(bearer, method, path, body, headers = {}, echoes = false) {
     const raw = body instanceof Uint8Array || typeof body === 'string';
     const response = await fetch(`http://127.0.0.1:${port}${path}`, {
       method, body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
@@ -60,7 +61,7 @@ try {
     const text = await response.text();
     if (bearer !== tokens.admin) {
       assert.equal(response.headers.get('cache-control'), 'no-store', `${method} ${path}`);
-      seen.push({bearer, text});
+      seen.push({bearer, text: echoes ? text.replaceAll(/"_id":"[a-z0-9]+"/g, '') : text});
     }
     let json = null;
     try { json = JSON.parse(text); } catch { /* refusals have no body */ }
@@ -152,6 +153,25 @@ try {
       after = page.body.hits.hits.at(-1).sort;
     }
     assert.deepEqual(walked.sort(), own[team]);
+    // By ID only the team's documents exist. Another one looks missing.
+    const everything = [...rows, ['absent', null]];
+    const mine = ([id]) => own[team].includes(id);
+    for (const row of everything) {
+      const [id, source] = row, shown = mine(row);
+      const document = await send(bearer, 'GET', `/tickets/_doc/${id}`, undefined, {}, true);
+      assert.deepEqual([document.status, document.body], shown ? [200, {_index: 'tickets', _id: id, found: true, _source: source}]
+        : [404, {_index: 'tickets', _id: id, found: false}], `${team} ${id}`);
+      const bare = await send(bearer, 'GET', `/tickets/_source/${id}`);
+      assert.deepEqual([bare.status, shown ? bare.body : bare.body.error.type], shown ? [200, source] : [404, 'document_missing_exception'], `${team} ${id}`);
+    }
+    const hiddenIds = everything.filter(row => !mine(row)).map(([id]) => id);
+    const errors = new Set();
+    for (const id of hiddenIds) errors.add((await send(bearer, 'GET', `/tickets/_source/${id}`)).text);
+    assert.equal(errors.size, 1);
+    const several = await send(bearer, 'POST', '/tickets/_mget', {ids: everything.map(([id]) => id)}, {}, true);
+    assert.deepEqual([several.status, several.body], [200, {docs: everything.map(row => mine(row)
+      ? {_index: 'tickets', _id: row[0], found: true, _source: row[1]} : {_index: 'tickets', _id: row[0], found: false})}]);
+    assert.equal((await send(bearer, 'POST', '/tickets/_mget', {ids: []})).status, 400);
     // Everything that could read beyond the matching documents is refused.
     const refused = [
       ['POST', '/tickets/_search', {aggs: {all: {global: {}, aggs: {teams: {terms: {field: 'team'}}}}}}],
@@ -173,8 +193,8 @@ try {
       ['POST', '/tickets/_search?q=team:east'], ['GET', '/tickets/_search?size=100'], ['GET', '/tickets/_count?q=zebra'],
       ['POST', '/tickets/_search?search_pipeline=x', {}], ['POST', '/tickets/_search?scroll=1m', {}],
       ['POST', '/tickets/_count', {query: {match_all: {}}, size: 1}],
-      ['GET', `/tickets/_doc/${own[team][0]}`], ['GET', `/tickets/_source/${own[team][0]}`], ['GET', '/tickets/_doc/x0'],
-      ['POST', '/tickets/_mget', {ids: ['e0', 'w0']}], ['POST', '/tickets/_msearch', '{}\n{}\n'],
+      ['GET', `/tickets/_doc/${own[team][0]}?routing=x`], ['GET', `/tickets/_source/${own[team][0]}?_source=team`], ['HEAD', `/tickets/_doc/${own[team][0]}`],
+      ['POST', '/tickets/_mget', {docs: [{_index: 'tickets', _id: 'e0'}, {_index: 'tickets', _id: 'w0'}]}], ['GET', '/other/_doc/o1'], ['POST', '/tickets/_msearch', '{}\n{}\n'],
       ['POST', `/tickets/_explain/${own[team][0]}`, {query: {match_all: {}}}],
       ['GET', '/tickets/_mapping'], ['GET', '/tickets'], ['GET', '/tickets/_stats/docs'], ['POST', '/tickets/_analyze', {text: 'x'}],
       ['GET', '/other/_search'], ['POST', '/other/_count', {}], ['GET', '/_search'], ['GET', '/'], ['GET', '/_cat/indices'],
@@ -229,9 +249,7 @@ try {
     for (const path of ['/tickets/_doc/w0', '/tickets/_source/w0']) {
       const head = await fetch(`http://127.0.0.1:${port}${path}`, {method: 'HEAD', headers: {authorization: `Bearer ${tokens.view}`}, signal: AbortSignal.timeout(20000)});
       assert.deepEqual([head.status, Number(head.headers.get('content-length') ?? 0)], [403, 0], path);
-      assert.equal((await send(tokens.masked, 'GET', path)).status, 403, path);
     }
-    assert.equal((await send(tokens.masked, 'POST', '/tickets/_mget', {ids: ['w0']})).status, 403);
     // Reading by ID does not wait for anything a search would.
     assert.equal((await send(tokens.admin, 'PUT', '/tickets/_doc/late', {subject: 'late', code: 'LATE-CODE-1', team: 'east', n: 300})).status, 201);
     assert.deepEqual((await send(tokens.view, 'GET', '/tickets/_source/late')).body, {subject: 'late', n: 300});
@@ -309,11 +327,44 @@ try {
       assert.equal(reply.status, 403, `masked ${path} ${JSON.stringify(body)} returned ${reply.status}`);
       assert.equal(reply.text, '');
     }
-    for (const [method, path] of [['GET', '/tickets/_doc/w0'], ['GET', '/tickets/_source/w0'], ['GET', '/tickets/_mapping'], ['GET', '/other/_search']]) {
+    // By ID it gets the listed fields of its own documents.
+    const masked = {subject: 'printer offline walrus 0', n: 0, owner: {name: 'ann0'}};
+    assert.deepEqual((await send(bearer, 'GET', '/tickets/_doc/w0')).body, {_index: 'tickets', _id: 'w0', found: true, _source: masked});
+    assert.deepEqual((await send(bearer, 'GET', '/tickets/_source/w0')).body, masked);
+    assert.deepEqual((await send(bearer, 'POST', '/tickets/_mget', {ids: ['e0', 'w0', 'w0']}, {}, true)).body.docs.map(row => row._source ?? row.found), [false, masked, masked]);
+    assert.deepEqual([(await send(bearer, 'GET', '/tickets/_doc/e0', undefined, {}, true)).status, (await send(bearer, 'GET', '/tickets/_source/x0')).status], [404, 404]);
+    for (const [method, path] of [['HEAD', '/tickets/_doc/w0'], ['HEAD', '/tickets/_source/w0'], ['GET', '/tickets/_mapping'], ['GET', '/other/_search']]) {
       assert.equal((await send(bearer, method, path)).status, 403);
     }
   }
+  // A document that changes teams is never shown with the other team's text.
+  {
+    let writing = true, shown = 0;
+    const move = async () => {
+      for (let n = 0; n < 60; n++) {
+        const team = n % 2 ? 'east' : 'west';
+        assert.ok((await send(tokens.admin, 'PUT', '/tickets/_doc/moving', {team, subject: `moving ${team}`, n: 400})).status < 300);
+      }
+      writing = false;
+    };
+    const read = async team => {
+      while (writing) {
+        for (const path of ['/tickets/_doc/moving', '/tickets/_source/moving']) {
+          const reply = await send(tokens[team], 'GET', path);
+          assert.ok([200, 404].includes(reply.status), reply.text);
+          if (reply.status === 200) {
+            assert.equal((reply.body._source ?? reply.body).subject, `moving ${team}`);
+            shown++;
+          }
+        }
+      }
+    };
+    await Promise.all([move(), read('west'), read('east')]);
+    assert.ok(shown > 0);
+    assert.equal((await send(tokens.admin, 'DELETE', '/tickets/_doc/moving')).status, 200);
+  }
   // A grant on an unmapped field fails closed.
+  for (const id of ['w0', 'e0', 'absent']) assert.ok([400, 404].includes((await send(tokens.unmapped, 'GET', `/tickets/_doc/${id}`, undefined, {}, true)).status), id);
   const unmapped = await send(tokens.unmapped, 'POST', '/tickets/_search', {});
   assert.ok(unmapped.status === 400 || (unmapped.status === 200 && unmapped.body.hits.hits.length === 0), unmapped.text);
   const counted = await send(tokens.unmapped, 'GET', '/tickets/_count');

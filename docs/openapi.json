@@ -973,7 +973,7 @@
         "summary": "Fetch the original document",
         "x-required-grant": "read:{index}",
         "x-projected-grant": "source:{index}:{id}:FIELDS",
-        "description": "Full source requires read:{index} when authenticated. On main the CLI also accepts a single source grant for this exact physical index and document. It returns only the named scalar fields. Missing or non-scalar selections return 403.",
+        "description": "Full source requires read:{index} when authenticated. On main the CLI also accepts a single source grant for this exact physical index and document. It returns only the named scalar fields. Missing or non-scalar selections return 403. On main a token with the single grant filter:{index}:FIELD:VALUE, or view:{index} with a field list, may call this operation without URL parameters. It gets no version or revision. A document outside a filter grant is reported as missing.",
         "responses": {
           "200": {
             "description": "Success",
@@ -1011,7 +1011,8 @@
           {
             "$ref": "#/components/parameters/AcceptEncoding"
           }
-        ]
+        ],
+        "x-filtered-grant": "filter:{index}:FIELD:VALUE"
       },
       "head": {
         "operationId": "sourceExists",
@@ -1056,7 +1057,7 @@
         "operationId": "getDocument",
         "summary": "Fetch a document with its ID",
         "x-required-grant": "read:{index}",
-        "description": "Required grant when authentication is enabled: read:{index}. On main, use the optional _seq_no and _primary_term together for a conditional write. Legacy documents may have no revision until replaced.",
+        "description": "Required grant when authentication is enabled: read:{index}. On main, use the optional _seq_no and _primary_term together for a conditional write. Legacy documents may have no revision until replaced. On main a token with the single grant filter:{index}:FIELD:VALUE, or view:{index} with a field list, may call this operation without URL parameters. It gets no version or revision. A document outside a filter grant is reported as missing.",
         "responses": {
           "200": {
             "description": "Success",
@@ -1108,7 +1109,8 @@
           {
             "$ref": "#/components/parameters/AcceptEncoding"
           }
-        ]
+        ],
+        "x-filtered-grant": "filter:{index}:FIELD:VALUE"
       },
       "head": {
         "operationId": "documentExists",
@@ -2128,7 +2130,7 @@
         "operationId": "getMultiGet",
         "summary": "Fetch documents in input order",
         "x-required-grant": "read:{index}",
-        "description": "Maximum 16 MiB response. Prefer POST for clients that cannot send GET bodies. Required grant when authentication is enabled: read:{index}.",
+        "description": "Maximum 16 MiB response. Prefer POST for clients that cannot send GET bodies. Required grant when authentication is enabled: read:{index}. On main a token with the single grant filter:{index}:FIELD:VALUE, or view:{index} with a field list, may call this operation without URL parameters. It gets no version or revision. A document outside a filter grant is reported as missing.",
         "responses": {
           "200": {
             "description": "Success",
@@ -2194,13 +2196,14 @@
           {
             "$ref": "#/components/parameters/AcceptEncoding"
           }
-        ]
+        ],
+        "x-filtered-grant": "filter:{index}:FIELD:VALUE"
       },
       "post": {
         "operationId": "postMultiGet",
         "summary": "Fetch documents in input order",
         "x-required-grant": "read:{index}",
-        "description": "Maximum 16 MiB response.  Required grant when authentication is enabled: read:{index}.",
+        "description": "Maximum 16 MiB response.  Required grant when authentication is enabled: read:{index}. On main a token with the single grant filter:{index}:FIELD:VALUE, or view:{index} with a field list, may call this operation without URL parameters. It gets no version or revision. A document outside a filter grant is reported as missing.",
         "responses": {
           "200": {
             "description": "Success",
@@ -2266,7 +2269,8 @@
           {
             "$ref": "#/components/parameters/AcceptEncoding"
           }
-        ]
+        ],
+        "x-filtered-grant": "filter:{index}:FIELD:VALUE"
       }
     },
     "/{index}/_search": {

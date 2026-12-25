@@ -22,8 +22,8 @@ Every index of a server is one started primary shard without replicas. These adm
 
 `GET /_cluster/health/{index}` counts the readers behind one name and `GET /_cluster/health` those of the whole server. `active_primary_shards` and `active_shards` are equal, and no shard moves or waits. A reader that cannot be used fails the request instead of giving another colour.
 
-`wait_for_status=green` or `yellow` and `timeout` are accepted because the answer is always there at once. Other wait options return 400. The route says nothing about disks, [replication](replication.md) or the majority of a [write group](cluster.md). OpenSearch waits for a missing index until the timeout. RustSearch returns 404.
+`wait_for_status=green` or `yellow` and `timeout` are accepted because the answer is always there at once. Other wait options return 400. The route says nothing about disks, [replication](replication.md) or the majority of a [write group](cluster.md). For a missing index OpenSearch waits until the timeout and answers 408 with status `red`. RustSearch returns 404 at once.
 
 ## Evidence
 
-`server/tests/layout.rs` compares the segment table with the segment inventory, checks both tables with names, aliases and selected columns, the health counts and the refusals. `node benchmarks/cat-shards.mjs RUST_PORT [OPENSEARCH_PORT]` checks the same rows after five writes and a deletion. The expected fields follow recorded answers of OpenSearch 3.9.0. The probe itself has so far run on main only.
+`server/tests/layout.rs` compares the segment table with the segment inventory, checks both tables with names, aliases and selected columns, the health counts and the refusals. `node benchmarks/cat-shards.mjs RUST_PORT [OPENSEARCH_PORT]` checks the same rows after five writes and a deletion. It passed on main and on OpenSearch 3.9.0.

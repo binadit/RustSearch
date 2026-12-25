@@ -243,10 +243,17 @@ async fn a_claim_binds_a_filter_to_the_person_behind_the_token() {
                 .0,
             403
         );
-        assert_eq!(
-            status(&api, "GET", &format!("/tickets/_doc/{n}"), &own).await,
-            403
-        );
+        // By ID the same claim decides, also for a value that looks like JSON.
+        for id in 0..people.len() {
+            let expected = if id == n { 200 } else { 404 };
+            for path in [
+                format!("/tickets/_doc/{id}"),
+                format!("/tickets/_source/{id}"),
+            ] {
+                assert_eq!(status(&api, "GET", &path, &own).await, expected, "{path}");
+                assert_eq!(status(&api, "GET", &path, &tenant).await, expected);
+            }
+        }
     }
     let nobody = token(json!(["own"]), "sub", json!("nobody"));
     assert!(ids(&search(&api, &nobody, "{}").await.1).is_empty());

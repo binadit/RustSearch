@@ -17,6 +17,7 @@ for (const port of ports) {
     });
     return {status: response.status, data: await response.json()};
   }
+  const reference = (await send('GET', '/')).data.version.distribution === 'opensearch';
   const created = await send('PUT', '/' + name, {settings: {number_of_shards: 1, number_of_replicas: 0}, mappings: {properties: {n: {type: 'long'}}}});
   assert.equal(created.status, 200, JSON.stringify(created));
   try {
@@ -31,7 +32,9 @@ for (const port of ports) {
     const expected = {status: 200, data: {_shards: {total: 1, successful: 1, failed: 0}}};
     assert.deepEqual(await send('POST', `/${name}/_forcemerge?max_num_segments=1`), expected);
     await send('POST', `/${name}/_refresh`);
-    assert.deepEqual(await rows(), [[5, 0]], port);
+    // OpenSearch keeps recent deletions in the segment for copies that have
+    // to catch up: here the removed row and the deletion itself.
+    assert.deepEqual(await rows(), [[5, reference ? 2 : 0]], port);
     assert.deepEqual(await send('GET', `/${name}/_doc/3`), before);
     assert.equal((await send('GET', `/${name}/_count`)).data.count, 5);
     assert.deepEqual(await send('POST', `/${name}/_forcemerge`), expected);

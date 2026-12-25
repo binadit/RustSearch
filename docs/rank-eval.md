@@ -27,9 +27,9 @@ RustSearch is designed as an alternative to OpenSearch for local full-text searc
 
 ## Limits
 
-- One index, or an alias with one index behind it. `_index` in a rating is the name of the physical index. Another name returns 400, because it could never match.
+- One index, or an alias with one index behind it. `_index` in a rating is the name of the physical index. Another name returns 400, because it could never match. OpenSearch accepts it and scores the document as unrated.
 - 1 to 32 requests, each with one `query` and at most 1000 ratings from 0 through 100. A document is rated once per request. The body is limited to 1 MiB.
-- Any invalid query fails the whole request with 400. OpenSearch reports it under `failures` and scores the rest. `failures` is always empty here.
+- A failure fails the whole request: 400 for a query that does not fit the index and 404 for a missing index. OpenSearch answers 200 with the error under `failures`, and with the score `NaN` when nothing is left. `failures` is always empty here.
 - `expected_reciprocal_rank`, search templates, several indexes and other search options return 400.
 - Filter and view grants cannot use this route.
 
@@ -37,4 +37,4 @@ A few rated queries say little about all others. Keep the ratings fixed while yo
 
 ## Evidence
 
-Unit tests compare each metric with values computed by hand. `server/tests/rank_eval.rs` checks aliases, the response and 18 refusals. `node benchmarks/rank-eval.mjs RUST_PORT [OPENSEARCH_PORT]` computes 44 scores itself from the order of an ordinary search and compares them with the answers for eleven metric settings. It has so far run on main only.
+Unit tests compare each metric with values computed by hand. `server/tests/rank_eval.rs` checks aliases, the response and 18 refusals. `node benchmarks/rank-eval.mjs RUST_PORT [OPENSEARCH_PORT]` computes 44 scores itself from the order of an ordinary search and compares them with the answers for eleven metric settings. It passed on main and on OpenSearch 3.9.0.

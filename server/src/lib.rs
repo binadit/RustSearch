@@ -7,6 +7,8 @@ mod cat;
 #[cfg(unix)]
 mod cluster;
 mod compression;
+mod condition;
+pub use condition::{Conditioned, DocumentCondition};
 pub mod consensus;
 mod dashboard;
 mod deadline;
@@ -1146,6 +1148,7 @@ type RequestGrants = (
     Option<axum::Extension<ScopedGrant>>,
     Option<axum::Extension<PitOwner>>,
     Option<axum::Extension<SourceGrant>>,
+    Option<axum::Extension<DocumentCondition>>,
 );
 
 async fn handle(
@@ -1153,7 +1156,7 @@ async fn handle(
     Path(path): Path<HashMap<String, String>>,
     (method, uri): (Method, axum::http::Uri),
     Query(options): Query<Vec<(String, String)>>,
-    (scoped, owner, source_grant): RequestGrants,
+    (scoped, owner, source_grant, condition): RequestGrants,
     headers: axum::http::HeaderMap,
     bytes: Bytes,
 ) -> Result<Response> {
@@ -1634,6 +1637,14 @@ async fn handle(
         } else {
             indices.get(name).ok_or_else(missing)?
         };
+        // Before every other action, so that none can answer without it.
+        if let Some(axum::Extension(condition)) = condition {
+            if !matches!(method, Method::GET | Method::POST) {
+                return Ok(StatusCode::FORBIDDEN.into_response());
+            }
+            let active = entry.read()?;
+            return condition.read(&active.index, name, action, &path, &bytes, cancelled);
+        }
         if action == "_refresh" {
             refresh::reload(entry, cancelled)?;
             return Ok(Json(json!({"_shards":shards()})).into_response());

@@ -129,7 +129,7 @@ try {
   await act('reader', 'PUT', '/items/_doc/denied-id', {n: 3}, 403, {...reader, index: 'items', action: '_doc'});
   await act('reader', 'GET', '/_cat/indices?format=json&privateparam=1', undefined, 403, {...reader, index: null, action: '_cat'});
   await act('west', 'POST', '/items/_count', {query: {match: {note: 'walrus'}}}, 200, {...west, index: 'items', action: '_count'});
-  await act('west', 'GET', '/items/_doc/east-1', undefined, 403, {...west, index: 'items', action: '_doc'});
+  await act('west', 'GET', '/items/_doc/east-1', undefined, 404, {...west, index: 'items', action: '_doc'});
   await act('unknown', 'GET', '/items/_count', undefined, 401, {...nobody, index: 'items', action: '_count'});
   await act(null, 'GET', '/items/_search', undefined, 401, {...nobody, index: 'items', action: '_search'});
   await act('admin', 'GET', '/_rustsearch/replication', undefined, 200, {...ops, index: null, action: '_rustsearch'});

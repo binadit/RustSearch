@@ -100,7 +100,11 @@ for (const port of ports) {
       {...body, requests: [{...requests[0], ratings: [...requests[0].ratings, ...rate({1: 2})]}]}]) {
       assert.equal((await send('POST', `/${name}/_rank_eval`, wrong)).status, 400, JSON.stringify(wrong));
     }
-    assert.equal((await send('POST', `/absent-${name}/_rank_eval`, body)).status, 404);
+    // OpenSearch reports a missing index inside a successful answer.
+    const absent = await send('POST', `/absent-${name}/_rank_eval`, body);
+    const reference = (await send('GET', '/')).data.version.distribution === 'opensearch';
+    assert.deepEqual(reference ? [absent.status, absent.data.failures.red.error.type] : [absent.status, absent.data.error.type],
+      [reference ? 200 : 404, 'index_not_found_exception']);
   } finally {
     assert.equal((await send('DELETE', '/' + name)).status, 200);
   }

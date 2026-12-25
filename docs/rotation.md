@@ -148,12 +148,17 @@ query can narrow the result and can never widen it.
   `value_count`, a `cardinality` below `terms` and a `filter` with one
   `term`, with the options in the API contract. Pipelines, `composite`,
   `nested` and every other kind return 403.
+- Documents can be read by ID with `GET /tickets/_doc/{id}`,
+  `GET /tickets/_source/{id}` and `/tickets/_mget` with `{"ids":[...]}`.
+  The server looks for the ID and the condition in one search. A document
+  outside the grant gets the same reply as one that does not exist.
+  Versions and revision numbers are left out, so this token cannot prepare
+  a conditional write. `HEAD` and URL parameters return 403.
 - Everything else returns an empty 403: suggestions,
   highlighting, collapse, vectors, prefix, wildcard, regexp and fuzzy
   queries, the `fuzziness` option, parent and nested queries, cursors,
-  pipelines, compressed request bodies, document reads by ID, multi-get,
-  multi-search, explain, mappings, statistics, analysis, writes, other
-  indexes and all global routes. These either read beyond the matching
+  pipelines, compressed request bodies, multi-search, explain, mappings,
+  statistics, analysis, writes, other indexes and all global routes. These either read beyond the matching
   documents or depend on terms in documents the token cannot see.
 - Hits carry a null `_score` and `max_score`. A relevance score depends
   on how often a term occurs in the whole index.
@@ -169,11 +174,15 @@ Run `node benchmarks/filtered-search.mjs target/debug/rustsearch` for the
 isolation check. It starts one disposable loopback server with fresh
 tokens for two teams. Each team asks in 12 ways, including queries that
 name the other team, and gets only its own documents and counts. Words,
-codes and IDs of other documents never match. 45 other requests are
+codes and IDs of other documents never match. 48 other requests are
 refused. No response to a filtered token contains another team's text,
 and identical requests from both teams return different results. Six
 deliberate defects in the grant each make the check fail. Counts, sums and
-distinct counts of both teams are compared as well.
+distinct counts of both teams are compared as well. Each team also asks for
+all 14 documents and a missing one by ID, and reads one document while it
+moves between the teams. Of eight deliberate defects in these reads seven
+make the check fail. The eighth, taking the source from a second read, leaves
+a gap too short for this check to hit. The single search avoids it.
 
 Limits that remain:
 
@@ -244,7 +253,7 @@ The token can also read documents whose ID it knows, with `GET /tickets/_doc/{id
 - Only the listed parts of the source come back. A document without any of them has an empty source.
 - `_version`, `_seq_no` and `_primary_term` are left out. They would tell when a hidden field changed. Such a token cannot prepare a conditional write.
 - URL parameters are refused, and so is `HEAD`: the length of the reply would tell the length of hidden fields.
-- A filter grant still has no reads by ID. It can search with a `term` query on `_id`, which keeps its condition.
+- A filter grant has the same reads by ID, for its own documents only.
 
 What a list does not hide:
 

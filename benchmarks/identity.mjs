@@ -97,7 +97,8 @@ for (const [person, id] of [['ann', '1'], ['bob', '2']]) {
   const mine = await call(own, 'POST', '/tickets/_search', {query: {bool: {should: [{match_all: {}}, {term: {owner: 'bob@example.test'}}]}}});
   assert.deepEqual([mine.status, mine.data.hits.hits.map(hit => hit._id)], [200, [id]]);
   assert.equal((await call(own, 'POST', '/tickets/_count', {query: {match: {subject: 'printer'}}})).data.count, 1);
-  assert.equal((await call(own, 'GET', '/tickets/_doc/' + id)).status, 403);
+  assert.deepEqual([(await call(own, 'GET', '/tickets/_doc/' + id)).data._source.owner, (await call(own, 'GET', '/tickets/_doc/' + (3 - id))).status],
+    [person + '@example.test', 404]);
   // Joined with another group the grant is ambiguous and refused.
   const joined = token(['own-tickets', 'ticket-readers'], {claims: {email: person + '@example.test'}});
   assert.equal((await call(joined, 'POST', '/tickets/_search', {})).status, 403);
