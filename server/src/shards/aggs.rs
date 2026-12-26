@@ -101,7 +101,7 @@ fn named(aggs: &Value) -> Result<&Map<String, Value>, Fault> {
 
 fn one(name: &str, agg: &Value, remaining: &mut usize) -> Result<(Value, Kind), Fault> {
     let unsupported = Fault::Refused(
-        "the router merges terms, range, histogram, date_histogram, composite, nested, filter, filters, missing, min, max, sum, avg, stats, value_count and cardinality aggregations",
+        "the router merges terms, range, date_range, histogram, date_histogram, composite, nested, filter, filters, missing, min, max, sum, avg, stats, value_count and cardinality aggregations",
     );
     let spec = agg.as_object().ok_or(Fault::Refused(
         "expected one aggregation type with its options",
@@ -135,8 +135,11 @@ fn one(name: &str, agg: &Value, remaining: &mut usize) -> Result<(Value, Kind), 
             GroupBy::Terms { .. } => {
                 json!({"terms": {"field": group.field, "size": TERMS, "order": {"_count": "desc"}}})
             }
-            GroupBy::Ranges(_) => json!({"range": spec["range"]}),
-            GroupBy::Filter(_) | GroupBy::Missing | GroupBy::Filters(_) => {
+            GroupBy::Ranges(_)
+            | GroupBy::DateRanges(_)
+            | GroupBy::Filter(_)
+            | GroupBy::Missing
+            | GroupBy::Filters(_) => {
                 let mut part = spec.clone();
                 part.remove("aggs");
                 part.remove("aggregations");
@@ -333,7 +336,7 @@ fn groups(group: &GroupAggregation, parts: &[&Value]) -> Result<Value, Fault> {
         _ => {}
     }
     let mut found = Vec::<Vec<Value>>::new();
-    if let GroupBy::Ranges(ranges) = &group.by {
+    if let GroupBy::Ranges(ranges) | GroupBy::DateRanges(ranges) = &group.by {
         // Every shard returns all ranges in the same order.
         found.resize_with(ranges.len(), Vec::new);
         for part in parts {

@@ -628,6 +628,7 @@ try {
     families: {cardinality: {field: 'family'}}, numbers: {cardinality: {field: 'n'}},
     perKind: {terms: {field: 'kind', order: {models: 'desc'}}, aggs: {models: {cardinality: {field: 'family'}}, mean: {avg: {field: 'price'}}}},
     monthly: {date_histogram: {field: 'at', calendar_interval: 'month'}, aggs: {models: {cardinality: {field: 'family'}}}},
+    halves: {date_range: {field: 'at', ranges: [{to: '2026-03-01'}, {from: '2026-03-01', to: '2026-05-01'}, {key: 'late', from: '2026-05-01'}]}, aggs: {models: {cardinality: {field: 'family'}}, total: {sum: {field: 'n'}}}},
     lone: {terms: {field: 'kind'}, aggs: {numbers: {cardinality: {field: 'n'}}}},
     without: {missing: {field: 'price'}, aggs: {models: {cardinality: {field: 'family'}}}},
     split: {filters: {filters: {cheap: {range: {price: {lt: 10}}}, notA: {bool: {must_not: [{term: {kind: 'a'}}]}}}}, aggs: {total: {sum: {field: 'n'}}, models: {cardinality: {field: 'family'}}}},

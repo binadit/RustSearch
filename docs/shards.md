@@ -70,7 +70,7 @@ Request bodies are limited to 8 MiB. A request with `Content-Encoding` is refuse
 
 ## Merged aggregations
 
-The router merges `terms`, `range`, `histogram`, `date_histogram`, `min`, `max`, `sum`, `avg`, `stats`, `value_count` and `cardinality`, and `filter`, `filters`, `missing`, `terms`, `range` and histograms with these metrics as children. The answer is the one a single index gives, not an estimate:
+The router merges `terms`, `range`, `date_range`, `histogram`, `date_histogram`, `min`, `max`, `sum`, `avg`, `stats`, `value_count` and `cardinality`, and `filter`, `filters`, `missing`, `terms`, `range`, `date_range` and histograms with these metrics as children. The answer is the one a single index gives, not an estimate:
 
 - For `terms` the router asks every shard for up to 10000 buckets, adds the counts and then applies `size`. A shard with more than 10000 different terms makes the request fail with 400. Narrow the query instead.
 - [Metrics per group](bucket-metrics.md) are added per key before the router applies `order` and `size`, so a group that is small on every shard is not lost. Upgrade members before routers.

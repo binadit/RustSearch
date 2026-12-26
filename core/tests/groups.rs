@@ -121,3 +121,36 @@ fn all_filters_and_listed_values_of_a_request_share_one_limit() {
     let refused = index.search(&request).unwrap_err().to_string();
     assert!(refused.contains("narrow the query"), "{refused}");
 }
+
+#[test]
+fn bounds_of_a_period_are_whole_milliseconds_of_a_storable_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = index(dir.path());
+    index
+        .put("a", json!({"at": "1970-01-01T00:00:00Z"}))
+        .unwrap();
+    let search = |from, to| {
+        let range = NumberRange {
+            key: "x".into(),
+            from,
+            to,
+        };
+        let group = GroupAggregation {
+            field: "at".into(),
+            by: GroupBy::DateRanges(vec![range]),
+            metrics: Default::default(),
+        };
+        index.search(&Search {
+            groups: [("g".to_owned(), group)].into(),
+            ..Default::default()
+        })
+    };
+    let found = search(Some(0.0), Some(1.0)).unwrap().metrics["g"]["buckets"][0].clone();
+    assert_eq!(found["doc_count"], 1);
+    assert_eq!(found["to_as_string"], "1970-01-01T00:00:00.001Z");
+    assert!(search(Some(0.5), None).is_err());
+    assert!(search(None, Some(1e300)).is_err());
+    let first = json!("1677-09-21T00:12:44Z");
+    let period = NumberRange::period(None, Some(&first), None).unwrap();
+    assert!(search(period.from, None).is_ok());
+}

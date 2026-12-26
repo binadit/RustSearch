@@ -48,6 +48,22 @@ matching documents, not only the returned page.
 - Without `key` the name is built from the bounds, such as `*-5000.0`.
 - A document counts once per range, also with several values inside it.
 
+## date_range
+
+```json
+{"periods": {"date_range": {"field": "sold_at", "ranges": [
+  {"to": "2026-04-01"}, {"key": "spring", "from": "2026-04-01", "to": "2026-07-01"}
+]}}}
+```
+
+- The same rules as `range`, on a date field. A bound is a date, which means
+  midnight UTC, or an RFC 3339 time with an offset, in whole milliseconds.
+- Each bucket shows its bounds as `from` and `to` in milliseconds since 1970
+  and as `from_as_string` and `to_as_string` in UTC. Without `key` the name is
+  built from those, such as `*-2026-04-01T00:00:00.000Z`.
+- No calculations such as `now-1d`, no `format`, `time_zone` or `missing`.
+  Compute a relative date in the client.
+
 ## histogram and date_histogram
 
 ```json
@@ -86,10 +102,11 @@ not an estimate.
   buckets. Several `terms` that each have one `cardinality` child and no order
   must count the same keyword field. An `order` lifts that.
 - No buckets inside buckets, `min_doc_count`, a `missing` option, `include`,
-  `exclude`, `keyed` or `date_range`.
+  `exclude` or `keyed`.
 - A token with a [filter or view grant](rotation.md) can use metrics under
   `terms` and
-  histograms on fields that it may see. `order` and `range` return 403.
+  histograms on fields that it may see. `order`, `range` and
+  `date_range` return 403.
 - A [shard router](shards.md#merged-aggregations) gives the same answers,
   except that it refuses an average of longs whose sum exceeds 64 bits.
 
@@ -99,8 +116,8 @@ In the library, set `Search.groups` to a map of names to `GroupAggregation`.
 
 `node benchmarks/bucket-metrics.mjs PORT [OPENSEARCH_PORT]` loads 700
 generated rows with missing, repeated and multiple values in seven requests.
-147 aggregations over all rows, a selection and no rows must equal the buckets
-that the script computes from the rows itself. 43 requests are refused.
-`node benchmarks/shards.mjs BINARY` compares seventeen of these aggregations per
+153 aggregations over all rows, a selection and no rows must equal the buckets
+that the script computes from the rows itself. 51 requests are refused.
+`node benchmarks/shards.mjs BINARY` compares eighteen of these aggregations per
 query with one unsharded server. The comparison with a running OpenSearch has
 not been run yet.

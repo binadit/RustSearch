@@ -22546,6 +22546,9 @@
             "$ref": "#/components/schemas/RangeAggregation"
           },
           {
+            "$ref": "#/components/schemas/DateRangeAggregation"
+          },
+          {
             "$ref": "#/components/schemas/MetricAggregation"
           },
           {
@@ -31926,6 +31929,14 @@
                 },
                 "to": {
                   "type": "number"
+                },
+                "from_as_string": {
+                  "type": "string",
+                  "description": "Only for date_range."
+                },
+                "to_as_string": {
+                  "type": "string",
+                  "description": "Only for date_range."
                 }
               },
               "additionalProperties": {
@@ -32118,6 +32129,118 @@
         "required": [
           "buckets"
         ]
+      },
+      "DateRangeAggregation": {
+        "type": "object",
+        "properties": {
+          "aggs": {
+            "type": "object",
+            "maxProperties": 16,
+            "propertyNames": {
+              "pattern": "\\S",
+              "not": {
+                "enum": [
+                  "key",
+                  "key_as_string",
+                  "doc_count",
+                  "from",
+                  "to",
+                  "from_as_string",
+                  "to_as_string"
+                ]
+              }
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricAggregation"
+            },
+            "description": "On main. At most 16 child metrics in all buckets of a request."
+          },
+          "aggregations": {
+            "type": "object",
+            "maxProperties": 16,
+            "propertyNames": {
+              "pattern": "\\S",
+              "not": {
+                "enum": [
+                  "key",
+                  "key_as_string",
+                  "doc_count",
+                  "from",
+                  "to",
+                  "from_as_string",
+                  "to_as_string"
+                ]
+              }
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricAggregation"
+            },
+            "description": "On main. At most 16 child metrics in all buckets of a request."
+          },
+          "date_range": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Mapped field path, up to 128 UTF-8 bytes and 16 dot-separated segments."
+              },
+              "ranges": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "from": {
+                      "type": "string",
+                      "description": "Included. A date or an RFC 3339 time in whole milliseconds."
+                    },
+                    "to": {
+                      "type": "string",
+                      "description": "Not included."
+                    }
+                  },
+                  "additionalProperties": false,
+                  "anyOf": [
+                    {
+                      "required": [
+                        "from"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "to"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "field",
+              "ranges"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "date_range"
+        ],
+        "not": {
+          "required": [
+            "aggs",
+            "aggregations"
+          ]
+        },
+        "description": "On main. Periods of a date field. They can overlap. A document counts once per period. See docs/bucket-metrics.md."
       }
     }
   }

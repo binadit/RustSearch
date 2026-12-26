@@ -192,6 +192,7 @@ try {
   // An index remembers 32768 deletions for a minute. A sweep that needs
   // more room stops with 429 between two batches and can be repeated.
   let remaining = 35000, busy = 0;
+  const begun = Date.now();
   for (let round = 0; round < 4; round++) {
     const reply = await send(server, admin, 'POST', sweep + '?max_docs=10000', all);
     const count = (await send(server, admin, 'GET', '/many/_count')).body.count;
@@ -200,9 +201,10 @@ try {
       assert.equal(count, remaining - reply.body.deleted);
     } else {
       assert.deepEqual([reply.status, reply.body.error.type], [429, 'busy'], reply.text);
-      // Whole batches only, and never more than the history holds.
+      // Whole batches only, and never more than the history holds. After a
+      // minute on a slow machine the first deletions have made room again.
       assert.equal((remaining - count) % 1000, 0);
-      assert.ok(35000 - count <= 32768);
+      if (Date.now() - begun < 60000) assert.ok(35000 - count <= 32768);
       busy++;
     }
     remaining = count;

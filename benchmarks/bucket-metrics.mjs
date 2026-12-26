@@ -61,6 +61,19 @@ function ranges(docs, field, wanted, metrics) {
     return {key, ...bounds, doc_count: own.length, ...measure(own, metrics)};
   })};
 }
+// Periods of one date field, whose keys and bounds are shown in UTC.
+function periods(docs, field, wanted, metrics) {
+  const time = value => value === undefined ? undefined : Date.parse(value);
+  const shown = value => value === undefined ? '*' : new Date(value).toISOString();
+  const numbers = wanted.map(({key, from, to}) => ({
+    key: key ?? `${shown(from)}-${shown(to)}`,
+    ...(from === undefined ? {} : {from: time(from)}), ...(to === undefined ? {} : {to: time(to)})
+  }));
+  const times = docs.map(row => ({...row, [field]: list(row[field]).map(time)}));
+  return {buckets: ranges(times, field, numbers, metrics).buckets.map(row => ({
+    ...row, ...(row.from === undefined ? {} : {from_as_string: shown(row.from)}), ...(row.to === undefined ? {} : {to_as_string: shown(row.to)})
+  }))};
+}
 // Steps from the first to the last, also the empty ones between them.
 function steps(docs, field, bin, bucket, least, metrics) {
   const bins = docs.map(row => list(row[field]).map(bin)), all = bins.flat();
@@ -124,6 +137,9 @@ async function check(port, own) {
       await expect(query, {range: {field: 'price', ranges: bands}, aggs: metrics}, ranges(docs, 'price', bands, metrics));
       const stars = [{to: 2.5}, {from: 2.5, to: 7.25}, {from: 7.25}];
       await expect(query, {range: {field: 'rating', ranges: stars}, aggs: {mean: metrics.mean}}, ranges(docs, 'rating', stars, {mean: metrics.mean}));
+      const quarters = [{from: '2026-04-01', to: '2026-07-01'}, {to: '2026-04-01'}, {key: 'late', from: '2026-07-01T02:00:00+02:00'}, {from: '2026-02-01T00:00:00.500Z', to: '2026-05-01'}, {from: '1900-01-01', to: '1900-01-01'}];
+      await expect(query, {date_range: {field: 'at', ranges: quarters}}, periods(docs, 'at', quarters, {}));
+      await expect(query, {date_range: {field: 'at', ranges: quarters}, aggs: metrics}, periods(docs, 'at', quarters, metrics));
       const models = {amounts: metrics.amounts};
       await expect(query, {terms: {field: 'brand'}, aggs: models}, terms(docs, 'brand', models));
       for (const field of ['brand', 'price']) await expect(query, {cardinality: {field}}, {value: new Set(docs.flatMap(row => list(row[field]))).size});
@@ -158,9 +174,10 @@ async function check(port, own) {
       a: {terms: {field: 'brand', order: {mean: 'desc'}, size: 2}, aggs: {mean: metrics.mean}},
       b: {range: {field: 'price', ranges: [{to: 5}]}, aggs: {all: metrics.all}},
       c: {date_histogram: {field: 'at', calendar_interval: 'month'}, aggs: {total: metrics.total}},
+      h: {date_range: {field: 'at', ranges: [{to: '2026-04-01'}]}},
       d: {missing: {field: 'brand'}}, e: {filters: {filters: {one: {match_all: {}}}}}, f: {filter: {match_all: {}}}, g: metrics.amounts
     }});
-    assert.deepEqual(Object.keys(typed.body.aggregations).sort(), ['cardinality#g', 'date_histogram#c', 'filter#f', 'filters#e', 'missing#d', 'range#b', 'sterms#a']);
+    assert.deepEqual(Object.keys(typed.body.aggregations).sort(), ['cardinality#g', 'date_histogram#c', 'date_range#h', 'filter#f', 'filters#e', 'missing#d', 'range#b', 'sterms#a']);
     assert.deepEqual(typed.body.aggregations['sterms#a'].buckets.map(row => row['avg#mean'].value),
       terms(rows, 'brand', {mean: metrics.mean}, {mean: 'desc'}, 2).buckets.map(row => row.mean.value));
     assert.ok(typed.body.aggregations['range#b'].buckets[0]['stats#all'].count > 0);
@@ -204,6 +221,14 @@ async function check(port, own) {
       {terms: {field: 'brand'}, aggs: {deeper: {terms: {field: 'brand'}}}},
       {terms: {field: 'brand'}, aggs: {wrong: {avg: {field: 'brand'}}}},
       {terms: {field: 'brand'}, aggs: Object.fromEntries(Array.from({length: 17}, (_, n) => [`m${n}`, metrics.mean]))},
+      {date_range: {field: 'price', ranges: [{to: '2026-01-01'}]}},
+      {date_range: {field: 'at', ranges: [{to: 'now-1d'}]}},
+      {date_range: {field: 'at', ranges: [{to: 1767225600000}]}},
+      {date_range: {field: 'at', ranges: [{from: '2026-02-01', to: '2026-01-01'}]}},
+      {date_range: {field: 'at', ranges: [{to: '2026-01-01T00:00:00.0005Z'}]}},
+      {date_range: {field: 'at', ranges: [{to: '2026-01-01'}], format: 'yyyy'}},
+      {date_range: {field: 'at', ranges: [{to: '2026-01-01'}]}, aggs: {from_as_string: metrics.mean}},
+      {range: {field: 'at', ranges: [{to: 5}]}},
       {range: {field: 'price', ranges: []}},
       {range: {field: 'price', ranges: [{}]}},
       {range: {field: 'price', ranges: [{from: 5, to: 4}]}},

@@ -31,6 +31,8 @@ pub enum GroupBy {
     Terms { size: usize, order: BucketOrder },
     /// One bucket per range of a long or double field, also when empty.
     Ranges(Vec<NumberRange>),
+    /// The same on a date field, with bounds in whole milliseconds.
+    DateRanges(Vec<NumberRange>),
     /// The buckets of a numeric or date histogram.
     Histogram(MetricKind),
     /// The one bucket of documents that match, without a list around it.
@@ -55,12 +57,54 @@ impl NumberRange {
         self.from.is_none_or(|from| value >= from) && self.to.is_none_or(|to| value < to)
     }
 
+    /// A period between two dates, given as in a query.
+    pub fn period(key: Option<&str>, from: Option<&Value>, to: Option<&Value>) -> Result<Self> {
+        let bound = |value: Option<&Value>| -> Result<Option<i64>> {
+            let Some(value) = value else { return Ok(None) };
+            let nanos = crate::date(value).map(|at| at.into_timestamp_nanos());
+            match nanos {
+                Some(nanos) if nanos % 1_000_000 == 0 => Ok(Some(nanos / 1_000_000)),
+                _ => Err(Error::Invalid(
+                    "expected a date or RFC 3339 time in whole milliseconds".into(),
+                )),
+            }
+        };
+        let (from, to) = (bound(from)?, bound(to)?);
+        let shown = |bound: Option<i64>| bound.map_or(Ok("*".to_owned()), moment);
+        Ok(Self {
+            key: match key {
+                Some(key) => key.to_owned(),
+                None => format!("{}-{}", shown(from)?, shown(to)?),
+            },
+            // Milliseconds of every storable date are exact in a double.
+            from: from.map(|bound| bound as f64),
+            to: to.map(|bound| bound as f64),
+        })
+    }
+
+    fn contains_nanos(&self, value: i64) -> bool {
+        let value = i128::from(value);
+        let bound = |bound: f64| bound as i128 * 1_000_000;
+        self.from.is_none_or(|from| value >= bound(from))
+            && self.to.is_none_or(|to| value < bound(to))
+    }
+
     /// Without rounding the value, as a double holds no long beyond 2^53.
     fn contains_long(&self, value: i64) -> bool {
         let value = i128::from(value);
         self.from.is_none_or(|from| value >= from.ceil() as i128)
             && self.to.is_none_or(|to| value < to.ceil() as i128)
     }
+}
+
+fn moment(millis: i64) -> Result<String> {
+    use time::{OffsetDateTime, macros::format_description};
+    let shown =
+        format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z");
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000)
+        .ok()
+        .and_then(|at| at.format(&shown).ok())
+        .ok_or_else(|| Error::Invalid("date out of range".into()))
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -140,6 +184,8 @@ impl GroupAggregation {
                     name.as_str(),
                     "key" | "key_as_string" | "doc_count" | "from" | "to"
                 )
+                || matches!(self.by, GroupBy::DateRanges(_))
+                    && matches!(name.as_str(), "from_as_string" | "to_as_string")
                 || metric.kind.histogram()?.is_some()
             {
                 return Err(Error::Invalid(
@@ -176,21 +222,31 @@ impl GroupAggregation {
                 }
                 order.validate(&self.metrics)
             }
-            GroupBy::Ranges(ranges) => {
+            GroupBy::Ranges(ranges) | GroupBy::DateRanges(ranges) => {
+                let dates = matches!(self.by, GroupBy::DateRanges(_));
                 let valid = |range: &NumberRange| {
-                    let finite = |bound: Option<f64>| bound.is_none_or(f64::is_finite);
+                    // A date is stored in nanoseconds, in 64 bits.
+                    let limit = (i64::MAX / 1_000_000) as f64;
+                    let finite = |bound: Option<f64>| {
+                        bound.is_none_or(|bound| {
+                            bound.is_finite()
+                                && (!dates || (bound.fract() == 0.0 && bound.abs() <= limit))
+                        })
+                    };
                     (1..=128).contains(&range.key.len())
                         && (range.from.is_some() || range.to.is_some())
                         && finite(range.from)
                         && finite(range.to)
                         && !matches!((range.from, range.to), (Some(from), Some(to)) if from > to)
                 };
-                if !matches!(kind, FieldType::Long | FieldType::Double)
-                    || !(1..=MAX_RANGES).contains(&ranges.len())
-                    || !ranges.iter().all(valid)
-                {
+                let fits = match kind {
+                    FieldType::Long | FieldType::Double => !dates,
+                    FieldType::Date => dates,
+                    _ => false,
+                };
+                if !fits || !(1..=MAX_RANGES).contains(&ranges.len()) || !ranges.iter().all(valid) {
                     return Err(Error::Invalid(
-                        "range requires a long or double field and 1 to 64 ranges with from <= to"
+                        "range requires a long or double field, date_range a date field, and both 1 to 64 ranges with from <= to"
                             .into(),
                     ));
                 }
@@ -307,6 +363,14 @@ impl GroupAggregation {
                         record(doc, &|range| range.contains_long(value))?;
                     }
                 }
+            } else if kind == FieldType::Date {
+                let column = fast.date(&self.field)?;
+                for &doc in docs {
+                    for value in column.values_for_doc(doc.doc_id) {
+                        let nanos = value.into_timestamp_nanos();
+                        record(doc, &|range| range.contains_nanos(nanos))?;
+                    }
+                }
             } else {
                 let column = fast.f64(&self.field)?;
                 for &doc in docs {
@@ -316,22 +380,25 @@ impl GroupAggregation {
                 }
             }
         }
-        Ok(ranges
+        ranges
             .into_iter()
             .map(|(range, docs)| {
                 let mut row = json!({"key": range.key, "doc_count": docs.len()});
                 for (name, bound) in [("from", range.from), ("to", range.to)] {
                     if let Some(bound) = bound {
                         row[name] = json!(bound);
+                        if kind == FieldType::Date {
+                            row[format!("{name}_as_string")] = json!(moment(bound as i64)?);
+                        }
                     }
                 }
-                Bucket {
+                Ok(Bucket {
                     row,
                     count: docs.len(),
                     docs,
-                }
+                })
             })
-            .collect())
+            .collect()
     }
 
     fn histogram(
@@ -403,7 +470,7 @@ impl Index {
                     self.matching(name, filter, searcher, addresses, remaining, cancel)
                 })
                 .collect::<Result<_>>()?,
-            GroupBy::Ranges(ranges) => {
+            GroupBy::Ranges(ranges) | GroupBy::DateRanges(ranges) => {
                 let kind = self.field(&group.field)?.1;
                 group.ranges(ranges, kind, searcher, addresses, remaining, cancel)?
             }

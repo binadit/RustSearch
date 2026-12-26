@@ -861,16 +861,23 @@ pub(super) fn group(
     remaining: &mut usize,
 ) -> Result<Option<rustsearch_core::GroupAggregation>> {
     use rustsearch_core::{GroupAggregation, GroupBy};
-    if agg.get("range").is_some() {
-        let spec = object(agg, &["range", "aggs", "aggregations"])?;
-        object(&agg["range"], &["field", "ranges"])?;
-        let ranges = agg["range"]["ranges"]
+    for kind in ["range", "date_range"] {
+        let Some(options) = agg.get(kind) else {
+            continue;
+        };
+        let spec = object(agg, &[kind, "aggs", "aggregations"])?;
+        object(options, &["field", "ranges"])?;
+        let ranges = options["ranges"]
             .as_array()
             .filter(|ranges| (1..=64).contains(&ranges.len()))
             .ok_or_else(|| invalid("expected 1 to 64 ranges"))?;
         return Ok(Some(GroupAggregation {
-            field: string(&agg["range"]["field"])?.to_owned(),
-            by: GroupBy::Ranges(ranges.iter().map(range).collect::<Result<_>>()?),
+            field: string(&options["field"])?.to_owned(),
+            by: if kind == "range" {
+                GroupBy::Ranges(ranges.iter().map(range).collect::<Result<_>>()?)
+            } else {
+                GroupBy::DateRanges(ranges.iter().map(period).collect::<Result<_>>()?)
+            },
             metrics: child_metrics(aggregations(spec)?, remaining)?,
         }));
     }
@@ -988,6 +995,16 @@ fn range(item: &Value) -> Result<rustsearch_core::NumberRange> {
         from,
         to,
     })
+}
+
+fn period(item: &Value) -> Result<rustsearch_core::NumberRange> {
+    let options = object(item, &["key", "from", "to"])?;
+    let key = options.get("key").map(string).transpose()?;
+    let period = rustsearch_core::NumberRange::period(key, options.get("from"), options.get("to"))?;
+    if period.from.is_none() && period.to.is_none() {
+        return Err(invalid("a range requires from or to"));
+    }
+    Ok(period)
 }
 
 fn bucket_order(
@@ -1447,6 +1464,7 @@ pub fn type_keys(
                 match group.by {
                     GroupBy::Terms { .. } => "sterms#",
                     GroupBy::Ranges(_) => "range#",
+                    GroupBy::DateRanges(_) => "date_range#",
                     GroupBy::Histogram(kind) => type_prefix(kind),
                     GroupBy::Missing => "missing#",
                     GroupBy::Filter(_) => "filter#",
