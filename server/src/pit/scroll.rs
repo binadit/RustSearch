@@ -18,13 +18,15 @@ impl Scroll {
 }
 
 pub(super) fn routes() -> Router<Arc<Catalog>> {
-    Router::new().route(
-        "/_search/scroll",
+    let methods = || {
         get(handle)
             .post(handle)
             .delete(handle)
-            .layer(DefaultBodyLimit::max(1024)),
-    )
+            .layer(DefaultBodyLimit::max(1024))
+    };
+    Router::new()
+        .route("/_search/scroll", methods())
+        .route("/_search/scroll/{scroll_id}", methods())
 }
 
 pub(crate) async fn open(
@@ -84,6 +86,7 @@ async fn handle(
     State(c): State<Arc<Catalog>>,
     owner: Option<Extension<PitOwner>>,
     scoped: Option<Extension<crate::ScopedGrant>>,
+    path: Option<Path<String>>,
     method: Method,
     uri: Uri,
     bytes: Bytes,
@@ -99,7 +102,26 @@ async fn handle(
     if uri.query().is_some() || method == Method::HEAD {
         return Err(invalid("use a JSON scroll body without URL parameters"));
     }
-    let body = parse_json(&bytes)?;
+    // The older form names the cursor in the path, and a body only its time.
+    let mut body = if path.is_some() && bytes.is_empty() {
+        json!({})
+    } else {
+        parse_json(&bytes)?
+    };
+    if let Some(Path(id)) = path {
+        if body.get("scroll_id").is_some() {
+            return Err(invalid("scroll_id given twice"));
+        }
+        let fields = body
+            .as_object_mut()
+            .ok_or_else(|| invalid("expected a JSON object"))?;
+        let id = if method == Method::DELETE {
+            json!([id])
+        } else {
+            Value::from(id)
+        };
+        fields.insert("scroll_id".into(), id);
+    }
     let owner = owner.map(|x| x.0);
     if method == Method::DELETE {
         query::object(&body, &["scroll_id"])?;

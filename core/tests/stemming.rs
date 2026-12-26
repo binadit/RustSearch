@@ -51,3 +51,32 @@ fn language_markers_and_nested_slots_survive_extension_and_reject_drift() {
         FieldType::DutchText
     );
 }
+
+/// Stored terms never change by themselves. An engine upgrade that stems
+/// differently would lose matches in every existing index without an error,
+/// so it needs new analyzer versions instead of new results here.
+#[test]
+fn version_one_stems_never_change() {
+    use rustsearch_core::analyze::{Analyzer, global};
+    for (dutch, words) in [
+        (
+            true,
+            "boom bom abdomen abdom gezelligheid gezell boeken boek",
+        ),
+        (
+            false,
+            "abdomen abdomen addedly ad aerologist aerologist boxes box",
+        ),
+    ] {
+        let words: Vec<&str> = words.split(' ').collect();
+        for pair in words.chunks(2) {
+            let analyzer = if dutch {
+                Analyzer::DutchV1
+            } else {
+                Analyzer::EnglishV1
+            };
+            let found = global(analyzer, pair[0]).unwrap();
+            assert_eq!(found.tokens[0].token, pair[1], "{}", pair[0]);
+        }
+    }
+}

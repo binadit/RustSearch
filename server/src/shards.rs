@@ -1235,6 +1235,14 @@ async fn collection(
                             "max_docs counts per shard and an escaped option name is not read, neither is accepted through the router",
                         ));
                     }
+                    // Task numbers of several shards are no result.
+                    if query.split('&').any(|pair| {
+                        pair.starts_with("wait_for_completion=") && !pair.ends_with("=true")
+                    }) {
+                        return Err(invalid(
+                            "wait_for_completion=false is not accepted through the router",
+                        ));
+                    }
                     target.push('?');
                     target.push_str(query);
                 }

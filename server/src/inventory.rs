@@ -1,7 +1,7 @@
 //! Admin answers about the one shard of every local index: its documents and
 //! bytes, where a search for it goes, and the caches it does not have.
 use super::{
-    ApiError, Catalog, Result, ScopedGrant, admission, invalid, multi_read, valid_name, worker,
+    ApiError, Catalog, Result, ScopedGrant, admission, cat, invalid, multi_read, valid_name, worker,
 };
 use axum::{
     Extension, Json,
@@ -24,6 +24,9 @@ enum Ask {
     Caches,
     Node,
     Cluster,
+    Recovery,
+    RecoveryTable,
+    Stores,
 }
 
 pub(super) async fn handle(
@@ -46,16 +49,51 @@ pub(super) async fn handle(
         return Err(invalid("expected at most one exact name and no body"));
     }
     let ask = match uri.path().rsplit('/').next() {
-        Some("stats") if uri.path() == "/_nodes/stats" => Ask::Node,
+        _ if uri.path().starts_with("/_nodes/") => Ask::Node,
+        _ if uri.path().starts_with("/_cat/recovery") => Ask::RecoveryTable,
+        Some("_recovery") => Ask::Recovery,
+        Some("_shard_stores") => Ask::Stores,
         Some("stats") => Ask::Cluster,
         Some("_stats") => Ask::Stats,
         Some("_search_shards") => Ask::Shards,
         Some("clear") => Ask::Caches,
         _ => return Err(ApiError::internal()),
     };
+    // One node, and of its statistics only those about the indexes.
+    let node = path.get("node_id").map(String::as_str);
+    if !matches!(
+        node,
+        None | Some("_local" | "local" | "_all" | "RustSearch")
+    ) {
+        return Err(invalid("this server only knows itself, as _local"));
+    }
+    if path.get("metric").is_some_and(|metric| metric != "indices") {
+        return Err(invalid("only the metric indices is supported"));
+    }
+    let only = match path.get("index_metric").map(String::as_str) {
+        None => None,
+        Some("docs") => Some("docs"),
+        Some("store") => Some("store"),
+        _ => return Err(invalid("only the index metrics docs and store exist")),
+    };
+    let columns = if ask == Ask::RecoveryTable {
+        cat::Table::Recovery.columns(&options)?
+    } else {
+        Vec::new()
+    };
     // Which caches to clear makes no difference, because there are none.
     let mut known = vec!["query", "request", "fielddata", "file"];
-    for (name, value) in &options {
+    // Every shard was recovered before it could be listed.
+    let mut active = false;
+    for (name, value) in options.iter().filter(|_| ask != Ask::RecoveryTable) {
+        match (ask, name.as_str(), value.as_str()) {
+            (Ask::Recovery, "active_only", "true") => {
+                active = true;
+                continue;
+            }
+            (Ask::Recovery, "active_only", "false") => continue,
+            _ => {}
+        }
         let at = known.iter().position(|known| known == name);
         match at {
             Some(at) if ask == Ask::Caches && matches!(value.as_str(), "true" | "false") => {
@@ -71,6 +109,7 @@ pub(super) async fn handle(
             let shards = json!({"total":count,"successful":count,"failed":0});
             let mut indices = Map::new();
             let mut groups = Vec::new();
+            let mut rows = Vec::new();
             let mut sum = (0u64, 0u64, 0u64);
             for (name, entry) in readers {
                 if cancelled() {
@@ -78,7 +117,28 @@ pub(super) async fn handle(
                 }
                 let entry = entry.read()?;
                 match ask {
-                    Ask::Caches => {}
+                    // Only shards without a usable copy would be listed.
+                    Ask::Caches | Ask::Stores => {}
+                    Ask::Recovery if active => {}
+                    Ask::Recovery => {
+                        let shard = json!({"id":0,"stage":"DONE","primary":true,
+                            "target":{"id":"local","name":"RustSearch"}});
+                        indices.insert(name.clone(), json!({"shards":[shard]}));
+                    }
+                    Ask::RecoveryTable => {
+                        let mut row = Map::new();
+                        for &(label, kind) in &columns {
+                            let value = match kind {
+                                "index" => name.as_str(),
+                                "shard" => "0",
+                                "stage" => "done",
+                                "target_node" => "RustSearch",
+                                _ => return Err(ApiError::internal()),
+                            };
+                            row.insert(label.to_owned(), value.into());
+                        }
+                        rows.push(Value::Object(row));
+                    }
                     Ask::Shards => {
                         indices.insert(name.clone(), json!({}));
                         groups.push(json!([{"state":"STARTED","primary":true,"node":"local",
@@ -95,10 +155,17 @@ pub(super) async fn handle(
             }
             let node = json!({"total":1,"successful":1,"failed":0});
             Ok(Json(match ask {
+                Ask::Recovery => Value::Object(indices),
+                Ask::RecoveryTable => Value::Array(rows),
+                Ask::Stores => json!({ "indices": indices }),
                 Ask::Node => {
+                    let mut all = section(sum.0, sum.1, sum.2);
+                    if let (Some(only), Some(parts)) = (only, all.as_object_mut()) {
+                        parts.retain(|name, _| name == only);
+                    }
                     json!({"_nodes":node,"cluster_name":"rustsearch-local","nodes":{"local":{
                         "timestamp":now()?,"name":"RustSearch","roles":["data"],
-                        "indices":section(sum.0, sum.1, sum.2)}}})
+                        "indices":all}}})
                 }
                 Ask::Cluster => {
                     let mut all = section(sum.0, sum.1, sum.2);

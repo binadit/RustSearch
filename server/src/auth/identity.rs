@@ -1,7 +1,8 @@
 //! Bearer tokens issued by an external identity provider: JSON Web Tokens
 //! signed with ES256 or RS256, checked against public keys in a private
-//! local file. The provider is never contacted, so a key rotation needs a
-//! new file and a restart. Group names in one claim map to grants.
+//! local file, or against the key set that the provider publishes at an
+//! address in that file. This module only names the address, the CLI reads
+//! it. Group names in one claim map to grants.
 use ring::{
     digest,
     signature::{
@@ -10,21 +11,78 @@ use ring::{
     },
 };
 use serde_json::{Map, Value};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    path::PathBuf,
+    sync::RwLock,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::Notify;
+
+/// A token named a key that is not known. It may be a new one.
+pub static WANTED: Notify = Notify::const_new();
 
 const LEEWAY: u64 = 60;
 const MAX_TOKEN: usize = 8192;
 
+#[derive(Clone, PartialEq)]
 enum PublicKey {
     Ec(Vec<u8>),
     Rsa { n: Vec<u8>, e: Vec<u8> },
 }
 
+/// Where the provider publishes its keys, and who may vouch for that server.
+#[derive(Clone, PartialEq)]
+pub struct Source {
+    pub host: String,
+    pub port: u16,
+    pub path: String,
+    pub authority: PathBuf,
+    pub refresh: Duration,
+}
+
+impl Source {
+    fn parse(map: &Map<String, Value>) -> Option<Self> {
+        let url = text(map, "keys_url", 1024)?;
+        let rest = url.strip_prefix("https://")?;
+        let at = rest.find('/')?;
+        let (server, path) = rest.split_at(at);
+        let (host, port) = match server.split_once(':') {
+            Some((host, port)) => (host, port.parse().ok().filter(|port| *port > 0)?),
+            None => (server, 443),
+        };
+        let plain = |c: u8| c.is_ascii_alphanumeric() || b"-.".contains(&c);
+        if host.is_empty()
+            || !host.bytes().all(plain)
+            || !path.bytes().all(|c| c.is_ascii_graphic() && c != b'#')
+        {
+            return None;
+        }
+        let authority = PathBuf::from(text(map, "keys_ca", 1024)?);
+        let refresh = match map.get("keys_refresh_seconds") {
+            None => 3600,
+            Some(seconds) => seconds
+                .as_u64()
+                .filter(|seconds| (60..=86_400).contains(seconds))?,
+        };
+        authority.is_absolute().then(|| Self {
+            host: host.to_owned(),
+            port,
+            path: path.to_owned(),
+            authority,
+            refresh: Duration::from_secs(refresh),
+        })
+    }
+}
+
+type Keys = Vec<(String, PublicKey)>;
+
 pub struct Provider {
     issuer: String,
     audience: String,
     claim: String,
-    keys: Vec<(String, PublicKey)>,
+    /// Empty as long as a published set could not be read.
+    keys: RwLock<Keys>,
+    source: Option<Source>,
     /// Group name and the grant fields it maps to, in file order.
     roles: Vec<(String, Vec<String>)>,
 }
@@ -129,7 +187,16 @@ impl Provider {
     pub fn parse(source: &str, grant: impl Fn(&[&str]) -> bool) -> Option<Self> {
         let value: Value = serde_json::from_str(source).ok()?;
         let map = value.as_object()?;
-        const FIELDS: [&str; 5] = ["issuer", "audience", "claim", "keys", "roles"];
+        const FIELDS: [&str; 8] = [
+            "issuer",
+            "audience",
+            "claim",
+            "keys",
+            "keys_url",
+            "keys_ca",
+            "keys_refresh_seconds",
+            "roles",
+        ];
         if map.keys().any(|k| !FIELDS.contains(&k.as_str())) {
             return None;
         }
@@ -139,11 +206,19 @@ impl Provider {
             None => "groups".to_owned(),
             Some(_) => text(map, "claim", 64)?,
         };
-        let jwks = map.get("keys")?.as_array()?;
-        if jwks.is_empty() || jwks.len() > 16 {
+        let none = vec![];
+        let (jwks, source) = match map.get("keys") {
+            Some(keys) if !FIELDS[4..7].iter().any(|k| map.contains_key(*k)) => {
+                (keys.as_array().filter(|keys| !keys.is_empty())?, None)
+            }
+            // Either a fixed set or a published one.
+            Some(_) => return None,
+            None => (&none, Some(Source::parse(map)?)),
+        };
+        if jwks.len() > 16 {
             return None;
         }
-        let mut keys: Vec<(String, PublicKey)> = Vec::new();
+        let mut keys = Keys::new();
         for jwk in jwks {
             let (kid, key) = key(jwk)?;
             if keys.iter().any(|(k, _)| *k == kid) {
@@ -172,9 +247,55 @@ impl Provider {
             issuer,
             audience,
             claim,
-            keys,
+            keys: RwLock::new(keys),
+            source,
             roles,
         })
+    }
+
+    pub fn source(&self) -> Option<&Source> {
+        self.source.as_ref()
+    }
+
+    /// The usable signing keys of a published set. Providers list keys for
+    /// other purposes in the same document, and those are passed over.
+    fn published(source: &str) -> Option<Keys> {
+        let value: Value = serde_json::from_str(source).ok()?;
+        let mut keys = Keys::new();
+        for (kid, key) in value.get("keys")?.as_array()?.iter().filter_map(key) {
+            if keys.len() == 16 || keys.iter().any(|(known, _)| *known == kid) {
+                return None;
+            }
+            keys.push((kid, key));
+        }
+        (!keys.is_empty()).then_some(keys)
+    }
+
+    /// Whether a published set differs from the keys in use. `None` when it
+    /// holds nothing usable, or is ambiguous.
+    pub fn differs(&self, source: &str) -> Option<bool> {
+        Some(*self.keys.read().ok()? != Self::published(source)?)
+    }
+
+    /// Use this published set from now on, or no key at all.
+    pub fn publish(&self, source: Option<&str>) -> Option<()> {
+        let next = match source {
+            Some(source) => Self::published(source)?,
+            None => Keys::new(),
+        };
+        *self.keys.write().ok()? = next;
+        Some(())
+    }
+
+    /// Continue with the keys of an earlier reading of the same address.
+    pub fn inherit(&self, old: &Self) {
+        if self.source.is_some()
+            && self.source == old.source
+            && let (Ok(mut keys), Ok(known)) = (self.keys.write(), old.keys.read())
+        {
+            // Requests that began before still use the old one.
+            keys.clone_from(&known);
+        }
     }
 
     pub fn verify(&self, token: &str) -> Result<Identity, Refusal> {
@@ -212,7 +333,13 @@ impl Provider {
             return None;
         }
         let kid = header.get("kid")?.as_str()?;
-        let (_, key) = self.keys.iter().find(|(k, _)| k == kid)?;
+        let keys = self.keys.read().ok()?;
+        let Some((_, key)) = keys.iter().find(|(k, _)| k == kid) else {
+            if self.source.is_some() {
+                WANTED.notify_one();
+            }
+            return None;
+        };
         let signed = &token.as_bytes()[..head.len() + 1 + body.len()];
         let signature = base64url(sig)?;
         let valid = match (header.get("alg")?.as_str()?, key) {

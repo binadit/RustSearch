@@ -720,6 +720,7 @@ try {
     ['POST', '/items/_delete_by_query?max_docs=1', {query: {match_all: {}}}, 400],
     ['POST', '/items/_delete_by_query', {query: {match_all: {}}, max_docs: 1}, 400],
     ['POST', '/items/_delete_by_query?max%5Fdocs=1', {query: {match_all: {}}}, 400], ['POST', '/items/_update_by_query?refresh=true&%6Dax_docs=1', {}, 400],
+    ['POST', '/items/_update_by_query?wait_for_completion=false', {}, 400],
     ['POST', '/items/_update_by_query?max_docs=1', {}, 400], ['POST', '/items/_update_by_query', {max_docs: 1}, 400],
     ['POST', '/items/_update_by_query', {script: {source: 'ctx._source.n = 1'}}, 400],
     ['POST', '/items/_explain/plain', {query: {match_all: {}}}, 404],

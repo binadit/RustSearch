@@ -27,10 +27,10 @@ Each line is an eight-digit checksum, a space and one JSON object.
 | Field | Meaning |
 | --- | --- |
 | seq | Counts from 1 without gaps. |
-| event | start, request, response, denied or [reload](rotation.md#reload-grants-without-a-restart). |
+| event | start, request, response, denied, [reload](rotation.md#reload-grants-without-a-restart) or, on main, [keys](identity.md#read-the-published-keys). |
 | caller | The grant's name, or `line-N` for the Nth grant of the auth file. For a token of an [identity provider](identity.md), `idp:` followed by the matched groups joined with `+`. null without a valid token. |
 | role | admin, monitor, scoped, filter, view or source. null without a valid token. |
-| method | GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS or OTHER. `-` on a reload. |
+| method | GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS or OTHER. `-` on a reload or keys record. |
 | index | The first path segment when it is one canonical index name. Otherwise null. |
 | action | The route keyword such as `_search`, `_doc` or `_cat`. Otherwise null. |
 | status | The HTTP status of a response or denial. |

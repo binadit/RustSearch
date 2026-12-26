@@ -108,11 +108,14 @@ try {
     assert.equal(reply.status, status, `${JSON.stringify(body)} ${reply.text}`);
     refusals++;
   }
-  for (const query of ['?wait_for_completion=false', '?slices=2', '?scroll_size=0', '?scroll_size=10001', '?conflicts=maybe', '?max_docs=0', '?max_docs=10001', '?q=kind:odd', '?refresh=perhaps', '?max_docs=1&max_docs=2']) {
+  for (const query of ['?slices=2', '?scroll_size=0', '?scroll_size=10001', '?conflicts=maybe', '?max_docs=0', '?max_docs=10001', '?q=kind:odd', '?refresh=perhaps', '?max_docs=1&max_docs=2']) {
     const reply = await send(server, both, 'POST', path + query, {query: {match_all: {}}});
     assert.equal(reply.status, 400, `${query} ${reply.text}`);
     refusals++;
   }
+  // Only an admin may let it run on.
+  assert.equal((await send(server, both, 'POST', path + '?wait_for_completion=false', {query: {match_all: {}}})).status, 403);
+  refusals++;
   for (const [method, target] of [['GET', path], ['PUT', path], ['DELETE', path], ['POST', path + '/x'], ['POST', '/_delete_by_query']]) {
     const reply = await send(server, admin, method, target, method === 'GET' ? undefined : {query: {match_all: {}}});
     assert.ok([400, 404, 405].includes(reply.status), `${method} ${target} returned ${reply.status}`);

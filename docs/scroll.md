@@ -18,7 +18,9 @@ Content-Type: application/json
 
 Copy the response's `_scroll_id` into the next request. Use the latest ID
 after each successful page. Each ID is a private, single-use 32-character
-lowercase hex string. Do not put IDs in URLs or logs.
+lowercase hex string. Do not put IDs in URLs or logs. For older clients main
+also accepts the ID in the path, `/_search/scroll/{scroll_id}`, with an optional
+body that holds only `scroll`. Proxies tend to log paths, so prefer the body.
 
 ```http
 POST /_search/scroll

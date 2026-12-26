@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import secrets
+import time
 from selectors import DefaultSelector, EVENT_READ
 import subprocess
 from tempfile import TemporaryDirectory
@@ -25,9 +26,9 @@ putComponentTemplate postComponentTemplate componentTemplateExists getComponentT
 putTemplate postTemplate templateExists getTemplate listTemplates catTemplates catNamedTemplate simulateIndexTemplate simulateTemplate simulateNamedTemplate deleteTemplate deleteComponentTemplate
 putOlderTemplate postOlderTemplate olderTemplateExists getOlderTemplate listOlderTemplates deleteOlderTemplate
 createIndex getIndex indexExists getMapping getFieldMapping getGlobalFieldMapping getMappings getSettings getNamedSettings getNamedSetting globalSettings globalNamedSettings resolveIndex putMapping postMapping putMappings postMappings getFieldCaps postFieldCaps getRankEval postRankEval getStoredTermVectors postStoredTermVectors getSuppliedTermVectors postSuppliedTermVectors getMultiTermVectors postMultiTermVectors getGlobalMultiTermVectors postGlobalMultiTermVectors catHealth catShards catIndexShards catSegments catIndexSegments indexHealth getGlobalFieldCaps postGlobalFieldCaps globalMapping globalMappings getAnalyze postAnalyze getGlobalAnalyze postGlobalAnalyze indexDocument postIndexDocument addDocument
-putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getStats getGlobalStats getNodeStats getClusterStats getSearchShards postSearchShards getGlobalSearchShards postGlobalSearchShards clearCache clearGlobalCache getExplain postExplain documentExists sourceExists listNamedIndices getSegments getGlobalSegments postForceMerge postGlobalForceMerge postFlush getFlush postGlobalFlush getGlobalFlush postRefresh getRefresh postGlobalRefresh getGlobalRefresh
+putCreateDocument postCreateDocument getDocument getSource getDocStats getGlobalDocStats getStats getGlobalStats getNodeStats getClusterStats getSearchShards postSearchShards getGlobalSearchShards postGlobalSearchShards clearCache clearGlobalCache getNodeMetric getNodeIndexMetric getNamedNodeStats getNamedNodeMetric getNamedNodeIndexMetric getRecovery getGlobalRecovery catRecovery catIndexRecovery getShardStores getGlobalShardStores getExplain postExplain documentExists sourceExists listNamedIndices getSegments getGlobalSegments postForceMerge postGlobalForceMerge postFlush getFlush postGlobalFlush getGlobalFlush postRefresh getRefresh postGlobalRefresh getGlobalRefresh
 getMultiGet postMultiGet updateDocument putBulk postBulk
-getSearch postSearch getSearchTemplate postSearchTemplate getMultiSearchTemplate postMultiSearchTemplate getGlobalMultiSearchTemplate postGlobalMultiSearchTemplate getRenderTemplate postRenderTemplate putStoredTemplate postStoredTemplate getStoredTemplate getNamedRenderTemplate postNamedRenderTemplate deleteStoredTemplate catCount catIndexCount openPit getPitPage postPitPage closePit listPits closeAllPits getScrollPage postScrollPage clearScroll getMultiSearch postMultiSearch getCount postCount getGlobalCount postGlobalCount getValidateQuery postValidateQuery getGlobalValidateQuery postGlobalValidateQuery deleteByQuery updateByQuery postReindex putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases putBodyAlias putNamedAlias postNamedAlias putIndexAlias putNamedAliases postNamedAliases putIndexAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument putRepository postRepository listRepositories getRepository putSnapshot postSnapshot getSnapshot getSnapshotStatus cloneSnapshot verifyRepository restoreSnapshot deleteSnapshot cleanupRepository deleteRepository addBlock putClone postClone putSettings closeIndex openIndex deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
+getSearch postSearch getSearchTemplate postSearchTemplate getMultiSearchTemplate postMultiSearchTemplate getGlobalMultiSearchTemplate postGlobalMultiSearchTemplate getRenderTemplate postRenderTemplate putStoredTemplate postStoredTemplate getStoredTemplate getNamedRenderTemplate postNamedRenderTemplate deleteStoredTemplate catCount catIndexCount openPit getPitPage postPitPage closePit listPits closeAllPits getScrollPage postScrollPage clearScroll getMultiSearch postMultiSearch getCount postCount getGlobalCount postGlobalCount getValidateQuery postValidateQuery getGlobalValidateQuery postGlobalValidateQuery getScrollPath postScrollPath clearScrollPath deleteByQuery updateByQuery postReindex getTask cancelTask cancelTasks listTasks catTasks putDirectAlias postDirectAlias deleteDirectAlias putDirectAliases postDirectAliases putBodyAlias putNamedAlias postNamedAlias putIndexAlias putNamedAliases postNamedAliases putIndexAliases deleteDirectAliases changeAliases catAliases catNamedAlias getAlias aliasExists listAliases listAllAliases listIndexAliases headListIndexAliases getIndexAlias headGetIndexAlias rollover autoRollover getGlobalMultiSearch postGlobalMultiSearch getGlobalMultiGet postGlobalMultiGet putGlobalBulk postGlobalBulk deleteDocument putRepository postRepository listRepositories getRepository putSnapshot postSnapshot getSnapshot getSnapshotStatus getSnapshotIndexStatus listRunningSnapshots listRepositoryRunningSnapshots catRepositories catSnapshots cloneSnapshot verifyRepository restoreSnapshot deleteSnapshot cleanupRepository deleteRepository addBlock putClone postClone putSettings closeIndex openIndex deleteIndex createDataStream getDataStream listDataStreams getStreamStats listStreamStats streamRetention deleteDataStream
 """.split()
 
 
@@ -91,7 +92,7 @@ def call(port, method, url, body, media, token, compress, extra=None):
 
 def check_operation(spec, port, tokens, path, method, operation, compress, state):
     name = operation["operationId"]
-    url = path.format(block="write", target="unused", target_snapshot="third", fields="subject,open,absent", repository="daily", snapshot="second" if name in ("postSnapshot", "deleteSnapshot") else "first", alias="current", new_index="tickets-fresh", index="tickets-copy" if name in ("getIndexAlias", "headGetIndexAlias") else "tickets", name="current", id=name if "CreateDocument" in name else "1")
+    url = path.format(node_id="_local", metric="indices", index_metric="docs", task_id=state.get("task", "local:1"), scroll_id=state.get("scroll", ""), block="write", target="unused", target_snapshot="third", fields="subject,open,absent", repository="daily", snapshot="second" if name in ("postSnapshot", "deleteSnapshot") else "first", alias="current", new_index="tickets-fresh", index="tickets-copy" if name in ("getIndexAlias", "headGetIndexAlias") else "tickets", name="current", id=name if "CreateDocument" in name else "1")
 
     if name in ("createDataStream", "getDataStream", "getStreamStats", "deleteDataStream", "streamRetention"):
         url = path.format(name="audit-events")
@@ -103,7 +104,7 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         url = path.format(index="tickets", target=name.lower())
     if name in ("catTemplates","catNamedTemplate"):
         url+="?format=json"
-    if name in ("catNodes","catClusterManager","catMaster","catPlugins","catPendingTasks","catHealth","catShards","catIndexShards","catSegments","catIndexSegments"):
+    if name in ("catNodes","catClusterManager","catMaster","catPlugins","catPendingTasks","catHealth","catShards","catIndexShards","catSegments","catIndexSegments","catTasks","catRecovery","catIndexRecovery","catRepositories","catSnapshots"):
         url += "?format=json"
     if name in ("catCount","catIndexCount"):
         url += "?format=json" if name=="catCount" else "?format=json&h=count"
@@ -130,6 +131,8 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         url=path.format(alias="history")+"?dry_run=true"
     if name == "rollover":
         url += "?dry_run=true"
+    if name == "cancelTasks":
+        url += "?actions=*reindex"
     if name == "openPit":
         url += "?keep_alive=30s"
     if name in ("getFieldCaps","postFieldCaps","getGlobalFieldCaps","postGlobalFieldCaps"):
@@ -180,6 +183,29 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
             check({"$ref":"#/components/schemas/MultiIndexResponse"},result)
             if status != 200 or [row["sort"] for row in result["hits"]["hits"]] != [[5,"1","tickets"],[5,"1","tickets-copy"]]:
                 raise AssertionError("Unexpected multi-index page")
+    if name in ("getScrollPath", "getTask"):
+        # Start what these operations read: a scroll and work without a waiting client.
+        verb, target, start = ("POST", "/tickets/_search?scroll=30s", {"size":1,"sort":[{"minutes":"asc"},{"_id":"asc"}]}) if name == "getScrollPath" else ("POST", "/_reindex?wait_for_completion=false", {"source":{"index":"tickets"},"dest":{"index":"tickets-task"}})
+        code, raw = call(port, verb, target, json.dumps(start).encode(), "application/json", tokens["admin"], compress)
+        started = json.loads(raw)
+        if code != 200:
+            raise AssertionError(f"Could not prepare {name}: {started}")
+        if name == "getScrollPath":
+            state["scroll"] = started["_scroll_id"]
+        else:
+            check({"$ref":"#/components/schemas/TaskStarted"}, started)
+            state["task"] = started["task"]
+        url = path.format(scroll_id=state.get("scroll"), task_id=state.get("task"))
+    if name == "getTask":
+        for _ in range(200):
+            code, raw = call(port, method, url, None, None, tokens["admin"], compress)
+            check({"$ref":"#/components/schemas/TaskResult"}, json.loads(raw))
+            if json.loads(raw)["completed"]:
+                break
+            time.sleep(0.05)
+        if json.loads(raw).get("response", {}).get("created", 0) < 1:
+            raise AssertionError("Expected a finished copy")
+        call(port, "DELETE", "/tickets-task", None, None, tokens["admin"], compress)
     body = media = None
     if "requestBody" in operation:
         (media, content), = operation["requestBody"]["content"].items()
@@ -240,6 +266,13 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
         status, data = call(port, method, url, body, media, tokens[required], compress)
         if status != 400 or "400" not in operation["responses"]:
             raise AssertionError(f"{name} outside a write group: unexpected HTTP {status}")
+        check({"$ref":"#/components/schemas/ApiError"}, json.loads(data))
+        return
+    if name == "cancelTask":
+        # The task has ended. Server tests stop one that runs.
+        status, data = call(port, method, url, None, None, tokens[required], compress)
+        if status != 404 or "404" not in operation["responses"]:
+            raise AssertionError(f"{name} of a finished task: unexpected HTTP {status}")
         check({"$ref":"#/components/schemas/ApiError"}, json.loads(data))
         return
     extra = None
@@ -363,7 +396,9 @@ def check_operation(spec, port, tokens, path, method, operation, compress, state
             raise AssertionError("Unexpected stream metadata")
     if name == "openPit":
         state["pit"] = response["pit_id"]
-    if name in ("getScrollPage","postScrollPage"):
+    if name == "clearScrollPath":
+        state.pop("scroll")
+    if name in ("getScrollPage","postScrollPage","getScrollPath","postScrollPath"):
         if state["scroll"]==response["_scroll_id"]:
             raise AssertionError("Scroll identifier must rotate")
         state["scroll"]=response["_scroll_id"]

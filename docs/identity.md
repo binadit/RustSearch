@@ -2,7 +2,7 @@
 
 RustSearch is designed as an alternative to OpenSearch for local full-text search.
 
-On main, a server can accept JSON Web Tokens issued by an external identity provider next to, or instead of, the tokens of an [auth file](../README.md#control-local-access). RustSearch checks each token against public keys in a local file. It never contacts the provider.
+On main, a server can accept JSON Web Tokens issued by an external identity provider next to, or instead of, the tokens of an [auth file](../README.md#control-local-access). RustSearch checks each token against public keys in a local file. It contacts the provider only when you let it [read the published keys](#read-the-published-keys).
 
 ```sh
 rustsearch --data ./data --identity-file /path/to/identity.json [--auth-file /path/to/tokens]
@@ -33,6 +33,30 @@ The file must be a private regular file with mode `0600`, like the auth file:
 - `claim` names the token claim with group names, `groups` by default. It may hold an array of strings or one string.
 - `roles` maps 1 to 64 group names to `admin`, `monitor`, a list of `read:INDEX` and `write:INDEX` grants, one [filter grant](rotation.md#restrict-one-token-to-documents-with-one-field-value), one [view grant](rotation.md#show-only-selected-fields-of-every-document) or one [edit grant](rotation.md#let-a-token-change-only-the-listed-fields). Single-document grants are only available in the auth file.
 
+## Read the published keys
+
+After 0.2.0-beta.3 main can read the key set itself. Replace `keys` by the address of that set:
+
+```json
+{
+  "keys_url": "https://login.example.org/tenant/keys",
+  "keys_ca": "/etc/ssl/cert.pem"
+}
+```
+
+- `keys_url` is the `jwks_uri` of the provider: `https`, a host name, an optional port and a path. RustSearch does not read a discovery document.
+- `keys_ca` is the absolute path of a PEM file with the authorities that may vouch for that server. Many systems keep a list of public authorities in `/etc/ssl/cert.pem` or `/etc/ssl/certs/ca-certificates.crt`. For an internal provider name only your own authority.
+- `keys_refresh_seconds` is the time between two readings, 60 to 86400 and 3600 by default.
+
+RustSearch reads the set before it starts to listen, at each interval and after SIGHUP. A token that names an unknown key also makes it look, at most once per 10 seconds. That request still gets HTTP 401 and a later one succeeds. The request is a plain GET without any data of the server, its users or its tokens. It follows no redirect and uses no proxy.
+
+- Whoever controls that address or an accepted authority can sign tokens for every group in the file. It can never change which grants a group has.
+- A new set replaces the old one, so a token of a withdrawn key stops working at the next reading. Encryption keys and unsupported key types in the set are passed over.
+- When the provider does not answer, or the set is unusable, the earlier keys stay in use and stderr names the reason. The next attempt follows after a minute. After more than 24 hours without a successful reading the keys are dropped and provider tokens get HTTP 401.
+- The server also starts when the provider does not answer. Until it does, only tokens of the auth file work. A SIGHUP that revokes a local token never waits for the provider.
+- An [audit file](audit-trail.md) gets a `keys` record before a different set is used.
+- `--failover` refuses `keys_url`.
+
 ## Give every person or tenant their own documents
 
 In this file the value of a filter grant may be `${CLAIM}`. RustSearch then takes the value from that claim of the verified token. One role such as `filter:tickets:owner:${sub}` or `filter:tickets:tenant:${tenant-id}` covers every person or tenant without a line for each. An [edit grant with a condition](rotation.md#change-only-documents-with-one-field-value) takes the same placeholder: `edit:tickets:owner:${sub} fields:subject` lets everybody change that field in their own documents only.
@@ -55,11 +79,13 @@ The [audit trail](audit-trail.md) names such a caller `idp:` followed by the mat
 
 ## Limits
 
-- When the provider rotates its keys, write the new key set to the file and [send SIGHUP](rotation.md#reload-grants-without-a-restart) or restart. Tokens are not revoked before they expire.
-- No discovery document, key download, token introspection or refresh. No encrypted tokens.
+- With `keys` in the file: when the provider rotates its keys, write the new key set to the file and [send SIGHUP](rotation.md#reload-grants-without-a-restart) or restart. Tokens are not revoked before they expire.
+- No discovery document, token introspection or refresh. No encrypted tokens.
 - Not tested with a real identity provider. The tests create their own keys and tokens in the standard format.
 - A router takes no identity file. Members of a write group check tokens like any server.
 
 ## Evidence
+
+`node benchmarks/provider-keys.mjs target/debug/rustsearch` stands in for a provider with its own HTTPS server. It checks 9 refused files, a start without an answer, 8 unusable answers including a foreign certificate, revoking a local token meanwhile, a new key that is found because a token names it, a withdrawn key and the content of every request. The limit of 24 hours was not run through.
 
 `server/tests/identity.rs` checks the mapped grants, 23 invalid tokens, clock tolerance and 26 refused identity files. It binds a filter to the subject and to a tenant claim for four people, one of them with query syntax as a name, refuses six unusable claim values and five combinations of narrow grants, and checks a view. `node benchmarks/identity.mjs target/debug/rustsearch` starts the binary with an ES256 and an RS256 key created by Node.js. It checks reads and writes per group, one role that gives two people only their own documents, a view, 4 refused starts, 10 invalid tokens, PIT ownership per subject and the audit trail. Deliberate defects that skipped the RS256 signature, ignored the claim value or let one of two narrow grants win each made the probe fail.

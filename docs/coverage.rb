@@ -37,7 +37,32 @@ def check_contract(register)
   ])
   # Built and locally tested, but never compared with a reference
   # installation. These reference routes stay unverified in the register.
-  uncompared = []
+  uncompared = [
+    'GET /_tasks',
+    'GET /_tasks/{task_id}',
+    'POST /_tasks/_cancel',
+    'POST /_tasks/{task_id}/_cancel',
+    'GET /_cat/tasks',
+    'GET /_recovery',
+    'GET /{index}/_recovery',
+    'GET /_cat/recovery',
+    'GET /_cat/recovery/{index}',
+    'GET /_shard_stores',
+    'GET /{index}/_shard_stores',
+    'GET /_nodes/stats/{metric}',
+    'GET /_nodes/stats/{metric}/{index_metric}',
+    'GET /_nodes/{node_id}/stats',
+    'GET /_nodes/{node_id}/stats/{metric}',
+    'GET /_nodes/{node_id}/stats/{metric}/{index_metric}',
+    'GET /_snapshot/_status',
+    'GET /_snapshot/{repository}/_status',
+    'GET /_snapshot/{repository}/{snapshot}/{index}/_status',
+    'GET /_cat/repositories',
+    'GET /_cat/snapshots/{repository}',
+    'GET /_search/scroll/{scroll_id}',
+    'POST /_search/scroll/{scroll_id}',
+    'DELETE /_search/scroll/{scroll_id}',
+  ]
   uncompared.each do |route|
     row = register.find { |entry| entry.fetch(:route) == route }
     abort "Uncompared route is not unverified: #{route}" unless row && row.fetch(:status) == 'unverified'

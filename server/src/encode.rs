@@ -171,7 +171,7 @@ async fn encode(State(slots): State<Arc<Semaphore>>, req: Request, next: Next) -
     if selected == Choice::Reject
         || (required
             && (!read_only(req.method(), path)
-                || path == "/_search/scroll"
+                || path.starts_with("/_search/scroll")
                 || (path.ends_with("/_search")
                     && req.uri().query().is_some()
                     && axum::extract::Query::<Vec<(String, String)>>::try_from_uri(req.uri())

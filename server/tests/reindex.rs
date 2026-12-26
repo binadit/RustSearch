@@ -107,7 +107,7 @@ async fn rejects_scope_changes_and_never_overwrites_a_destination() {
         send(&api, "POST", "/_reindex", body, 400).await;
     }
     for option in [
-        "wait_for_completion=false",
+        "wait_for_completion=maybe",
         "refresh=true&refresh=true",
         "slices=2",
         "timeout=1s",

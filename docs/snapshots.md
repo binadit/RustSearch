@@ -2,7 +2,7 @@
 
 RustSearch is designed as an alternative to OpenSearch for local full-text search.
 
-On main a standalone server can store named snapshots of whole indexes in a directory and restore them, with the request forms of OpenSearch. A later snapshot stores only files that are new. This is separate from the [snapshot feed](replication.md) and the offline [rs2 files](backup-rs2.md), which work on a whole catalog.
+On main a standalone server, or the leader of a [write group](#in-a-write-group), can store named snapshots of whole indexes in a directory and restore them, with the request forms of OpenSearch. A later snapshot stores only files that are new. This is separate from the [snapshot feed](replication.md) and the offline [rs2 files](backup-rs2.md), which work on a whole catalog.
 
 A snapshot holds every document in clear text. Give its directory the same protection as the data directory. A copy on the same disk does not survive the loss of that disk.
 
@@ -15,7 +15,7 @@ mkdir -p /path/to/backups
 rustsearch --data /path/to/data --backup-root /path/to/backups
 ```
 
-The directory may not lie inside the data directory or contain it. `--backup-root` works with `--translog`, authentication and TLS. It excludes `--cluster`, `--failover`, `--publish` and `--follow`. Without the option the server answers snapshot requests with HTTP 400 and lists an empty or earlier registration.
+The directory may not lie inside the data directory or contain it. `--backup-root` works with `--translog`, authentication and TLS. After 0.2.0-beta.3 it also works with [`--cluster`](#in-a-write-group). It excludes `--failover`, `--publish` and `--follow`. Without the option the server answers snapshot requests with HTTP 400 and lists an empty or earlier registration.
 
 ## Make, inspect and restore
 
@@ -46,9 +46,22 @@ Compare counts and a few known documents of the restored index before you switch
 | `PUT` or `POST /_snapshot/{repository}/{snapshot}` | Creates a snapshot. A name is never overwritten |
 | `GET /_snapshot/{repository}/{snapshot}` | One snapshot, or all with `_all` |
 | `GET /_snapshot/{repository}/{snapshot}/_status` | Files and bytes, in total and newly stored |
+| `GET /_snapshot/{repository}/{snapshot}/{index}/_status` | The same for one index. `stats.incremental` still covers the whole snapshot |
+| `GET /_snapshot/_status`, `GET /_snapshot/{repository}/_status` | Snapshots that are being made at this moment, with the number of indexes that are done |
+| `GET /_cat/repositories?format=json`, `GET /_cat/snapshots/{repository}?format=json` | The same lists as rows |
 | `POST /_snapshot/{repository}/{snapshot}/_restore` | Restores all named indexes or none |
 | `PUT /_snapshot/{repository}/{snapshot}/_clone/{target_snapshot}` | A second snapshot of the named indexes, without copying files |
 | `DELETE /_snapshot/{repository}/{snapshot}` | Deletes it and the files that no other snapshot uses |
+
+## In a write group
+
+After 0.2.0-beta.3 a member of a [write group](cluster.md) accepts `--backup-root`. Only the leader makes a snapshot.
+
+- A registration belongs to one member. Register the same directory on every member, so that the next leader can go on with it and stores new files only. Members on one host can share the directory, because only one at a time changes it.
+- Send the request to the leader. Another member answers with HTTP 503 and type `cluster_not_leader`. Every member can list what the directory holds.
+- Before the snapshot counts, a majority confirms the leader after the moment at which each index was taken. The snapshot therefore holds every write that was acknowledged before the request. Without that confirmation the answer is HTTP 503 with type `snapshot_exception` and no snapshot exists.
+- That confirmation is a log entry which sets the [write block](block.md#in-a-write-group) to what it already is. Every member must run a version that knows the block.
+- A group refuses `_restore`. Restore on a standalone server and copy the documents with their versions to the group, as in the [restore drill](restore-drill.md#restore-onto-an-empty-local-write-group-main-only). Never put a restored directory in the place of a member's directory.
 
 ## What is kept
 
@@ -63,7 +76,9 @@ Compare counts and a few known documents of the restored index before you switch
 - A snapshot exists once its description is written. An interrupted run leaves unused files, no half snapshot.
 - A restore never replaces an index. The name must be free, also of closed indexes, aliases and streams. The limit of 32 open indexes applies.
 - `indices` takes exact names or `*`. `rename_pattern` takes plain text around one `(.+)`, and `rename_replacement` may use `$1`. Options that would change the outcome, such as `partial` or `include_global_state` set to `true`, are refused.
-- The work is finished when the reply arrives. `wait_for_completion` only selects the form of the reply. There is no route that lists running snapshots.
+- The work is finished when the reply arrives. `wait_for_completion` only selects the form of the reply. Another client can follow a running snapshot with `GET /_snapshot/_status`. The routes for running snapshots, one index and rows came after 0.2.0-beta.3.
 - At most 16 repositories, and 256 snapshots in each. Only type `fs`. Remote storage such as S3 is not supported.
 
 The [probe](../benchmarks/snapshots.mjs) runs in `check.sh` and passed on OpenSearch 3.9.0 on 25 December 2026. One difference it allows: equal files of two indexes are stored once here, so the new bytes of a first snapshot can be below its total. The server tests cover a restart, a second server, a changed stored file and a changed description. Power loss and a full disk were not tested.
+
+`node benchmarks/cluster-snapshots.mjs target/debug/rustsearch` takes five snapshots from the leader of three local members during writes, then pauses a majority, pauses the leader until another one acknowledged a write, and kills the leader. Every snapshot that was reported as made is restored on a server outside the group and must hold every write acknowledged before it, with equal versions and revisions. All members ran on one host.

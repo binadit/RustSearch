@@ -3,11 +3,11 @@
 //! which repositories may lie. Every request here needs admin.
 mod store;
 use super::{
-    ApiError, Catalog, Entry, Failure, Result, generate_id, invalid, new_generation, parse_json,
-    pressure, publish, query, sync_directory, valid_name,
+    ApiError, Catalog, Entry, Failure, Result, ScopedGrant, cat, generate_id, invalid,
+    new_generation, parse_json, pressure, publish, query, stats, sync_directory, tasks, valid_name,
 };
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, Method, StatusCode},
@@ -20,8 +20,8 @@ use std::{
     fs,
     io::Write,
     path::{Path as FsPath, PathBuf},
-    sync::{Arc, OnceLock, RwLock, TryLockError},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{Arc, Mutex, OnceLock, RwLock, TryLockError},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use store::{Manifest, Repository, Saved};
 
@@ -33,6 +33,37 @@ const MAX: usize = 16;
 pub(super) struct Backups {
     root: OnceLock<PathBuf>,
     known: RwLock<BTreeMap<String, String>>,
+    /// Snapshots in the making. Each repository takes one at a time.
+    running: Mutex<BTreeMap<String, Running>>,
+}
+
+#[derive(Clone)]
+struct Running {
+    snapshot: String,
+    uuid: String,
+    start: u64,
+    indices: Vec<String>,
+    /// Indexes whose files are all stored.
+    done: usize,
+}
+
+/// Removes the entry however the work ends.
+struct Mark<'a>(&'a Backups, &'a str);
+impl Mark<'_> {
+    fn advance(&self) {
+        if let Ok(mut running) = self.0.running.lock()
+            && let Some(entry) = running.get_mut(self.1)
+        {
+            entry.done += 1;
+        }
+    }
+}
+impl Drop for Mark<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut running) = self.0.running.lock() {
+            running.remove(self.1);
+        }
+    }
 }
 
 impl Backups {
@@ -61,6 +92,7 @@ impl Backups {
         Ok(Self {
             root: OnceLock::new(),
             known: RwLock::new(known),
+            running: Mutex::default(),
         })
     }
 
@@ -138,6 +170,14 @@ pub(super) fn routes() -> Router<Arc<Catalog>> {
                 .get(repositories)
                 .delete(repositories),
         )
+        .route("/_snapshot/_status", get(running))
+        .route("/_snapshot/{repository}/_status", get(running))
+        .route(
+            "/_snapshot/{repository}/{snapshot}/{index}/_status",
+            get(read),
+        )
+        .route("/_cat/repositories", get(repository_table))
+        .route("/_cat/snapshots/{repository}", get(snapshot_table))
         .route("/_snapshot/{repository}/_verify", post(maintain))
         .route("/_snapshot/{repository}/_cleanup", post(maintain))
         .route(
@@ -232,7 +272,10 @@ async fn repositories(
     run(catalog, move |catalog| {
         if method == Method::DELETE {
             let name = name.ok_or_else(ApiError::internal)?;
-            catalog.mirror.require_standalone()?;
+            // A server that may use repositories may also forget one.
+            if catalog.backups.root.get().is_none() {
+                catalog.mirror.require_standalone()?;
+            }
             catalog.backups.register(&catalog.dir, &name, None)?;
             return Ok(json!({"acknowledged":true}));
         }
@@ -430,9 +473,34 @@ async fn create(
     let wanted = selection(&body)?;
     run(catalog, move |catalog| {
         let start = now()?;
-        let repository = catalog.backups.open(&repository, true)?;
+        let place = repository;
+        let repository = catalog.backups.open(&place, true)?;
         admits(&repository, &name)?;
         let names = catalog.chosen(wanted)?;
+        #[cfg(unix)]
+        if let Some(group) = &catalog.cluster {
+            group.0.leading()?;
+            if names.is_empty() {
+                return Err(invalid("this member knows no index to store"));
+            }
+        }
+        let uuid = generate_id()?;
+        // The open repository above excludes a second run in the same place.
+        let running = Running {
+            snapshot: name.clone(),
+            uuid: uuid.clone(),
+            start,
+            indices: names.clone(),
+            done: 0,
+        };
+        let mut list = catalog
+            .backups
+            .running
+            .lock()
+            .map_err(|_| ApiError::internal())?;
+        list.insert(place.clone(), running);
+        drop(list);
+        let mark = Mark(&catalog.backups, &place);
         // Links on the disk of the index, so writes wait only for a moment.
         let staging = tempfile::Builder::new()
             .prefix(STAGING)
@@ -445,7 +513,7 @@ async fn create(
         let mut manifest = Manifest {
             format: 1,
             snapshot: name,
-            uuid: generate_id()?,
+            uuid,
             version: env!("CARGO_PKG_VERSION").to_owned(),
             start,
             end: start,
@@ -471,6 +539,7 @@ async fn create(
                 saved.files.push(blob);
             }
             manifest.indices.insert(name, saved);
+            mark.advance();
         }
         manifest.end = now()?.max(start);
         repository.publish(&manifest)?;
@@ -503,6 +572,7 @@ async fn read(
     } else {
         Some(one(&path, "snapshot")?)
     };
+    let only = path.get("index").cloned();
     run(catalog, move |catalog| {
         let opened = catalog.backups.open(&repository, false)?;
         let names = match name {
@@ -511,7 +581,14 @@ async fn read(
         };
         let mut found = Vec::new();
         for name in names {
-            found.push(opened.read(&name)?);
+            let mut manifest = opened.read(&name)?;
+            if let Some(index) = &only {
+                manifest.indices.retain(|name, _| name == index);
+                if manifest.indices.is_empty() {
+                    return Err(absent(index));
+                }
+            }
+            found.push(manifest);
         }
         found.sort_by(|a, b| (a.start, &a.snapshot).cmp(&(b.start, &b.snapshot)));
         let rows: Vec<Value> = if status {
@@ -560,6 +637,141 @@ fn progress(repository: &str, manifest: &Manifest) -> Value {
         },
         "indices": indices,
     })
+}
+
+/// Snapshots that are being made at this moment. Finished ones have a
+/// status under their own name.
+async fn running(
+    State(catalog): State<Arc<Catalog>>,
+    Path(path): Path<HashMap<String, String>>,
+    Query(options): Query<Vec<(String, String)>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    plain(&headers, &options, &body)?;
+    let wanted = path.get("repository");
+    if let Some(name) = wanted {
+        let known = catalog
+            .backups
+            .known
+            .read()
+            .map_err(|_| ApiError::internal())?;
+        if !known.contains_key(name) {
+            return Err(unknown(name));
+        }
+    }
+    let list = catalog
+        .backups
+        .running
+        .lock()
+        .map_err(|_| ApiError::internal())?
+        .clone();
+    let rows: Vec<Value> = list
+        .iter()
+        .filter(|(place, _)| wanted.is_none_or(|name| name == *place))
+        .map(|(place, run)| {
+            let total = run.indices.len();
+            let indices: Map<String, Value> = run
+                .indices
+                .iter()
+                .enumerate()
+                .map(|(at, name)| {
+                    let done = usize::from(at < run.done);
+                    let shards = json!({"initializing":0,"started":1 - done,"finalizing":0,
+                        "done":done,"failed":0,"total":1});
+                    (name.clone(), json!({"shards_stats":shards}))
+                })
+                .collect();
+            json!({"snapshot":run.snapshot,"repository":place,"uuid":run.uuid,"state":"STARTED",
+                "include_global_state":false,"shards_stats":{"initializing":0,
+                "started":total - run.done,"finalizing":0,"done":run.done,"failed":0,"total":total},
+                "stats":{"start_time_in_millis":run.start},"indices":indices})
+        })
+        .collect();
+    Ok(Json(json!({ "snapshots": rows })))
+}
+
+/// Tables follow the rules of the other `_cat` routes.
+fn admin(scoped: &Option<Extension<ScopedGrant>>) -> Result<()> {
+    if scoped.is_some() {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "security_exception",
+            "snapshot tables require admin".into(),
+        ));
+    }
+    Ok(())
+}
+
+async fn repository_table(
+    State(catalog): State<Arc<Catalog>>,
+    Query(options): Query<Vec<(String, String)>>,
+    scoped: Option<Extension<ScopedGrant>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    admin(&scoped)?;
+    plain(&headers, &[], &body)?;
+    let columns = cat::Table::Repositories.columns(&options)?;
+    let known = catalog
+        .backups
+        .known
+        .read()
+        .map_err(|_| ApiError::internal())?;
+    let row = |name: &String| -> Value {
+        let cell = |kind: &str| if kind == "id" { name.as_str() } else { "fs" };
+        let row = columns
+            .iter()
+            .map(|&(label, kind)| (label.to_owned(), cell(kind).into()));
+        Value::Object(row.collect())
+    };
+    Ok(Json(known.keys().map(row).collect()))
+}
+
+async fn snapshot_table(
+    State(catalog): State<Arc<Catalog>>,
+    Path(repository): Path<String>,
+    Query(options): Query<Vec<(String, String)>>,
+    scoped: Option<Extension<ScopedGrant>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    admin(&scoped)?;
+    plain(&headers, &[], &body)?;
+    let columns = cat::Table::Snapshots.columns(&options)?;
+    run(catalog, move |catalog| {
+        let opened = catalog.backups.open(&repository, false)?;
+        let mut found = Vec::new();
+        for name in opened.names()? {
+            found.push(opened.read(&name)?);
+        }
+        found.sort_by(|a, b| (a.start, &a.snapshot).cmp(&(b.start, &b.snapshot)));
+        let mut rows = Vec::new();
+        for manifest in &found {
+            let count = manifest.indices.len().to_string();
+            let mut row = Map::new();
+            for &(label, kind) in &columns {
+                let value = match kind {
+                    "id" => manifest.snapshot.clone(),
+                    "status" => "SUCCESS".into(),
+                    "start_epoch" => (manifest.start / 1000).to_string(),
+                    "start_time" => stats::time(manifest.start / 1000),
+                    "end_epoch" => (manifest.end / 1000).to_string(),
+                    "end_time" => stats::time(manifest.end / 1000),
+                    "duration" => tasks::human(Duration::from_millis(
+                        manifest.end.saturating_sub(manifest.start),
+                    )),
+                    "indices" | "successful_shards" | "total_shards" => count.clone(),
+                    "failed_shards" => "0".into(),
+                    _ => return Err(ApiError::internal()),
+                };
+                row.insert(label.to_owned(), value.into());
+            }
+            rows.push(Value::Object(row));
+        }
+        Ok(Value::Array(rows))
+    })
+    .await
 }
 
 async fn remove(
@@ -726,6 +938,8 @@ async fn restore(
     let wanted = selection(&body)?;
     let rename = Rename::parse(&body)?;
     run(catalog, move |catalog| {
+        // A group learns of an index only through its log.
+        catalog.mirror.require_standalone()?;
         let opened = catalog.backups.open(&repository, false)?;
         let mut manifest = opened.read(&name)?;
         let mut plan = BTreeMap::new();
@@ -784,6 +998,14 @@ impl Catalog {
 
     /// Link the committed files of one index to a new directory.
     fn hold(&self, name: &str, to: &FsPath) -> Result<Saved> {
+        #[cfg(unix)]
+        let group = self.cluster.as_ref().map(|owner| &owner.0);
+        // As for every write of a group, before any lock of the catalog.
+        #[cfg(unix)]
+        let _order = match group {
+            Some(group) => Some(group.order.read().map_err(|_| ApiError::internal())?),
+            None => None,
+        };
         let indices = self.indices.read().map_err(|_| ApiError::internal())?;
         let entry = indices
             .get(name)
@@ -795,6 +1017,21 @@ impl Catalog {
         active
             .index
             .branch(active.path.as_deref().unwrap_or(&root), to)?;
+        #[cfg(unix)]
+        if let Some(group) = group {
+            // A leader can be deposed without knowing it. Only a majority
+            // that logs something after this moment proves that no other
+            // leader acknowledged a write before it. The entry sets the
+            // block to what it is.
+            let term = active.index.clock().primary_term;
+            group.block(name, term, entry.block.active()).map_err(|_| {
+                ApiError(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "snapshot_exception",
+                    "no majority confirmed this leader, no snapshot was made".into(),
+                )
+            })?;
+        }
         Ok(Saved {
             docs: active.index.num_docs(),
             dynamic: active.path.is_some(),

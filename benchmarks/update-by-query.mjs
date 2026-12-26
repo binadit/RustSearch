@@ -106,11 +106,13 @@ try {
     const reply = await send(server, bearer, 'POST', path, body);
     assert.equal(reply.status, status, `${JSON.stringify(body)} ${reply.text}`);
   }
-  for (const query of ['?wait_for_completion=false', '?slices=2', '?scroll_size=0', '?scroll_size=10001', '?conflicts=maybe',
+  for (const query of ['?slices=2', '?scroll_size=0', '?scroll_size=10001', '?conflicts=maybe',
     '?max_docs=0', '?max_docs=10001', '?q=kind:odd', '?max_docs=1&max_docs=2']) {
     const reply = await send(server, tokens.both, 'POST', path + query, all);
     assert.equal(reply.status, 400, `${query} ${reply.text}`);
   }
+  // Only an admin may let it run on.
+  assert.equal((await send(server, tokens.both, 'POST', path + '?wait_for_completion=false', all)).status, 403);
   // Only an admin may name a pipeline, and this route takes none.
   assert.equal((await send(server, tokens.both, 'POST', path + '?pipeline=x', all)).status, 403);
   assert.equal((await send(server, tokens.admin, 'POST', path + '?pipeline=x', all)).status, 400);

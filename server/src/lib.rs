@@ -61,6 +61,7 @@ pub use source_grant::{ProjectedSource, SourceGrant};
 mod stats;
 mod streams;
 mod suggest;
+mod tasks;
 mod templates;
 mod term_vectors;
 pub mod tls;
@@ -592,6 +593,7 @@ struct Catalog {
     templates: templates::Templates,
     aliases: aliases::Aliases,
     backups: backup::Backups,
+    tasks: tasks::Registry,
     mirror: replication::Mirror,
     dir: PathBuf,
     translog: bool,
@@ -692,6 +694,23 @@ pub fn https_cluster_app(
     bind: Option<std::net::SocketAddr>,
 ) -> std::result::Result<Router, Failure> {
     open_member(dir, cluster::Config::load(file)?.over_https(), bind)
+}
+
+/// A member that may keep snapshots of the group's indexes below `root`.
+/// Only the leader takes one, and none is restored into a group.
+#[cfg(unix)]
+pub fn backup_cluster_app(
+    dir: &FsPath,
+    file: &FsPath,
+    bind: Option<std::net::SocketAddr>,
+    https: bool,
+    root: &FsPath,
+) -> std::result::Result<Router, Failure> {
+    let config = cluster::Config::load(file)?;
+    let config = if https { config.over_https() } else { config };
+    let catalog = load_catalog(dir, None, None, None, false, Some((config, bind)))?;
+    catalog.backups.allow(dir, root)?;
+    Ok(router(catalog))
 }
 
 #[cfg(unix)]
@@ -937,6 +956,7 @@ fn load_catalog(
         templates,
         aliases,
         backups: backup::Backups::load(dir)?,
+        tasks: Default::default(),
         mirror,
         dir: dir.to_owned(),
         translog,
@@ -971,6 +991,7 @@ fn router(catalog: Arc<Catalog>) -> Router {
         )
         .merge(pit::routes())
         .merge(backup::routes())
+        .merge(tasks::routes())
         .merge(templates::routes())
         .merge(streams::routes())
         .route(
@@ -1179,6 +1200,23 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .route("/_cat/segments/{index}", get(layout::handle))
         .route("/_stats", get(inventory::handle))
         .route("/_nodes/stats", get(inventory::handle))
+        .route("/_nodes/stats/{metric}", get(inventory::handle))
+        .route(
+            "/_nodes/stats/{metric}/{index_metric}",
+            get(inventory::handle),
+        )
+        .route("/_nodes/{node_id}/stats", get(inventory::handle))
+        .route("/_nodes/{node_id}/stats/{metric}", get(inventory::handle))
+        .route(
+            "/_nodes/{node_id}/stats/{metric}/{index_metric}",
+            get(inventory::handle),
+        )
+        .route("/_recovery", get(inventory::handle))
+        .route("/{index}/_recovery", get(inventory::handle))
+        .route("/_cat/recovery", get(inventory::handle))
+        .route("/_cat/recovery/{index}", get(inventory::handle))
+        .route("/_shard_stores", get(inventory::handle))
+        .route("/{index}/_shard_stores", get(inventory::handle))
         .route("/_cluster/stats", get(inventory::handle))
         .route("/{index}/_stats", get(inventory::handle))
         .route(
@@ -1269,8 +1307,8 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .merge(search_pipeline::routes())
         .merge(search_template::routes())
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
-        .with_state(catalog);
-    compression::wrap(encode::wrap(router))
+        .with_state(catalog.clone());
+    compression::wrap(encode::wrap(tasks::wrap(router, catalog)))
 }
 
 // The HTTP future owns the receiver. A disconnect drops it, while the

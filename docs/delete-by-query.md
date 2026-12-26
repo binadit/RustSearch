@@ -52,8 +52,9 @@ stale, so `version_conflicts` is always 0.
 - Other writes to the index wait until the request ends.
 - Only one physical index. An alias or a data stream returns 400, a
   missing index 404. There is no `POST /_delete_by_query` across indexes.
-- No `slices`, `wait_for_completion=false`, task ID, rethrottling, `q`,
-  routing, sort or script. Each returns 400.
+- No `slices`, rethrottling, `q`, routing, sort or script. Each returns 400.
+- On main an admin can add `wait_for_completion=false` and read the result
+  later as a [task](tasks.md).
 - To change matching documents instead, use [update by query](update-by-query.md).
 
 ## Access

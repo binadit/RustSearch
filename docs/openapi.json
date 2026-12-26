@@ -3915,7 +3915,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReindexResponse"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ReindexResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TaskStarted"
+                    }
+                  ]
                 }
               }
             }
@@ -3981,8 +3988,10 @@
             "name": "wait_for_completion",
             "in": "query",
             "schema": {
-              "const": true
-            }
+              "type": "boolean",
+              "default": true
+            },
+            "description": "Main only: false answers at once with a task identifier and needs an admin token. Read the result with GET /_tasks/{task_id}."
           },
           {
             "$ref": "#/components/parameters/ContentEncoding"
@@ -13405,9 +13414,9 @@
             "in": "query",
             "schema": {
               "type": "boolean",
-              "const": true
+              "default": true
             },
-            "description": "Only true. There is no task API."
+            "description": "Main only: false answers at once with a task identifier and needs an admin token. Read the result with GET /_tasks/{task_id}."
           },
           {
             "$ref": "#/components/parameters/Refresh"
@@ -13438,7 +13447,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeleteByQueryResponse"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DeleteByQueryResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TaskStarted"
+                    }
+                  ]
                 }
               }
             }
@@ -13539,9 +13555,9 @@
             "in": "query",
             "schema": {
               "type": "boolean",
-              "const": true
+              "default": true
             },
-            "description": "Only true. There is no task API."
+            "description": "Main only: false answers at once with a task identifier and needs an admin token. Read the result with GET /_tasks/{task_id}."
           },
           {
             "$ref": "#/components/parameters/Refresh"
@@ -13571,7 +13587,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UpdateByQueryResponse"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/UpdateByQueryResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TaskStarted"
+                    }
+                  ]
                 }
               }
             }
@@ -18099,6 +18122,1478 @@
           {
             "$ref": "#/components/parameters/ContentEncoding"
           },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_tasks": {
+      "get": {
+        "operationId": "listTasks",
+        "summary": "List running requests (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Searches, counts, bulk writes, copies, changes by query, segment merges, snapshots and restores that this server is working on. Never shows a query or document.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "actions",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Up to 16 action names separated by commas. An asterisk stands for any text."
+          },
+          {
+            "name": "detailed",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Add the method and path."
+          },
+          {
+            "name": "group_by",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "nodes",
+                "none"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cat/tasks": {
+      "get": {
+        "operationId": "catTasks",
+        "summary": "List running requests as rows (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use format=json.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatTasks"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns."
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_tasks/{task_id}": {
+      "parameters": [
+        {
+          "name": "task_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]+:[0-9]+$"
+          },
+          "description": "Task identifier such as local:1790000000000001."
+        }
+      ],
+      "get": {
+        "operationId": "getTask",
+        "summary": "Read a task and its result (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The results of the last 128 requests that ran with wait_for_completion=false are kept in memory. A restart loses them.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_tasks/_cancel": {
+      "post": {
+        "operationId": "cancelTasks",
+        "summary": "Stop running requests by action (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Name the actions. Stops searches, counts, copies and changes by query. A change by query can be partly applied, so read the documents before repeating it.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskGroups"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "actions",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Up to 16 action names separated by commas. An asterisk stands for any text.",
+            "required": true
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_tasks/{task_id}/_cancel": {
+      "parameters": [
+        {
+          "name": "task_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]+:[0-9]+$"
+          },
+          "description": "Task identifier such as local:1790000000000001."
+        }
+      ],
+      "post": {
+        "operationId": "cancelTask",
+        "summary": "Stop one running request (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. A bulk write, merge, snapshot or restore cannot be stopped and returns 400. A finished task returns 404. A change by query can be partly applied, so read the documents before repeating it.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskGroups"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_recovery": {
+      "get": {
+        "operationId": "getGlobalRecovery",
+        "summary": "Read the recovery state of all indexes (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. An index is listed once it is open, so its stage is always DONE. No type, size or time is reported.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recovery"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "active_only",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Always gives an empty object when true."
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/{index}/_recovery": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getRecovery",
+        "summary": "Read the recovery state of one name (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The same answer as for all indexes, for one index, alias or stream.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recovery"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
+          {
+            "name": "active_only",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cat/recovery": {
+      "get": {
+        "operationId": "catRecovery",
+        "summary": "List recovery states as rows (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use format=json.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatRecovery"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns."
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cat/recovery/{index}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "catIndexRecovery",
+        "summary": "List the recovery state of one name (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use format=json.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatRecovery"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns."
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_shard_stores": {
+      "get": {
+        "operationId": "getGlobalShardStores",
+        "summary": "List shards without a usable copy (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Always empty on a running server.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShardStores"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/{index}/_shard_stores": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "getShardStores",
+        "summary": "List shards of one name without a usable copy (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Always empty for a known name.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShardStores"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_nodes/stats/{metric}": {
+      "parameters": [
+        {
+          "name": "metric",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "const": "indices"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getNodeMetric",
+        "summary": "Read part of the server statistics (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The same numbers as GET /_nodes/stats. Other nodes and metrics return 400.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeStatsPart"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_nodes/stats/{metric}/{index_metric}": {
+      "parameters": [
+        {
+          "name": "metric",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "const": "indices"
+          }
+        },
+        {
+          "name": "index_metric",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "enum": [
+              "docs",
+              "store"
+            ]
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getNodeIndexMetric",
+        "summary": "Read part of the server statistics (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The same numbers as GET /_nodes/stats. Other nodes and metrics return 400.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeStatsPart"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_nodes/{node_id}/stats": {
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "enum": [
+              "_local",
+              "local",
+              "_all",
+              "RustSearch"
+            ]
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getNamedNodeStats",
+        "summary": "Read part of the server statistics (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The same numbers as GET /_nodes/stats. Other nodes and metrics return 400.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeStatsPart"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_nodes/{node_id}/stats/{metric}": {
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "enum": [
+              "_local",
+              "local",
+              "_all",
+              "RustSearch"
+            ]
+          }
+        },
+        {
+          "name": "metric",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "const": "indices"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getNamedNodeMetric",
+        "summary": "Read part of the server statistics (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The same numbers as GET /_nodes/stats. Other nodes and metrics return 400.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeStatsPart"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_nodes/{node_id}/stats/{metric}/{index_metric}": {
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "enum": [
+              "_local",
+              "local",
+              "_all",
+              "RustSearch"
+            ]
+          }
+        },
+        {
+          "name": "metric",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "const": "indices"
+          }
+        },
+        {
+          "name": "index_metric",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "enum": [
+              "docs",
+              "store"
+            ]
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getNamedNodeIndexMetric",
+        "summary": "Read part of the server statistics (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The same numbers as GET /_nodes/stats. Other nodes and metrics return 400.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeStatsPart"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_snapshot/_status": {
+      "get": {
+        "operationId": "listRunningSnapshots",
+        "summary": "List snapshots in the making (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. A finished snapshot is not listed here.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunningSnapshots"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_snapshot/{repository}/_status": {
+      "parameters": [
+        {
+          "name": "repository",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of a registered repository."
+        }
+      ],
+      "get": {
+        "operationId": "listRepositoryRunningSnapshots",
+        "summary": "List snapshots in the making in one repository (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. A finished snapshot is not listed here.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunningSnapshots"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_snapshot/{repository}/{snapshot}/{index}/_status": {
+      "parameters": [
+        {
+          "name": "repository",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of a registered repository."
+        },
+        {
+          "name": "snapshot",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of one snapshot."
+        },
+        {
+          "name": "index",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of one index in the snapshot."
+        }
+      ],
+      "get": {
+        "operationId": "getSnapshotIndexStatus",
+        "summary": "Read sizes of one index in a snapshot (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. stats.incremental at the top still covers the whole snapshot.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cat/repositories": {
+      "get": {
+        "operationId": "catRepositories",
+        "summary": "List repositories as rows (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use format=json.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatRepositories"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns."
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cat/snapshots/{repository}": {
+      "parameters": [
+        {
+          "name": "repository",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$"
+          },
+          "description": "Name of a registered repository."
+        }
+      ],
+      "get": {
+        "operationId": "catSnapshots",
+        "summary": "List the snapshots of a repository as rows (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use format=json.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatSnapshots"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "503": {
+            "description": "Another server or request uses this repository. Nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns."
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_search/scroll/{scroll_id}": {
+      "parameters": [
+        {
+          "name": "scroll_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "description": "The latest scroll identifier. Prefer the body, because proxies and logs keep paths."
+        }
+      ],
+      "get": {
+        "operationId": "getScrollPath",
+        "summary": "Read the next scroll page named in the path (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The older form of the same request. Do not name the identifier in the body as well.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScrollResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [],
+                "properties": {
+                  "scroll": {
+                    "type": "string",
+                    "pattern": "^([1-9]|[1-5][0-9]|60)s$"
+                  }
+                }
+              },
+              "example": {
+                "scroll": "30s"
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postScrollPath",
+        "summary": "Read the next scroll page named in the path (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The older form of the same request. Do not name the identifier in the body as well.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScrollResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [],
+                "properties": {
+                  "scroll": {
+                    "type": "string",
+                    "pattern": "^([1-9]|[1-5][0-9]|60)s$"
+                  }
+                }
+              },
+              "example": {
+                "scroll": "30s"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "clearScrollPath",
+        "summary": "Close one scroll named in the path (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The older form of the same request. Do not name the identifier in the body as well.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScrollClosed"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
           {
             "$ref": "#/components/parameters/AcceptEncoding"
           }
@@ -28466,6 +29961,569 @@
                                 "minimum": 0
                               }
                             }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Task": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "node",
+          "id",
+          "type",
+          "action",
+          "start_time_in_millis",
+          "running_time_in_nanos",
+          "cancellable",
+          "cancelled",
+          "headers"
+        ],
+        "properties": {
+          "node": {
+            "const": "local"
+          },
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "type": {
+            "const": "transport"
+          },
+          "action": {
+            "type": "string"
+          },
+          "start_time_in_millis": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "running_time_in_nanos": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cancellable": {
+            "type": "boolean"
+          },
+          "cancelled": {
+            "type": "boolean"
+          },
+          "headers": {
+            "type": "object",
+            "maxProperties": 0
+          },
+          "description": {
+            "type": "string",
+            "description": "Method and path. Never the body."
+          }
+        }
+      },
+      "TaskStarted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task"
+        ],
+        "properties": {
+          "task": {
+            "type": "string",
+            "pattern": "^local:[0-9]+$"
+          }
+        }
+      },
+      "TaskGroups": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nodes"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "local": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "roles",
+                  "tasks"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "roles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "tasks": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/Task"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "TaskList": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TaskGroups"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "tasks"
+            ],
+            "properties": {
+              "tasks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "TaskResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "completed",
+              "task"
+            ],
+            "properties": {
+              "completed": {
+                "const": false
+              },
+              "task": {
+                "$ref": "#/components/schemas/Task"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "completed",
+              "task",
+              "response"
+            ],
+            "properties": {
+              "completed": {
+                "const": true
+              },
+              "task": {
+                "$ref": "#/components/schemas/Task"
+              },
+              "response": {
+                "type": "object",
+                "description": "What the request would have answered."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "completed",
+              "task",
+              "error"
+            ],
+            "properties": {
+              "completed": {
+                "const": true
+              },
+              "task": {
+                "$ref": "#/components/schemas/Task"
+              },
+              "error": {
+                "type": "object",
+                "required": [
+                  "type",
+                  "reason"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "CatTasks": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Every value is a string. Default columns are action, task_id, parent_task_id, type, start_time, timestamp, running_time and node."
+        }
+      },
+      "CatRepositories": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Columns id and type."
+        }
+      },
+      "CatSnapshots": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Default columns are id, status, start_epoch, start_time, end_epoch, end_time, duration, indices, successful_shards, failed_shards and total_shards."
+        }
+      },
+      "CatRecovery": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Default columns are index, shard, stage and target_node."
+        }
+      },
+      "Recovery": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "shards"
+          ],
+          "properties": {
+            "shards": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "stage",
+                  "primary",
+                  "target"
+                ],
+                "properties": {
+                  "id": {
+                    "const": 0
+                  },
+                  "stage": {
+                    "const": "DONE"
+                  },
+                  "primary": {
+                    "const": true
+                  },
+                  "target": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "ShardStores": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "indices"
+        ],
+        "properties": {
+          "indices": {
+            "type": "object",
+            "maxProperties": 0,
+            "description": "Shards without a usable copy. An index that cannot be opened stops the server from starting, so there are none."
+          }
+        }
+      },
+      "RunningSnapshots": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "snapshots"
+        ],
+        "properties": {
+          "snapshots": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "snapshot",
+                "repository",
+                "uuid",
+                "state",
+                "include_global_state",
+                "shards_stats",
+                "stats",
+                "indices"
+              ],
+              "properties": {
+                "snapshot": {
+                  "type": "string"
+                },
+                "repository": {
+                  "type": "string"
+                },
+                "uuid": {
+                  "type": "string"
+                },
+                "state": {
+                  "const": "STARTED"
+                },
+                "include_global_state": {
+                  "const": false
+                },
+                "shards_stats": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "initializing",
+                    "started",
+                    "finalizing",
+                    "done",
+                    "failed",
+                    "total"
+                  ],
+                  "properties": {
+                    "initializing": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "started": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "finalizing": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "done": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "failed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "stats": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "start_time_in_millis"
+                  ],
+                  "properties": {
+                    "start_time_in_millis": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "indices": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "shards_stats"
+                    ],
+                    "properties": {
+                      "shards_stats": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "initializing",
+                          "started",
+                          "finalizing",
+                          "done",
+                          "failed",
+                          "total"
+                        ],
+                        "properties": {
+                          "initializing": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "started": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "finalizing": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "done": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "failed": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "NodeStatsPart": {
+        "type": "object",
+        "required": [
+          "_nodes",
+          "cluster_name",
+          "nodes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "_nodes": {
+            "type": "object",
+            "required": [
+              "total",
+              "successful",
+              "failed"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "total": {
+                "const": 1
+              },
+              "successful": {
+                "const": 1
+              },
+              "failed": {
+                "const": 0
+              }
+            }
+          },
+          "cluster_name": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "object",
+            "required": [
+              "local"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "local": {
+                "type": "object",
+                "required": [
+                  "timestamp",
+                  "name",
+                  "roles",
+                  "indices"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "timestamp": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Milliseconds since 1970."
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "roles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "indices": {
+                    "type": "object",
+                    "required": [],
+                    "additionalProperties": false,
+                    "properties": {
+                      "docs": {
+                        "type": "object",
+                        "required": [
+                          "count",
+                          "deleted"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "count": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "deleted": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "store": {
+                        "type": "object",
+                        "required": [
+                          "size_in_bytes"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "size_in_bytes": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Logical bytes of the searchable segments, not disk use."
                           }
                         }
                       }

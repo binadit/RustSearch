@@ -13,6 +13,10 @@ pub(super) enum Table {
     Manager,
     Plugins,
     Pending,
+    Tasks,
+    Repositories,
+    Snapshots,
+    Recovery,
 }
 
 impl Table {
@@ -65,6 +69,36 @@ impl Table {
                 &["component", "c"],
                 &["version", "v"],
                 &["description", "d"],
+            ],
+            Self::Tasks => &[
+                &["action", "ac"],
+                &["task_id", "ti"],
+                &["parent_task_id", "pti"],
+                &["type", "ty"],
+                &["start_time", "start"],
+                &["timestamp", "ts", "hms", "hhmmss"],
+                &["running_time", "time"],
+                &["node", "n"],
+            ],
+            Self::Repositories => &[&["id", "repoId"], &["type", "t"]],
+            Self::Snapshots => &[
+                &["id", "snapshot"],
+                &["status", "s"],
+                &["start_epoch", "ste", "startEpoch"],
+                &["start_time", "sti", "startTime"],
+                &["end_epoch", "ete", "endEpoch"],
+                &["end_time", "eti", "endTime"],
+                &["duration", "dur"],
+                &["indices", "i"],
+                &["successful_shards", "ss"],
+                &["failed_shards", "fs"],
+                &["total_shards", "ts"],
+            ],
+            Self::Recovery => &[
+                &["index", "i", "idx"],
+                &["shard", "s", "sh"],
+                &["stage", "st"],
+                &["target_node", "tnode"],
             ],
             Self::Pending => &[
                 &["insertOrder", "o"],

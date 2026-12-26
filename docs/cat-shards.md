@@ -42,6 +42,18 @@ They describe the server that answers. In a [write group](cluster.md) that is no
 
 `wait_for_status=green` or `yellow` and `timeout` are accepted because the answer is always there at once. Other wait options return 400. The route says nothing about disks, [replication](replication.md) or the majority of a [write group](cluster.md). For a missing index OpenSearch waits until the timeout and answers 408 with status `red`. RustSearch returns 404 at once.
 
+## Recovery and lost shards
+
+After 0.2.0-beta.3 main also answers what tools ask while they wait for a server:
+
+| Request | Answer |
+| --- | --- |
+| `GET /_recovery`, `GET /{index}/_recovery` | Per index one shard with `stage` `DONE` and its node. `active_only=true` gives `{}` |
+| `GET /_cat/recovery?format=json`, `GET /_cat/recovery/{index}?format=json` | The rows `index`, `shard`, `stage` and `target_node` |
+| `GET /_shard_stores`, `GET /{index}/_shard_stores` | `{"indices":{}}`: only shards without a usable copy belong here |
+
+An index is listed only after it has been opened, and one that cannot be opened stops the server from starting. So these answers never show work in progress. How an index was recovered, how long that took and how much was read are not recorded and therefore absent. Read [replication](replication.md) for the progress of a follower.
+
 ## Evidence
 
 `server/tests/layout.rs` compares the segment table with the segment inventory, checks both tables with names, aliases and selected columns, the health counts and the refusals. `node benchmarks/cat-shards.mjs RUST_PORT [OPENSEARCH_PORT]` checks the same rows after five writes and a deletion. It passed on main and on OpenSearch 3.9.0.

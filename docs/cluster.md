@@ -106,6 +106,7 @@ The leader accepts:
 - `PUT /{index}` with explicit mappings and `DELETE /{index}`
 - a [write block](block.md#in-a-write-group) with `PUT /{index}/_block/write` and its removal with `PUT /{index}/_settings`
 - index-scoped `_doc`, `_create`, `_update` and `_bulk` writes, including `if_seq_no` and `if_primary_term`
+- with `--backup-root`, [snapshots](snapshots.md#in-a-write-group) of its indexes, but no restore
 - [`_delete_by_query`](delete-by-query.md) and [`_update_by_query`](update-by-query.md) on one index, one log entry per batch
 
 Each request becomes one log entry of at most 32 MiB. `_version`, `_seq_no` and `_primary_term` are equal on all members, so a revision read from one leader guards a write on the next.

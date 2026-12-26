@@ -1,6 +1,6 @@
 //! CLI trust boundary. Grant exact paths and methods, never a URL prefix.
 #[path = "auth/identity.rs"]
-mod identity;
+pub mod identity;
 #[path = "auth/physical.rs"]
 mod physical;
 #[path = "trail.rs"]
@@ -576,7 +576,7 @@ enum Role {
 #[derive(Default)]
 struct Grants {
     keys: Option<Vec<Key>>,
-    provider: Option<identity::Provider>,
+    provider: Option<Arc<identity::Provider>>,
 }
 
 type Shared = Arc<RwLock<Arc<Grants>>>;
@@ -629,8 +629,51 @@ impl Reloader {
                 }
             };
         }
+        // A reload never waits for the provider, or revoking a local token
+        // would depend on it.
+        if let (Some(next), Some(old)) = (&grants.provider, &current.provider) {
+            next.inherit(old);
+        }
         *current = Arc::new(grants);
         Ok(())
+    }
+
+    fn provider(&self) -> Option<Arc<identity::Provider>> {
+        self.grants.read().ok()?.provider.clone()
+    }
+
+    /// Where the keys of the provider are published, if they are.
+    #[allow(dead_code)] // The CLI reads it, tests of one file do not.
+    pub fn published(&self) -> Option<identity::Source> {
+        self.provider()?.source().cloned()
+    }
+
+    /// Replace the keys of the provider by a published set, or by none.
+    /// Tells whether that changed anything.
+    #[allow(dead_code)]
+    pub async fn publish(&mut self, set: Option<&str>) -> Result<bool, &'static str> {
+        const UNUSABLE: &str =
+            "the published set holds no usable or more than 16 signing keys, or one kid twice";
+        let provider = self.provider().ok_or("there is no provider")?;
+        if let Some(set) = set
+            && !provider.differs(set).ok_or(UNUSABLE)?
+        {
+            return Ok(false);
+        }
+        if let Some(trail) = &self.trail {
+            let record = trail::Record {
+                event: "keys",
+                method: "-",
+                status: Some(200),
+                ..Default::default()
+            };
+            trail
+                .record(record)
+                .await
+                .ok_or("the audit trail could not be written")?;
+        }
+        provider.publish(set).ok_or(UNUSABLE)?;
+        Ok(true)
     }
 }
 
@@ -779,14 +822,14 @@ impl Access {
     /// Also accept tokens from an external identity provider. Without an
     /// auth file this turns authentication on with provider tokens only.
     pub fn with_identity_file(mut self, path: &Path) -> Result<Self, &'static str> {
-        const INVALID: &str = "invalid identity file, expected issuer, audience, an optional claim, 1 to 16 public ES256 or RS256 keys with unique kid and 1 to 64 roles mapping a group to admin, monitor, read:INDEX / write:INDEX grants, view:INDEX, edit:INDEX or edit:INDEX:FIELD:VALUE with fields:LIST that leaves FIELD out or filter:INDEX:FIELD:VALUE with optional fields:LIST, where VALUE may be ${CLAIM}";
+        const INVALID: &str = "invalid identity file, expected issuer, audience, an optional claim, 1 to 16 public ES256 or RS256 keys with unique kid, or keys_url with https and keys_ca with an absolute path, and 1 to 64 roles mapping a group to admin, monitor, read:INDEX / write:INDEX grants, view:INDEX, edit:INDEX or edit:INDEX:FIELD:VALUE with fields:LIST that leaves FIELD out or filter:INDEX:FIELD:VALUE with optional fields:LIST, where VALUE may be ${CLAIM}";
         let text = read_private_file(path)?;
         let provider = identity::Provider::parse(&text, |fields| {
             provider_role(fields, |_| Some("x".into())).is_some()
         })
         .ok_or(INVALID)?;
         self.grants.keys.get_or_insert_default();
-        self.grants.provider = Some(provider);
+        self.grants.provider = Some(Arc::new(provider));
         Ok(self)
     }
 

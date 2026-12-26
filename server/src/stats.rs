@@ -105,11 +105,17 @@ pub(super) fn clock() -> Result<(String, String)> {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_err(|_| ApiError::internal())?
         .as_secs();
-    let (hours, minutes, seconds) = (now / 3600 % 24, now / 60 % 60, now % 60);
-    Ok((
-        now.to_string(),
-        format!("{hours:02}:{minutes:02}:{seconds:02}"),
-    ))
+    Ok((now.to_string(), time(now)))
+}
+
+/// The time of day in UTC of a number of seconds since 1970.
+pub(super) fn time(seconds: u64) -> String {
+    format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3600 % 24,
+        seconds / 60 % 60,
+        seconds % 60
+    )
 }
 
 fn live_count(

@@ -1,5 +1,6 @@
 mod audit;
 mod auth;
+mod provider_keys;
 use auth::trail;
 use std::{env, net::SocketAddr, path::PathBuf};
 use tokio::net::TcpListener;
@@ -197,13 +198,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         return Ok(());
     }
     if backup_root.is_some()
-        && (failover
-            || cluster.is_some()
-            || publish.is_some()
-            || follow.is_some()
-            || restore.is_some())
+        && (failover || publish.is_some() || follow.is_some() || restore.is_some())
     {
-        return Err("--backup-root requires a standalone writer".into());
+        return Err("--backup-root requires a standalone writer or --cluster".into());
     }
     if failover
         && (bind.port() == 0
@@ -272,7 +269,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         #[cfg(unix)]
         None if cluster.is_some() => {
             let file = cluster.ok_or("missing cluster file")?;
-            if tls.is_some() {
+            if let Some(root) = backup_root {
+                let https = tls.is_some();
+                rustsearch_server::backup_cluster_app(&path, &file, Some(bind), https, &root)?
+            } else if tls.is_some() {
                 rustsearch_server::https_cluster_app(&path, &file, Some(bind))?
             } else {
                 rustsearch_server::cluster_app(&path, &file, Some(bind))?
@@ -308,8 +308,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         identity_file,
     );
     // The failover pair reads its auth file at the start only.
+    if failover && reloader.published().is_some() {
+        return Err("keys_url in the identity file is not available with --failover".into());
+    }
     if authenticated && !failover {
-        reload_on_hangup(reloader)?;
+        maintain_grants(provider_keys::Keeper::start(reloader).await)?;
     }
     let (app, drain) = if audit_access {
         let (app, drain) = audit::attach(app)?;
@@ -351,26 +354,27 @@ async fn serve(
     }
 }
 
-/// Read the grant files again on SIGHUP. An invalid file changes nothing.
+/// Read the grant files again on SIGHUP, where an invalid file changes
+/// nothing, and the keys of an identity provider when they are due.
 #[cfg(unix)]
-fn reload_on_hangup(mut reloader: auth::Reloader) -> std::io::Result<()> {
-    use std::io::Write;
+fn maintain_grants(mut keeper: provider_keys::Keeper) -> std::io::Result<()> {
     let mut signal = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
     tokio::spawn(async move {
-        while signal.recv().await.is_some() {
-            let text = match reloader.reload().await {
-                Ok(()) => "RustSearch reloaded its grants".to_owned(),
-                Err(error) => format!("RustSearch kept its old grants: {error}"),
-            };
-            // A closed stderr must not stop later reloads.
-            let _ = writeln!(std::io::stderr(), "{text}");
+        loop {
+            tokio::select! {
+                hangup = signal.recv() => match hangup {
+                    Some(()) => keeper.reload().await,
+                    None => return,
+                },
+                () = keeper.due() => keeper.refresh().await,
+            }
         }
     });
     Ok(())
 }
 
 #[cfg(not(unix))]
-fn reload_on_hangup(_: auth::Reloader) -> std::io::Result<()> {
+fn maintain_grants(_: provider_keys::Keeper) -> std::io::Result<()> {
     Ok(())
 }
 

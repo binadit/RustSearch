@@ -53,7 +53,7 @@ A write without an ID (`POST /{index}/_doc`) receives its ID from the router, wh
 | `POST /{index}/_search/point_in_time`, `POST /_search`, `DELETE /_search/point_in_time` | See [point in time](#point-in-time). |
 | `POST /{index}/_search?scroll=30s`, `/_search/scroll` | See [scroll](#scroll). |
 | `POST /{index}/_refresh` | Sends the request to every shard. |
-| `POST /{index}/_delete_by_query` | Sends the request to every shard and adds the results. `max_docs` is refused, because it would count per shard. |
+| `POST /{index}/_delete_by_query` | Sends the request to every shard and adds the results. `max_docs` is refused, because it would count per shard, and so is `wait_for_completion=false`. |
 | `POST /{index}/_update_by_query` | As above. One shard can refuse a [script](update-by-query.md#script) that another applied. |
 
 Every other route answers 404 or 400 on the router. That includes multi-search, explain, aliases, templates and all global routes. Ask a member of one shard directly when a per-shard answer is what you need, and never read a router's refusal as an empty result.

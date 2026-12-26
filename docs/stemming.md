@@ -82,6 +82,16 @@ Rust integrations gain `FieldType::DutchText`, `FieldType::EnglishText`,
 Enabling Tantivy's `stemmer` feature adds `rust-stemmers` 1.2.0 to the
 core dependency graph. The separate counter crate remains independent.
 
+RustSearch stays on Tantivy 0.26.2 for now. Tantivy 0.27.0 replaces this
+stemmer. In a trial on 26 December 2026 with 279,847 words and generated
+Dutch forms, 62,051 Dutch and 483 English stems differed. `boom` was stored
+as `bom` and would be looked up as `boom`. An upgrade would therefore lose
+matches in existing indexes without an error. It first needs the old stemmers
+under the current names, or new analyzer versions. A core test fixes a few
+stems of version 1. The upgrade would also remove the `cargo audit` warning
+RUSTSEC-2026-0253 about `lru`. That fault needs a key whose destructor
+panics. Tantivy uses plain numbers as keys there.
+
 Run `node benchmarks/stemming.mjs RUST_PORT [OPENSEARCH_PORT]` on
 disposable loopback servers. The probe creates and removes a random
 index. It checks both mappings, UTF-16 offsets, positions, twelve

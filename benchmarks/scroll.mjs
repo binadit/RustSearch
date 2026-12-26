@@ -47,6 +47,15 @@ async function run(port) {
     const result=await send('DELETE',next,{scroll_id:[id]});
     id=undefined;
     assert.equal(result.succeeded,true);
+    // The older form names the cursor in the path. Only for this disposable data.
+    response=await send('POST',index+'/_search?scroll=60s',{query:{match_all:{}},size:2,sort:[{n:'asc'},{_id:'asc'}]});
+    const seen=response.hits.hits.map(h=>h._id);
+    for(const method of ['GET','POST']){
+      response=await send(method,next+'/'+response._scroll_id,{scroll:'60s'});
+      seen.push(...response.hits.hits.map(h=>h._id));
+    }
+    assert.deepEqual(seen,['d','f','a','b','e']);
+    assert.equal((await send('DELETE',next+'/'+response._scroll_id)).succeeded,true);
     console.log(port,'scroll OK: frozen hits across 3 writes, GET, POST, empty page and clear, freed',result.num_freed);
   } finally {
     try{if(id)await send('DELETE',next,{scroll_id:[id]})}
