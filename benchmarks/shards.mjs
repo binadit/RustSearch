@@ -711,6 +711,7 @@ try {
     ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {cardinality: {field: 'kind', rustsearch_values: true}}}}}}, 400],
     ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {cardinality: {field: 'n'}}}}}}, 400],
     ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {terms: {field: 'n'}}}}}}, 400],
+    ['POST', '/items/_search', {aggs: {n: {terms: {field: 'n', order: {_key: 'asc'}}}}}, 400],
     ['POST', '/items/_search', {aggs: {h: {histogram: {field: 'n', interval: 0.001}}}}, 400],
     ['POST', '/items/_search', {aggs: {h: {histogram: {field: 'n', interval: 10}}, s: {sum_bucket: {buckets_path: 'other>_count'}}}}, 400],
     ['POST', '/items/_search', {aggs: {h: {histogram: {field: 'n', interval: 10, min_doc_count: 1}, aggs: {r: {cumulative_sum: {buckets_path: '_count'}}}}}}, 400],

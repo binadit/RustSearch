@@ -45,6 +45,13 @@ impl NumberRange {
     fn contains(&self, value: f64) -> bool {
         self.from.is_none_or(|from| value >= from) && self.to.is_none_or(|to| value < to)
     }
+
+    /// Without rounding the value, as a double holds no long beyond 2^53.
+    fn contains_long(&self, value: i64) -> bool {
+        let value = i128::from(value);
+        self.from.is_none_or(|from| value >= from.ceil() as i128)
+            && self.to.is_none_or(|to| value < to.ceil() as i128)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -239,32 +246,33 @@ impl GroupAggregation {
         for docs in addresses.chunk_by(|a, b| a.segment_ord == b.segment_ord) {
             cancel.check()?;
             let fast = searcher.segment_reader(docs[0].segment_ord).fast_fields();
-            let mut record = |doc: DocAddress, value: f64| -> Result<()> {
-                if work.is_multiple_of(256) {
-                    cancel.check()?;
-                }
-                work += 1;
-                charge(remaining, 8)?;
-                for (range, docs) in &mut ranges {
-                    if range.contains(value) && docs.last() != Some(&doc) {
-                        charge(remaining, 8)?;
-                        docs.push(doc);
+            let mut record =
+                |doc: DocAddress, inside: &dyn Fn(&NumberRange) -> bool| -> Result<()> {
+                    if work.is_multiple_of(256) {
+                        cancel.check()?;
                     }
-                }
-                Ok(())
-            };
+                    work += 1;
+                    charge(remaining, 8)?;
+                    for (range, docs) in &mut ranges {
+                        if inside(range) && docs.last() != Some(&doc) {
+                            charge(remaining, 8)?;
+                            docs.push(doc);
+                        }
+                    }
+                    Ok(())
+                };
             if kind == FieldType::Long {
                 let column = fast.i64(&self.field)?;
                 for &doc in docs {
                     for value in column.values_for_doc(doc.doc_id) {
-                        record(doc, value as f64)?;
+                        record(doc, &|range| range.contains_long(value))?;
                     }
                 }
             } else {
                 let column = fast.f64(&self.field)?;
                 for &doc in docs {
                     for value in column.values_for_doc(doc.doc_id) {
-                        record(doc, value)?;
+                        record(doc, &|range| range.contains(value))?;
                     }
                 }
             }
@@ -305,17 +313,18 @@ impl GroupAggregation {
         else {
             return Err(Error::Corrupt);
         };
-        rows.into_iter()
-            .map(|row| {
-                let docs = members.remove(&histogram.bin(&row["key"])?);
-                let docs = docs.unwrap_or_default();
-                Ok(Bucket {
+        Ok(histogram
+            .emitted()
+            .zip(rows)
+            .map(|((bin, _), row)| {
+                let docs = members.remove(&bin).unwrap_or_default();
+                Bucket {
                     row,
                     count: docs.len(),
                     docs,
-                })
+                }
             })
-            .collect()
+            .collect())
     }
 }
 

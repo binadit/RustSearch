@@ -199,7 +199,7 @@ impl Histogram {
     }
 
     /// The bin that starts at this key.
-    pub(super) fn bin(&self, key: &Value) -> Result<i64> {
+    fn bin(&self, key: &Value) -> Result<i64> {
         let unknown = || Error::Invalid("histogram key out of range".into());
         let bin = match &self.interval {
             Interval::Number(width) => {
@@ -251,18 +251,22 @@ impl Histogram {
         }
     }
 
+    /// The bins that are shown, in order, with their counts.
+    pub(super) fn emitted(&self) -> impl Iterator<Item = (i64, u64)> {
+        self.span
+            .into_iter()
+            .flat_map(|(lo, hi)| lo..=hi)
+            .map(|bin| (bin, self.counts.get(&bin).map_or(0, |v| v.0)))
+            .filter(|(_, count)| *count >= self.min_doc_count)
+    }
+
     fn buckets(&self, cancel: Cancellation<'_>) -> Result<Value> {
         let mut buckets = Vec::new();
-        if let Some((lo, hi)) = self.span {
-            for bin in lo..=hi {
-                if (bin - lo) % 256 == 0 {
-                    cancel.check()?;
-                }
-                let count = self.counts.get(&bin).map_or(0, |v| v.0);
-                if count >= self.min_doc_count {
-                    buckets.push(self.bucket(bin, count)?);
-                }
+        for (at, (bin, count)) in self.emitted().enumerate() {
+            if at.is_multiple_of(256) {
+                cancel.check()?;
             }
+            buckets.push(self.bucket(bin, count)?);
         }
         let mut result = json!({});
         result["buckets"] = Value::Array(buckets);

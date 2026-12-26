@@ -74,7 +74,8 @@ histogram still reads its counts, not a metric.
 - A token with a [filter or view grant](rotation.md) can use metrics under
   `terms` and
   histograms on fields that it may see. `order` and `range` return 403.
-- A [shard router](shards.md#merged-aggregations) gives the same answers.
+- A [shard router](shards.md#merged-aggregations) gives the same answers,
+  except that it refuses an average of longs whose sum exceeds 64 bits.
 
 In the library, set `Search.groups` to a map of names to `GroupAggregation`.
 

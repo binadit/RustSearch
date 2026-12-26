@@ -205,6 +205,11 @@ impl Filter {
                                 })
                         })
                 }
+                // Here a boost stands next to the field.
+                ("terms", Value::Object(fields)) if fields.len() == 2 => {
+                    fields.get("boost").is_some_and(Value::is_number)
+                        && (fields.keys()).all(|field| field == "boost" || self.names(field))
+                }
                 (_, Value::Object(fields)) => fields.keys().all(|field| self.names(field)),
                 _ => false,
             }
@@ -1483,6 +1488,16 @@ mod filter_tests {
         ] {
             assert!(!view.measures(&json!({"a": hidden})), "{hidden}");
             assert!(open.measures(&json!({"a": hidden})), "{hidden}");
+        }
+        let team = json!({"terms": {"team": ["west"], "boost": 2}});
+        assert!(view.within(&team, None));
+        for hidden in [
+            json!({"terms": {"code": ["x"], "boost": 2}}),
+            json!({"terms": {"team": ["west"], "boost": ["x"]}}),
+            json!({"terms": {"team": ["west"], "code": ["x"]}}),
+            json!({"terms": {"boost": ["x"]}}),
+        ] {
+            assert!(!view.within(&hidden, None), "{hidden}");
         }
         for never in [
             json!({}),

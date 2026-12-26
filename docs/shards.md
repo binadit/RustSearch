@@ -81,6 +81,7 @@ The router merges `terms`, `range`, `histogram`, `date_histogram`, `min`, `max`,
 - A [composite](composite.md) page holds the first keys behind the cursor over all shards, each with its full count. Pass `after_key` on as on one index. Every page reads the shards anew, so keep the index stationary while you page.
 - A [nested](nested-aggregation.md) aggregation adds the objects of all shards, and its terms as well. A shard with more than 1000 different nested terms makes the request fail with 400. One index alone allows 10000.
 - A request has at most 16 aggregations, and at most 16 child metrics in all buckets together, as on one index.
+- An `avg` or `stats` of long values whose sum does not fit in 64 bits is refused with 400, where `avg` on one index still answers.
 - Sums of long values are exact. Sums of double values are added per shard first, so the last digits can differ from one index.
 
 `cardinality` elsewhere and deeper buckets are refused with 400. A member's own limits, such as 100000 matches for aggregations, apply per shard.

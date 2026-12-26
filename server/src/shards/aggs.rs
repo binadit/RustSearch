@@ -122,9 +122,12 @@ fn one(name: &str, agg: &Value, remaining: &mut usize) -> Result<(Value, Kind), 
     }
     if let Some(group) = crate::query::group(agg, remaining).map_err(refused)? {
         // Every bucket of every shard is needed before the first can be
-        // chosen, so the order stays here.
+        // chosen, so the order is applied here. A shard gets one to check the
+        // field by the same rules.
         let mut part = match &group.by {
-            GroupBy::Terms { .. } => json!({"terms": {"field": group.field, "size": TERMS}}),
+            GroupBy::Terms { .. } => {
+                json!({"terms": {"field": group.field, "size": TERMS, "order": {"_count": "desc"}}})
+            }
             GroupBy::Ranges(_) => json!({"range": spec["range"]}),
             GroupBy::Histogram(_) => {
                 let mut part = Map::new();
@@ -846,7 +849,7 @@ mod tests {
         let (asked, _) = prepare(&aggs).unwrap();
         assert_eq!(
             asked,
-            json!({"k":{"terms":{"field":"k","size":10000},"aggs":{"m":{"stats":{"field":"n"}}}}})
+            json!({"k":{"terms":{"field":"k","size":10000,"order":{"_count":"desc"}},"aggs":{"m":{"stats":{"field":"n"}}}}})
         );
         let part = |rows: &[(&str, u64, i64)]| {
             json!({"k":{"sum_other_doc_count":0,"buckets":rows.iter().map(|(key, n, sum)|
