@@ -453,7 +453,7 @@ impl Index {
         filter(field, kind, value)
     }
 
-    fn boolean(
+    pub(super) fn boolean(
         &self,
         b: &Boolean,
         searcher: &Searcher,

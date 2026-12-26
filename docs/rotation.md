@@ -145,7 +145,7 @@ query can narrow the result and can never widen it.
   clauses, at least one must still match.
 - Aggregations count the matching documents only. Allowed are `terms`,
   `histogram`, `date_histogram`, `min`, `max`, `sum`, `avg`, `stats` and
-  `value_count`, a `cardinality` below `terms` and a `filter` with one
+  `value_count`, `cardinality` and a `filter` with one
   `term`, with the options in the API contract. Pipelines, `composite`,
   `nested` and every other kind return 403.
 - Documents can be read by ID with `GET /tickets/_doc/{id}`,

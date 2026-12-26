@@ -70,11 +70,11 @@ Request bodies are limited to 8 MiB. A request with `Content-Encoding` is refuse
 
 ## Merged aggregations
 
-The router merges `terms`, `range`, `histogram`, `date_histogram`, `min`, `max`, `sum`, `avg`, `stats` and `value_count`, and `filter`, `terms`, `range` and histograms with these metrics as children. The answer is the one a single index gives, not an estimate:
+The router merges `terms`, `range`, `histogram`, `date_histogram`, `min`, `max`, `sum`, `avg`, `stats`, `value_count` and `cardinality`, and `filter`, `filters`, `missing`, `terms`, `range` and histograms with these metrics as children. The answer is the one a single index gives, not an estimate:
 
 - For `terms` the router asks every shard for up to 10000 buckets, adds the counts and then applies `size`. A shard with more than 10000 different terms makes the request fail with 400. Narrow the query instead.
 - [Metrics per group](bucket-metrics.md) are added per key before the router applies `order` and `size`, so a group that is small on every shard is not lost. Upgrade members before routers.
-- One `cardinality` child under `terms` is exact as well. A value can occur on several shards, so the shards return the values of each bucket and the router counts every value once. Each shard may return up to 16 MiB of bucket keys and values. A larger answer fails with 400. Members older than this feature refuse the request, so upgrade members before routers.
+- `cardinality` is exact as well, over all matches and in every bucket. A value can occur on several shards, so the shards return the values and the router counts every value once. Each shard may return up to 16 MiB of bucket keys and values. A larger answer fails with 400. Members older than this feature refuse the request, so upgrade members before routers.
 - For `avg` it asks the shards for the sum and the count.
 - The `min_doc_count` of a histogram applies to the added counts. Without it, or with 0, the answer includes the empty buckets, also those between the ranges of two shards. As on one index, such a histogram may span at most 1024 buckets over all shards together.
 - The [calculations over bucket counts](bucket-pipeline.md) run in the router after the counts are added: `sum_bucket`, `avg_bucket`, `stats_bucket`, `min_bucket` and `max_bucket` next to a histogram, `cumulative_sum` and `derivative` inside a numeric one. The shards never see them.
@@ -84,7 +84,7 @@ The router merges `terms`, `range`, `histogram`, `date_histogram`, `min`, `max`,
 - An `avg` or `stats` of long values whose sum does not fit in 64 bits is refused with 400, where `avg` on one index still answers.
 - Sums of long values are exact. Sums of double values are added per shard first, so the last digits can differ from one index.
 
-`cardinality` elsewhere and deeper buckets are refused with 400. A member's own limits, such as 100000 matches for aggregations, apply per shard.
+Deeper buckets are refused with 400. A member's own limits, such as 100000 matches for aggregations, apply per shard.
 
 ## Which member answers
 
@@ -181,7 +181,7 @@ remote eu 127.0.0.1:19300
 - Hits of a remote carry its name in `_index`, such as `eu:items`. An answer that involved a remote has `_clusters` with the number of clusters.
 - Merging works as for [shards](#merged-searches). Two clusters can hold the same ID. Both hits are returned, in the order of `_index` when the rest is equal.
 - `search_after` needs a request for one index, because a cursor of a value and an ID would pass over an equal ID in another cluster. Use `from` and `size` up to 10000 hits otherwise.
-- [Aggregations](#merged-aggregations) work as over shards, with one exception: a `cardinality` child under `terms` needs the values themselves. A remote that is one server or group gives them, a remote router refuses with 400.
+- [Aggregations](#merged-aggregations) work as over shards, with one exception: a `cardinality` needs the values themselves. A remote that is one server or group gives them, a remote router refuses with 400.
 - **The router sends the caller's `Authorization` header to every remote that the request names.** Name only clusters that may see those tokens. Each cluster checks the token against its own grants, and nothing is shared between them.
 - The answer is complete or it is an error. A missing index, a refused token or another refusal by a remote is passed on with the name of the remote in `error.cluster`. A remote without a complete answer gives 503 `remote_cluster_unavailable`. There is no `skip_unavailable`.
 - Only `_search` without URL options and `_count` reach a remote. Documents, bulk requests, scroll, point in time and index changes return 400 for these names.

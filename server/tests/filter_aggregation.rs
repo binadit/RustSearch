@@ -72,12 +72,13 @@ async fn reject_unsupported_fields_predicates_names_and_children_even_without_hi
     let valid = json!({"term":{"tag.keyword":"A"}});
     for spec in [
         json!({"filter":{"term":{"tag":"A"}}}),
-        json!({"filter":{"term":{"price":1}}}),
+        json!({"filter":{"term":{"absent":1}}}),
         json!({"filter":{"term":{"tag.keyword":1}}}),
         json!({"filter":{"term":{"tag.keyword":""}}}),
         json!({"filter":{"term":{"tag.keyword":"x".repeat(8193)}}}),
         json!({"filter":{"term":{"tag.keyword":"A","live":true}}}),
-        json!({"filter":{"match_all":{}}}),
+        json!({"filter":{"fuzzy":{"tag.keyword":{"value":"A","fuzziness":1}}}}),
+        json!({"filter":valid,"missing":{"field":"price"}}),
         json!({"filter":valid,"aggs":{"x":{"avg":{"field":"tag.keyword"}}}}),
         json!({"filter":valid,"aggs":{"x":{"filter":valid}}}),
         json!({"filter":valid,"aggs":{"x":{"histogram":{"field":"price","interval":1}}}}),

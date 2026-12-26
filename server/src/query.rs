@@ -788,7 +788,29 @@ fn cardinality(agg: &Object, search: &mut Search) -> Result<Option<String>> {
     Ok(Some(name.to_owned()))
 }
 
+const METRICS: [&str; 7] = [
+    "avg",
+    "min",
+    "max",
+    "sum",
+    "value_count",
+    "stats",
+    "cardinality",
+];
+
 fn scalar_metric(kind: &str, options: &Value) -> Result<MetricKind> {
+    if kind == "cardinality" {
+        let options = object(options, &["field", "rustsearch_values"])?;
+        // A router combines the values of several shards into one exact count.
+        let values = options.get("rustsearch_values").map(|values| {
+            values
+                .as_bool()
+                .ok_or_else(|| invalid("expected a boolean rustsearch_values"))
+        });
+        return Ok(MetricKind::Cardinality {
+            values: values.transpose()?.unwrap_or(false),
+        });
+    }
     object(options, &["field"])?;
     match kind {
         "avg" => Ok(MetricKind::Avg),
@@ -879,11 +901,8 @@ pub(super) fn group(
         };
         let children = aggregations(agg.as_object().ok_or_else(|| invalid("expected object"))?)?;
         let measured = children.and_then(Value::as_object).is_some_and(|list| {
-            list.values().any(|child| {
-                ["avg", "min", "max", "sum", "value_count", "stats"]
-                    .iter()
-                    .any(|metric| child.get(*metric).is_some())
-            })
+            list.values()
+                .any(|child| METRICS.iter().any(|metric| child.get(*metric).is_some()))
         });
         if !measured {
             return Ok(None);
@@ -895,22 +914,33 @@ pub(super) fn group(
             metrics: child_metrics(children, remaining)?,
         }));
     }
+    if let Some(by) = filters(agg)? {
+        let spec = object(
+            agg,
+            &["filter", "filters", "missing", "aggs", "aggregations"],
+        )?;
+        return Ok(Some(GroupAggregation {
+            field: match by {
+                GroupBy::Missing => string(&agg["missing"]["field"])?.to_owned(),
+                _ => String::new(),
+            },
+            by,
+            metrics: child_metrics(aggregations(spec)?, remaining)?,
+        }));
+    }
     if agg.get("terms").is_none() {
         return Ok(None);
     }
     let spec = object(agg, &["terms", "aggs", "aggregations"])?;
     let options = object(&agg["terms"], &["field", "size", "order"])?;
     let children = aggregations(spec)?;
-    let distinct = children.and_then(Value::as_object).is_some_and(|list| {
-        list.is_empty() || list.values().any(|v| v.get("cardinality").is_some())
+    // One distinct count without an order is made with the facets.
+    let plain = children.and_then(Value::as_object).is_none_or(|list| {
+        list.is_empty()
+            || (list.len() == 1 && list.values().any(|v| v.get("cardinality").is_some()))
     });
-    if options.get("order").is_none() && (children.is_none() || distinct) {
+    if options.get("order").is_none() && plain {
         return Ok(None);
-    }
-    if distinct {
-        return Err(invalid(
-            "a cardinality under terms allows no order and no other child",
-        ));
     }
     let metrics = child_metrics(children, remaining)?;
     let order = bucket_order(options.get("order"), &metrics)?;
@@ -923,6 +953,47 @@ pub(super) fn group(
         field: string(&agg["terms"]["field"])?.to_owned(),
         by: GroupBy::Terms { size, order },
         metrics,
+    }))
+}
+
+/// A filter by any exact query, several named ones, or the documents without
+/// a value. None for the filter by one keyword, which is counted elsewhere.
+fn filters(agg: &Value) -> Result<Option<rustsearch_core::GroupBy>> {
+    use rustsearch_core::GroupBy;
+    let kinds = ["filter", "filters", "missing"];
+    let mut asked = kinds.iter().filter(|kind| agg.get(**kind).is_some());
+    let (Some(kind), None) = (asked.next(), asked.next()) else {
+        return Ok(None);
+    };
+    let options = &agg[*kind];
+    Ok(Some(match *kind {
+        "missing" => {
+            object(options, &["field"])?;
+            GroupBy::Missing
+        }
+        "filters" => {
+            object(options, &["filters"])?;
+            let named = options["filters"]
+                .as_object()
+                .filter(|named| (1..=16).contains(&named.len()))
+                .ok_or_else(|| invalid("expected 1 to 16 named filters"))?;
+            let mut filters = BTreeMap::new();
+            for (name, filter) in named {
+                if name.trim().is_empty() || name.len() > 128 {
+                    return Err(invalid("expected filter names of 1 to 128 bytes"));
+                }
+                filters.insert(name.clone(), boolean(filter)?);
+            }
+            GroupBy::Filters(filters)
+        }
+        _ => {
+            if let Some(term) = options.get("term")
+                && single(term)?.1.is_string()
+            {
+                return Ok(None);
+            }
+            GroupBy::Filter(boolean(options)?)
+        }
     }))
 }
 
@@ -1279,13 +1350,13 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Projection>)> {
                 search.composite = Some(composite(name, agg)?);
                 continue;
             }
+            if let Some(group) = group(agg, &mut remaining)? {
+                search.groups.insert(name.clone(), group);
+                continue;
+            }
             if agg.get("filter").is_some() {
                 let filter = filter_aggregation(agg, &mut remaining)?;
                 search.filter_aggregations.insert(name.clone(), filter);
-                continue;
-            }
-            if let Some(group) = group(agg, &mut remaining)? {
-                search.groups.insert(name.clone(), group);
                 continue;
             }
             if agg.get("terms").is_none() {
@@ -1407,6 +1478,9 @@ pub fn type_keys(
                     GroupBy::Terms { .. } => "sterms#",
                     GroupBy::Ranges(_) => "range#",
                     GroupBy::Histogram(kind) => type_prefix(kind),
+                    GroupBy::Missing => "missing#",
+                    GroupBy::Filter(_) => "filter#",
+                    GroupBy::Filters(_) => "filters#",
                 },
             );
             type_metrics(&mut group.metrics);
@@ -1424,6 +1498,7 @@ fn type_prefix(kind: MetricKind) -> &'static str {
         MetricKind::Sum => "sum#",
         MetricKind::ValueCount => "value_count#",
         MetricKind::Stats => "stats#",
+        MetricKind::Cardinality { .. } => "cardinality#",
         MetricKind::Histogram { .. } => "histogram#",
         MetricKind::DateHistogram { .. }
         | MetricKind::DateHistogramOffset { .. }

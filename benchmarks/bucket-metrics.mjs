@@ -32,6 +32,7 @@ function measure(docs, metrics = {}) {
     const [kind] = Object.keys(spec), values = docs.flatMap(row => list(row[spec[kind].field]));
     const sum = values.reduce((a, b) => a + b, 0), count = values.length;
     const all = {count, sum, min: count ? Math.min(...values) : null, max: count ? Math.max(...values) : null, avg: count ? sum / count : null};
+    if (kind === 'cardinality') return [name, {value: new Set(values).size}];
     return [name, kind === 'stats' ? all : {value: all[kind === 'value_count' ? 'count' : kind]}];
   }));
 }
@@ -74,7 +75,8 @@ const month = value => new Date(value).getUTCMonth();
 const start = n => { const at = Date.UTC(2026, n, 1); return {key: at, key_as_string: new Date(at).toISOString()}; };
 const metrics = {
   mean: {avg: {field: 'price'}}, low: {min: {field: 'price'}}, high: {max: {field: 'price'}}, total: {sum: {field: 'price'}},
-  prices: {value_count: {field: 'price'}}, all: {stats: {field: 'rating'}}
+  prices: {value_count: {field: 'price'}}, all: {stats: {field: 'rating'}},
+  brands: {cardinality: {field: 'brand'}}, amounts: {cardinality: {field: 'price'}}
 };
 let compared = 0, refusals = 0;
 
@@ -107,7 +109,7 @@ async function check(port, own) {
     const live = {term: {live: true}}, all = {match_all: {}}, none = {term: {brand: 'absent'}};
     for (const [query, docs] of [[all, rows], [live, rows.filter(row => row.live)], [none, []]]) {
       await expect(query, {terms: {field: 'brand'}, aggs: metrics}, terms(docs, 'brand', metrics));
-      for (const [path, size] of [['_count', 3], ['_key', 4], ['mean', 7], ['mean', 2], ['total', 3], ['prices', 2], ['all.avg', 3], ['all.max', 4], ['all.count', 5]]) {
+      for (const [path, size] of [['_count', 3], ['_key', 4], ['mean', 7], ['mean', 2], ['total', 3], ['prices', 2], ['amounts', 3], ['brands', 3], ['all.avg', 3], ['all.max', 4], ['all.count', 5]]) {
         for (const way of ['asc', 'desc']) {
           const order = {[path]: way};
           // OpenSearch ranks a minimum or maximum without values as infinite.
@@ -122,6 +124,20 @@ async function check(port, own) {
       await expect(query, {range: {field: 'price', ranges: bands}, aggs: metrics}, ranges(docs, 'price', bands, metrics));
       const stars = [{to: 2.5}, {from: 2.5, to: 7.25}, {from: 7.25}];
       await expect(query, {range: {field: 'rating', ranges: stars}, aggs: {mean: metrics.mean}}, ranges(docs, 'rating', stars, {mean: metrics.mean}));
+      for (const field of ['brand', 'price']) await expect(query, {cardinality: {field}}, {value: new Set(docs.flatMap(row => list(row[field]))).size});
+      const cheap = row => list(row.price).some(value => value < 40);
+      const filters = {
+        cheap: [{range: {price: {lt: 40}}}, cheap],
+        acme: [{term: {brand: 'Acme'}}, row => list(row.brand).includes('Acme')],
+        either: [{bool: {should: [{range: {price: {lt: 40}}}, {term: {live: true}}], must_not: [{terms: {brand: ['Borg', 'Echo']}}]}},
+          row => (cheap(row) || row.live) && !list(row.brand).some(brand => ['Borg', 'Echo'].includes(brand))],
+        never: [{term: {brand: 'absent'}}, () => false]
+      };
+      const bucket = accept => { const own = docs.filter(accept); return {doc_count: own.length, ...measure(own, metrics)}; };
+      for (const [filter, accept] of Object.values(filters)) await expect(query, {filter, aggs: metrics}, bucket(accept));
+      await expect(query, {filters: {filters: Object.fromEntries(Object.entries(filters).map(([name, [filter]]) => [name, filter]))}, aggs: metrics},
+        {buckets: Object.fromEntries(Object.entries(filters).map(([name, [, accept]]) => [name, bucket(accept)]))});
+      for (const field of ['brand', 'price', 'at']) await expect(query, {missing: {field}, aggs: metrics}, bucket(row => list(row[field]).length === 0));
       for (const least of [0, 1, 80]) {
         await expect(query, {histogram: {field: 'price', interval: 25, min_doc_count: least}, aggs: metrics},
           steps(docs, 'price', value => Math.floor(value / 25), n => ({key: n * 25}), least, metrics));
@@ -136,9 +152,10 @@ async function check(port, own) {
     const typed = await send('POST', `/${index}/_search?typed_keys=true`, {size: 0, aggs: {
       a: {terms: {field: 'brand', order: {mean: 'desc'}, size: 2}, aggs: {mean: metrics.mean}},
       b: {range: {field: 'price', ranges: [{to: 5}]}, aggs: {all: metrics.all}},
-      c: {date_histogram: {field: 'at', calendar_interval: 'month'}, aggs: {total: metrics.total}}
+      c: {date_histogram: {field: 'at', calendar_interval: 'month'}, aggs: {total: metrics.total}},
+      d: {missing: {field: 'brand'}}, e: {filters: {filters: {one: {match_all: {}}}}}, f: {filter: {match_all: {}}}, g: metrics.amounts
     }});
-    assert.deepEqual(Object.keys(typed.body.aggregations).sort(), ['date_histogram#c', 'range#b', 'sterms#a']);
+    assert.deepEqual(Object.keys(typed.body.aggregations).sort(), ['cardinality#g', 'date_histogram#c', 'filter#f', 'filters#e', 'missing#d', 'range#b', 'sterms#a']);
     assert.deepEqual(typed.body.aggregations['sterms#a'].buckets.map(row => row['avg#mean'].value),
       terms(rows, 'brand', {mean: metrics.mean}, {mean: 'desc'}, 2).buckets.map(row => row.mean.value));
     assert.ok(typed.body.aggregations['range#b'].buckets[0]['stats#all'].count > 0);
@@ -166,8 +183,16 @@ async function check(port, own) {
       {terms: {field: 'brand', min_doc_count: 2}, aggs: metrics},
       {terms: {field: 'brand'}, aggs: {doc_count: metrics.mean}},
       {terms: {field: 'brand'}, aggs: {key: metrics.mean}},
-      {terms: {field: 'brand'}, aggs: {mean: metrics.mean, brands: {cardinality: {field: 'brand'}}}},
-      {terms: {field: 'brand', order: {_key: 'asc'}}, aggs: {brands: {cardinality: {field: 'brand'}}}},
+      {cardinality: {field: 'rating'}},
+      {cardinality: {field: 'live'}},
+      {cardinality: {field: 'brand', precision_threshold: 100}},
+      {missing: {field: 'absent'}},
+      {filters: {filters: [{match_all: {}}]}},
+      {filters: {filters: {}}},
+      {filters: {filters: {a: {match_all: {}}}, other_bucket: true}},
+      {filters: {filters: Object.fromEntries(Array.from({length: 17}, (_, n) => [`f${n}`, {match_all: {}}]))}},
+      {filter: {fuzzy: {brand: {value: 'Acmee', fuzziness: 1}}}},
+      {filter: {match_all: {}}, missing: {field: 'brand'}},
       {terms: {field: 'brand'}, aggs: {deeper: {terms: {field: 'brand'}}}},
       {terms: {field: 'brand'}, aggs: {wrong: {avg: {field: 'brand'}}}},
       {terms: {field: 'brand'}, aggs: Object.fromEntries(Array.from({length: 17}, (_, n) => [`m${n}`, metrics.mean]))},

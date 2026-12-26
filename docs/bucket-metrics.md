@@ -29,6 +29,8 @@ matching documents, not only the returned page.
 
 - Children are `avg`, `min`, `max`, `sum`, `value_count` and `stats` on long
   or double fields. They count every value in a list, also repeated ones.
+- A `cardinality` child gives the exact number of different values of a
+  keyword or long field, such as the number of models per brand.
 - `order` takes `_count`, `_key`, the name of a child or one number of a
   `stats` child, such as `prices.avg`, each with `asc` or `desc`. The default
   is the highest count first. Equal buckets follow in ascending order of key.
@@ -61,6 +63,19 @@ zero and null for the other numbers. The children can be metrics or the
 [pipelines on the count](bucket-pipeline.md), not both. A pipeline next to the
 histogram still reads its counts, not a metric.
 
+## cardinality
+
+```json
+{"aggs": {"models": {"cardinality": {"field": "model"}}}}
+```
+
+The number of different values over all matches or in each bucket. RustSearch
+counts exactly, where OpenSearch can estimate. There is no
+`precision_threshold`. Values that do not fit in the shared budget give 400,
+not an estimate.
+
+[Filter buckets](filter-aggregation.md) take the same children.
+
 ## Limits
 
 - At most 16 aggregations per request and 16 children in all buckets,
@@ -68,8 +83,9 @@ histogram still reads its counts, not a metric.
 - The standard limits of 100,000 matches and a shared budget of 64,000,000
   bytes apply. A request over a limit returns 400 and no estimate.
 - `terms` with an order or metrics needs a keyword field and at most 10000
-  buckets. A `cardinality` child allows no order and no other child.
-- No buckets inside buckets, `min_doc_count`, `missing`, `include`,
+  buckets. Several `terms` that each have one `cardinality` child and no order
+  must count the same keyword field. An `order` lifts that.
+- No buckets inside buckets, `min_doc_count`, a `missing` option, `include`,
   `exclude`, `keyed` or `date_range`.
 - A token with a [filter or view grant](rotation.md) can use metrics under
   `terms` and
@@ -83,8 +99,8 @@ In the library, set `Search.groups` to a map of names to `GroupAggregation`.
 
 `node benchmarks/bucket-metrics.mjs PORT [OPENSEARCH_PORT]` loads 700
 generated rows with missing, repeated and multiple values in seven requests.
-93 aggregations over all rows, a selection and no rows must equal the buckets
-that the script computes from the rows itself. 32 requests are refused.
-`node benchmarks/shards.mjs BINARY` compares nine of these aggregations per
+135 aggregations over all rows, a selection and no rows must equal the buckets
+that the script computes from the rows itself. 40 requests are refused.
+`node benchmarks/shards.mjs BINARY` compares sixteen of these aggregations per
 query with one unsharded server. The comparison with a running OpenSearch has
 not been run yet.

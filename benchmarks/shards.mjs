@@ -623,6 +623,14 @@ try {
     busy: {histogram: {field: 'price', interval: 0.5, min_doc_count: 3}, aggs: {total: {sum: {field: 'n'}}}},
     months: {date_histogram: {field: 'at', calendar_interval: 'month', time_zone: '+02:00'}, aggs: {total: {sum: {field: 'price'}}, all: {stats: {field: 'n'}}}},
     summary: {max_bucket: {buckets_path: 'months>_count'}},
+  };
+  const selected = {
+    families: {cardinality: {field: 'family'}}, numbers: {cardinality: {field: 'n'}},
+    perKind: {terms: {field: 'kind', order: {models: 'desc'}}, aggs: {models: {cardinality: {field: 'family'}}, mean: {avg: {field: 'price'}}}},
+    monthly: {date_histogram: {field: 'at', calendar_interval: 'month'}, aggs: {models: {cardinality: {field: 'family'}}}},
+    without: {missing: {field: 'price'}, aggs: {models: {cardinality: {field: 'family'}}}},
+    split: {filters: {filters: {cheap: {range: {price: {lt: 10}}}, notA: {bool: {must_not: [{term: {kind: 'a'}}]}}}}, aggs: {total: {sum: {field: 'n'}}, models: {cardinality: {field: 'family'}}}},
+    low: {filter: {range: {n: {lt: 50}}}, aggs: {models: {cardinality: {field: 'family'}}}},
     bands: {range: {field: 'price', ranges: [{from: 10}, {to: 10}, {from: 5, to: 20.25}, {key: 'none', from: 1e6}]}, aggs: {total: {sum: {field: 'n'}}, mean: {avg: {field: 'price'}}}},
   };
   // Calculations over the counts of whole buckets, not of one shard's part.
@@ -635,7 +643,7 @@ try {
   };
   let groupings = 0;
   for (const query of queries) {
-    for (const aggs of [buckets, filled, pipelines, grouped, measured, {...metrics('n'), ...metrics('price')}]) {
+    for (const aggs of [buckets, filled, pipelines, grouped, measured, selected, {...metrics('n'), ...metrics('price')}]) {
       for (const [key, size] of [['aggs', 0], ['aggregations', 5]]) {
         const body = {query, size, sort: 'n', [key]: aggs, ...(size ? {post_filter: {term: {kind: 'a'}}} : {})};
         const sharded = await both('POST', '/items/_search', body, 200);

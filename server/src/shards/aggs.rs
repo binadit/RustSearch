@@ -41,6 +41,8 @@ enum Kind {
     Avg,
     Stats,
     Filter(Merge),
+    /// Different values, which shards return as a list.
+    Distinct,
     /// Ordered terms or ranges, with metrics in every bucket.
     Groups(GroupAggregation),
     /// Pages of keys in ascending order.
@@ -100,7 +102,7 @@ fn named(aggs: &Value) -> Result<&Map<String, Value>, Fault> {
 
 fn one(name: &str, agg: &Value, remaining: &mut usize) -> Result<(Value, Kind), Fault> {
     let unsupported = Fault::Refused(
-        "the router merges terms, range, histogram, date_histogram, composite, nested, filter, min, max, sum, avg, stats and value_count aggregations",
+        "the router merges terms, range, histogram, date_histogram, composite, nested, filter, filters, missing, min, max, sum, avg, stats, value_count and cardinality aggregations",
     );
     let spec = agg.as_object().ok_or(Fault::Refused(
         "expected one aggregation type with its options",
@@ -129,6 +131,12 @@ fn one(name: &str, agg: &Value, remaining: &mut usize) -> Result<(Value, Kind), 
                 json!({"terms": {"field": group.field, "size": TERMS, "order": {"_count": "desc"}}})
             }
             GroupBy::Ranges(_) => json!({"range": spec["range"]}),
+            GroupBy::Filter(_) | GroupBy::Missing | GroupBy::Filters(_) => {
+                let mut part = spec.clone();
+                part.remove("aggs");
+                part.remove("aggregations");
+                Value::Object(part)
+            }
             GroupBy::Histogram(_) => {
                 let mut part = Map::new();
                 for kind in ["histogram", "date_histogram"] {
@@ -148,7 +156,11 @@ fn one(name: &str, agg: &Value, remaining: &mut usize) -> Result<(Value, Kind), 
         if !group.metrics.is_empty() {
             let children = group.metrics.iter().map(|(name, metric)| {
                 let kind = scalar(metric.kind).1;
-                (name.clone(), json!({ (kind): {"field": metric.field} }))
+                let mut options = json!({"field": metric.field});
+                if kind == "cardinality" {
+                    options["rustsearch_values"] = json!(true);
+                }
+                (name.clone(), json!({ (kind): options }))
             });
             part["aggs"] = Value::Object(children.collect());
         }
@@ -242,6 +254,19 @@ fn one(name: &str, agg: &Value, remaining: &mut usize) -> Result<(Value, Kind), 
         "sum" => Kind::Sum,
         "value_count" => Kind::Count,
         "stats" => Kind::Stats,
+        "cardinality" => {
+            let options = options
+                .as_object_mut()
+                .filter(|options| options.get("field").is_some_and(Value::is_string))
+                .ok_or(Fault::Refused("expected a field"))?;
+            if options
+                .insert("rustsearch_values".into(), json!(true))
+                .is_some()
+            {
+                return Err(unsupported);
+            }
+            Kind::Distinct
+        }
         "avg" => {
             asked = "stats";
             Kind::Avg
@@ -276,6 +301,7 @@ fn scalar(kind: MetricKind) -> (Kind, &'static str) {
         MetricKind::Sum => (Kind::Sum, "sum"),
         MetricKind::ValueCount => (Kind::Count, "value_count"),
         MetricKind::Avg => (Kind::Avg, "stats"),
+        MetricKind::Cardinality { .. } => (Kind::Distinct, "cardinality"),
         _ => (Kind::Stats, "stats"),
     }
 }
@@ -287,7 +313,7 @@ fn nothing(kind: MetricKind, other: Option<&Value>) -> Value {
         _ => json!(0),
     };
     match kind {
-        MetricKind::ValueCount => json!({"value": 0}),
+        MetricKind::ValueCount | MetricKind::Cardinality { .. } => json!({"value": 0}),
         MetricKind::Sum => json!({"value": zero("value")}),
         MetricKind::Stats => {
             json!({"count": 0, "min": null, "max": null, "avg": null, "sum": zero("sum")})
@@ -298,6 +324,27 @@ fn nothing(kind: MetricKind, other: Option<&Value>) -> Value {
 
 fn groups(group: &GroupAggregation, parts: &[&Value]) -> Result<Value, Fault> {
     let rows = |part: &'_ Value| part["buckets"].as_array().cloned().ok_or(Fault::Unreadable);
+    let add = |rows: &[&Value]| -> Result<Value, Fault> {
+        let mut row = rows.first().copied().cloned().ok_or(Fault::Unreadable)?;
+        row["doc_count"] = json!(total(rows, "doc_count")?);
+        for (name, metric) in &group.metrics {
+            let own: Vec<_> = rows.iter().map(|row| &row[name]).collect();
+            row[name] = combine(scalar(metric.kind).0, &own)?;
+        }
+        Ok(row)
+    };
+    match &group.by {
+        GroupBy::Filter(_) | GroupBy::Missing => return add(parts),
+        GroupBy::Filters(filters) => {
+            let mut named = Map::new();
+            for name in filters.keys() {
+                let own: Vec<_> = parts.iter().map(|part| &part["buckets"][name]).collect();
+                named.insert(name.clone(), add(&own)?);
+            }
+            return Ok(json!({ "buckets": named }));
+        }
+        _ => {}
+    }
     let mut found = Vec::<Vec<Value>>::new();
     if let GroupBy::Ranges(ranges) = &group.by {
         // Every shard returns all ranges in the same order.
@@ -326,17 +373,10 @@ fn groups(group: &GroupAggregation, parts: &[&Value]) -> Result<Value, Fault> {
     let mut merged = Vec::with_capacity(found.len());
     for rows in &found {
         let rows: Vec<_> = rows.iter().collect();
-        let mut row = rows.first().copied().cloned().ok_or(Fault::Unreadable)?;
-        row["doc_count"] = json!(total(&rows, "doc_count")?);
-        for (name, metric) in &group.metrics {
-            let own: Vec<_> = rows.iter().map(|row| &row[name]).collect();
-            row[name] = combine(scalar(metric.kind).0, &own)?;
-        }
-        merged.push(row);
+        merged.push(add(&rows)?);
     }
     let (size, order) = match &group.by {
         GroupBy::Terms { size, order } => (size, order),
-        GroupBy::Ranges(_) => return Ok(json!({ "buckets": merged })),
         GroupBy::Histogram(kind) => {
             let mut rows = kind
                 .fill(&merged)
@@ -357,6 +397,7 @@ fn groups(group: &GroupAggregation, parts: &[&Value]) -> Result<Value, Fault> {
             }
             return Ok(json!({ "buckets": rows }));
         }
+        _ => return Ok(json!({ "buckets": merged })),
     };
     if total(parts, "sum_other_doc_count")? > 0 {
         return Err(Fault::Refused(
@@ -502,6 +543,15 @@ fn values<'a>(
 
 fn combine(kind: Kind, parts: &[&Value]) -> Result<Value, Fault> {
     Ok(match kind {
+        Kind::Distinct => {
+            let mut all = HashSet::new();
+            for part in parts {
+                for value in part["values"].as_array().ok_or(Fault::Unreadable)? {
+                    all.insert(value.as_str().ok_or(Fault::Unreadable)?);
+                }
+            }
+            json!({"value": all.len()})
+        }
         Kind::Groups(group) => groups(&group, parts)?,
         Kind::Terms(size, distinct) => {
             if total(parts, "sum_other_doc_count")? > 0 {
@@ -879,15 +929,36 @@ mod tests {
     }
 
     #[test]
+    fn distinct_values_of_all_shards_count_once_in_every_place() {
+        let aggs = json!({"d":{"cardinality":{"field":"g"}},
+            "f":{"filters":{"filters":{"x":{"range":{"n":{"gt":1}}}}},"aggs":{"d":{"cardinality":{"field":"g"}}}},
+            "m":{"missing":{"field":"g"}}});
+        let (asked, _) = prepare(&aggs).unwrap();
+        let list = json!({"cardinality":{"field":"g","rustsearch_values":true}});
+        assert_eq!((&asked["d"], &asked["f"]["aggs"]["d"]), (&list, &list));
+        let part = |values: &[&str], n: u64| {
+            let found = json!({"value":values.len(),"values":values});
+            json!({"d":found,"f":{"buckets":{"x":{"doc_count":n,"d":found}}},"m":{"doc_count":n}})
+        };
+        assert_eq!(
+            run(aggs.clone(), &[part(&["a", "b"], 2), part(&["b", "c"], 3)]).unwrap(),
+            json!({"d":{"value":3},"f":{"buckets":{"x":{"doc_count":5,"d":{"value":3}}}},"m":{"doc_count":5}})
+        );
+        let old = json!({"d":{"value":1},"f":{"buckets":{}},"m":{"doc_count":0}});
+        assert!(matches!(run(aggs, &[old]), Err(Fault::Unreadable)));
+    }
+
+    #[test]
     fn what_cannot_be_merged_exactly_is_refused() {
         for agg in [
-            json!({"cardinality":{"field":"k"}}),
+            json!({"cardinality":{"field":"k","rustsearch_values":true}}),
+            json!({"cardinality":{}}),
+            json!({"missing":{}}),
+            json!({"filters":{"filters":[{"term":{"k":"a"}}]}}),
+            json!({"filter":{"prefix":{}}}),
             json!({"terms":{"field":"k"},"aggs":{}}),
-            json!({"terms":{"field":"k"},"aggs":{"v":{"cardinality":{"field":"g"}},"w":{"cardinality":{"field":"g"}}}}),
             json!({"terms":{"field":"k"},"aggs":{"v":{"cardinality":{"field":"g","rustsearch_values":true}}}}),
             json!({"terms":{"field":"k"},"aggs":{"v":{"cardinality":{"field":7}}}}),
-            json!({"terms":{"field":"k"},"aggs":{"v":{"min":{"field":"n"}},"w":{"cardinality":{"field":"g"}}}}),
-            json!({"terms":{"field":"k","order":{"_count":"asc"}},"aggs":{"w":{"cardinality":{"field":"g"}}}}),
             json!({"terms":{"field":"k","order":{"v":"asc"}}}),
             json!({"range":{"field":"n","ranges":[]}}),
             json!({"terms":{"field":"k","size":0}}),
@@ -904,7 +975,6 @@ mod tests {
             json!({"nested":{"path":7}}),
             json!({"nested":{"path":"v"},"aggs":{"c":{"terms":{"field":"v.k","size":1001}}}}),
             json!({"sum_bucket":{"buckets_path":"h>_count"}}),
-            json!({"filter":{"term":{"k":"a"}},"aggs":{"c":{"cardinality":{"field":"k"}}}}),
             json!({"filter":{"term":{"k":"a"}},"aggs":{},"aggregations":{}}),
             json!({"min":{"field":"n"},"max":{"field":"n"}}),
             json!({}),

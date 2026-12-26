@@ -22535,7 +22535,7 @@
             "cardinality"
           ]
         },
-        "description": "All subaggregations in a request must share one keyword field. Missing values are skipped and duplicate values count once."
+        "description": "One count without an order. All of these in a request must share one keyword field. Missing values are skipped and duplicate values count once."
       },
       "Aggregation": {
         "oneOf": [
@@ -22677,6 +22677,12 @@
           },
           {
             "$ref": "#/components/schemas/NestedAggregation"
+          },
+          {
+            "$ref": "#/components/schemas/FiltersAggregation"
+          },
+          {
+            "$ref": "#/components/schemas/MissingAggregation"
           }
         ]
       },
@@ -23389,6 +23395,12 @@
                 },
                 {
                   "$ref": "#/components/schemas/NestedTermsResult"
+                },
+                {
+                  "$ref": "#/components/schemas/FiltersResult"
+                },
+                {
+                  "$ref": "#/components/schemas/DistinctValues"
                 }
               ]
             }
@@ -23464,7 +23476,7 @@
                     }
                   }
                 ],
-                "description": "On main. _count, _key, a child metric or one number of a stats child such as prices.avg. A second order can only be _key ascending, which breaks ties anyway. Buckets without a value come last. Needs a keyword field and no cardinality child. Without it by count, descending."
+                "description": "On main. _count, _key, a child metric or one number of a stats child such as prices.avg. A second order can only be _key ascending, which breaks ties anyway. Buckets without a value come last. Needs a keyword field. Without it by count, descending."
               }
             },
             "additionalProperties": false,
@@ -23579,6 +23591,27 @@
           },
           "avg": {
             "$ref": "#/components/schemas/MetricField"
+          },
+          "cardinality": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Mapped field path, up to 128 UTF-8 bytes and 16 dot-separated segments."
+              },
+              "rustsearch_values": {
+                "type": "boolean",
+                "default": false,
+                "description": "On main. RustSearch extension for combining several indexes. Every bucket also lists its distinct values, which count toward the 16 MiB limit for bucket keys. A shard router sets this itself and refuses it from clients."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "field"
+            ],
+            "description": "On main. The exact number of different values of a keyword or long field."
           }
         }
       },
@@ -25441,6 +25474,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/StatsResult"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DistinctValues"
                   }
                 ]
               }
@@ -26421,24 +26457,8 @@
         "type": "object",
         "properties": {
           "filter": {
-            "type": "object",
-            "properties": {
-              "term": {
-                "type": "object",
-                "minProperties": 1,
-                "maxProperties": 1,
-                "additionalProperties": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 8192,
-                  "description": "Exact keyword, at most 8192 UTF-8 bytes."
-                }
-              }
-            },
-            "additionalProperties": false,
-            "required": [
-              "term"
-            ]
+            "$ref": "#/components/schemas/Query",
+            "description": "On main any query without fuzziness and match_bool_prefix. A token with a filter or view grant can only send one exact keyword term."
           },
           "aggs": {
             "type": "object",
@@ -26477,7 +26497,7 @@
           ]
         },
         "additionalProperties": false,
-        "description": "One keyword term over the full selection. Up to 16 child metrics across all filters."
+        "description": "One bucket over the full selection. Up to 16 child metrics across all buckets."
       },
       "FilterResult": {
         "type": "object",
@@ -26497,6 +26517,9 @@
             },
             {
               "$ref": "#/components/schemas/StatsResult"
+            },
+            {
+              "$ref": "#/components/schemas/DistinctValues"
             }
           ]
         }
@@ -31912,6 +31935,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/StatsResult"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DistinctValues"
                   }
                 ]
               },
@@ -31933,6 +31959,165 @@
         "maximum": 100,
         "default": 1,
         "description": "On main. Multiplies the score of this clause. Not together with rustsearch_bm25 or a positive slop."
+      },
+      "DistinctValues": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "values": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "Only with rustsearch_values on the cardinality."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "value",
+          "values"
+        ]
+      },
+      "FiltersAggregation": {
+        "type": "object",
+        "properties": {
+          "filters": {
+            "type": "object",
+            "properties": {
+              "filters": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 16,
+                "propertyNames": {
+                  "pattern": "\\S",
+                  "maxLength": 128
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Query"
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "filters"
+            ]
+          },
+          "aggs": {
+            "type": "object",
+            "maxProperties": 16,
+            "propertyNames": {
+              "pattern": "\\S",
+              "not": {
+                "const": "doc_count"
+              }
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricAggregation"
+            }
+          },
+          "aggregations": {
+            "type": "object",
+            "maxProperties": 16,
+            "propertyNames": {
+              "pattern": "\\S",
+              "not": {
+                "const": "doc_count"
+              }
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricAggregation"
+            }
+          }
+        },
+        "required": [
+          "filters"
+        ],
+        "not": {
+          "required": [
+            "aggs",
+            "aggregations"
+          ]
+        },
+        "additionalProperties": false,
+        "description": "On main. One named bucket per query. A document can be in several. See docs/filter-aggregation.md."
+      },
+      "MissingAggregation": {
+        "type": "object",
+        "properties": {
+          "missing": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Mapped field path, up to 128 UTF-8 bytes and 16 dot-separated segments."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "field"
+            ],
+            "description": "A keyword, numeric, boolean or date field."
+          },
+          "aggs": {
+            "type": "object",
+            "maxProperties": 16,
+            "propertyNames": {
+              "pattern": "\\S",
+              "not": {
+                "const": "doc_count"
+              }
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricAggregation"
+            }
+          },
+          "aggregations": {
+            "type": "object",
+            "maxProperties": 16,
+            "propertyNames": {
+              "pattern": "\\S",
+              "not": {
+                "const": "doc_count"
+              }
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricAggregation"
+            }
+          }
+        },
+        "required": [
+          "missing"
+        ],
+        "not": {
+          "required": [
+            "aggs",
+            "aggregations"
+          ]
+        },
+        "additionalProperties": false,
+        "description": "On main. The documents without a value for a keyword, numeric, boolean or date field."
+      },
+      "FiltersResult": {
+        "type": "object",
+        "properties": {
+          "buckets": {
+            "type": "object",
+            "maxProperties": 16,
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FilterResult"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "buckets"
+        ]
       }
     }
   }

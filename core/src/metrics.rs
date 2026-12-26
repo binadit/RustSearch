@@ -9,6 +9,7 @@ pub use filter::FilterAggregation;
 pub use group::{BucketOrder, GroupAggregation, GroupBy, NumberRange, OrderBy};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::{BTreeSet, HashSet};
 use tantivy::{DocAddress, Searcher};
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
@@ -20,6 +21,12 @@ pub enum MetricKind {
     Sum,
     ValueCount,
     Stats,
+    /// The exact number of different values of a keyword or long field. The
+    /// values themselves let a caller combine several indexes.
+    Cardinality {
+        #[serde(default)]
+        values: bool,
+    },
     DateHistogram {
         interval: DateInterval,
         #[serde(default)]
@@ -238,7 +245,8 @@ impl Stats {
             Ok(Value::from(floating_sum / count as f64))
         };
         Ok(match kind {
-            Histogram { .. }
+            Cardinality { .. }
+            | Histogram { .. }
             | DateHistogram { .. }
             | DateHistogramOffset { .. }
             | DateHistogramNamedDay { .. } => {
@@ -257,6 +265,74 @@ impl Stats {
 }
 
 impl Index {
+    fn distinct(
+        &self,
+        name: &str,
+        searcher: &Searcher,
+        addresses: &[DocAddress],
+        remaining: &mut usize,
+        cancel: Cancellation<'_>,
+    ) -> Result<BTreeSet<String>> {
+        let kind = self.field(name)?.1;
+        if !matches!(kind, FieldType::Keyword | FieldType::Long) {
+            return Err(Error::Invalid(
+                "cardinality requires a keyword or long field".into(),
+            ));
+        }
+        let mut charge = |bytes: usize| -> Result<()> {
+            *remaining = remaining.checked_sub(bytes).ok_or_else(|| {
+                Error::Invalid("too many distinct values, narrow the query".into())
+            })?;
+            Ok(())
+        };
+        let mut all = BTreeSet::new();
+        for docs in addresses.chunk_by(|a, b| a.segment_ord == b.segment_ord) {
+            let fast = searcher.segment_reader(docs[0].segment_ord).fast_fields();
+            let mut step = 0usize;
+            let mut visit = || {
+                step += 1;
+                if step % 256 == 1 {
+                    cancel.check()
+                } else {
+                    Ok(())
+                }
+            };
+            if kind == FieldType::Long {
+                let column = fast.i64(name)?;
+                for value in docs
+                    .iter()
+                    .flat_map(|doc| column.values_for_doc(doc.doc_id))
+                {
+                    visit()?;
+                    charge(8)?;
+                    let value = value.to_string();
+                    if !all.contains(&value) {
+                        charge(128)?;
+                        all.insert(value);
+                    }
+                }
+            } else if let Some(column) = fast.str(name)? {
+                // Every word is read once per segment, not once per document.
+                let mut words = HashSet::new();
+                for word in docs.iter().flat_map(|doc| column.term_ords(doc.doc_id)) {
+                    visit()?;
+                    charge(8)?;
+                    words.insert(word);
+                }
+                for word in words {
+                    visit()?;
+                    let mut value = String::new();
+                    if !column.ord_to_str(word, &mut value)? {
+                        return Err(Error::Corrupt);
+                    }
+                    charge(128 + value.len())?;
+                    all.insert(value);
+                }
+            }
+        }
+        Ok(all)
+    }
+
     pub(super) fn metrics(
         &self,
         metrics: &BTreeMap<String, Metric>,
@@ -279,6 +355,18 @@ impl Index {
                     remaining,
                     cancel,
                 )?;
+                output.insert(name.clone(), result);
+                continue;
+            }
+            if let MetricKind::Cardinality { values } = metric.kind {
+                let found = self.distinct(field, searcher, addresses, remaining, cancel)?;
+                let mut result = json!({"value": found.len()});
+                if values {
+                    if found.iter().map(String::len).sum::<usize>() > 16 * 1024 * 1024 {
+                        return Err(Error::Invalid("distinct values exceed 16 MiB".into()));
+                    }
+                    result["values"] = json!(found);
+                }
                 output.insert(name.clone(), result);
                 continue;
             }

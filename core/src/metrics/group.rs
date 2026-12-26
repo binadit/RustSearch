@@ -4,8 +4,9 @@ use super::{
     BTreeMap, Cancellation, Deserialize, DocAddress, Error, FieldType, Index, Metric, MetricKind,
     Result, Searcher, Serialize, Value, json,
 };
-use crate::mapping::MAX_KEYWORD_BYTES;
+use crate::{Boolean, Clause, mapping::MAX_KEYWORD_BYTES};
 use std::{cmp::Ordering, collections::HashMap};
+use tantivy::query::{EnableScoring, Query};
 
 const MAX_TERMS: usize = 10_000;
 const MAX_RANGES: usize = 64;
@@ -15,6 +16,8 @@ const LABELS: usize = 16 * 1024 * 1024;
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GroupAggregation {
+    /// Empty for filters, which name their own fields.
+    #[serde(default)]
     pub field: String,
     pub by: GroupBy,
     #[serde(default)]
@@ -30,6 +33,12 @@ pub enum GroupBy {
     Ranges(Vec<NumberRange>),
     /// The buckets of a numeric or date histogram.
     Histogram(MetricKind),
+    /// The one bucket of documents that match, without a list around it.
+    Filter(Boolean),
+    /// The one bucket of documents without a value for the field.
+    Missing,
+    /// One named bucket per query. A document can be in several.
+    Filters(BTreeMap<String, Boolean>),
 }
 
 /// Contains `from` and not `to`. At least one of them is given.
@@ -125,7 +134,6 @@ struct Bucket {
 
 impl GroupAggregation {
     fn validate(&self, index: &Index) -> Result<()> {
-        let kind = index.field(&self.field)?.1;
         for (name, metric) in &self.metrics {
             if name.trim().is_empty()
                 || matches!(
@@ -139,7 +147,29 @@ impl GroupAggregation {
                 ));
             }
         }
+        let filters: Vec<_> = match &self.by {
+            GroupBy::Filter(filter) => vec![filter],
+            GroupBy::Filters(filters) => filters.values().collect(),
+            _ => Vec::new(),
+        };
+        if !filters.is_empty() {
+            for filter in filters {
+                filter.bounded()?;
+                if filter.fuzzy_count() + filter.autocomplete_count() > 0 {
+                    return Err(Error::Invalid(
+                        "filter aggregations require exact clauses".into(),
+                    ));
+                }
+            }
+            return Ok(());
+        }
+        let kind = index.field(&self.field)?.1;
         match &self.by {
+            // The query on the field checks its type.
+            GroupBy::Missing => Ok(()),
+            GroupBy::Filter(_) | GroupBy::Filters(_) => {
+                Err(Error::Invalid("expected 1 to 16 filters".into()))
+            }
             GroupBy::Histogram(kind) if kind.histogram()?.is_some() => Ok(()),
             GroupBy::Histogram(_) => Err(Error::Invalid("expected a histogram".into())),
             GroupBy::Terms { size, order } => {
@@ -348,6 +378,27 @@ impl Index {
         let mut other = None;
         let mut measured = false;
         let mut buckets = match &group.by {
+            GroupBy::Filter(filter) => {
+                vec![self.matching("", filter, searcher, addresses, remaining, cancel)?]
+            }
+            GroupBy::Missing => {
+                let filter = Boolean {
+                    must_not: vec![Clause::Exists(group.field.clone())],
+                    ..Boolean::default()
+                };
+                vec![self.matching("", &filter, searcher, addresses, remaining, cancel)?]
+            }
+            GroupBy::Filters(filters) => {
+                if filters.len() > 16 {
+                    return Err(Error::Invalid("expected 1 to 16 filters".into()));
+                }
+                filters
+                    .iter()
+                    .map(|(name, filter)| {
+                        self.matching(name, filter, searcher, addresses, remaining, cancel)
+                    })
+                    .collect::<Result<_>>()?
+            }
             GroupBy::Ranges(ranges) => {
                 let kind = self.field(&group.field)?.1;
                 group.ranges(ranges, kind, searcher, addresses, remaining, cancel)?
@@ -381,12 +432,63 @@ impl Index {
                 "bucket labels exceed 16 MiB, request fewer buckets".into(),
             ));
         }
-        let rows: Vec<_> = buckets.into_iter().map(|bucket| bucket.row).collect();
+        let mut rows: Vec<_> = buckets.into_iter().map(|bucket| bucket.row).collect();
+        if matches!(
+            group.by,
+            GroupBy::Filter(_) | GroupBy::Missing | GroupBy::Filters(_)
+        ) {
+            let mut named = serde_json::Map::new();
+            for row in &mut rows {
+                let key = row.as_object_mut().and_then(|row| row.remove("key"));
+                let key = key.as_ref().and_then(Value::as_str).unwrap_or_default();
+                named.insert(key.to_owned(), row.take());
+            }
+            return Ok(match group.by {
+                GroupBy::Filter(_) | GroupBy::Missing => named.remove("").ok_or(Error::Corrupt)?,
+                _ => json!({ "buckets": named }),
+            });
+        }
         let mut result = json!({ "buckets": rows });
         if let Some(other) = other {
             result["sum_other_doc_count"] = json!(other);
         }
         Ok(result)
+    }
+
+    /// The documents that also match a filter, by seeking to each of them.
+    fn matching(
+        &self,
+        name: &str,
+        filter: &Boolean,
+        searcher: &Searcher,
+        addresses: &[DocAddress],
+        remaining: &mut usize,
+        cancel: Cancellation<'_>,
+    ) -> Result<Bucket> {
+        let query = self.boolean(filter, searcher, cancel)?;
+        let weight = query.weight(EnableScoring::disabled_from_searcher(searcher))?;
+        let mut found = Vec::new();
+        for docs in addresses.chunk_by(|a, b| a.segment_ord == b.segment_ord) {
+            cancel.check()?;
+            let mut scorer = weight.scorer(searcher.segment_reader(docs[0].segment_ord), 1.0)?;
+            for (at, &doc) in docs.iter().enumerate() {
+                if at.is_multiple_of(256) {
+                    cancel.check()?;
+                }
+                if scorer.doc() < doc.doc_id {
+                    scorer.seek(doc.doc_id);
+                }
+                if scorer.doc() == doc.doc_id {
+                    charge(remaining, 8)?;
+                    found.push(doc);
+                }
+            }
+        }
+        Ok(Bucket {
+            row: json!({"key": name, "doc_count": found.len()}),
+            count: found.len(),
+            docs: found,
+        })
     }
 
     fn measure(
