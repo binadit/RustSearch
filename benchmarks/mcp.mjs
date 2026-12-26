@@ -186,7 +186,8 @@ async function probe(port,auth) {
   await send('PUT','/catalog/_doc/past',{...event,start:'2024-01-01',end:'2024-02-29',code:1},201);
   await send('PUT','/catalog/_doc/future',{...event,start:'2024-03-01',end:'2024-03-02',code:2},201);
   await send('PUT','/catalog/_doc/filtered',{...event,sku:'B',code:3},201);
-  const [,active,failed]=await invoke(port,[init,ready,groups(2,dated),groups(3,{...dated,distinct_by:'code'})]);
+  const [,active,failed,numbered]=await invoke(port,[init,ready,groups(2,dated),groups(3,{...dated,distinct_by:'start'}),groups(4,{...dated,distinct_by:'code'})]);
+  assert.deepEqual(read(numbered).groups[0].buckets,[{key:'9223372036854775807',doc_count:1,distinct_count:1}]);
   const result=read(active);
   assert.equal(result.matched_rows,1);
   assert.deepEqual(result.groups[0].buckets,[{key:'9223372036854775807',doc_count:1,distinct_count:1}]);

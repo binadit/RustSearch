@@ -54,8 +54,11 @@ A document counts once even if the keyword occurs several times. Numeric metrics
 }
 ```
 
-- `filter` takes any [query](bool.md) without fuzziness and
-  `match_bool_prefix`, and gives one bucket.
+- `filter` takes any query that an [inner bool](bool.md) accepts and gives one
+  bucket. That leaves out patterns, fuzziness, nested, geo and relationship
+  queries, which would read the whole index per filter.
+- All aggregations of a request together hold at most 16 filters, including
+  `missing`, and 64 clauses.
 - `filters` takes 1 to 16 queries by name and returns
   `{"buckets": {"low": {"doc_count": 2, ...}}}`. A document can be in several
   buckets. A list of queries, `other_bucket` and `keyed` are refused.

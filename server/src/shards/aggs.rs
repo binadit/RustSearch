@@ -40,7 +40,6 @@ enum Kind {
     /// Asked as stats, because averages do not add up.
     Avg,
     Stats,
-    Filter(Merge),
     /// Different values, which shards return as a list.
     Distinct,
     /// Ordered terms or ranges, with metrics in every bucket.
@@ -123,6 +122,12 @@ fn one(name: &str, agg: &Value, remaining: &mut usize) -> Result<(Value, Kind), 
         return Ok((part, Kind::Nested(group)));
     }
     if let Some(group) = crate::query::group(agg, remaining).map_err(refused)? {
+        let lists = |metric: &rustsearch_core::Metric| {
+            matches!(metric.kind, MetricKind::Cardinality { values: true })
+        };
+        if group.metrics.values().any(lists) {
+            return Err(unsupported);
+        }
         // Every bucket of every shard is needed before the first can be
         // chosen, so the order is applied here. A shard gets one to check the
         // field by the same rules.
@@ -175,24 +180,6 @@ fn one(name: &str, agg: &Value, remaining: &mut usize) -> Result<(Value, Kind), 
             "expected one aggregation type with its options",
         ));
     };
-    if kind == "filter" {
-        let mut part = Map::from_iter([("filter".to_owned(), options.clone())]);
-        let mut merge = Merge::default();
-        if let Some((key, inner)) = nested {
-            let mut asked = Map::new();
-            let inner = named(inner)?;
-            *remaining = remaining.checked_sub(inner.len()).ok_or(Fault::Refused(
-                "at most 16 filter and histogram child metrics combined",
-            ))?;
-            for (name, agg) in inner {
-                let (part, kind) = one(name, agg, remaining)?;
-                asked.insert(name.clone(), part);
-                merge.0.insert(name.clone(), kind);
-            }
-            part.insert(key.to_owned(), Value::Object(asked));
-        }
-        return Ok((Value::Object(part), Kind::Filter(merge)));
-    }
     let mut series = None;
     let distinct = match nested {
         None => None,
@@ -639,12 +626,6 @@ fn combine(kind: Kind, parts: &[&Value]) -> Result<Value, Fault> {
                 "sum": sum,
             })
         }
-        Kind::Filter(inner) => {
-            let owned: Vec<Value> = parts.iter().map(|part| (*part).clone()).collect();
-            let mut out = merge(inner, &owned)?;
-            out["doc_count"] = json!(total(parts, "doc_count")?);
-            out
-        }
     })
 }
 
@@ -953,6 +934,7 @@ mod tests {
         for agg in [
             json!({"cardinality":{"field":"k","rustsearch_values":true}}),
             json!({"cardinality":{}}),
+            json!({"missing":{"field":"k"},"aggs":{"v":{"cardinality":{"field":"g","rustsearch_values":true}}}}),
             json!({"missing":{}}),
             json!({"filters":{"filters":[{"term":{"k":"a"}}]}}),
             json!({"filter":{"prefix":{}}}),

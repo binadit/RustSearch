@@ -362,8 +362,16 @@ impl Index {
                 let found = self.distinct(field, searcher, addresses, remaining, cancel)?;
                 let mut result = json!({"value": found.len()});
                 if values {
-                    if found.iter().map(String::len).sum::<usize>() > 16 * 1024 * 1024 {
-                        return Err(Error::Invalid("distinct values exceed 16 MiB".into()));
+                    // Four times their size in JSON, so that all lists of a
+                    // request together stay below 16 MB.
+                    for (at, value) in found.iter().enumerate() {
+                        if at.is_multiple_of(256) {
+                            cancel.check()?;
+                        }
+                        let size = json!(value).to_string().len() + 1;
+                        *remaining = remaining.checked_sub(4 * size).ok_or_else(|| {
+                            Error::Invalid("distinct values exceed 16 MB, narrow the query".into())
+                        })?;
                     }
                     result["values"] = json!(found);
                 }

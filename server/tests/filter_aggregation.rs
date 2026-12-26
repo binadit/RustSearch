@@ -74,8 +74,6 @@ async fn reject_unsupported_fields_predicates_names_and_children_even_without_hi
         json!({"filter":{"term":{"tag":"A"}}}),
         json!({"filter":{"term":{"absent":1}}}),
         json!({"filter":{"term":{"tag.keyword":1}}}),
-        json!({"filter":{"term":{"tag.keyword":""}}}),
-        json!({"filter":{"term":{"tag.keyword":"x".repeat(8193)}}}),
         json!({"filter":{"term":{"tag.keyword":"A","live":true}}}),
         json!({"filter":{"fuzzy":{"tag.keyword":{"value":"A","fuzziness":1}}}}),
         json!({"filter":valid,"missing":{"field":"price"}}),

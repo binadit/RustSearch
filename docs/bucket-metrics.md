@@ -99,8 +99,8 @@ In the library, set `Search.groups` to a map of names to `GroupAggregation`.
 
 `node benchmarks/bucket-metrics.mjs PORT [OPENSEARCH_PORT]` loads 700
 generated rows with missing, repeated and multiple values in seven requests.
-135 aggregations over all rows, a selection and no rows must equal the buckets
-that the script computes from the rows itself. 40 requests are refused.
-`node benchmarks/shards.mjs BINARY` compares sixteen of these aggregations per
+147 aggregations over all rows, a selection and no rows must equal the buckets
+that the script computes from the rows itself. 43 requests are refused.
+`node benchmarks/shards.mjs BINARY` compares seventeen of these aggregations per
 query with one unsharded server. The comparison with a running OpenSearch has
 not been run yet.

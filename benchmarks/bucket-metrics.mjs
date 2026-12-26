@@ -124,6 +124,8 @@ async function check(port, own) {
       await expect(query, {range: {field: 'price', ranges: bands}, aggs: metrics}, ranges(docs, 'price', bands, metrics));
       const stars = [{to: 2.5}, {from: 2.5, to: 7.25}, {from: 7.25}];
       await expect(query, {range: {field: 'rating', ranges: stars}, aggs: {mean: metrics.mean}}, ranges(docs, 'rating', stars, {mean: metrics.mean}));
+      const models = {amounts: metrics.amounts};
+      await expect(query, {terms: {field: 'brand'}, aggs: models}, terms(docs, 'brand', models));
       for (const field of ['brand', 'price']) await expect(query, {cardinality: {field}}, {value: new Set(docs.flatMap(row => list(row[field]))).size});
       const cheap = row => list(row.price).some(value => value < 40);
       const filters = {
@@ -131,6 +133,9 @@ async function check(port, own) {
         acme: [{term: {brand: 'Acme'}}, row => list(row.brand).includes('Acme')],
         either: [{bool: {should: [{range: {price: {lt: 40}}}, {term: {live: true}}], must_not: [{terms: {brand: ['Borg', 'Echo']}}]}},
           row => (cheap(row) || row.live) && !list(row.brand).some(brand => ['Borg', 'Echo'].includes(brand))],
+        day: [{range: {at: {gte: '2026-01-01T00:00:00Z'}}}, row => list(row.at).some(at => new Date(at) >= new Date('2026-01-01T00:00:00Z'))],
+        id: [{term: {_id: rows[5].id}}, row => row.id === rows[5].id],
+        moment: [{term: {at: rows.find(row => list(row.at).length).at}}, row => list(row.at).some(at => new Date(at).getTime() === new Date(list(rows.find(other => list(other.at).length).at)[0]).getTime())],
         never: [{term: {brand: 'absent'}}, () => false]
       };
       const bucket = accept => { const own = docs.filter(accept); return {doc_count: own.length, ...measure(own, metrics)}; };
@@ -191,6 +196,9 @@ async function check(port, own) {
       {filters: {filters: {}}},
       {filters: {filters: {a: {match_all: {}}}, other_bucket: true}},
       {filters: {filters: Object.fromEntries(Array.from({length: 17}, (_, n) => [`f${n}`, {match_all: {}}]))}},
+      {filter: {prefix: {brand: {value: 'A'}}}},
+      {filter: {geo_distance: {distance: '1km', brand: '1,1'}}},
+      {filters: {filters: Object.fromEntries(Array.from({length: 3}, (_, n) => [`f${n}`, {bool: {filter: Array.from({length: 22}, () => ({match_all: {}}))}}]))}},
       {filter: {fuzzy: {brand: {value: 'Acmee', fuzziness: 1}}}},
       {filter: {match_all: {}}, missing: {field: 'brand'}},
       {terms: {field: 'brand'}, aggs: {deeper: {terms: {field: 'brand'}}}},

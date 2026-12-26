@@ -628,6 +628,7 @@ try {
     families: {cardinality: {field: 'family'}}, numbers: {cardinality: {field: 'n'}},
     perKind: {terms: {field: 'kind', order: {models: 'desc'}}, aggs: {models: {cardinality: {field: 'family'}}, mean: {avg: {field: 'price'}}}},
     monthly: {date_histogram: {field: 'at', calendar_interval: 'month'}, aggs: {models: {cardinality: {field: 'family'}}}},
+    lone: {terms: {field: 'kind'}, aggs: {numbers: {cardinality: {field: 'n'}}}},
     without: {missing: {field: 'price'}, aggs: {models: {cardinality: {field: 'family'}}}},
     split: {filters: {filters: {cheap: {range: {price: {lt: 10}}}, notA: {bool: {must_not: [{term: {kind: 'a'}}]}}}}, aggs: {total: {sum: {field: 'n'}}, models: {cardinality: {field: 'family'}}}},
     low: {filter: {range: {n: {lt: 50}}}, aggs: {models: {cardinality: {field: 'family'}}}},
@@ -717,7 +718,7 @@ try {
   // What the router does not merge, it refuses.
   for (const [method, path, body, code] of [
     ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {cardinality: {field: 'kind', rustsearch_values: true}}}}}}, 400],
-    ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {cardinality: {field: 'n'}}}}}}, 400],
+    ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {cardinality: {field: 'price'}}}}}}, 400],
     ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {terms: {field: 'n'}}}}}}, 400],
     ['POST', '/items/_search', {aggs: {n: {terms: {field: 'n', order: {_key: 'asc'}}}}}, 400],
     ['POST', '/items/_search', {aggs: {h: {histogram: {field: 'n', interval: 0.001}}}}, 400],

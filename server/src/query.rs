@@ -823,24 +823,6 @@ fn scalar_metric(kind: &str, options: &Value) -> Result<MetricKind> {
     }
 }
 
-fn filter_aggregation(
-    agg: &Value,
-    remaining: &mut usize,
-) -> Result<rustsearch_core::FilterAggregation> {
-    let spec = object(agg, &["filter", "aggs", "aggregations"])?;
-    object(&agg["filter"], &["term"])?;
-    let (field, term) = single(&agg["filter"]["term"])?;
-    let value = term
-        .as_str()
-        .filter(|s| (1..=8192).contains(&s.len()))
-        .ok_or_else(|| invalid("expected a keyword term of 1 to 8192 bytes"))?;
-    Ok(rustsearch_core::FilterAggregation {
-        field: field.into(),
-        value: value.into(),
-        metrics: child_metrics(aggregations(spec)?, remaining)?,
-    })
-}
-
 fn child_metrics(
     children: Option<&Value>,
     remaining: &mut usize,
@@ -957,7 +939,7 @@ pub(super) fn group(
 }
 
 /// A filter by any exact query, several named ones, or the documents without
-/// a value. None for the filter by one keyword, which is counted elsewhere.
+/// a value.
 fn filters(agg: &Value) -> Result<Option<rustsearch_core::GroupBy>> {
     use rustsearch_core::GroupBy;
     let kinds = ["filter", "filters", "missing"];
@@ -986,14 +968,7 @@ fn filters(agg: &Value) -> Result<Option<rustsearch_core::GroupBy>> {
             }
             GroupBy::Filters(filters)
         }
-        _ => {
-            if let Some(term) = options.get("term")
-                && single(term)?.1.is_string()
-            {
-                return Ok(None);
-            }
-            GroupBy::Filter(boolean(options)?)
-        }
+        _ => GroupBy::Filter(boolean(options)?),
     }))
 }
 
@@ -1352,11 +1327,6 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Projection>)> {
             }
             if let Some(group) = group(agg, &mut remaining)? {
                 search.groups.insert(name.clone(), group);
-                continue;
-            }
-            if agg.get("filter").is_some() {
-                let filter = filter_aggregation(agg, &mut remaining)?;
-                search.filter_aggregations.insert(name.clone(), filter);
                 continue;
             }
             if agg.get("terms").is_none() {

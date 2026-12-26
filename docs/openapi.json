@@ -26458,7 +26458,7 @@
         "properties": {
           "filter": {
             "$ref": "#/components/schemas/Query",
-            "description": "On main any query without fuzziness and match_bool_prefix. A token with a filter or view grant can only send one exact keyword term."
+            "description": "On main any query that an inner bool accepts. At most 16 filters and 64 clauses in all aggregations. A token with a filter or view grant can only send one exact keyword term."
           },
           "aggs": {
             "type": "object",

@@ -260,7 +260,7 @@ async fn cardinality_skips_missing_keys_and_deduplicates_keyword_lists() {
     child["rustsearch_values"] = json!("yes");
     request(&api, "POST", "/shoes/_search", &body, 400).await;
     let child = &mut body["aggregations"]["colors"]["aggregations"]["products"]["cardinality"];
-    *child = json!({"field":"size"});
+    *child = json!({"field":"absent"});
     request(&api, "POST", "/shoes/_search", &body, 400).await;
 }
 

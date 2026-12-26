@@ -285,7 +285,7 @@ fn cardinality_counts_each_product_once_per_brand_in_the_same_search() {
     assert_eq!(grouped.facets["brand"]["Alpha"], 2);
     assert_eq!(grouped.variant_facets["brand"]["Alpha"], 3);
     assert!(run(json!({"facets":["brand"],"distinct_by":"product"})).is_err());
-    assert!(run(json!({"facets":["brand"],"cardinality":"size"})).is_err());
+    assert!(run(json!({"facets":["brand"],"cardinality":"absent"})).is_err());
     assert!(
         run(json!({"facets":["brand"],"distinct_by":"product","cardinality":"product"})).is_err()
     );

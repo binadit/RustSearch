@@ -1,6 +1,6 @@
 use rustsearch_facets::DistinctCounts;
 use serde_json::Value;
-use std::{collections::BTreeMap, ops::Bound};
+use std::{borrow::Cow, collections::BTreeMap, ops::Bound};
 use tantivy::{
     DocAddress, DocSet, Order, Searcher, Term,
     collector::{Collector, Count, DocSetCollector, TopDocs},
@@ -700,7 +700,15 @@ impl Index {
                 .checked_sub(filter.metrics.len())
                 .ok_or_else(|| Error::Invalid("at most 16 child metrics across filters".into()))?;
         }
+        let (mut filters, mut clauses) = (0, 0);
         for (name, group) in &request.groups {
+            let asked = group.filters()?;
+            (filters, clauses) = (filters + asked.0, clauses + asked.1);
+            if filters > 16 || clauses > 64 {
+                return Err(Error::Invalid(
+                    "at most 16 filters and 64 clauses in all aggregations".into(),
+                ));
+            }
             if request.metrics.contains_key(name) || request.filter_aggregations.contains_key(name)
             {
                 return Err(Error::Invalid("duplicate aggregation name".into()));
@@ -720,9 +728,9 @@ impl Index {
                     "choose either distinct_by or cardinality".into(),
                 ));
             }
-            if self.field(key)?.1 != FieldType::Keyword {
+            if !matches!(self.field(key)?.1, FieldType::Keyword | FieldType::Long) {
                 return Err(Error::Invalid(
-                    "cardinality requires a keyword field".into(),
+                    "cardinality requires a keyword or long field".into(),
                 ));
             }
         }
@@ -996,9 +1004,15 @@ impl Index {
                     )));
                 }
                 group_scalar = value.to_string();
-                vec![group_scalar.as_str()]
+                vec![Cow::Borrowed(group_scalar.as_str())]
             } else if let Some(group) = &request.cardinality {
-                values(group).iter().filter_map(|v| v.as_str()).collect()
+                values(group)
+                    .iter()
+                    .filter_map(|value| match value.as_i64() {
+                        Some(number) => Some(Cow::Owned(number.to_string())),
+                        None => value.as_str().map(Cow::Borrowed),
+                    })
+                    .collect()
             } else {
                 Vec::new()
             };
@@ -1034,7 +1048,7 @@ impl Index {
                                 .or_default()
                                 .entry(label.to_owned())
                                 .or_default()
-                                .insert((*key).to_owned());
+                                .insert(key.to_string());
                         }
                     }
                 }

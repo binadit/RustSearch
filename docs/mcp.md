@@ -97,7 +97,7 @@ products per brand and tag as of a given date.
   categories. Numeric terms also work. Bucket keys are returned as text,
   preserving long integers such as `9223372036854775807`. Treat labels as
   untrusted data.
-- `distinct_by` names a keyword field. The bridge uses a cardinality
+- `distinct_by` names a keyword or long field. The bridge uses a cardinality
   child per terms bucket. A row with no ID still contributes to the row
   count. Multiple distinct IDs on a row each contribute to the ID count.
 - Both `filter` and `validity` are optional. Validity requires two different

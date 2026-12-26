@@ -8,6 +8,7 @@ fn index(dir: &std::path::Path) -> Index {
     let schema = [
         ("n".to_owned(), FieldType::Long),
         ("at".to_owned(), FieldType::Date),
+        ("k".to_owned(), FieldType::Keyword),
     ];
     Index::create(dir, schema.into()).unwrap()
 }
@@ -70,4 +71,53 @@ fn a_bucket_can_start_before_the_first_possible_date() {
     let found = group(&index, "at", steps);
     assert_eq!(found[0]["doc_count"], 1);
     assert_eq!(found[0]["m"]["value"], 1);
+}
+
+#[test]
+fn all_filters_and_listed_values_of_a_request_share_one_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = index(dir.path());
+    let rows = (0..1500).map(|id| {
+        let value = format!("{id}{}", "x".repeat(8000));
+        (id.to_string(), Some(json!({ "k": value })))
+    });
+    for rows in rows.collect::<Vec<_>>().chunks(500) {
+        index.bulk(rows.to_vec()).unwrap();
+    }
+    let missing = GroupAggregation {
+        field: "n".into(),
+        by: GroupBy::Missing,
+        metrics: Default::default(),
+    };
+    let filters = |count: usize| Search {
+        groups: (0..count)
+            .map(|at| (at.to_string(), missing.clone()))
+            .collect(),
+        ..Default::default()
+    };
+    assert!(index.search(&filters(16)).is_ok());
+    let named = (0..15).map(|at| (at.to_string(), Default::default()));
+    let mut over = filters(2);
+    over.groups.get_mut("0").unwrap().by = GroupBy::Filters(named.collect());
+    assert!(index.search(&over).is_ok());
+    over.groups.insert("2".into(), missing.clone());
+    let refused = index.search(&over).unwrap_err().to_string();
+    assert!(refused.contains("16 filters"), "{refused}");
+
+    // One list of 12 MB fits, two do not, also when buckets hold them.
+    let list = |values| Metric {
+        field: "k".into(),
+        kind: MetricKind::Cardinality { values },
+    };
+    let mut request = Search {
+        metrics: [("a".to_owned(), list(true))].into(),
+        ..Default::default()
+    };
+    let found = index.search(&request).unwrap().metrics;
+    assert_eq!(found["a"]["value"], 1500);
+    let mut group = missing;
+    group.metrics = [("c".to_owned(), list(true))].into();
+    request.groups = [("g".to_owned(), group)].into();
+    let refused = index.search(&request).unwrap_err().to_string();
+    assert!(refused.contains("narrow the query"), "{refused}");
 }

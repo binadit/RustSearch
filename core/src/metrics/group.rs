@@ -154,12 +154,7 @@ impl GroupAggregation {
         };
         if !filters.is_empty() {
             for filter in filters {
-                filter.bounded()?;
-                if filter.fuzzy_count() + filter.autocomplete_count() > 0 {
-                    return Err(Error::Invalid(
-                        "filter aggregations require exact clauses".into(),
-                    ));
-                }
+                filter.inner_clauses()?;
             }
             return Ok(());
         }
@@ -201,6 +196,20 @@ impl GroupAggregation {
                 }
                 Ok(())
             }
+        }
+    }
+
+    /// The filters and their clauses, which a request may hold a limited
+    /// number of, because each filter is compiled for the whole index.
+    pub(crate) fn filters(&self) -> Result<(usize, usize)> {
+        match &self.by {
+            GroupBy::Filter(filter) => Ok((1, filter.inner_clauses()?)),
+            GroupBy::Missing => Ok((1, 1)),
+            GroupBy::Filters(filters) => {
+                let clauses = filters.values().map(Boolean::inner_clauses);
+                Ok((filters.len(), clauses.sum::<Result<_>>()?))
+            }
+            _ => Ok((0, 0)),
         }
     }
 
@@ -388,17 +397,12 @@ impl Index {
                 };
                 vec![self.matching("", &filter, searcher, addresses, remaining, cancel)?]
             }
-            GroupBy::Filters(filters) => {
-                if filters.len() > 16 {
-                    return Err(Error::Invalid("expected 1 to 16 filters".into()));
-                }
-                filters
-                    .iter()
-                    .map(|(name, filter)| {
-                        self.matching(name, filter, searcher, addresses, remaining, cancel)
-                    })
-                    .collect::<Result<_>>()?
-            }
+            GroupBy::Filters(filters) => filters
+                .iter()
+                .map(|(name, filter)| {
+                    self.matching(name, filter, searcher, addresses, remaining, cancel)
+                })
+                .collect::<Result<_>>()?,
             GroupBy::Ranges(ranges) => {
                 let kind = self.field(&group.field)?.1;
                 group.ranges(ranges, kind, searcher, addresses, remaining, cancel)?

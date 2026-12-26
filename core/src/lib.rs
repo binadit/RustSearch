@@ -136,6 +136,17 @@ impl Boolean {
     /// such as patterns, fuzziness, joins and positive slop stay on the
     /// outermost level, where their own limits are counted.
     pub fn bounded(&self) -> Result<()> {
+        self.counted(1).map(|_| ())
+    }
+
+    /// The number of clauses, when all of them may occur in an inner bool.
+    /// That leaves out the ones that scan the whole index, whatever the
+    /// outer query selects.
+    pub(crate) fn inner_clauses(&self) -> Result<usize> {
+        self.counted(2)
+    }
+
+    fn counted(&self, depth: usize) -> Result<usize> {
         fn walk(b: &Boolean, depth: usize, clauses: &mut usize, fields: &mut usize) -> Result<()> {
             if depth > Boolean::MAX_DEPTH {
                 return Err(Error::Invalid("at most 5 levels of bool".into()));
@@ -192,14 +203,14 @@ impl Boolean {
             Ok(())
         }
         let (mut clauses, mut fields) = (0, 0);
-        walk(self, 1, &mut clauses, &mut fields)?;
+        walk(self, depth, &mut clauses, &mut fields)?;
         // The outermost level counts its own match fields as before.
         if clauses > Self::MAX_CLAUSES || fields > 256 {
             return Err(Error::Invalid(
                 "maximum 32 clauses and 256 match fields in all levels of bool".into(),
             ));
         }
-        Ok(())
+        Ok(clauses)
     }
 }
 
