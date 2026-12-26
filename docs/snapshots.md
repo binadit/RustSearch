@@ -61,7 +61,21 @@ After 0.2.0-beta.3 a member of a [write group](cluster.md) accepts `--backup-roo
 - Send the request to the leader. Another member answers with HTTP 503 and type `cluster_not_leader`. Every member can list what the directory holds.
 - Before the snapshot counts, a majority confirms the leader after the moment at which each index was taken. The snapshot therefore holds every write that was acknowledged before the request. Without that confirmation the answer is HTTP 503 with type `snapshot_exception` and no snapshot exists.
 - That confirmation is a log entry which sets the [write block](block.md#in-a-write-group) to what it already is. Every member must run a version that knows the block.
-- A group refuses `_restore`. Restore on a standalone server and copy the documents with their versions to the group, as in the [restore drill](restore-drill.md#restore-onto-an-empty-local-write-group-main-only). Never put a restored directory in the place of a member's directory.
+- A group refuses `_restore`. [Fill a new group](#fill-a-new-group-from-a-snapshot) through a standalone server instead. Never put a restored directory in the place of a member's directory.
+
+### Fill a new group from a snapshot
+
+1. Start a standalone server on an empty directory with the same `--backup-root`, register the repository and restore the index.
+2. Start the new members and a [router](shards.md) for them.
+3. Name the standalone server in an old route file, such as `shard 0 127.0.0.1:19200`, and copy the index with the [copy tool](shards.md#change-the-number-of-shards). It needs a field mapped as `long` to page by.
+
+   ```sh
+   node tools/reshard.mjs restored.txt new-route.txt 19210 items n --block
+   ```
+
+4. Continue only after exit code 0. The tool compared the version and source of every document.
+
+Versions are kept. Revisions, the versions of deleted documents and the write block are not: read a document again before a guarded write. Then replay from your source what was written after the snapshot.
 
 ## What is kept
 
@@ -81,4 +95,4 @@ After 0.2.0-beta.3 a member of a [write group](cluster.md) accepts `--backup-roo
 
 The [probe](../benchmarks/snapshots.mjs) runs in `check.sh` and passed on OpenSearch 3.9.0 on 25 December 2026. One difference it allows: equal files of two indexes are stored once here, so the new bytes of a first snapshot can be below its total. The server tests cover a restart, a second server, a changed stored file and a changed description. Power loss and a full disk were not tested.
 
-`node benchmarks/cluster-snapshots.mjs target/debug/rustsearch` takes five snapshots from the leader of three local members during writes, then pauses a majority, pauses the leader until another one acknowledged a write, and kills the leader. Every snapshot that was reported as made is restored on a server outside the group and must hold every write acknowledged before it, with equal versions and revisions. All members ran on one host.
+`node benchmarks/cluster-snapshots.mjs target/debug/rustsearch` takes five snapshots from the leader of three local members during writes, then pauses a majority, pauses the leader until another one acknowledged a write, and kills the leader. It fills a new group of three from the last one, through a standalone server that still takes writes. Every snapshot that was reported as made is restored on a server outside the group and must hold every write acknowledged before it, with equal versions and revisions. All members ran on one host.

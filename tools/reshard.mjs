@@ -2,7 +2,7 @@
 // The source must not receive writes while this runs. With --block the tool
 // sees to that itself and leaves the source blocked. With --live it blocks
 // only at the end, for what changed since. The copy keeps IDs, sources and
-// versions. Running it again continues an interrupted copy.
+// versions. An old shard can also be one standalone server. Running it again continues an interrupted copy.
 // Usage: node tools/reshard.mjs OLD_ROUTE_FILE NEW_ROUTE_FILE NEW_ROUTER_PORT INDEX LONG_FIELD [--block | --live | --without-majority]
 // An admin token, when needed, is read from RUSTSEARCH_TOKEN.
 import {readFileSync} from 'node:fs';
@@ -74,11 +74,13 @@ export async function reshard({oldShards, newShards, port, index, field, token, 
     return {status: response.status, body: text ? exact(text) : null};
   }
   // Reads come from a leader that applied its whole log.
+  // One old shard may instead be a server without a group.
   async function leader(members, label, rest = true) {
     for (let attempt = 0; attempt < 100; attempt++) {
       for (const member of members) {
         const state = await call(member, 'GET', '/_rustsearch/replication').catch(() => null);
         if (state?.status === 401 || state?.status === 403) stop('an admin token is required');
+        if (members.length === 1 && old.has(member) && state?.status === 200 && state.body.role === 'standalone') return member;
         if (state?.status === 200 && state.body.role === 'leader' && state.body.error === false
           && (!rest || canonical(state.body.applied) === canonical(state.body.last))) return member;
       }

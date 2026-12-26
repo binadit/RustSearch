@@ -1,9 +1,9 @@
 // Snapshots taken by the leader of a local write group, restored on a
 // standalone server. Checks writes at the same moment, a leader without a
 // majority, a leader that was replaced while it was paused, and the next
-// leader. Starts four disposable processes.
+// leader. The last one then fills a new group. Starts its own processes.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
@@ -25,13 +25,14 @@ const freePort = () => new Promise(done => {
 });
 const ids = [1, 2, 3], ports = {}, children = {};
 for (const id of ids) ports[id] = {http: await freePort(), peer: await freePort()};
-const group = randomBytes(16).toString('hex'), secret = randomBytes(24).toString('hex');
+let group = randomBytes(16).toString('hex'), set = 'data';
+const secret = randomBytes(24).toString('hex');
 async function start(id) {
   const file = join(root, `${id}.json`);
   writeFileSync(file, JSON.stringify({group, id, secret, retain: 4,
     members: ids.map(other => ({id: other, http: `127.0.0.1:${ports[other].http}`, peer: `127.0.0.1:${ports[other].peer}`}))}), {mode: 0o600});
   chmodSync(file, 0o600);
-  const child = children[id] = spawn(resolve(binary), ['--data', join(root, `data-${id}`), '--bind', `127.0.0.1:${ports[id].http}`, '--cluster', file, '--backup-root', backups],
+  const child = children[id] = spawn(resolve(binary), ['--data', join(root, `${set}-${id}`), '--bind', `127.0.0.1:${ports[id].http}`, '--cluster', file, '--backup-root', backups],
     {stdio: ['ignore', 'pipe', 'inherit']});
   await new Promise((done, fail) => {
     child.stdout.once('data', done);
@@ -181,6 +182,35 @@ try {
     for (const [id, document] of found) assert.deepEqual(document, expected.get(id));
     if (name === 'last') assert.equal(found.size, expected.size);
   }
+
+  // 7. From there it fills a new empty group of three behind a router,
+  // while a client goes on writing to that server.
+  const began = performance.now();
+  assert.equal((await call('reader', 'POST', '/_snapshot/group/last/_restore?wait_for_completion=true', '{"indices":"items"}')).status, 200);
+  [group, set] = [randomBytes(16).toString('hex'), 'next'];
+  for (const id of ids) ports[id] = {http: await freePort(), peer: await freePort()};
+  for (const id of ids) await start(id);
+  ports.router = {http: await freePort()};
+  const from = join(root, 'from.txt'), to = join(root, 'to.txt');
+  writeFileSync(from, `shard 0 127.0.0.1:${ports.reader.http}\n`);
+  writeFileSync(to, `shard 0 ${ids.map(id => `127.0.0.1:${ports[id].http}`).join(' ')}\n`);
+  const router = children.router = spawn(resolve(binary), ['--route', to, '--bind', `127.0.0.1:${ports.router.http}`], {stdio: ['ignore', 'pipe', 'inherit']});
+  await new Promise((done, fail) => { router.stdout.once('data', done); router.once('close', () => fail(new Error('router stopped'))); });
+  await call('reader', 'PUT', '/items/_doc/after-the-snapshot', '{"n":7}');
+  await leader();
+  const copy = spawnSync(process.execPath, ['tools/reshard.mjs', from, to, String(ports.router.http), 'items', 'n', '--live'], {encoding: 'utf8', timeout: 120000});
+  assert.equal(copy.status, 0, copy.stderr);
+  assert.equal(JSON.parse(copy.stdout).documents, expected.size + 1);
+  await level();
+  const took = Math.round(performance.now() - began);
+  // Versions and sources arrive, revisions are new.
+  const plain = found => [...found].map(([id, {_version, _source}]) => [id, _version, _source]);
+  const origin = plain(await documents('reader'));
+  assert.equal(origin.length, expected.size + 1);
+  for (const id of ids) assert.deepEqual(plain(await documents(id)), origin);
+  assert.equal((await call('reader', 'PUT', '/items/_doc/late', '{"n":1}')).status, 403);
+  assert.equal((await call(await leader(), 'PUT', '/items/_doc/late', '{"n":1}')).status, 201);
+  console.log(`A new group was filled from a snapshot in ${took} ms`);
   console.log(`Group snapshots passed: ${Object.keys(known).length} restored beside the group, ${landed.size} documents, 5 during writes, a leader without a majority, ${paused} of 3 replaced leaders refused and a change of leader`);
 } finally {
   await Promise.all(Object.values(children).filter(child => child.exitCode === null && child.signalCode === null).map(child => {

@@ -94,6 +94,8 @@ Any member answers a read. A read through the router can therefore miss a write 
 
 [tools/reshard.mjs](../tools/reshard.mjs) copies one index from the shards of one route file to those of another. It needs Node.js 22.13 or newer.
 
+After 0.2.0-beta.3 the old side can also be one standalone server: write its address as the only member of `shard 0` in the old route file. No router runs with that file. This moves an index from a standalone server, or from a [restored snapshot](snapshots.md#fill-a-new-group-from-a-snapshot), into one or more write groups.
+
 1. Start the new write groups and a router for them, with a new route file. No member may be in both files.
 2. Stop all writes to the index, through every router and directly. With `--block` in step 3 the tool does this itself: it sets a [write block](block.md) on every old shard before it copies. With `--live` clients keep writing and the tool [blocks only at the end](#copy-while-clients-write).
 3. Run the copy. Put an admin token in `RUSTSEARCH_TOKEN` when authentication is on.
