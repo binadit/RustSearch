@@ -637,11 +637,11 @@ try {
   for (const query of queries) {
     for (const aggs of [buckets, filled, pipelines, grouped, measured, {...metrics('n'), ...metrics('price')}]) {
       for (const [key, size] of [['aggs', 0], ['aggregations', 5]]) {
-        const body = {query, size, sort: 'n', [key]: aggs};
+        const body = {query, size, sort: 'n', [key]: aggs, ...(size ? {post_filter: {term: {kind: 'a'}}} : {})};
         const sharded = await both('POST', '/items/_search', body, 200);
         const plain = await call(single, 'POST', '/items/_search', body);
         assert.deepEqual(sharded.body.aggregations, plain.body.aggregations, JSON.stringify(query));
-        assert.deepEqual(sharded.body.hits.hits.map(hit => hit._id), plain.body.hits.hits.map(hit => hit._id));
+        assert.deepEqual([sharded.body.hits.total, sharded.body.hits.hits.map(hit => hit._id)], [plain.body.hits.total, plain.body.hits.hits.map(hit => hit._id)]);
         groupings += Object.keys(aggs).length;
       }
     }

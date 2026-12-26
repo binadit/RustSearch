@@ -5,8 +5,8 @@ use tantivy::{
     DocAddress, DocSet, Order, Searcher, Term,
     collector::{Collector, Count, DocSetCollector, TopDocs},
     query::{
-        AllQuery, BooleanQuery, ConstScoreQuery, DisjunctionMaxQuery, EmptyQuery, EnableScoring,
-        ExistsQuery, Occur, PhraseQuery, Query, RangeQuery, TermQuery,
+        AllQuery, BooleanQuery, BoostQuery, ConstScoreQuery, DisjunctionMaxQuery, EmptyQuery,
+        EnableScoring, ExistsQuery, Occur, PhraseQuery, Query, RangeQuery, TermQuery,
     },
     schema::{Field, IndexRecordOption},
 };
@@ -269,6 +269,13 @@ impl Index {
                 Ok(Box::new(ExistsQuery::new(column, false)))
             }
             Clause::Bool(inner) => Ok(Box::new(self.boolean(inner, searcher, cancel)?)),
+            Clause::Boosted(inner, weight) => {
+                if !(0.0..=100.0).contains(weight) {
+                    return Err(Error::Invalid("expected a boost from 0 to 100".into()));
+                }
+                let inner = self.clause(inner, searcher, cancel)?;
+                Ok(Box::new(BoostQuery::new(inner, *weight as f32)))
+            }
             Clause::ConstantScore { filter, weight } => {
                 if !(0.0..=100.0).contains(weight) {
                     return Err(Error::Invalid("expected a score from 0 to 100".into()));
@@ -728,6 +735,25 @@ impl Index {
         }
         let searcher = self.reader.searcher();
         let query = self.compile_query(request, &searcher, cancel)?;
+        // Aggregations keep the query, hits also pass the later filter.
+        let everything = match &request.post_filter {
+            None => None,
+            Some(filter) => {
+                filter.bounded()?;
+                if filter.fuzzy_count() + filter.autocomplete_count() > 0 {
+                    return Err(Error::Invalid("post_filter requires exact clauses".into()));
+                }
+                Some(self.boolean(filter, &searcher, cancel)?)
+            }
+        };
+        let (query, everything) = match everything {
+            None => (query, None),
+            Some(filter) => {
+                let filter = ConstScoreQuery::new(Box::new(filter), 0.0);
+                let both: Vec<Box<dyn Query>> = vec![Box::new(query.clone()), Box::new(filter)];
+                (BooleanQuery::intersection(both), Some(query))
+            }
+        };
         let (total, hits) = if let Some(group) = &request.collapse {
             self.collapse_page(request, group, &searcher, &query, cancel)?
         } else if let Some(cursor) = &request.cursor {
@@ -746,8 +772,10 @@ impl Index {
         } else {
             self.offset_page(request, &searcher, &query, cancel)?
         };
-        let (facets, variant_facets, distinct_values, metrics) =
-            self.aggregate(request, &searcher, &query, total, cancel)?;
+        let (facets, variant_facets, distinct_values, metrics) = match &everything {
+            None => self.aggregate(request, &searcher, &query, Some(total), cancel)?,
+            Some(query) => self.aggregate(request, &searcher, query, None, cancel)?,
+        };
         cancel.check()?;
         Ok(SearchResult {
             hits,
@@ -849,7 +877,7 @@ impl Index {
         request: &Search,
         searcher: &Searcher,
         query: &dyn Query,
-        total: usize,
+        total: Option<usize>,
         cancel: Cancellation<'_>,
     ) -> Result<(
         FacetCounts,
@@ -868,6 +896,10 @@ impl Index {
         }
         // Count on the same reader generation as the hits. Bound the exact distinct set
         // before collecting document addresses, and never return sampled counts.
+        let total = match total {
+            Some(total) => total,
+            None => cancel.collect(searcher, query, &Count)?,
+        };
         if total > 100_000 {
             return Err(Error::Invalid(
                 "narrow the query to 100000 matches for aggregations".into(),
@@ -1063,11 +1095,21 @@ fn explain_match(
             "Best of several queries, plus the tie breaker times the others",
             score,
         )))
+    } else if query.is::<BoostQuery>() && terms(query) != 1 {
+        // The query inside is not accessible, and may be a Boolean one. The
+        // weight of a field holds one term, which explains itself below.
+        Ok(Some(ScoreTree::new("Score multiplied by a boost", score)))
     } else if query.is::<ConstScoreQuery>() {
         Ok(Some(ScoreTree::new("Constant score", score)))
     } else {
         Ok(Some(weight.explain(reader, address.doc_id)?))
     }
+}
+
+fn terms(query: &dyn Query) -> usize {
+    let mut count = 0;
+    query.query_terms(&mut |_, _| count += 1);
+    count
 }
 
 /// A hit's score and address, with the value a sort ordered it by.

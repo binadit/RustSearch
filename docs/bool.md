@@ -57,7 +57,8 @@ hour or more, except scanner tickets under five minutes.
   `nested`, `geo_distance` and relation clauses stay on the outermost
   level, where their own limits are counted. Each returns 400 inside an
   inner `bool`.
-- No `boost`, `_name` or `adjust_pure_negative`. No `boosting`
+- No `boost` on a `bool` itself, only on [its clauses](score-forms.md#boost).
+  No `_name` or `adjust_pure_negative`. No `boosting`
   query. [exists](search-forms.md), [constant_score and
   dis_max](score-forms.md) are accepted on every level. The last two count
   as a level and a clause like an inner `bool`.

@@ -21724,7 +21724,11 @@
         "properties": {
           "match_all": {
             "type": "object",
-            "properties": {},
+            "properties": {
+              "boost": {
+                "$ref": "#/components/schemas/Boost"
+              }
+            },
             "additionalProperties": false
           },
           "match": {
@@ -21778,6 +21782,9 @@
                       "type": "string",
                       "pattern": "^([Aa][Nn][Dd]|[Oo][Rr])$",
                       "default": "or"
+                    },
+                    "boost": {
+                      "$ref": "#/components/schemas/Boost"
                     }
                   },
                   "required": [
@@ -21809,6 +21816,9 @@
                 "pattern": "\\S",
                 "maxLength": 4096,
                 "description": "Up to 4096 UTF-8 bytes and 64 tokens."
+              },
+              "boost": {
+                "$ref": "#/components/schemas/Boost"
               }
             },
             "additionalProperties": false,
@@ -21845,6 +21855,9 @@
                       "minimum": 0,
                       "maximum": 8,
                       "description": "Positive slop requires two consecutive analyzed text tokens in one value. At most one positive slop clause."
+                    },
+                    "boost": {
+                      "$ref": "#/components/schemas/Boost"
                     }
                   },
                   "additionalProperties": false,
@@ -21941,6 +21954,9 @@
                         "boolean",
                         "string"
                       ]
+                    },
+                    "boost": {
+                      "$ref": "#/components/schemas/Boost"
                     }
                   },
                   "required": [
@@ -21952,20 +21968,48 @@
             }
           },
           "terms": {
-            "type": "object",
-            "minProperties": 1,
-            "maxProperties": 1,
-            "additionalProperties": {
-              "type": "array",
-              "items": {
-                "type": [
-                  "number",
-                  "boolean",
-                  "string"
-                ]
+            "anyOf": [
+              {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 1,
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "number",
+                      "boolean",
+                      "string"
+                    ]
+                  },
+                  "maxItems": 4096
+                }
               },
-              "maxItems": 4096
-            }
+              {
+                "type": "object",
+                "minProperties": 2,
+                "maxProperties": 2,
+                "required": [
+                  "boost"
+                ],
+                "properties": {
+                  "boost": {
+                    "$ref": "#/components/schemas/Boost"
+                  }
+                },
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "number",
+                      "boolean",
+                      "string"
+                    ]
+                  },
+                  "maxItems": 4096
+                }
+              }
+            ]
           },
           "ids": {
             "type": "object",
@@ -21976,6 +22020,9 @@
                   "type": "string"
                 },
                 "maxItems": 4096
+              },
+              "boost": {
+                "$ref": "#/components/schemas/Boost"
               }
             },
             "additionalProperties": false,
@@ -21988,7 +22035,78 @@
             "minProperties": 1,
             "maxProperties": 1,
             "additionalProperties": {
-              "$ref": "#/components/schemas/Range"
+              "type": "object",
+              "properties": {
+                "lt": {
+                  "type": [
+                    "number",
+                    "string"
+                  ]
+                },
+                "gt": {
+                  "type": [
+                    "number",
+                    "string"
+                  ]
+                },
+                "lte": {
+                  "type": [
+                    "number",
+                    "string"
+                  ]
+                },
+                "gte": {
+                  "type": [
+                    "number",
+                    "string"
+                  ]
+                },
+                "boost": {
+                  "$ref": "#/components/schemas/Boost"
+                }
+              },
+              "additionalProperties": false,
+              "minProperties": 1,
+              "allOf": [
+                {
+                  "not": {
+                    "required": [
+                      "lt",
+                      "lte"
+                    ]
+                  }
+                },
+                {
+                  "not": {
+                    "required": [
+                      "gt",
+                      "gte"
+                    ]
+                  }
+                }
+              ],
+              "anyOf": [
+                {
+                  "required": [
+                    "gt"
+                  ]
+                },
+                {
+                  "required": [
+                    "gte"
+                  ]
+                },
+                {
+                  "required": [
+                    "lt"
+                  ]
+                },
+                {
+                  "required": [
+                    "lte"
+                  ]
+                }
+              ]
             }
           },
           "fuzzy": {
@@ -22149,6 +22267,9 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 128
+              },
+              "boost": {
+                "$ref": "#/components/schemas/Boost"
               }
             },
             "additionalProperties": false,
@@ -22804,6 +22925,10 @@
             "type": "boolean",
             "default": false,
             "description": "On main. True adds _seq_no and _primary_term to every hit, for a guarded write. The same limits as version."
+          },
+          "post_filter": {
+            "$ref": "#/components/schemas/Query",
+            "description": "On main. Limits the hits and their total after the aggregations have seen every match of the query. Adds no score. No fuzziness or match_bool_prefix. A token with a filter grant cannot send it."
           }
         },
         "additionalProperties": false,
@@ -31801,6 +31926,13 @@
         "required": [
           "buckets"
         ]
+      },
+      "Boost": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 100,
+        "default": 1,
+        "description": "On main. Multiplies the score of this clause. Not together with rustsearch_bm25 or a positive slop."
       }
     }
   }

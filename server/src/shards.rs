@@ -976,6 +976,7 @@ async fn search(
             "seq_no_primary_term",
             "aggs",
             "aggregations",
+            "post_filter",
         ],
     )?;
     let number = |name: &str, default: u64| -> Result<u64, Response> {

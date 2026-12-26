@@ -22,7 +22,7 @@ A document matches when the field holds a value other than null.
 - The score is 1. Under `filter` or `must_not` it adds nothing.
 - Accepted in count, delete by query and inside a
   [bool in a bool](bool.md).
-- No `boost`. A token with a filter grant gets 403.
+- A [boost](score-forms.md#boost) multiplies that score. A token with a filter grant gets 403.
 
 ## track_total_hits
 

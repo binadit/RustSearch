@@ -98,7 +98,7 @@ for (const [field, has] of Object.entries(present)) {
 }
 await expect({bool: {filter: [{exists: {field: 'color'}}, {bool: {should: [{exists: {field: 'rank'}}, {bool: {must_not: [{exists: {field: 'seen'}}]}}]}}]}},
   r => present.color(r) && (present.rank(r) || !present.seen(r)), 'exists inside bool inside bool');
-for (const body of [{field: 'title'}, {field: 'absent'}, {field: 'owner'}, {field: ''}, {field: ['color']}, {field: 'color', boost: 2}, {}, {name: 'color'}, 'color']) {
+for (const body of [{field: 'title'}, {field: 'absent'}, {field: 'owner'}, {field: ''}, {field: ['color']}, {field: 'color', boost: 101}, {}, {name: 'color'}, 'color']) {
   const reply = await search({query: {exists: body}});
   assert.equal(reply.status, 400, `${JSON.stringify(body)} ${reply.text}`);
 }

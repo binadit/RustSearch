@@ -142,6 +142,28 @@ impl Boolean {
             }
             for clause in b.groups() {
                 *clauses += 1;
+                let clause = match clause {
+                    Clause::Boosted(inner, _) => match &**inner {
+                        // Refuse here what the engine checks per group.
+                        Clause::Match(names, _) if names.is_empty() => {
+                            return Err(Error::Invalid("expected match fields".into()));
+                        }
+                        Clause::Match(..)
+                        | Clause::MatchMinimum(..)
+                        | Clause::MatchOperator { .. }
+                        | Clause::All
+                        | Clause::Exists(_)
+                        | Clause::Condition(..)
+                        | Clause::Phrase(..) => &**inner,
+                        _ => {
+                            return Err(Error::Invalid(
+                                "boost requires match, multi_match, match_phrase, term, terms, range, ids, exists or match_all"
+                                    .into(),
+                            ));
+                        }
+                    },
+                    clause => clause,
+                };
                 match clause {
                     Clause::Bool(inner) | Clause::ConstantScore { filter: inner, .. } => {
                         walk(inner, depth + 1, clauses, fields)?;
@@ -199,6 +221,9 @@ pub enum Clause {
         queries: Vec<Boolean>,
         tie_breaker: f64,
     },
+    /// The same matches with their score multiplied, by 0 to 100. Holds one
+    /// clause that a nested Boolean accepts, other than these four forms.
+    Boosted(Box<Clause>, f64),
     /// Matches no document.
     None,
     /// Documents that hold a value for a keyword, long, double, boolean
@@ -255,6 +280,9 @@ pub enum Clause {
 #[serde(default, deny_unknown_fields)]
 pub struct Search {
     pub boolean: Option<Boolean>,
+    /// Limits the hits and their total, but not the aggregations.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub post_filter: Option<Boolean>,
     pub q: String,
     pub fields: Vec<String>,
     pub filters: BTreeMap<String, Value>,
@@ -297,6 +325,7 @@ impl Default for Search {
     fn default() -> Self {
         Self {
             boolean: None,
+            post_filter: None,
             q: String::new(),
             fields: Vec::new(),
             filters: BTreeMap::new(),

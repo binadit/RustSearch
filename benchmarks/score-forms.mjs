@@ -88,6 +88,44 @@ async function check(port, own) {
     await expect(best([best([fixed(term('color', 'red'), 2)]), fixed(term('color', 'blue'), 1)]),
       row => ({red: 2, blue: 1})[row.color]);
 
+    // A boost multiplies the score that the clause has without it.
+    for (const [clause, raised] of [
+      [match('title', 'beta'), {match: {title: {query: 'beta', boost: 2.5}}}],
+      [{match: {title: {query: 'beta gamma', operator: 'and'}}}, {match: {title: {query: 'beta gamma', operator: 'and', boost: 2.5}}}],
+      [{match_phrase: {title: 'beta gamma'}}, {match_phrase: {title: {query: 'beta gamma', boost: 2.5}}}],
+      [{range: {n: {lt: 20}}}, {range: {n: {lt: 20, boost: 2.5}}}],
+      [{terms: {color: ['red', 'blue']}}, {terms: {color: ['red', 'blue'], boost: 2.5}}],
+      [{ids: {values: ['d1', 'd2']}}, {ids: {values: ['d1', 'd2'], boost: 2.5}}],
+      [{exists: {field: 'color'}}, {exists: {field: 'color', boost: 2.5}}],
+      [{match_all: {}}, {match_all: {boost: 2.5}}],
+      [term('color', 'red'), {term: {color: {value: 'red', boost: 2.5}}}]
+    ]) {
+      const base = await run(clause);
+      const [first] = base.keys(), why = await send('POST', `/${index}/_explain/${first}`, {query: raised});
+      assert.equal(why.body.matched, true);
+      near(why.body.explanation.value, base.get(first) * 2.5, `explanation of ${JSON.stringify(raised)}`);
+      assert.ok(base.size > 0 && base.size <= rows.length);
+      const times = factor => row => base.has(row.id) ? base.get(row.id) * factor : undefined;
+      await expect(raised, times(2.5));
+      await expect({bool: {should: [raised, fixed(term('open', true), 1)]}},
+        row => base.has(row.id) || row.open ? (times(2.5)(row) ?? 0) + (row.open ? 1 : 0) : undefined);
+      await expect({bool: {filter: [raised], must: [fixed(term('open', true), 3)]}}, row => base.has(row.id) && row.open ? 3 : undefined);
+    }
+
+    // A later filter changes the hits and their total, not the counts.
+    const page = await send('POST', `/${index}/_search`, {query: match('title', 'beta'), post_filter: term('color', 'red'), size: 500,
+      aggs: {colors: {terms: {field: 'color'}}, sum: {sum: {field: 'n'}}}});
+    const base = await run(match('title', 'beta')), beta = rows.filter(row => has(row, 'title', 'beta'));
+    assert.equal(page.body.hits.total.value, beta.filter(red).length);
+    assert.deepEqual(page.body.hits.hits.map(hit => hit._id).sort(), beta.filter(red).map(row => row.id).sort());
+    for (const hit of page.body.hits.hits) near(hit._score, base.get(hit._id), 'score behind a later filter');
+    assert.deepEqual(Object.fromEntries(page.body.aggregations.colors.buckets.map(row => [row.key, row.doc_count])),
+      Object.fromEntries(colors.map(color => [color, beta.filter(row => row.color === color).length])));
+    assert.equal(page.body.aggregations.sum.value, beta.reduce((sum, row) => sum + row.n, 0));
+    const sorted = await send('POST', `/${index}/_search`, {post_filter: {bool: {must_not: [term('color', 'red')]}}, sort: [{n: 'desc'}], size: 3, from: 2});
+    assert.deepEqual([sorted.body.hits.total.value, ...sorted.body.hits.hits.map(hit => hit._id)],
+      [160, ...rows.filter(row => !red(row)).reverse().slice(2, 5).map(row => row.id)]);
+
     const explained = await send('POST', `/${index}/_explain/d6`, {query: best([fixed(term('color', 'red'), 2), fixed(term('open', true), 3)], 0.5)});
     assert.equal(explained.body.matched, true);
     near(explained.body.explanation.value, 4, 'explanation');
@@ -104,6 +142,13 @@ async function check(port, own) {
     ];
     // Limits and forms that OpenSearch accepts.
     if (own) refused.push(
+      {match: {title: {query: 'beta', boost: 101}}},
+      {match: {title: {query: 'beta', boost: '2'}}},
+      {match: {title: {query: 'beta', boost: 2, rustsearch_bm25: {k1: 1.2, b: 0.5}}}},
+      {match_phrase: {title: {query: 'beta gamma', boost: 2, slop: 1}}},
+      {prefix: {color: {value: 're', boost: 2}}},
+      {range: {n: {boost: 2}}},
+      {bool: {must: [term('color', 'red')], boost: 2}},
       {constant_score: {filter: [term('color', 'red')]}},
       {constant_score: {filter: term('color', 'red'), boost: 101}},
       {constant_score: {filter: term('color', 'red'), boost: '2'}},
@@ -125,6 +170,12 @@ async function check(port, own) {
       assert.equal(reply.status, 400, `${JSON.stringify(query)} ${reply.status}`);
       refusals++;
     }
+    for (const post_filter of [{}, {unknown: {}}, [], ...(own ? [{match: {title: {query: 'alpah', fuzziness: 1}}}, {match_bool_prefix: {title: 'alp'}}] : [])]) {
+      const reply = await send('POST', `/${index}/_search`, {post_filter});
+      assert.equal(reply.status, 400, JSON.stringify(post_filter));
+      refusals++;
+    }
+    if (own) assert.equal((await send('POST', `/${index}/_count`, {post_filter: term('color', 'red')})).status, 400);
     await expect(Array.from({length: 4}).reduce(query => fixed(query, 3), term('color', 'red')), row => red(row) ? 3 : undefined);
   } finally {
     await send('DELETE', `/${index}`);

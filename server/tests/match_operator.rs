@@ -152,7 +152,7 @@ async fn operator_minimum_and_invalid_queries() {
         json!({"query":"blue","operator":"x"}),
         json!({"query":"blue","operator":true}),
         json!({"query":"blue","minimum_should_match":null}),
-        json!({"query":"blue","boost":2}),
+        json!({"query":"blue","boost":101}),
     ] {
         request(
             &api,

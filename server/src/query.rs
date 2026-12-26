@@ -165,7 +165,45 @@ pub fn describe(schema: &Schema) -> Value {
     mapping
 }
 
+/// Take the boost out of a clause. In terms and ids it stands next to the
+/// field, where a field can have the same name.
+fn unboosted(clause: &Value) -> Result<Option<(Value, f64)>> {
+    let (kind, body) = single(clause)?;
+    let holder = match kind {
+        "match_all" | "exists" | "multi_match" => Some(body),
+        "terms" | "ids" => Some(body).filter(|body| body.as_object().is_some_and(|b| b.len() > 1)),
+        "match" | "match_phrase" | "term" | "range" => Some(single(body)?.1),
+        _ => None,
+    };
+    let Some(boost) = holder.and_then(|holder| holder.get("boost")) else {
+        return Ok(None);
+    };
+    let weight = boost
+        .as_f64()
+        .filter(|n| (0.0..=100.0).contains(n))
+        .ok_or_else(|| invalid("expected boost from 0 to 100"))?;
+    let mut clause = clause.clone();
+    let mut holder = &mut clause[kind];
+    if matches!(kind, "match" | "match_phrase" | "term" | "range") {
+        holder = holder
+            .as_object_mut()
+            .and_then(|fields| fields.values_mut().next())
+            .ok_or_else(ApiError::internal)?;
+    }
+    if let Some(holder) = holder.as_object_mut() {
+        holder.remove("boost");
+    }
+    Ok(Some((clause, weight)))
+}
+
 fn leaf(clause: &Value) -> Result<Clause> {
+    match unboosted(clause)? {
+        Some((clause, weight)) => Ok(Clause::Boosted(Box::new(plain(&clause)?), weight)),
+        None => plain(clause),
+    }
+}
+
+fn plain(clause: &Value) -> Result<Clause> {
     let (kind, body) = single(clause)?;
     if kind == "match_all" {
         object(body, &[])?;
@@ -1141,11 +1179,13 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Projection>)> {
             "aggs",
             "aggregations",
             "distinct_by",
+            "post_filter",
         ]
     };
     let body = object(input, allowed)?;
     let mut search = Search {
         boolean: body.get("query").map(boolean).transpose()?,
+        post_filter: body.get("post_filter").map(boolean).transpose()?,
         ..Search::default()
     };
     search.size = if count {
@@ -1526,7 +1566,7 @@ mod explicit_term {
             json!({"value":null}),
             json!({"value":[]}),
             json!({"value":{"gt":1}}),
-            json!({"value":"x","boost":2}),
+            json!({"value":"x","boost":101}),
             json!({"value":"x","case_insensitive":true}),
         ] {
             assert!(leaf(&json!({"term":{"code":options}})).is_err());
