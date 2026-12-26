@@ -611,6 +611,20 @@ try {
     quarters: {date_histogram: {field: 'at', calendar_interval: 'quarter', min_doc_count: 0}},
     allDays: {date_histogram: {field: 'at', calendar_interval: 'day', time_zone: 'Europe/Amsterdam'}},
   };
+  // The order is applied after the numbers of all shards are added.
+  const grouped = {
+    means: {terms: {field: 'family', size: 4, order: {mean: 'desc'}}, aggs: {mean: {avg: {field: 'price'}}, all: {stats: {field: 'n'}}}},
+    lows: {terms: {field: 'family', size: 5, order: {'all.min': 'asc'}}, aggs: {all: {stats: {field: 'price'}}}},
+    names: {terms: {field: 'family', size: 3, order: {_key: 'desc'}}}, rare: {terms: {field: 'kind', order: {_count: 'asc'}, size: 1}},
+    plain: {terms: {field: 'kind'}, aggs: metrics('price')},
+  };
+  const measured = {
+    steps: {histogram: {field: 'n', interval: 1.7}, aggs: metrics('price')},
+    busy: {histogram: {field: 'price', interval: 0.5, min_doc_count: 3}, aggs: {total: {sum: {field: 'n'}}}},
+    months: {date_histogram: {field: 'at', calendar_interval: 'month', time_zone: '+02:00'}, aggs: {total: {sum: {field: 'price'}}, all: {stats: {field: 'n'}}}},
+    summary: {max_bucket: {buckets_path: 'months>_count'}},
+    bands: {range: {field: 'price', ranges: [{from: 10}, {to: 10}, {from: 5, to: 20.25}, {key: 'none', from: 1e6}]}, aggs: {total: {sum: {field: 'n'}}, mean: {avg: {field: 'price'}}}},
+  };
   // Calculations over the counts of whole buckets, not of one shard's part.
   const over = (source, types) => Object.fromEntries(types.map(type => [`${source}_${type}`, {[type]: {buckets_path: `${source}>_count`}}]));
   const five = ['sum_bucket', 'avg_bucket', 'stats_bucket', 'min_bucket', 'max_bucket'];
@@ -621,7 +635,7 @@ try {
   };
   let groupings = 0;
   for (const query of queries) {
-    for (const aggs of [buckets, filled, pipelines, {...metrics('n'), ...metrics('price')}]) {
+    for (const aggs of [buckets, filled, pipelines, grouped, measured, {...metrics('n'), ...metrics('price')}]) {
       for (const [key, size] of [['aggs', 0], ['aggregations', 5]]) {
         const body = {query, size, sort: 'n', [key]: aggs};
         const sharded = await both('POST', '/items/_search', body, 200);
@@ -696,7 +710,7 @@ try {
   for (const [method, path, body, code] of [
     ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {cardinality: {field: 'kind', rustsearch_values: true}}}}}}, 400],
     ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {cardinality: {field: 'n'}}}}}}, 400],
-    ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {min: {field: 'n'}}}}}}, 400],
+    ['POST', '/items/_search', {aggs: {kinds: {terms: {field: 'kind'}, aggs: {c: {terms: {field: 'n'}}}}}}, 400],
     ['POST', '/items/_search', {aggs: {h: {histogram: {field: 'n', interval: 0.001}}}}, 400],
     ['POST', '/items/_search', {aggs: {h: {histogram: {field: 'n', interval: 10}}, s: {sum_bucket: {buckets_path: 'other>_count'}}}}, 400],
     ['POST', '/items/_search', {aggs: {h: {histogram: {field: 'n', interval: 10, min_doc_count: 1}, aggs: {r: {cumulative_sum: {buckets_path: '_count'}}}}}}, 400],

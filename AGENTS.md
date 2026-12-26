@@ -101,6 +101,7 @@ Use the [cutover rehearsal](docs/cutover.md) with disposable test data. Freeze t
 | Check token boundaries on main | POST /{index}/_analyze with `{"field":"subject","text":"Printer OFFLINE"}` | Use a read grant. Only text or keyword fields. UTF-16 offsets. |
 | Count matches | POST /{index}/_count with a query | Use the returned count, not the length of a search page. |
 | Distinguish variants and products | terms aggregation with a cardinality child | Use one document per variant. Object arrays are flattened, so filters may match different elements. |
+| Compare groups or price bands (main only) | [terms with metrics or an order, and range](docs/bucket-metrics.md) | Check sum_other_doc_count before calling a list of groups complete. A null metric means that no document had a value, not zero. |
 | Create exactly once | PUT /{index}/_create/{id} | Use a stable ID. A 409 means the document exists. Compare its source before deciding what to do. |
 | [Change a counter](docs/increment.md) on main | POST /{index}/_update/{id} | Read the revision first. Never automatically repeat an unguarded increment. |
 | Change selected fields | POST /{index}/_update/{id} with `{"doc":{"open":false}}` | Objects merge and lists replace. Re-read the affected document. |

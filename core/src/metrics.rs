@@ -1,10 +1,12 @@
 //! Numeric aggregations read fast fields, independently of stored source and pagination.
 mod calendar;
 mod filter;
+mod group;
 mod histogram;
 use super::{BTreeMap, Error, FieldType, Index, Result, Value, cancel::Cancellation};
 pub use calendar::{DateInterval, DayZone};
 pub use filter::FilterAggregation;
+pub use group::{BucketOrder, GroupAggregation, GroupBy, NumberRange, OrderBy};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tantivy::{DocAddress, Searcher};

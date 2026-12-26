@@ -30,6 +30,7 @@ impl NestedAggregation {
             || !request.metrics.is_empty()
             || !request.facets.is_empty()
             || !request.filter_aggregations.is_empty()
+            || !request.groups.is_empty()
         {
             return Err(Error::Invalid(
                 "nested needs one standalone aggregation and an exact query".into(),

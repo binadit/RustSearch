@@ -668,7 +668,11 @@ impl Index {
             return Err(Error::Invalid("inner hits require collapse".into()));
         }
         if request.from.saturating_add(request.size) > 10_000
-            || request.facets.len() + request.metrics.len() + request.filter_aggregations.len() > 16
+            || request.facets.len()
+                + request.metrics.len()
+                + request.filter_aggregations.len()
+                + request.groups.len()
+                > 16
         {
             return Err(Error::Invalid(
                 "maximum result window 10000 and 16 aggregations".into(),
@@ -688,6 +692,15 @@ impl Index {
             remaining = remaining
                 .checked_sub(filter.metrics.len())
                 .ok_or_else(|| Error::Invalid("at most 16 child metrics across filters".into()))?;
+        }
+        for (name, group) in &request.groups {
+            if request.metrics.contains_key(name) || request.filter_aggregations.contains_key(name)
+            {
+                return Err(Error::Invalid("duplicate aggregation name".into()));
+            }
+            remaining = remaining
+                .checked_sub(group.metrics.len())
+                .ok_or_else(|| Error::Invalid("at most 16 child metrics in all buckets".into()))?;
         }
         if request.distinct_values && request.cardinality.is_none() {
             return Err(Error::Invalid(
@@ -847,6 +860,7 @@ impl Index {
         if request.facets.is_empty()
             && request.metrics.is_empty()
             && request.filter_aggregations.is_empty()
+            && request.groups.is_empty()
             && request.composite.is_none()
             && request.nested_aggregation.is_none()
         {
@@ -906,6 +920,12 @@ impl Index {
                 &mut bytes_remaining,
                 cancel,
             )?;
+            metrics.insert(name.clone(), result);
+        }
+        for (name, group) in &request.groups {
+            cancel.check()?;
+            let result =
+                self.group_aggregation(group, searcher, &addresses, &mut bytes_remaining, cancel)?;
             metrics.insert(name.clone(), result);
         }
         if request.facets.is_empty() {

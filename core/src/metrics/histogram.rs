@@ -19,6 +19,8 @@ pub(super) struct Histogram {
     min_doc_count: u64,
     span: Option<(i64, i64)>,
     counts: BTreeMap<i64, (u64, Option<DocAddress>)>,
+    /// The documents of every bin, when metrics on them follow.
+    pub(super) members: Option<BTreeMap<i64, Vec<DocAddress>>>,
 }
 
 impl Histogram {
@@ -33,6 +35,7 @@ impl Histogram {
             min_doc_count,
             span: None,
             counts: BTreeMap::new(),
+            members: None,
         };
         if let Some([min, max]) = bounds {
             if min > max || min_doc_count != 0 {
@@ -75,6 +78,7 @@ impl Histogram {
             min_doc_count,
             span: None,
             counts: BTreeMap::new(),
+            members: None,
         })
     }
 
@@ -158,6 +162,9 @@ impl Histogram {
                     if *last != Some(doc) {
                         *count += 1;
                         *last = Some(doc);
+                        if let Some(members) = &mut self.members {
+                            members.entry(key).or_default().push(doc);
+                        }
                     }
                     Ok(())
                 };
@@ -192,7 +199,7 @@ impl Histogram {
     }
 
     /// The bin that starts at this key.
-    fn bin(&self, key: &Value) -> Result<i64> {
+    pub(super) fn bin(&self, key: &Value) -> Result<i64> {
         let unknown = || Error::Invalid("histogram key out of range".into());
         let bin = match &self.interval {
             Interval::Number(width) => {

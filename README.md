@@ -205,6 +205,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Composite](docs/composite.md) (main only) | One keyword source with after_key | Ascending pages of up to 1,000 groups. |
 | [Delete by query](docs/delete-by-query.md) (main only) | POST /{index}/_delete_by_query on one physical index | Up to 10,000 documents per request under the index write guard. Needs read and write grants. No slices. |
 | [Update by query](docs/update-by-query.md) (main only) | POST /{index}/_update_by_query on one physical index | Rewrites up to 10,000 matches, optionally adding a delta to one long field. Any refused document stops the request before writing. Needs read and write grants. |
+| [Metrics per group](docs/bucket-metrics.md) (main only) | Numeric children under terms, range and histograms, terms order | Exact within 100,000 matches. Order by count, key or metric. Up to 64 numeric ranges. |
 | [Filtered metrics](docs/filter-aggregation.md) (main only) | One exact keyword term | Count matching documents and compute numeric metrics before pagination. |
 | [Date histograms](docs/date-histogram.md) (main only) | UTC, fixed offsets or local days in five named zones | Up to 1,024 positions. Named zones track daylight saving for calendar days in 1970 through 2099. |
 | [Bucket pipelines](docs/bucket-pipeline.md) (main only) | Numeric histogram summaries, running totals and differences, plus sums, averages, statistics and tied extrema over date histogram counts | Includes empty buckets when present and returns all tied extrema. |

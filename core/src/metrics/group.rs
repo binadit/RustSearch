@@ -1,0 +1,400 @@
+//! Buckets with numeric metrics of their own: the most common keywords,
+//! fixed numeric ranges or the steps of a histogram, over the already matched, live document set.
+use super::{
+    BTreeMap, Cancellation, Deserialize, DocAddress, Error, FieldType, Index, Metric, MetricKind,
+    Result, Searcher, Serialize, Value, json,
+};
+use crate::mapping::MAX_KEYWORD_BYTES;
+use std::{cmp::Ordering, collections::HashMap};
+
+const MAX_TERMS: usize = 10_000;
+const MAX_RANGES: usize = 64;
+/// Keys and metric names of the buckets that are returned.
+const LABELS: usize = 16 * 1024 * 1024;
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupAggregation {
+    pub field: String,
+    pub by: GroupBy,
+    #[serde(default)]
+    pub metrics: BTreeMap<String, Metric>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum GroupBy {
+    /// One bucket per value of a keyword field.
+    Terms { size: usize, order: BucketOrder },
+    /// One bucket per range of a long or double field, also when empty.
+    Ranges(Vec<NumberRange>),
+    /// The buckets of a numeric or date histogram.
+    Histogram(MetricKind),
+}
+
+/// Contains `from` and not `to`. At least one of them is given.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NumberRange {
+    pub key: String,
+    pub from: Option<f64>,
+    pub to: Option<f64>,
+}
+
+impl NumberRange {
+    fn contains(&self, value: f64) -> bool {
+        self.from.is_none_or(|from| value >= from) && self.to.is_none_or(|to| value < to)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BucketOrder {
+    pub by: OrderBy,
+    #[serde(default)]
+    pub desc: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum OrderBy {
+    Count,
+    Key,
+    /// A metric of the bucket, and which number of a stats metric.
+    Metric(String, Option<String>),
+}
+
+impl BucketOrder {
+    /// Check the order against the metrics of the buckets.
+    pub fn validate(&self, metrics: &BTreeMap<String, Metric>) -> Result<()> {
+        let OrderBy::Metric(name, part) = &self.by else {
+            return Ok(());
+        };
+        let known = metrics.get(name).is_some_and(|metric| {
+            match (matches!(metric.kind, MetricKind::Stats), part.as_deref()) {
+                (true, Some("count" | "min" | "max" | "sum" | "avg")) => true,
+                (stats, None) => !stats,
+                _ => false,
+            }
+        });
+        if known {
+            Ok(())
+        } else {
+            Err(Error::Invalid(
+                "expected an order by _count, _key, a child metric or one number of child stats"
+                    .into(),
+            ))
+        }
+    }
+
+    /// Compare two finished buckets. Equal ones follow in ascending order of
+    /// key, and one without a value comes last in both directions.
+    pub fn compare(&self, a: &Value, b: &Value) -> Ordering {
+        let number = |a: &Value, b: &Value| match (a.as_i64(), b.as_i64()) {
+            (Some(a), Some(b)) => a.cmp(&b),
+            _ => (a.as_f64().partial_cmp(&b.as_f64())).unwrap_or(Ordering::Equal),
+        };
+        let directed = |order: Ordering| if self.desc { order.reverse() } else { order };
+        let key = || a["key"].as_str().cmp(&b["key"].as_str());
+        match &self.by {
+            OrderBy::Key => directed(key()),
+            OrderBy::Count => directed(number(&a["doc_count"], &b["doc_count"])).then_with(key),
+            OrderBy::Metric(name, part) => {
+                let part = part.as_deref().unwrap_or("value");
+                let (a, b) = (&a[name][part], &b[name][part]);
+                (a.is_null().cmp(&b.is_null()))
+                    .then_with(|| directed(number(a, b)))
+                    .then_with(key)
+            }
+        }
+    }
+}
+
+struct Bucket {
+    row: Value,
+    count: usize,
+    docs: Vec<DocAddress>,
+}
+
+impl GroupAggregation {
+    fn validate(&self, index: &Index) -> Result<()> {
+        let kind = index.field(&self.field)?.1;
+        for (name, metric) in &self.metrics {
+            if name.trim().is_empty()
+                || matches!(
+                    name.as_str(),
+                    "key" | "key_as_string" | "doc_count" | "from" | "to"
+                )
+                || metric.kind.histogram()?.is_some()
+            {
+                return Err(Error::Invalid(
+                    "expected a named numeric child metric".into(),
+                ));
+            }
+        }
+        match &self.by {
+            GroupBy::Histogram(kind) if kind.histogram()?.is_some() => Ok(()),
+            GroupBy::Histogram(_) => Err(Error::Invalid("expected a histogram".into())),
+            GroupBy::Terms { size, order } => {
+                if kind != FieldType::Keyword || !(1..=MAX_TERMS).contains(size) {
+                    return Err(Error::Invalid(
+                        "terms with an order or metrics require a keyword field and size 1 to 10000"
+                            .into(),
+                    ));
+                }
+                order.validate(&self.metrics)
+            }
+            GroupBy::Ranges(ranges) => {
+                let valid = |range: &NumberRange| {
+                    let finite = |bound: Option<f64>| bound.is_none_or(f64::is_finite);
+                    (1..=128).contains(&range.key.len())
+                        && (range.from.is_some() || range.to.is_some())
+                        && finite(range.from)
+                        && finite(range.to)
+                        && !matches!((range.from, range.to), (Some(from), Some(to)) if from > to)
+                };
+                if !matches!(kind, FieldType::Long | FieldType::Double)
+                    || !(1..=MAX_RANGES).contains(&ranges.len())
+                    || !ranges.iter().all(valid)
+                {
+                    return Err(Error::Invalid(
+                        "range requires a long or double field and 1 to 64 ranges with from <= to"
+                            .into(),
+                    ));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The documents of every keyword. Values of one document are visited
+    /// together, so a repeated value is seen at the end of its bucket.
+    fn terms(
+        &self,
+        searcher: &Searcher,
+        addresses: &[DocAddress],
+        remaining: &mut usize,
+        cancel: Cancellation<'_>,
+    ) -> Result<Vec<Bucket>> {
+        let mut groups = HashMap::<String, Vec<DocAddress>>::new();
+        for docs in addresses.chunk_by(|a, b| a.segment_ord == b.segment_ord) {
+            cancel.check()?;
+            let fast = searcher.segment_reader(docs[0].segment_ord).fast_fields();
+            let Some(column) = fast.str(&self.field)? else {
+                continue;
+            };
+            let mut found = BTreeMap::<u64, Vec<DocAddress>>::new();
+            let mut work = 0usize;
+            for &doc in docs {
+                for ordinal in column.term_ords(doc.doc_id) {
+                    if work.is_multiple_of(256) {
+                        cancel.check()?;
+                    }
+                    work += 1;
+                    let bucket = found.entry(ordinal).or_default();
+                    if bucket.last() != Some(&doc) {
+                        charge(remaining, 16)?;
+                        bucket.push(doc);
+                    }
+                }
+            }
+            for (at, (ordinal, mut docs)) in found.into_iter().enumerate() {
+                if at.is_multiple_of(256) {
+                    cancel.check()?;
+                }
+                let mut key = String::new();
+                if !column.ord_to_str(ordinal, &mut key)? || key.len() > MAX_KEYWORD_BYTES {
+                    return Err(Error::Corrupt);
+                }
+                charge(remaining, 128 + key.len())?;
+                groups.entry(key).or_default().append(&mut docs);
+            }
+        }
+        Ok(groups
+            .into_iter()
+            .map(|(key, docs)| Bucket {
+                row: json!({"key": key, "doc_count": docs.len()}),
+                count: docs.len(),
+                docs,
+            })
+            .collect())
+    }
+
+    fn ranges(
+        &self,
+        ranges: &[NumberRange],
+        kind: FieldType,
+        searcher: &Searcher,
+        addresses: &[DocAddress],
+        remaining: &mut usize,
+        cancel: Cancellation<'_>,
+    ) -> Result<Vec<Bucket>> {
+        let mut ranges: Vec<_> = ranges.iter().map(|range| (range, Vec::new())).collect();
+        let low = |range: &NumberRange| range.from.unwrap_or(f64::NEG_INFINITY);
+        let high = |range: &NumberRange| range.to.unwrap_or(f64::INFINITY);
+        ranges.sort_by(|(a, _), (b, _)| {
+            (low(a).total_cmp(&low(b))).then(high(a).total_cmp(&high(b)))
+        });
+        let mut work = 0usize;
+        for docs in addresses.chunk_by(|a, b| a.segment_ord == b.segment_ord) {
+            cancel.check()?;
+            let fast = searcher.segment_reader(docs[0].segment_ord).fast_fields();
+            let mut record = |doc: DocAddress, value: f64| -> Result<()> {
+                if work.is_multiple_of(256) {
+                    cancel.check()?;
+                }
+                work += 1;
+                charge(remaining, 8)?;
+                for (range, docs) in &mut ranges {
+                    if range.contains(value) && docs.last() != Some(&doc) {
+                        charge(remaining, 8)?;
+                        docs.push(doc);
+                    }
+                }
+                Ok(())
+            };
+            if kind == FieldType::Long {
+                let column = fast.i64(&self.field)?;
+                for &doc in docs {
+                    for value in column.values_for_doc(doc.doc_id) {
+                        record(doc, value as f64)?;
+                    }
+                }
+            } else {
+                let column = fast.f64(&self.field)?;
+                for &doc in docs {
+                    for value in column.values_for_doc(doc.doc_id) {
+                        record(doc, value)?;
+                    }
+                }
+            }
+        }
+        Ok(ranges
+            .into_iter()
+            .map(|(range, docs)| {
+                let mut row = json!({"key": range.key, "doc_count": docs.len()});
+                for (name, bound) in [("from", range.from), ("to", range.to)] {
+                    if let Some(bound) = bound {
+                        row[name] = json!(bound);
+                    }
+                }
+                Bucket {
+                    row,
+                    count: docs.len(),
+                    docs,
+                }
+            })
+            .collect())
+    }
+
+    fn histogram(
+        &self,
+        kind: MetricKind,
+        field: FieldType,
+        searcher: &Searcher,
+        addresses: &[DocAddress],
+        remaining: &mut usize,
+        cancel: Cancellation<'_>,
+    ) -> Result<Vec<Bucket>> {
+        let mut histogram = kind.histogram()?.ok_or(Error::Corrupt)?;
+        histogram.members = Some(BTreeMap::new());
+        let mut found =
+            histogram.collect(&self.field, field, searcher, addresses, remaining, cancel)?;
+        let (Value::Array(rows), Some(mut members)) =
+            (found["buckets"].take(), histogram.members.take())
+        else {
+            return Err(Error::Corrupt);
+        };
+        rows.into_iter()
+            .map(|row| {
+                let docs = members.remove(&histogram.bin(&row["key"])?);
+                let docs = docs.unwrap_or_default();
+                Ok(Bucket {
+                    row,
+                    count: docs.len(),
+                    docs,
+                })
+            })
+            .collect()
+    }
+}
+
+fn charge(remaining: &mut usize, bytes: usize) -> Result<()> {
+    *remaining = remaining
+        .checked_sub(bytes)
+        .ok_or_else(|| Error::Invalid("too many bucket values, narrow the query".into()))?;
+    Ok(())
+}
+
+impl Index {
+    pub(crate) fn group_aggregation(
+        &self,
+        group: &GroupAggregation,
+        searcher: &Searcher,
+        addresses: &[DocAddress],
+        remaining: &mut usize,
+        cancel: Cancellation<'_>,
+    ) -> Result<Value> {
+        group.validate(self)?;
+        let mut other = None;
+        let mut measured = false;
+        let mut buckets = match &group.by {
+            GroupBy::Ranges(ranges) => {
+                let kind = self.field(&group.field)?.1;
+                group.ranges(ranges, kind, searcher, addresses, remaining, cancel)?
+            }
+            GroupBy::Histogram(kind) => {
+                let field = self.field(&group.field)?.1;
+                group.histogram(*kind, field, searcher, addresses, remaining, cancel)?
+            }
+            GroupBy::Terms { size, order } => {
+                let mut found = group.terms(searcher, addresses, remaining, cancel)?;
+                // An order by metric needs that of every bucket.
+                measured = matches!(order.by, OrderBy::Metric(..));
+                if measured {
+                    self.measure(group, &mut found, searcher, remaining, cancel)?;
+                }
+                cancel.check()?;
+                found.sort_by(|a, b| order.compare(&a.row, &b.row));
+                let rest = found.iter().skip(*size);
+                other = Some(rest.map(|bucket| bucket.count).sum::<usize>());
+                found.truncate(*size);
+                found
+            }
+        };
+        if !measured {
+            self.measure(group, &mut buckets, searcher, remaining, cancel)?;
+        }
+        let names: usize = group.metrics.keys().map(String::len).sum();
+        let labels = |bucket: &Bucket| names + bucket.row["key"].as_str().map_or(0, str::len);
+        if buckets.iter().map(labels).sum::<usize>() > LABELS {
+            return Err(Error::Invalid(
+                "bucket labels exceed 16 MiB, request fewer buckets".into(),
+            ));
+        }
+        let rows: Vec<_> = buckets.into_iter().map(|bucket| bucket.row).collect();
+        let mut result = json!({ "buckets": rows });
+        if let Some(other) = other {
+            result["sum_other_doc_count"] = json!(other);
+        }
+        Ok(result)
+    }
+
+    fn measure(
+        &self,
+        group: &GroupAggregation,
+        buckets: &mut [Bucket],
+        searcher: &Searcher,
+        remaining: &mut usize,
+        cancel: Cancellation<'_>,
+    ) -> Result<()> {
+        for bucket in buckets {
+            cancel.check()?;
+            let docs = std::mem::take(&mut bucket.docs);
+            for (name, value) in self.metrics(&group.metrics, searcher, &docs, remaining, cancel)? {
+                bucket.row[name] = value;
+            }
+        }
+        Ok(())
+    }
+}

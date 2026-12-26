@@ -22422,6 +22422,9 @@
             "$ref": "#/components/schemas/TermsAggregation"
           },
           {
+            "$ref": "#/components/schemas/RangeAggregation"
+          },
+          {
             "$ref": "#/components/schemas/MetricAggregation"
           },
           {
@@ -23137,24 +23140,34 @@
           }
         },
         "additionalProperties": {
-          "type": "object",
-          "properties": {
-            "value": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "values": {
-              "type": "array",
-              "uniqueItems": true,
-              "items": {
-                "type": "string"
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "values": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Only with rustsearch_values on the cardinality child."
+                }
               },
-              "description": "Only with rustsearch_values on the cardinality child."
+              "additionalProperties": false,
+              "required": [
+                "value"
+              ]
+            },
+            {
+              "$ref": "#/components/schemas/MetricResult"
+            },
+            {
+              "$ref": "#/components/schemas/StatsResult"
             }
-          },
-          "additionalProperties": false,
-          "required": [
-            "value"
           ]
         },
         "required": [
@@ -23229,6 +23242,9 @@
                   "$ref": "#/components/schemas/TermsResult"
                 },
                 {
+                  "$ref": "#/components/schemas/RangeResult"
+                },
+                {
                   "$ref": "#/components/schemas/MetricResult"
                 },
                 {
@@ -23292,6 +23308,38 @@
                 "minimum": 1,
                 "maximum": 10000,
                 "default": 10
+              },
+              "order": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "minProperties": 1,
+                    "maxProperties": 1,
+                    "additionalProperties": {
+                      "enum": [
+                        "asc",
+                        "desc"
+                      ]
+                    }
+                  },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 2,
+                    "items": {
+                      "type": "object",
+                      "minProperties": 1,
+                      "maxProperties": 1,
+                      "additionalProperties": {
+                        "enum": [
+                          "asc",
+                          "desc"
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "description": "On main. _count, _key, a child metric or one number of a stats child such as prices.avg. A second order can only be _key ascending, which breaks ties anyway. Buckets without a value come last. Needs a keyword field and no cardinality child. Without it by count, descending."
               }
             },
             "additionalProperties": false,
@@ -23300,10 +23348,60 @@
             ]
           },
           "aggs": {
-            "$ref": "#/components/schemas/Cardinality"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cardinality"
+              },
+              {
+                "type": "object",
+                "maxProperties": 16,
+                "propertyNames": {
+                  "pattern": "\\S",
+                  "not": {
+                    "enum": [
+                      "key",
+                      "key_as_string",
+                      "doc_count",
+                      "from",
+                      "to"
+                    ]
+                  }
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/MetricAggregation"
+                },
+                "description": "On main. At most 16 child metrics in all buckets of a request.",
+                "minProperties": 1
+              }
+            ]
           },
           "aggregations": {
-            "$ref": "#/components/schemas/Cardinality"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cardinality"
+              },
+              {
+                "type": "object",
+                "maxProperties": 16,
+                "propertyNames": {
+                  "pattern": "\\S",
+                  "not": {
+                    "enum": [
+                      "key",
+                      "key_as_string",
+                      "doc_count",
+                      "from",
+                      "to"
+                    ]
+                  }
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/MetricAggregation"
+                },
+                "description": "On main. At most 16 child metrics in all buckets of a request.",
+                "minProperties": 1
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -24998,128 +25096,180 @@
             }
           },
           "aggs": {
-            "type": "object",
-            "minProperties": 1,
-            "maxProperties": 2,
-            "propertyNames": {
-              "pattern": "^[A-Za-z0-9_-]{1,128}$",
-              "not": {
-                "enum": [
-                  "key",
-                  "doc_count",
-                  "key_as_string"
-                ]
-              }
-            },
-            "additionalProperties": {
-              "oneOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "cumulative_sum": {
-                      "type": "object",
-                      "properties": {
-                        "buckets_path": {
-                          "const": "_count"
-                        }
-                      },
-                      "required": [
-                        "buckets_path"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "cumulative_sum"
-                  ],
-                  "additionalProperties": false
+            "anyOf": [
+              {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 2,
+                "propertyNames": {
+                  "pattern": "^[A-Za-z0-9_-]{1,128}$",
+                  "not": {
+                    "enum": [
+                      "key",
+                      "doc_count",
+                      "key_as_string"
+                    ]
+                  }
                 },
-                {
-                  "type": "object",
-                  "properties": {
-                    "derivative": {
+                "additionalProperties": {
+                  "oneOf": [
+                    {
                       "type": "object",
                       "properties": {
-                        "buckets_path": {
-                          "const": "_count"
+                        "cumulative_sum": {
+                          "type": "object",
+                          "properties": {
+                            "buckets_path": {
+                              "const": "_count"
+                            }
+                          },
+                          "required": [
+                            "buckets_path"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
-                        "buckets_path"
+                        "cumulative_sum"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "derivative": {
+                          "type": "object",
+                          "properties": {
+                            "buckets_path": {
+                              "const": "_count"
+                            }
+                          },
+                          "required": [
+                            "buckets_path"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "derivative"
                       ],
                       "additionalProperties": false
                     }
-                  },
-                  "required": [
-                    "derivative"
-                  ],
-                  "additionalProperties": false
-                }
-              ]
-            },
-            "description": "One of each type at most. Requires zero min_doc_count."
+                  ]
+                },
+                "description": "One of each type at most. Requires zero min_doc_count."
+              },
+              {
+                "type": "object",
+                "maxProperties": 16,
+                "propertyNames": {
+                  "pattern": "\\S",
+                  "not": {
+                    "enum": [
+                      "key",
+                      "key_as_string",
+                      "doc_count",
+                      "from",
+                      "to"
+                    ]
+                  }
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/MetricAggregation"
+                },
+                "description": "On main. At most 16 child metrics in all buckets of a request.",
+                "minProperties": 1
+              }
+            ],
+            "description": "Pipelines on the count, or on main numeric metrics on the documents of each bucket. Not both."
           },
           "aggregations": {
-            "type": "object",
-            "minProperties": 1,
-            "maxProperties": 2,
-            "propertyNames": {
-              "pattern": "^[A-Za-z0-9_-]{1,128}$",
-              "not": {
-                "enum": [
-                  "key",
-                  "doc_count",
-                  "key_as_string"
-                ]
-              }
-            },
-            "additionalProperties": {
-              "oneOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "cumulative_sum": {
-                      "type": "object",
-                      "properties": {
-                        "buckets_path": {
-                          "const": "_count"
-                        }
-                      },
-                      "required": [
-                        "buckets_path"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "cumulative_sum"
-                  ],
-                  "additionalProperties": false
+            "anyOf": [
+              {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 2,
+                "propertyNames": {
+                  "pattern": "^[A-Za-z0-9_-]{1,128}$",
+                  "not": {
+                    "enum": [
+                      "key",
+                      "doc_count",
+                      "key_as_string"
+                    ]
+                  }
                 },
-                {
-                  "type": "object",
-                  "properties": {
-                    "derivative": {
+                "additionalProperties": {
+                  "oneOf": [
+                    {
                       "type": "object",
                       "properties": {
-                        "buckets_path": {
-                          "const": "_count"
+                        "cumulative_sum": {
+                          "type": "object",
+                          "properties": {
+                            "buckets_path": {
+                              "const": "_count"
+                            }
+                          },
+                          "required": [
+                            "buckets_path"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
-                        "buckets_path"
+                        "cumulative_sum"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "derivative": {
+                          "type": "object",
+                          "properties": {
+                            "buckets_path": {
+                              "const": "_count"
+                            }
+                          },
+                          "required": [
+                            "buckets_path"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "derivative"
                       ],
                       "additionalProperties": false
                     }
-                  },
-                  "required": [
-                    "derivative"
-                  ],
-                  "additionalProperties": false
-                }
-              ]
-            },
-            "description": "One of each type at most. Requires zero min_doc_count."
+                  ]
+                },
+                "description": "One of each type at most. Requires zero min_doc_count."
+              },
+              {
+                "type": "object",
+                "maxProperties": 16,
+                "propertyNames": {
+                  "pattern": "\\S",
+                  "not": {
+                    "enum": [
+                      "key",
+                      "key_as_string",
+                      "doc_count",
+                      "from",
+                      "to"
+                    ]
+                  }
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/MetricAggregation"
+                },
+                "description": "On main. At most 16 child metrics in all buckets of a request.",
+                "minProperties": 1
+              }
+            ],
+            "description": "Pipelines on the count, or on main numeric metrics on the documents of each bucket. Not both."
           }
         },
         "required": [
@@ -25131,30 +25281,6 @@
             "aggs",
             "aggregations"
           ]
-        },
-        "dependentSchemas": {
-          "aggs": {
-            "properties": {
-              "histogram": {
-                "properties": {
-                  "min_doc_count": {
-                    "const": 0
-                  }
-                }
-              }
-            }
-          },
-          "aggregations": {
-            "properties": {
-              "histogram": {
-                "properties": {
-                  "min_doc_count": {
-                    "const": 0
-                  }
-                }
-              }
-            }
-          }
         }
       },
       "HistogramResult": {
@@ -25184,18 +25310,15 @@
                 "doc_count"
               ],
               "additionalProperties": {
-                "type": "object",
-                "properties": {
-                  "value": {
-                    "type": "number"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MetricResult"
+                  },
+                  {
+                    "$ref": "#/components/schemas/StatsResult"
                   }
-                },
-                "required": [
-                  "value"
-                ],
-                "additionalProperties": false
-              },
-              "maxProperties": 4
+                ]
+              }
             }
           }
         },
@@ -25493,7 +25616,55 @@
                 }
               }
             }
+          },
+          "aggs": {
+            "type": "object",
+            "maxProperties": 16,
+            "propertyNames": {
+              "pattern": "\\S",
+              "not": {
+                "enum": [
+                  "key",
+                  "key_as_string",
+                  "doc_count",
+                  "from",
+                  "to"
+                ]
+              }
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricAggregation"
+            },
+            "description": "On main. At most 16 child metrics in all buckets of a request.",
+            "minProperties": 1
+          },
+          "aggregations": {
+            "type": "object",
+            "maxProperties": 16,
+            "propertyNames": {
+              "pattern": "\\S",
+              "not": {
+                "enum": [
+                  "key",
+                  "key_as_string",
+                  "doc_count",
+                  "from",
+                  "to"
+                ]
+              }
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricAggregation"
+            },
+            "description": "On main. At most 16 child metrics in all buckets of a request.",
+            "minProperties": 1
           }
+        },
+        "not": {
+          "required": [
+            "aggs",
+            "aggregations"
+          ]
         }
       },
       "ComponentTemplate": {
@@ -31476,6 +31647,160 @@
             }
           }
         }
+      },
+      "RangeAggregation": {
+        "type": "object",
+        "properties": {
+          "range": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Mapped field path, up to 128 UTF-8 bytes and 16 dot-separated segments."
+              },
+              "ranges": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "from": {
+                      "type": "number",
+                      "description": "Included."
+                    },
+                    "to": {
+                      "type": "number",
+                      "description": "Not included."
+                    }
+                  },
+                  "additionalProperties": false,
+                  "anyOf": [
+                    {
+                      "required": [
+                        "from"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "to"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "field",
+              "ranges"
+            ]
+          },
+          "aggs": {
+            "type": "object",
+            "maxProperties": 16,
+            "propertyNames": {
+              "pattern": "\\S",
+              "not": {
+                "enum": [
+                  "key",
+                  "key_as_string",
+                  "doc_count",
+                  "from",
+                  "to"
+                ]
+              }
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricAggregation"
+            },
+            "description": "On main. At most 16 child metrics in all buckets of a request."
+          },
+          "aggregations": {
+            "type": "object",
+            "maxProperties": 16,
+            "propertyNames": {
+              "pattern": "\\S",
+              "not": {
+                "enum": [
+                  "key",
+                  "key_as_string",
+                  "doc_count",
+                  "from",
+                  "to"
+                ]
+              }
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricAggregation"
+            },
+            "description": "On main. At most 16 child metrics in all buckets of a request."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "range"
+        ],
+        "not": {
+          "required": [
+            "aggs",
+            "aggregations"
+          ]
+        },
+        "description": "On main. Ranges of a long or double field. They can overlap. A document counts once per range. See docs/bucket-metrics.md."
+      },
+      "RangeResult": {
+        "type": "object",
+        "properties": {
+          "buckets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "doc_count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "from": {
+                  "type": "number"
+                },
+                "to": {
+                  "type": "number"
+                }
+              },
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MetricResult"
+                  },
+                  {
+                    "$ref": "#/components/schemas/StatsResult"
+                  }
+                ]
+              },
+              "required": [
+                "key",
+                "doc_count"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "buckets"
+        ]
       }
     }
   }

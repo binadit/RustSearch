@@ -53,6 +53,7 @@ impl Index {
             || !request.metrics.is_empty()
             || !request.facets.is_empty()
             || !request.filter_aggregations.is_empty()
+            || !request.groups.is_empty()
         {
             return Err(Error::Invalid(
                 "collapse requires an exact query without aggregations".into(),

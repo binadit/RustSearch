@@ -70,19 +70,20 @@ Request bodies are limited to 8 MiB. A request with `Content-Encoding` is refuse
 
 ## Merged aggregations
 
-The router merges `terms`, `histogram`, `date_histogram`, `min`, `max`, `sum`, `avg`, `stats` and `value_count`, and `filter` with these metrics as children. The answer is the one a single index gives, not an estimate:
+The router merges `terms`, `range`, `histogram`, `date_histogram`, `min`, `max`, `sum`, `avg`, `stats` and `value_count`, and `filter`, `terms`, `range` and histograms with these metrics as children. The answer is the one a single index gives, not an estimate:
 
 - For `terms` the router asks every shard for up to 10000 buckets, adds the counts and then applies `size`. A shard with more than 10000 different terms makes the request fail with 400. Narrow the query instead.
+- [Metrics per group](bucket-metrics.md) are added per key before the router applies `order` and `size`, so a group that is small on every shard is not lost. Upgrade members before routers.
 - One `cardinality` child under `terms` is exact as well. A value can occur on several shards, so the shards return the values of each bucket and the router counts every value once. Each shard may return up to 16 MiB of bucket keys and values. A larger answer fails with 400. Members older than this feature refuse the request, so upgrade members before routers.
 - For `avg` it asks the shards for the sum and the count.
 - The `min_doc_count` of a histogram applies to the added counts. Without it, or with 0, the answer includes the empty buckets, also those between the ranges of two shards. As on one index, such a histogram may span at most 1024 buckets over all shards together.
 - The [calculations over bucket counts](bucket-pipeline.md) run in the router after the counts are added: `sum_bucket`, `avg_bucket`, `stats_bucket`, `min_bucket` and `max_bucket` next to a histogram, `cumulative_sum` and `derivative` inside a numeric one. The shards never see them.
 - A [composite](composite.md) page holds the first keys behind the cursor over all shards, each with its full count. Pass `after_key` on as on one index. Every page reads the shards anew, so keep the index stationary while you page.
 - A [nested](nested-aggregation.md) aggregation adds the objects of all shards, and its terms as well. A shard with more than 1000 different nested terms makes the request fail with 400. One index alone allows 10000.
-- A request has at most 16 aggregations, and at most 16 child metrics under filters and histograms together, as on one index.
+- A request has at most 16 aggregations, and at most 16 child metrics in all buckets together, as on one index.
 - Sums of long values are exact. Sums of double values are added per shard first, so the last digits can differ from one index.
 
-`cardinality` elsewhere and other children under `terms` are refused with 400. A member's own limits, such as 100000 matches for aggregations, apply per shard.
+`cardinality` elsewhere and deeper buckets are refused with 400. A member's own limits, such as 100000 matches for aggregations, apply per shard.
 
 ## Which member answers
 

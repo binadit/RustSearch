@@ -774,17 +774,28 @@ fn filter_aggregation(
         .as_str()
         .filter(|s| (1..=8192).contains(&s.len()))
         .ok_or_else(|| invalid("expected a keyword term of 1 to 8192 bytes"))?;
+    Ok(rustsearch_core::FilterAggregation {
+        field: field.into(),
+        value: value.into(),
+        metrics: child_metrics(aggregations(spec)?, remaining)?,
+    })
+}
+
+fn child_metrics(
+    children: Option<&Value>,
+    remaining: &mut usize,
+) -> Result<BTreeMap<String, Metric>> {
     let mut metrics = BTreeMap::new();
-    if let Some(children) = aggregations(spec)? {
+    if let Some(children) = children {
         let children = children
             .as_object()
             .ok_or_else(|| invalid("expected child metrics"))?;
         *remaining = remaining
             .checked_sub(children.len())
-            .ok_or_else(|| invalid("at most 16 filter and histogram child metrics combined"))?;
+            .ok_or_else(|| invalid("at most 16 child metrics in all buckets combined"))?;
         for (name, child) in children {
             if name.trim().is_empty() || name == "doc_count" {
-                return Err(invalid("invalid filter child name"));
+                return Err(invalid("invalid child metric name"));
             }
             let (kind, options) = single(child)?;
             let kind = scalar_metric(kind, options)?;
@@ -797,11 +808,144 @@ fn filter_aggregation(
             );
         }
     }
-    Ok(rustsearch_core::FilterAggregation {
-        field: field.into(),
-        value: value.into(),
+    Ok(metrics)
+}
+
+/// Terms with an order or numeric metrics, ranges, and histograms with
+/// numeric metrics. None for what is counted in another way: other
+/// histograms, and terms alone or with one distinct count.
+pub(super) fn group(
+    agg: &Value,
+    remaining: &mut usize,
+) -> Result<Option<rustsearch_core::GroupAggregation>> {
+    use rustsearch_core::{GroupAggregation, GroupBy};
+    if agg.get("range").is_some() {
+        let spec = object(agg, &["range", "aggs", "aggregations"])?;
+        object(&agg["range"], &["field", "ranges"])?;
+        let ranges = agg["range"]["ranges"]
+            .as_array()
+            .filter(|ranges| (1..=64).contains(&ranges.len()))
+            .ok_or_else(|| invalid("expected 1 to 64 ranges"))?;
+        return Ok(Some(GroupAggregation {
+            field: string(&agg["range"]["field"])?.to_owned(),
+            by: GroupBy::Ranges(ranges.iter().map(range).collect::<Result<_>>()?),
+            metrics: child_metrics(aggregations(spec)?, remaining)?,
+        }));
+    }
+    for (kind, parse) in [
+        ("histogram", histogram as fn(&Value) -> Result<MetricKind>),
+        ("date_histogram", date_histogram),
+    ] {
+        let Some(options) = agg.get(kind) else {
+            continue;
+        };
+        let children = aggregations(agg.as_object().ok_or_else(|| invalid("expected object"))?)?;
+        let measured = children.and_then(Value::as_object).is_some_and(|list| {
+            list.values().any(|child| {
+                ["avg", "min", "max", "sum", "value_count", "stats"]
+                    .iter()
+                    .any(|metric| child.get(*metric).is_some())
+            })
+        });
+        if !measured {
+            return Ok(None);
+        }
+        object(agg, &[kind, "aggs", "aggregations"])?;
+        return Ok(Some(GroupAggregation {
+            by: GroupBy::Histogram(parse(options)?),
+            field: string(&options["field"])?.to_owned(),
+            metrics: child_metrics(children, remaining)?,
+        }));
+    }
+    if agg.get("terms").is_none() {
+        return Ok(None);
+    }
+    let spec = object(agg, &["terms", "aggs", "aggregations"])?;
+    let options = object(&agg["terms"], &["field", "size", "order"])?;
+    let children = aggregations(spec)?;
+    let distinct = children.and_then(Value::as_object).is_some_and(|list| {
+        list.is_empty() || list.values().any(|v| v.get("cardinality").is_some())
+    });
+    if options.get("order").is_none() && (children.is_none() || distinct) {
+        return Ok(None);
+    }
+    if distinct {
+        return Err(invalid(
+            "a cardinality under terms allows no order and no other child",
+        ));
+    }
+    let metrics = child_metrics(children, remaining)?;
+    let order = bucket_order(options.get("order"), &metrics)?;
+    order.validate(&metrics)?;
+    let size = options.get("size").map(number).transpose()?.unwrap_or(10);
+    if !(1..=10_000).contains(&size) {
+        return Err(invalid("invalid terms size"));
+    }
+    Ok(Some(GroupAggregation {
+        field: string(&agg["terms"]["field"])?.to_owned(),
+        by: GroupBy::Terms { size, order },
         metrics,
+    }))
+}
+
+fn range(item: &Value) -> Result<rustsearch_core::NumberRange> {
+    let options = object(item, &["key", "from", "to"])?;
+    let bound = |name: &str| options.get(name).map(exact_number).transpose();
+    let (from, to) = (bound("from")?, bound("to")?);
+    if from.is_none() && to.is_none() {
+        return Err(invalid("a range requires from or to"));
+    }
+    let shown = |bound: Option<f64>| bound.map_or("*".to_owned(), bucket::label);
+    Ok(rustsearch_core::NumberRange {
+        key: match options.get("key") {
+            Some(key) => string(key)?.to_owned(),
+            None => format!("{}-{}", shown(from), shown(to)),
+        },
+        from,
+        to,
     })
+}
+
+fn bucket_order(
+    order: Option<&Value>,
+    metrics: &BTreeMap<String, Metric>,
+) -> Result<rustsearch_core::BucketOrder> {
+    use rustsearch_core::{BucketOrder, OrderBy};
+    let one = |item: &Value| -> Result<BucketOrder> {
+        let (path, direction) = single(item)?;
+        let desc = match direction.as_str() {
+            Some("asc") => false,
+            Some("desc") => true,
+            _ => return Err(invalid("expected asc or desc")),
+        };
+        let by = match path {
+            "_count" => OrderBy::Count,
+            "_key" => OrderBy::Key,
+            name if metrics.contains_key(name) => OrderBy::Metric(name.to_owned(), None),
+            _ => {
+                let (name, part) = path
+                    .rsplit_once('.')
+                    .ok_or_else(|| invalid("order names no child metric"))?;
+                OrderBy::Metric(name.to_owned(), Some(part.to_owned()))
+            }
+        };
+        Ok(BucketOrder { by, desc })
+    };
+    match order {
+        None => Ok(BucketOrder {
+            by: OrderBy::Count,
+            desc: true,
+        }),
+        Some(Value::Array(items)) => match items.as_slice() {
+            [item] => one(item),
+            // Equal buckets follow in this order anyway.
+            [item, tie] if *tie == json!({"_key": "asc"}) => one(item),
+            _ => Err(invalid(
+                "expected one order, optionally followed by _key ascending",
+            )),
+        },
+        Some(item) => one(item),
+    }
 }
 
 fn minimum_count(opts: &Object) -> Result<u64> {
@@ -929,26 +1073,25 @@ pub(super) fn date_histogram(options: &Value) -> Result<MetricKind> {
     })
 }
 
+fn exact_number(value: &Value) -> Result<f64> {
+    value
+        .as_f64()
+        .filter(|_| value.is_f64() || value.as_i64().is_some_and(|n| n.unsigned_abs() < (1 << 53)))
+        .ok_or_else(|| invalid("expected a number within precision limits"))
+}
+
 pub(super) fn histogram(options: &Value) -> Result<MetricKind> {
     let opts = object(
         options,
         &["field", "interval", "min_doc_count", "extended_bounds"],
     )?;
-    let numeric = |value: &Value| {
-        value
-            .as_f64()
-            .filter(|_| {
-                value.is_f64() || value.as_i64().is_some_and(|n| n.unsigned_abs() < (1 << 53))
-            })
-            .ok_or_else(|| invalid("expected a histogram number within precision limits"))
-    };
-    let interval = numeric(&options["interval"])?;
+    let interval = exact_number(&options["interval"])?;
     let min_doc_count = minimum_count(opts)?;
     let extended_bounds = opts
         .get("extended_bounds")
         .map(|v| -> Result<_> {
             object(v, &["min", "max"])?;
-            Ok([numeric(&v["min"])?, numeric(&v["max"])?])
+            Ok([exact_number(&v["min"])?, exact_number(&v["max"])?])
         })
         .transpose()?;
     Ok(MetricKind::Histogram {
@@ -1101,6 +1244,10 @@ pub fn parse(input: &Value, count: bool) -> Result<(Search, Vec<Projection>)> {
                 search.filter_aggregations.insert(name.clone(), filter);
                 continue;
             }
+            if let Some(group) = group(agg, &mut remaining)? {
+                search.groups.insert(name.clone(), group);
+                continue;
+            }
             if agg.get("terms").is_none() {
                 let (kind, options) = if let Some(options) = agg.get("histogram") {
                     let spec = object(agg, &["histogram", "aggs", "aggregations"])?;
@@ -1198,26 +1345,57 @@ pub fn type_keys(
             (name, filter)
         })
         .collect();
+    search.groups = std::mem::take(&mut search.groups)
+        .into_iter()
+        .map(|(mut name, mut group)| {
+            use rustsearch_core::{BucketOrder, GroupBy, OrderBy};
+            if let GroupBy::Terms {
+                order:
+                    BucketOrder {
+                        by: OrderBy::Metric(child, _),
+                        ..
+                    },
+                ..
+            } = &mut group.by
+                && let Some(metric) = group.metrics.get(child)
+            {
+                child.insert_str(0, type_prefix(metric.kind));
+            }
+            name.insert_str(
+                0,
+                match group.by {
+                    GroupBy::Terms { .. } => "sterms#",
+                    GroupBy::Ranges(_) => "range#",
+                    GroupBy::Histogram(kind) => type_prefix(kind),
+                },
+            );
+            type_metrics(&mut group.metrics);
+            (name, group)
+        })
+        .collect();
     Ok(())
+}
+
+fn type_prefix(kind: MetricKind) -> &'static str {
+    match kind {
+        MetricKind::Avg => "avg#",
+        MetricKind::Min => "min#",
+        MetricKind::Max => "max#",
+        MetricKind::Sum => "sum#",
+        MetricKind::ValueCount => "value_count#",
+        MetricKind::Stats => "stats#",
+        MetricKind::Histogram { .. } => "histogram#",
+        MetricKind::DateHistogram { .. }
+        | MetricKind::DateHistogramOffset { .. }
+        | MetricKind::DateHistogramNamedDay { .. } => "date_histogram#",
+    }
 }
 
 fn type_metrics(metrics: &mut BTreeMap<String, Metric>) {
     *metrics = std::mem::take(metrics)
         .into_iter()
         .map(|(mut name, metric)| {
-            let prefix = match metric.kind {
-                MetricKind::Avg => "avg#",
-                MetricKind::Min => "min#",
-                MetricKind::Max => "max#",
-                MetricKind::Sum => "sum#",
-                MetricKind::ValueCount => "value_count#",
-                MetricKind::Stats => "stats#",
-                MetricKind::Histogram { .. } => "histogram#",
-                MetricKind::DateHistogram { .. }
-                | MetricKind::DateHistogramOffset { .. }
-                | MetricKind::DateHistogramNamedDay { .. } => "date_histogram#",
-            };
-            name.insert_str(0, prefix);
+            name.insert_str(0, type_prefix(metric.kind));
             (name, metric)
         })
         .collect();

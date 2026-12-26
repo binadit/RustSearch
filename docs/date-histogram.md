@@ -34,7 +34,7 @@ Choose exactly one interval.
 
 Omit `time_zone` for UTC or supply `UTC` or a signed `±HH:MM` offset from `-18:00` through `+18:00`. Both `-00:00` and `+00:00` produce labels ending in `Z`. The input timestamp determines the instant. The histogram offset determines the local clock used for rounding and labeling. For example, at `+05:30`, a local day starts at 18:30 UTC on the preceding day.
 
-A numeric offset stays constant across the report. The separate `offset` option, custom formats, bounds and child aggregations are unsupported.
+A numeric offset stays constant across the report. The separate `offset` option, custom formats and bounds are unsupported. [Metrics per period](bucket-metrics.md) are accepted as children.
 
 ## Local days with daylight saving time
 

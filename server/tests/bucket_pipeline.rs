@@ -189,7 +189,7 @@ async fn series_rejects_bad_names_paths_options_and_gaps() {
         json!({"x":{"derivative":{"buckets_path":"other"}}}),
         json!({"x":{"derivative":{"buckets_path":"_count","unit":"1h"}}}),
         json!({"x":{"cumulative_sum":{"buckets_path":"_count","script":"x"}}}),
-        json!({"x":{"sum":{"field":"price"}}}),
+        json!({"x":{"sum":{"field":"price"}},"y":running}),
     ] {
         let mut body = series();
         body["aggs"]["bands"]["aggs"] = children;

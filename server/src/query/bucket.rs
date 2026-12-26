@@ -130,7 +130,7 @@ impl Pipeline {
 }
 
 // Java-style double labels include a decimal point even on whole numbers.
-fn label(value: f64) -> String {
+pub(super) fn label(value: f64) -> String {
     if value == 0.0 || (0.001..10_000_000.).contains(&value.abs()) {
         return format!("{value:?}");
     }

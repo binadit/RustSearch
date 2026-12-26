@@ -43,6 +43,7 @@ mod minimum;
 pub use minimum::minimum_should_match;
 mod nested;
 mod nested_aggregation;
+pub use metrics::{BucketOrder, GroupAggregation, GroupBy, NumberRange, OrderBy};
 pub use metrics::{DateInterval, DayZone, FilterAggregation, Metric, MetricKind};
 pub use nested_aggregation::{NestedAggregation, NestedTerms};
 mod search;
@@ -261,6 +262,9 @@ pub struct Search {
     pub metrics: BTreeMap<String, Metric>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub filter_aggregations: BTreeMap<String, FilterAggregation>,
+    /// Buckets by keyword or numeric range, with metrics in each.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub groups: BTreeMap<String, GroupAggregation>,
     /// Count all children of matching parents within one explicit nested path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nested_aggregation: Option<NestedAggregation>,
@@ -299,6 +303,7 @@ impl Default for Search {
             facets: Vec::new(),
             metrics: BTreeMap::new(),
             filter_aggregations: BTreeMap::new(),
+            groups: BTreeMap::new(),
             nested_aggregation: None,
             composite: None,
             distinct_by: None,

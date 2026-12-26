@@ -1466,6 +1466,7 @@ mod filter_tests {
             json!({"histogram": {"field": "n", "interval": 5, "min_doc_count": 0, "extended_bounds": {"min": 0, "max": 9}}}),
             json!({"date_histogram": {"field": "at", "calendar_interval": "day", "time_zone": "UTC"}}),
             json!({"filter": {"term": {"team": "west"}}, "aggs": {"m": {"max": {"field": "n"}}}}),
+            json!({"terms": {"field": "team"}, "aggs": {"m": {"avg": {"field": "n"}}}}),
         ] {
             for grant in [&view, &open] {
                 assert!(grant.measures(&json!({"a": good})), "{good}");
@@ -1478,6 +1479,7 @@ mod filter_tests {
             json!({"terms": {"field": "team"}, "aggregations": {"o": {"max": {"field": "code"}}}}),
             json!({"filter": {"term": {"code": "x"}}}),
             json!({"filter": {"term": {"team": "west"}}, "aggs": {"m": {"max": {"field": "code"}}}}),
+            json!({"terms": {"field": "team"}, "aggs": {"m": {"avg": {"field": "code"}}}}),
         ] {
             assert!(!view.measures(&json!({"a": hidden})), "{hidden}");
             assert!(open.measures(&json!({"a": hidden})), "{hidden}");
@@ -1490,6 +1492,7 @@ mod filter_tests {
             json!({"terms": {"field": "_id"}}),
             json!({"terms": {"field": "team", "include": "w.*"}}),
             json!({"terms": {"field": "team", "order": {"_key": "asc"}}}),
+            json!({"range": {"field": "n", "ranges": [{"to": 5}]}}),
             json!({"terms": {"field": "team"}, "stats": {"field": "n"}}),
             json!({"max": {"field": "n", "script": "1"}}),
             json!({"filter": {"term": {"team": "west"}, "exists": {"field": "code"}}}),
