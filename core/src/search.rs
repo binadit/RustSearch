@@ -5,8 +5,8 @@ use tantivy::{
     DocAddress, DocSet, Order, Searcher, Term,
     collector::{Collector, Count, DocSetCollector, TopDocs},
     query::{
-        AllQuery, BooleanQuery, ConstScoreQuery, EmptyQuery, EnableScoring, ExistsQuery, Occur,
-        PhraseQuery, Query, RangeQuery, TermQuery,
+        AllQuery, BooleanQuery, ConstScoreQuery, DisjunctionMaxQuery, EmptyQuery, EnableScoring,
+        ExistsQuery, Occur, PhraseQuery, Query, RangeQuery, TermQuery,
     },
     schema::{Field, IndexRecordOption},
 };
@@ -269,6 +269,35 @@ impl Index {
                 Ok(Box::new(ExistsQuery::new(column, false)))
             }
             Clause::Bool(inner) => Ok(Box::new(self.boolean(inner, searcher, cancel)?)),
+            Clause::ConstantScore { filter, weight } => {
+                if !(0.0..=100.0).contains(weight) {
+                    return Err(Error::Invalid("expected a score from 0 to 100".into()));
+                }
+                Ok(Box::new(ConstScoreQuery::new(
+                    Box::new(self.boolean(filter, searcher, cancel)?),
+                    *weight as f32,
+                )))
+            }
+            Clause::DisMax {
+                queries,
+                tie_breaker,
+            } => {
+                if !(1..=Boolean::MAX_CLAUSES).contains(&queries.len())
+                    || !(0.0..=1.0).contains(tie_breaker)
+                {
+                    return Err(Error::Invalid(
+                        "expected 1 to 32 queries and a tie_breaker from 0 to 1".into(),
+                    ));
+                }
+                let queries = queries
+                    .iter()
+                    .map(|query| Ok(Box::new(self.boolean(query, searcher, cancel)?) as _))
+                    .collect::<Result<_>>()?;
+                Ok(Box::new(DisjunctionMaxQuery::with_tie_breaker(
+                    queries,
+                    *tie_breaker as f32,
+                )))
+            }
             Clause::MatchBoolPrefix { field, query, all } => {
                 self.autocomplete_query(field, query, *all, searcher, cancel)
             }
@@ -1011,7 +1040,7 @@ fn explain_match(
     } else if query.is::<tantivy::query::DisjunctionMaxQuery>() {
         // Explaining every expansion would seek backwards on later terms.
         Ok(Some(ScoreTree::new(
-            "Best fuzzy term, 3 minus edit distance",
+            "Best of several queries, plus the tie breaker times the others",
             score,
         )))
     } else if query.is::<ConstScoreQuery>() {

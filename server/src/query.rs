@@ -477,17 +477,65 @@ fn filter_clause(clause: &Value) -> Result<Clause> {
     })
 }
 
-/// A bool inside a bool. The engine checks depth, the total number of
-/// clauses and which clauses may occur below the outermost level.
+/// A clause that holds other queries: bool, constant_score or dis_max. The
+/// engine checks depth, the total number of clauses and which clauses may
+/// occur below the outermost level.
 fn inner(clause: &Value, depth: usize) -> Result<Option<Clause>> {
-    let Some(body) = clause.get("bool") else {
+    let Some((kind, body)) = ["bool", "constant_score", "dis_max"]
+        .iter()
+        .find_map(|kind| Some((*kind, clause.get(*kind)?)))
+    else {
         return Ok(None);
     };
-    object(clause, &["bool"])?;
+    object(clause, &[kind])?;
     if depth >= Boolean::MAX_DEPTH {
-        return Err(invalid("at most 5 levels of bool"));
+        return Err(invalid(
+            "at most 5 levels of bool, constant_score and dis_max",
+        ));
     }
-    Ok(Some(Clause::Bool(Box::new(groups(body, depth + 1)?))))
+    let held = |query: &Value| -> Result<Boolean> {
+        if let Some(body) = query.get("bool") {
+            object(query, &["bool"])?;
+            return groups(body, depth + 1);
+        }
+        let clause = match inner(query, depth + 1)? {
+            Some(clause) => clause,
+            None => leaf(query)?,
+        };
+        Ok(Boolean {
+            must: vec![clause],
+            ..Boolean::default()
+        })
+    };
+    let factor = |value: Option<&Value>, default: f64, most: f64| -> Result<f64> {
+        value.map_or(Ok(default), |value| {
+            value
+                .as_f64()
+                .filter(|n| (0.0..=most).contains(n))
+                .ok_or_else(|| invalid("expected boost from 0 to 100 or tie_breaker from 0 to 1"))
+        })
+    };
+    Ok(Some(match kind {
+        "bool" => Clause::Bool(Box::new(groups(body, depth + 1)?)),
+        "constant_score" => {
+            let options = object(body, &["filter", "boost"])?;
+            Clause::ConstantScore {
+                filter: Box::new(held(&body["filter"])?),
+                weight: factor(options.get("boost"), 1.0, 100.0)?,
+            }
+        }
+        _ => {
+            let options = object(body, &["queries", "tie_breaker"])?;
+            let queries = body["queries"]
+                .as_array()
+                .filter(|list| (1..=Boolean::MAX_CLAUSES).contains(&list.len()))
+                .ok_or_else(|| invalid("expected 1 to 32 queries"))?;
+            Clause::DisMax {
+                queries: queries.iter().map(held).collect::<Result<_>>()?,
+                tie_breaker: factor(options.get("tie_breaker"), 0.0, 1.0)?,
+            }
+        }
+    }))
 }
 
 fn boolean(q: &Value) -> Result<Boolean> {
@@ -501,10 +549,16 @@ fn boolean(q: &Value) -> Result<Boolean> {
         });
     }
     let ("bool", body) = single(q)? else {
-        return Ok(Boolean {
-            must: vec![leaf(q)?],
+        let clause = match inner(q, 1)? {
+            Some(clause) => clause,
+            None => leaf(q)?,
+        };
+        let parsed = Boolean {
+            must: vec![clause],
             ..Boolean::default()
-        });
+        };
+        parsed.bounded()?;
+        return Ok(parsed);
     };
     let parsed = groups(body, 1)?;
     parsed.bounded()?;

@@ -57,9 +57,10 @@ hour or more, except scanner tickets under five minutes.
   `nested`, `geo_distance` and relation clauses stay on the outermost
   level, where their own limits are counted. Each returns 400 inside an
   inner `bool`.
-- No `boost`, `_name` or `adjust_pure_negative`. No `constant_score`,
-  `dis_max` or `boosting` query. [exists](search-forms.md) is accepted
-  on every level.
+- No `boost`, `_name` or `adjust_pure_negative`. No `boosting`
+  query. [exists](search-forms.md), [constant_score and
+  dis_max](score-forms.md) are accepted on every level. The last two count
+  as a level and a clause like an inner `bool`.
 - A token with a [filter grant](rotation.md#restrict-one-token-to-documents-with-one-field-value)
   can send one flat `bool` only. An inner `bool` and `match_none` return
   403 for it.

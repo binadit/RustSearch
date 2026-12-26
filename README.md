@@ -198,6 +198,7 @@ Use the [OpenAPI 3.1 contract](docs/openapi.json) for endpoint schemas, example 
 | [Minimum matches](docs/minimum-match.md) (main only) | bool and text match | Signed counts, percentages and conditional rules. |
 | [Search request forms](docs/search-forms.md) (main only) | exists, track_total_hits, size and from in the URL, string sorts, version and seq_no_primary_term | The total is always exact. exists reads keyword, numeric, boolean and date fields. |
 | [Bool inside bool](docs/bool.md) (main only) | bool as a clause of bool, match_none | Up to 5 levels and 32 clauses in all. Patterns, fuzziness and joins stay on the outermost level. |
+| [Fixed and best scores](docs/score-forms.md) (main only) | constant_score, dis_max | Boost 0 to 100, tie_breaker 0 to 1. Same clauses and levels as an inner bool. |
 | [Scroll](docs/scroll.md) (main only) | One sorted physical index | Admin only. Send the latest ID in the body. |
 | [Collapse](docs/collapse.md) (main only) | Single-valued keyword, long sort and ascending ID | Up to 1,000 groups including skipped groups. Optional inner IDs and sort keys. |
 | [Nested aggregation](docs/nested-aggregation.md) (main only) | Count child objects and group by keyword | Repeated values count once per child. |

@@ -142,7 +142,14 @@ impl Boolean {
             for clause in b.groups() {
                 *clauses += 1;
                 match clause {
-                    Clause::Bool(inner) => walk(inner, depth + 1, clauses, fields)?,
+                    Clause::Bool(inner) | Clause::ConstantScore { filter: inner, .. } => {
+                        walk(inner, depth + 1, clauses, fields)?;
+                    }
+                    Clause::DisMax { queries, .. } => {
+                        for query in queries {
+                            walk(query, depth + 1, clauses, fields)?;
+                        }
+                    }
                     Clause::Match(names, _) => *fields += names.len(),
                     Clause::MatchMinimum(..) | Clause::MatchOperator { .. } => *fields += 1,
                     Clause::All
@@ -153,7 +160,7 @@ impl Boolean {
                     _ if depth == 1 => {}
                     _ => {
                         return Err(Error::Invalid(
-                            "a bool inside a bool accepts match, match_phrase, term, terms, range, ids, match_all, match_none and bool"
+                            "a bool inside a bool accepts match, match_phrase, term, terms, range, ids, exists, match_all, match_none, constant_score, dis_max and bool"
                                 .into(),
                         ));
                     }
@@ -179,6 +186,18 @@ pub enum Clause {
     /// Another Boolean inside this one. Only plain clauses may occur below
     /// the outermost level.
     Bool(Box<Boolean>),
+    /// Every match of the filter gets the same score, 0 to 100. The filter
+    /// counts as a level of its own, like a nested Boolean.
+    ConstantScore {
+        filter: Box<Boolean>,
+        weight: f64,
+    },
+    /// Matches when one of 1 to 32 queries does. The score is that of the
+    /// best one plus `tie_breaker`, 0 to 1, times each of the others.
+    DisMax {
+        queries: Vec<Boolean>,
+        tie_breaker: f64,
+    },
     /// Matches no document.
     None,
     /// Documents that hold a value for a keyword, long, double, boolean

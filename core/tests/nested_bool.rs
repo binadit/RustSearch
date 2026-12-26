@@ -163,3 +163,51 @@ fn depth_clauses_and_per_query_features_are_bounded_in_the_engine() {
     assert_eq!(ids(&index, spread(128)).unwrap(), ["a", "c"]);
     assert!(ids(&index, spread(129)).is_err());
 }
+
+#[test]
+fn a_fixed_score_and_a_best_score_keep_their_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = index(dir.path());
+    let one = |clause| Boolean {
+        must: vec![clause],
+        ..Default::default()
+    };
+    let fixed = |clause, weight| Clause::ConstantScore {
+        filter: Box::new(one(clause)),
+        weight,
+    };
+    let best = |queries, tie_breaker| Clause::DisMax {
+        queries,
+        tie_breaker,
+    };
+    let red = || one(fixed(term("color", "red"), 2.0));
+    let small = || one(fixed(term("size", "s"), 3.0));
+    let request = Search {
+        boolean: Some(one(best(vec![red(), small()], 0.5))),
+        size: 10,
+        ..Default::default()
+    };
+    let hits = index.search(&request).unwrap().hits;
+    let scores: Vec<_> = hits
+        .iter()
+        .map(|hit| (hit.id.as_str(), hit.score))
+        .collect();
+    assert_eq!(scores, [("a", 4.0), ("c", 3.0), ("b", 2.0)]);
+    let prefix = || Clause::Prefix("color".into(), "re".into());
+    let deep = (0..5).fold(term("color", "red"), |clause, _| fixed(clause, 1.0));
+    for refused in [
+        fixed(term("color", "red"), 100.5),
+        fixed(term("color", "red"), -1.0),
+        fixed(term("color", "red"), f64::NAN),
+        fixed(prefix(), 1.0),
+        fixed(Clause::Match(vec![], "alpha".into()), 1.0),
+        best(vec![], 0.0),
+        best(vec![red()], 1.5),
+        best(vec![red()], f64::NAN),
+        best(vec![one(prefix())], 0.0),
+        best((0..16).map(|_| red()).collect(), 0.0),
+        deep,
+    ] {
+        assert!(ids(&index, one(refused)).is_err());
+    }
+}
