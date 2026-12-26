@@ -104,7 +104,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         println!(
             "{}",
             serde_json::json!({"records": report.records, "last_seq": report.last_seq, "torn": report.torn,
-                "unfinished_bytes": report.tail, "signatures": signatures, "checkpoint": checkpoint})
+                "unfinished_bytes": report.tail, "signatures": signatures, "checkpoint": checkpoint,
+                "follows": report.follows, "end": report.end(), "closed": report.closed})
         );
         return Ok(());
     }
@@ -366,7 +367,7 @@ fn maintain_grants(mut keeper: provider_keys::Keeper) -> std::io::Result<()> {
                     Some(()) => keeper.reload().await,
                     None => return,
                 },
-                () = keeper.due() => keeper.refresh().await,
+                answer = keeper.answer() => keeper.take(answer).await,
             }
         }
     });

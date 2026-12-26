@@ -45,7 +45,7 @@ curl -fsS -X POST "$base/_tasks/local:1790000000000001/_cancel"
 curl -fsS -X POST "$base/_tasks/_cancel?actions=*reindex"
 ```
 
-The reply lists what was asked to stop. The stopped request ends with HTTP 400 and type `task_cancelled_exception`. Its worker stops at its next check, so it can hold its place a little longer.
+The reply lists what was asked to stop. The stopped request ends with HTTP 400 and type `task_cancelled_exception`. Its worker stops at its next check, so it can hold its place a little longer. A change by query first finishes the batch it is writing, up to `scroll_size` documents.
 
 - A search or count has no other effect. A stopped copy leaves no index, unless it was just finishing: check whether the destination exists.
 - **A change by query can be partly applied.** Read the documents before you repeat an increment.

@@ -6,7 +6,7 @@ use crate::auth::{
     identity::{Source, WANTED},
 };
 use rustls_pki_types::ServerName;
-use std::{io::Write, time::Duration};
+use std::{io::Write, pin::Pin, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -20,12 +20,19 @@ const LIMIT: usize = 256 * 1024;
 const SPACING: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_secs(60);
 /// Keys that could not be confirmed for this long are no longer trusted.
+// The longest interval between two readings is half of it.
 const TRUST: Duration = Duration::from_secs(24 * 3600);
+
+type Answer = Result<String, &'static str>;
 
 pub struct Keeper {
     reloader: Reloader,
     asked: Instant,
     confirmed: Option<Instant>,
+    /// Ask without waiting for the next turn.
+    now: bool,
+    /// The request under way. A reload drops it.
+    reading: Option<Pin<Box<dyn Future<Output = Answer> + Send>>>,
 }
 
 /// A closed stderr must not stop later work.
@@ -41,28 +48,41 @@ impl Keeper {
             reloader,
             asked: Instant::now(),
             confirmed: None,
+            now: true,
+            reading: None,
         };
-        keeper.refresh().await;
+        if keeper.reloader.published().is_some() {
+            let answer = keeper.answer().await;
+            keeper.take(answer).await;
+        }
         keeper
     }
 
+    /// Read the grants again. The provider is asked afterwards, so a revoked
+    /// local token does not wait for it.
     pub async fn reload(&mut self) {
-        let before = self.reloader.published();
+        match self.reloader.rotate().await {
+            Ok(true) => tell("RustSearch continues its audit trail in a new file"),
+            Ok(false) => {}
+            Err(error) => tell(&format!("RustSearch kept its old audit file: {error}")),
+        }
+        let place = |source: Option<Source>| source.map(|s| (s.host, s.port, s.path));
+        let before = place(self.reloader.published());
         match self.reloader.reload().await {
             Ok(()) => tell("RustSearch reloaded its grants"),
             Err(error) => tell(&format!("RustSearch kept its old grants: {error}")),
         }
-        if self.reloader.published() != before {
+        if place(self.reloader.published()) != before {
             self.confirmed = None;
         }
-        self.refresh().await;
+        (self.reading, self.now) = (None, true);
     }
 
     /// Returns when it is time to ask again.
-    pub async fn due(&self) {
-        let Some(source) = self.reloader.published() else {
-            return std::future::pending().await;
-        };
+    async fn due(&mut self, source: &Source) {
+        if self.now {
+            return;
+        }
         let wait = if self.confirmed == Some(self.asked) {
             source.refresh
         } else {
@@ -77,13 +97,31 @@ impl Keeper {
         }
     }
 
-    pub async fn refresh(&mut self) {
-        let Some(source) = self.reloader.published() else {
-            return;
+    /// The next answer of the provider, whenever that is due. Dropping this
+    /// future loses nothing: the next call goes on with the same request.
+    pub async fn answer(&mut self) -> Answer {
+        if self.reading.is_none() {
+            let Some(source) = self.reloader.published() else {
+                return std::future::pending().await;
+            };
+            self.due(&source).await;
+            (self.asked, self.now) = (Instant::now(), false);
+            self.reading = Some(Box::pin(async move {
+                let read = timeout(PATIENCE, read(&source)).await;
+                read.unwrap_or(Err("no complete answer within 10 seconds"))
+            }));
+        }
+        let Some(reading) = &mut self.reading else {
+            return std::future::pending().await;
         };
-        self.asked = Instant::now();
-        let read = timeout(PATIENCE, read(&source)).await;
-        let result = match read.unwrap_or(Err("no complete answer within 10 seconds")) {
+        let answer = reading.await;
+        self.reading = None;
+        answer
+    }
+
+    /// Use the answer. Must run to its end.
+    pub async fn take(&mut self, answer: Answer) {
+        let result = match answer {
             Ok(set) => self.reloader.publish(Some(&set)).await,
             Err(error) => Err(error),
         };

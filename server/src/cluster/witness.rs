@@ -96,7 +96,12 @@ impl Witness {
             }
             return Ok(None);
         };
-        let place = path.parent().unwrap_or(Path::new(".")).canonicalize()?;
+        // A bare file name has an empty parent.
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+        let place = parent
+            .unwrap_or(Path::new("."))
+            .canonicalize()
+            .map_err(|_| "the directory of the witness file does not exist")?;
         if place.starts_with(dir.canonicalize()?) {
             return Err("the witness file must lie outside the data directory".into());
         }
@@ -277,6 +282,10 @@ mod tests {
         let error = open(&path, dir, state, last).err().unwrap();
         assert!(error.contains("missing"));
         assert!(!path.exists());
+        // A bare name lies in the working directory, here without a file.
+        let bare = Path::new("absent-witness-of-a-test");
+        let error = open(bare, dir, state, last).err().unwrap();
+        assert!(error.contains("missing"), "{error}");
         let fresh = tempfile::tempdir().unwrap();
         let without = Witness::open(None, fresh.path(), (GROUP, 2, NAME), state, last);
         assert!(without.unwrap().is_none());

@@ -175,6 +175,42 @@ async fn a_running_copy_is_listed_and_stops_without_a_new_index() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_change_by_query_writes_no_further_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = app(dir.path()).unwrap();
+    let lines: String = (0..5000)
+        .map(|n| format!("{{\"index\":{{\"_id\":\"{n}\"}}}}\n{{\"stock\":1}}\n"))
+        .collect();
+    assert_eq!(call(&api, "POST", "/items/_bulk", &lines).await.0, 200);
+    let path = "/items/_update_by_query?wait_for_completion=false&scroll_size=1";
+    let body = r#"{"script":{"source":"ctx._source.stock += params.delta","params":{"delta":1}}}"#;
+    let (status, reply) = call(&api, "POST", path, body).await;
+    assert_eq!(status, 200, "{reply}");
+    let id = reply["task"].as_str().unwrap().to_owned();
+    let changed = async || {
+        let query = r#"{"query":{"term":{"stock":2}}}"#;
+        let (_, reply) = call(&api, "POST", "/items/_count", query).await;
+        reply["count"].as_u64().unwrap()
+    };
+    for round in 0.. {
+        if changed().await > 0 {
+            break;
+        }
+        assert!(round < 5000);
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    let stop = format!("/_tasks/{id}/_cancel");
+    assert_eq!(call(&api, "POST", &stop, "").await.0, 200);
+    // A write waits for the lock that the worker holds until it stops.
+    let (status, _) = call(&api, "PUT", "/items/_doc/after", r#"{"stock":0}"#).await;
+    assert_eq!(status, 201);
+    let after = changed().await;
+    assert!((1..5000).contains(&after), "{after} documents changed");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(changed().await, after);
+}
+
 #[tokio::test]
 async fn unknown_tasks_options_and_grants_are_refused() {
     let dir = tempfile::tempdir().unwrap();

@@ -27,7 +27,7 @@ Each line is an eight-digit checksum, a space and one JSON object.
 | Field | Meaning |
 | --- | --- |
 | seq | Counts from 1 without gaps. |
-| event | start, request, response, denied, [reload](rotation.md#reload-grants-without-a-restart) or, on main, [keys](identity.md#read-the-published-keys). |
+| event | start, close, request, response, denied, [reload](rotation.md#reload-grants-without-a-restart) or, on main, [keys](identity.md#read-the-published-keys). |
 | caller | The grant's name, or `line-N` for the Nth grant of the auth file. For a token of an [identity provider](identity.md), `idp:` followed by the matched groups joined with `+`. null without a valid token. |
 | role | admin, monitor, scoped, filter, view or source. null without a valid token. |
 | method | GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS or OTHER. `-` on a reload or keys record. |
@@ -96,7 +96,7 @@ rustsearch --verify-audit ./audit.log
 ```
 
 The command reads the file offline and prints the number of records, the
-last seq, the number of torn lines, the bytes of an unfinished last line, whether signatures are `none`, `unchecked` or `valid`, and a checkpoint for a signed file. It exits nonzero when a checksum,
+last seq, the number of torn lines, how the file [connects to others](#rotate-the-file), the bytes of an unfinished last line, whether signatures are `none`, `unchecked` or `valid`, and a checkpoint for a signed file. It exits nonzero when a checksum,
 a sequence number or the line structure does not fit. Each checksum
 covers the previous one, so an edited, removed, inserted or reordered
 record is detected.
@@ -106,6 +106,23 @@ place and writes a `start` record that names their length. Only such a
 named line is accepted during verification. If a second crash interrupts
 that start record itself, the file no longer verifies. Keep it and start
 with a new file.
+
+## Rotate the file
+
+After 0.2.0-beta.3 a running server can go on in a new file:
+
+```sh
+mv ./audit.log ./audit-2026-12.log
+kill -HUP "$PID"
+rustsearch --verify-audit ./audit-2026-12.log
+```
+
+- The server writes a last record with event `close` to the moved file, creates a new one under the old name and prints `RustSearch continues its audit trail in a new file`. Until then it writes to the moved file, so no record is lost. Move it within the same file system.
+- `seq` continues in the new file, because a response can follow there on a request in the old one.
+- The first record of the new file has `follows`: the end of the file before it. `--verify-audit` prints `follows`, `end` and `closed` for each file. The files belong together when `follows` equals the `end` of the one before. In a signed trail that is the last signature, so a removed or replaced file shows up. Without a signature it is a checksum, which detects a mistake and not an attacker.
+- A closed file is never continued. If another file stands under the old name, the server keeps writing to the moved one and says so on stderr.
+- SIGHUP also [reloads the grants](rotation.md#reload-grants-without-a-restart). With `--failover` it does neither.
+- A process that dies while it creates the new file can leave one without `follows`.
 
 ## Evidence
 
@@ -151,8 +168,7 @@ a failing device and the verification rules.
   count requests on a laptop SSD with a debug build on 19 December 2026,
   the median rose from about 2 ms to about 12 ms. Measure before relying
   on it under load.
-- The file grows without rotation. To rotate, stop the CLI, move the
-  verified file away and start with a new path.
+- The file grows until you [rotate](#rotate-the-file) it. In 0.2.0-beta.3 that needs a stop.
 - Document IDs are left out, so the trail shows who read or wrote in an
   index and not which document.
 - Members of a [local write group](cluster.md) each keep their own file.

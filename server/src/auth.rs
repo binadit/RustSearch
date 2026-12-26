@@ -642,6 +642,15 @@ impl Reloader {
         self.grants.read().ok()?.provider.clone()
     }
 
+    /// Continue the audit trail in a new file when its file was moved away.
+    #[allow(dead_code)]
+    pub async fn rotate(&self) -> Result<bool, &'static str> {
+        match &self.trail {
+            Some(trail) => trail.rotate().await,
+            None => Ok(false),
+        }
+    }
+
     /// Where the keys of the provider are published, if they are.
     #[allow(dead_code)] // The CLI reads it, tests of one file do not.
     pub fn published(&self) -> Option<identity::Source> {

@@ -67,7 +67,7 @@ fn kind(method: &Method, path: &str) -> Option<Kind> {
     })
 }
 
-struct Task {
+pub(super) struct Task {
     id: u64,
     action: &'static str,
     cancellable: bool,
@@ -81,7 +81,32 @@ struct Task {
     stop: Notify,
 }
 
+tokio::task_local! {
+    /// The task that a request is part of.
+    static CURRENT: Arc<Task>;
+}
+
+/// For work that ends when it is stopped and not when a client leaves.
+pub(super) fn current() -> Option<Arc<Task>> {
+    CURRENT.try_with(Arc::clone).ok()
+}
+
+fn stopped() -> ApiError {
+    ApiError(
+        StatusCode::BAD_REQUEST,
+        "task_cancelled_exception",
+        "stopped on request, a change by query can be partly applied".into(),
+    )
+}
+
 impl Task {
+    pub(super) fn check(&self) -> Result<()> {
+        if self.cancelled.load(Relaxed) {
+            return Err(stopped());
+        }
+        Ok(())
+    }
+
     fn describe(&self, elapsed: Duration, detailed: bool) -> Value {
         let mut out = json!({
             "node": "local", "id": self.id, "type": "transport", "action": self.action,
@@ -102,6 +127,8 @@ struct Finished {
     task: Arc<Task>,
     elapsed: Duration,
     outcome: (&'static str, Value),
+    /// Counts results in the order in which they came.
+    order: u64,
 }
 
 struct Tasks {
@@ -174,9 +201,22 @@ impl Registry {
     fn finish(&self, task: Arc<Task>, outcome: (&'static str, Value)) {
         if let Ok(mut state) = self.0.lock() {
             state.running.remove(&task.id);
-            while state.finished.len() >= KEPT {
-                state.finished.pop_first();
+            // A long task has a low number, so the number says little.
+            while state.finished.len() >= KEPT
+                && let Some(id) = state
+                    .finished
+                    .iter()
+                    .min_by_key(|(_, result)| result.order)
+                    .map(|(id, _)| *id)
+            {
+                state.finished.remove(&id);
             }
+            let order = state
+                .finished
+                .values()
+                .map(|result| result.order + 1)
+                .max()
+                .unwrap_or(0);
             let elapsed = task.clock.elapsed();
             state.finished.insert(
                 task.id,
@@ -184,6 +224,7 @@ impl Registry {
                     task,
                     elapsed,
                     outcome,
+                    order,
                 },
             );
         }
@@ -191,15 +232,11 @@ impl Registry {
 }
 
 /// Dropping the request tells its worker to stop at the next check.
-async fn stoppable(task: &Task, work: impl Future<Output = Response>) -> Response {
+async fn stoppable(task: &Arc<Task>, work: impl Future<Output = Response>) -> Response {
+    let work = CURRENT.scope(task.clone(), work);
     tokio::select! {
         biased;
-        () = task.stop.notified() => ApiError(
-            StatusCode::BAD_REQUEST,
-            "task_cancelled_exception",
-            "stopped on request, a change by query can be partly applied".into(),
-        )
-        .into_response(),
+        () = task.stop.notified() => stopped().into_response(),
         response = work => response,
     }
 }

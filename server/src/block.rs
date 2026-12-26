@@ -201,10 +201,16 @@ pub(super) async fn everywhere(
     };
     names.sort_unstable();
     for name in names {
-        match change(catalog.clone(), name, blocked).await {
+        match change(catalog.clone(), name.clone(), blocked).await {
+            Ok(()) => {}
             // Deleted since the list was made.
             Err(ApiError(_, "index_not_found_exception", _)) => {}
-            other => other?,
+            Err(ApiError(status, kind, reason)) => {
+                let reason = format!(
+                    "stopped at index [{name}], those before it in order of name have changed: {reason}"
+                );
+                return Err(ApiError(status, kind, reason));
+            }
         }
     }
     Ok(Json(json!({"acknowledged": true})))

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
-import {appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
@@ -67,7 +67,7 @@ async function start(file = trail, auth = grants, extra = []) {
     if (child.exitCode === null && child.signalCode === null) child.kill(signal);
     return stopped;
   }
-  return {port, send, stop, notes: () => notes, stopped};
+  return {port, pid: child.pid, send, stop, notes: () => notes, stopped};
 }
 // Complete records of the file. A torn final line is left out.
 function records() {
@@ -240,6 +240,46 @@ try {
   writeFileSync(trail, pristine);
   verify();
 
+  // A moved file is closed and the next one names its end, under load.
+  const rotated = join(root, 'rotated.log'), parts = [0, 1, 2].map(n => join(root, `rotated-${n}.log`));
+  let mover = await start(rotated), moving = true, sent = 0;
+  const senders = Array.from({length: 4}, async (_, at) => {
+    for (let n = 0; moving; n++) {
+      assert.ok([200, 201].includes(await mover.send(tokens.writer, 'PUT', `/items/_doc/moved-${at}-${n}`, {n})));
+      sent++;
+    }
+  });
+  for (const part of parts) {
+    await delay(300);
+    renameSync(rotated, part);
+    process.kill(mover.pid, 'SIGHUP');
+    for (let round = 0; !existsSync(rotated); round++) {
+      assert.ok(round < 200, mover.notes());
+      await delay(50);
+    }
+  }
+  await delay(300);
+  moving = false;
+  await Promise.all(senders);
+  assert.equal((await mover.stop()).code, 0);
+  let end = null;
+  const asked = new Set(), replies = [];
+  for (const file of [...parts, rotated]) {
+    const result = cli(['--verify-audit', file]);
+    assert.equal(result.status, 0, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual([report.follows, report.closed], [end, file !== rotated]);
+    end = report.end;
+    for (const line of readFileSync(file, 'utf8').trim().split('\n')) {
+      const record = JSON.parse(line.slice(9));
+      if (record.event === 'request') asked.add(record.seq);
+      if (record.event === 'response') replies.push(record.request);
+    }
+  }
+  assert.deepEqual([asked.size, replies.length, new Set(replies).size], [sent, sent, sent]);
+  assert.ok(replies.every(seq => asked.has(seq)));
+  assert.equal((await start(parts[0])).port, undefined, 'continued a closed file');
+
   // 6. A signed trail also detects an attacker who recomputes the checksums.
   const key = join(root, 'audit.key'), signed = join(root, 'signed.log');
   const made = cli(['--create-audit-key', key]);
@@ -305,7 +345,7 @@ try {
   assert.equal((await start(signed, grants, signing)).port, undefined, 'accepted a readable key');
   assert.equal(readFileSync(signed, 'utf8'), honest);
   console.log(`Audit trail passed: ${all.length} chained records, ${answered} writes answered before SIGKILL all recorded, ` +
-    `${opened.size} interrupted requests without a response record, ${Object.keys(damages).length} kinds of damage refused, ${Object.keys(forged).length} forgeries of a signed trail detected`);
+    `${opened.size} interrupted requests without a response record, ${Object.keys(damages).length} kinds of damage refused, ${Object.keys(forged).length} forgeries of a signed trail detected, 3 rotations with ${sent} requests`);
 } finally {
   for (const child of children) child.kill('SIGKILL');
   rmSync(root, {recursive: true, force: true});

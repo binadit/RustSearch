@@ -46,7 +46,7 @@ After 0.2.0-beta.3 main can read the key set itself. Replace `keys` by the addre
 
 - `keys_url` is the `jwks_uri` of the provider: `https`, a host name, an optional port and a path. RustSearch does not read a discovery document.
 - `keys_ca` is the absolute path of a PEM file with the authorities that may vouch for that server. Many systems keep a list of public authorities in `/etc/ssl/cert.pem` or `/etc/ssl/certs/ca-certificates.crt`. For an internal provider name only your own authority.
-- `keys_refresh_seconds` is the time between two readings, 60 to 86400 and 3600 by default.
+- `keys_refresh_seconds` is the time between two readings, 60 to 43200 and 3600 by default.
 
 RustSearch reads the set before it starts to listen, at each interval and after SIGHUP. A token that names an unknown key also makes it look, at most once per 10 seconds. That request still gets HTTP 401 and a later one succeeds. The request is a plain GET without any data of the server, its users or its tokens. It follows no redirect and uses no proxy.
 

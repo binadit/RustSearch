@@ -96,6 +96,7 @@ export async function reshard({oldShards, newShards, port, index, field, token, 
     for (const member of members) {
       const state = await call(member, 'GET', '/_rustsearch/replication').catch(() => null);
       if (state?.status === 401 || state?.status === 403) stop('an admin token is required');
+      if (members.length === 1 && state?.status === 200 && state.body.role === 'standalone') return member;
       if (state?.status !== 200 || state.body.error !== false) continue;
       if (state.body.role === 'leader') return leader(members, `old shard ${shard}`);
       const found = {member, applied: integer(state.body.applied), last: integer(state.body.last)};

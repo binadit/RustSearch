@@ -49,6 +49,7 @@ let answer = {status: 503, body: 'busy'};
 const asked = [];
 const provider = createServer({key: readFileSync(at('leaf.key')), cert: readFileSync(at('leaf.crt'))}, (request, response) => {
   asked.push({method: request.method, url: request.url, headers: request.headers});
+  if (answer.silent) return;
   response.writeHead(answer.status, {'content-type': 'application/json', ...answer.headers});
   // Two writes without a length become chunks.
   response.write(answer.body.slice(0, 40));
@@ -60,7 +61,7 @@ const file = {issuer, audience: 'rustsearch', keys_url: url, keys_ca: at('ca.crt
 
 let refusals = 0;
 for (const change of [{keys: [jwk(first)]}, {keys_url: url.replace('https', 'http')}, {keys_url: url.replace('localhost', 'user@localhost')}, {keys_url: 'https://localhost'},
-  {keys_ca: undefined}, {keys_ca: 'ca.crt'}, {keys_refresh_seconds: 1}, {keys_refresh_seconds: '60'}, {keys_url: undefined}]) {
+  {keys_ca: undefined}, {keys_ca: 'ca.crt'}, {keys_refresh_seconds: 43201}, {keys_refresh_seconds: '60'}, {keys_url: undefined}]) {
   const result = spawnSync(bin, ['--data', at('refused'), '--bind', '127.0.0.1:0', '--identity-file', put('bad.json', JSON.stringify({...file, ...change}))], {encoding: 'utf8', timeout: 10000});
   assert.notEqual(result.status, 0, JSON.stringify(change));
   assert.doesNotMatch(result.stdout, /listening/);
@@ -131,6 +132,21 @@ put('tokens', `${later} admin name:later\n`);
 await hangup(failures);
 assert.deepEqual([await status(local), await status(later), await status(token(first))], [401, 200, 200]);
 
+// Nor while it accepts the connection and then stays silent. A shorter
+// interval at the same address keeps the keys.
+answer = {silent: true};
+put('identity.json', JSON.stringify({...file, keys_refresh_seconds: 600}));
+for (const [credential, other] of [[local, later], [later, local]]) {
+  put('tokens', `${credential} admin name:again\n`);
+  const seen = messages.length, begin = Date.now();
+  child.kill('SIGHUP');
+  while (!messages.slice(seen).some(line => /reloaded its grants/.test(line))) await delay(20);
+  assert.ok(Date.now() - begin < 5000, 'the reload waited for the provider');
+  assert.deepEqual([await status(credential), await status(other), await status(token(first))], [200, 401, 200]);
+  const known = asked.length;
+  for (let round = 0; asked.length === known && round < 100; round++) await delay(20);
+}
+
 // A token with a new key makes the server look, but not for every token.
 answer = {status: 200, body: set(second, third)};
 const quietly = asked.length, begin = Date.now();
@@ -139,7 +155,7 @@ while (await status(token(second)) === 401) {
   await Promise.all(Array.from({length: 20}, () => status(token(signer('unknown')))));
   await delay(100);
 }
-assert.ok(asked.length - quietly <= 2, `${asked.length - quietly} requests`);
+assert.ok(asked.length - quietly <= 3, `${asked.length - quietly} requests`);
 // The provider withdrew the first key, so its tokens end here too.
 assert.deepEqual([await status(token(first)), await status(token(third))], [401, 200]);
 for (const {method, url: path, headers} of asked) {

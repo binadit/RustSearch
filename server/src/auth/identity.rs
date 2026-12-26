@@ -62,7 +62,7 @@ impl Source {
             None => 3600,
             Some(seconds) => seconds
                 .as_u64()
-                .filter(|seconds| (60..=86_400).contains(seconds))?,
+                .filter(|seconds| (60..=43_200).contains(seconds))?,
         };
         authority.is_absolute().then(|| Self {
             host: host.to_owned(),
@@ -289,8 +289,12 @@ impl Provider {
 
     /// Continue with the keys of an earlier reading of the same address.
     pub fn inherit(&self, old: &Self) {
-        if self.source.is_some()
-            && self.source == old.source
+        let place = |provider: &Self| {
+            let source = provider.source.as_ref()?;
+            Some((source.host.clone(), source.port, source.path.clone()))
+        };
+        if place(self).is_some()
+            && place(self) == place(old)
             && let (Ok(mut keys), Ok(known)) = (self.keys.write(), old.keys.read())
         {
             // Requests that began before still use the old one.

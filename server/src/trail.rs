@@ -6,7 +6,7 @@ use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use std::{
     fs::File,
     io::{self, BufRead, BufReader, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering::SeqCst},
@@ -20,6 +20,7 @@ const PRIVATE: &str = "audit file must be a regular file with mode 0600 in an ex
 
 const SIGNED: &str = "audit file is signed, continue it with its --audit-key";
 const UNSIGNED: &str = "audit file is not signed, start a new file with --audit-key";
+const CLOSED: &str = "audit file was closed by a rotation, start with the file that follows it";
 const SIGNATURE: usize = 64;
 
 fn hex(bytes: &[u8]) -> String {
@@ -223,9 +224,27 @@ pub struct Report {
     /// Whether the records carry signatures. None: there are no records.
     signed: Option<bool>,
     link: Link,
+    /// The end of the file before this one, as its first record tells it.
+    pub follows: Option<String>,
+    /// Whether the last record says that another file follows.
+    pub closed: bool,
+}
+
+/// How the end of a file is named: by its signature or else its checksum.
+fn end(seq: u64, link: &Link) -> String {
+    if link.signature == FIRST.signature {
+        format!("{seq}:{:08x}", link.crc)
+    } else {
+        format!("{seq}:{}", hex(&link.signature))
+    }
 }
 
 impl Report {
+    /// Equal to `follows` of the next file after a rotation.
+    pub fn end(&self) -> Option<String> {
+        (self.records > 0).then(|| end(self.last_seq, &self.link))
+    }
+
     /// `SEQ:SIGNATURE` of the last record, to keep outside this machine.
     pub fn checkpoint(&self) -> Option<String> {
         (self.signed == Some(true))
@@ -246,6 +265,8 @@ pub fn verify(path: &Path, demand: &Demand) -> Result<Report, &'static str> {
         tail: 0,
         signed: None,
         link: FIRST,
+        follows: None,
+        closed: false,
     };
     let mut line = Vec::new();
     // A line that does not fit, waiting for the start record that names it.
@@ -257,15 +278,31 @@ pub fn verify(path: &Path, demand: &Demand) -> Result<Report, &'static str> {
         }
         let complete = line.last() == Some(&b'\n');
         let text = &line[..line.len() - usize::from(complete)];
+        // After a rotation the numbers go on, so that a response still names
+        // its request in the file before.
+        if report.records == 0
+            && pending.is_none()
+            && let Some(before) = follows(text)
+        {
+            report.last_seq = before;
+        }
         match (parse(text, report.last_seq + 1, report.link.crc), pending) {
             (Some((body, crc, fields, signature)), waiting) => {
                 let named = waiting.map_or(0, |(bytes, _)| bytes);
                 if !complete
+                    // Nothing comes after the last record of a closed file,
+                    // and only the first one names the file before it.
+                    || report.closed
+                    || (report.records > 0 && !fields["follows"].is_null())
                     || (fields["event"] == "start") != fields["torn"].is_u64()
                     || (fields["event"] == "start" && fields["torn"] != named)
                     || (fields["event"] != "start" && waiting.is_some())
                 {
                     return Err(INVALID);
+                }
+                report.closed = fields["event"] == "close";
+                if report.records == 0 {
+                    report.follows = fields["follows"].as_str().map(str::to_owned);
                 }
                 report.torn += u64::from(waiting.is_some());
                 pending = None;
@@ -304,6 +341,14 @@ pub fn verify(path: &Path, demand: &Demand) -> Result<Report, &'static str> {
     Ok(report)
 }
 
+/// The last number of the file that a first record names.
+fn follows(line: &[u8]) -> Option<u64> {
+    let body = line.get(9..=line.iter().rposition(|c| *c == b'}')?)?;
+    let fields: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let (seq, _) = fields["follows"].as_str()?.split_once(':')?;
+    seq.parse().ok().filter(|seq| *seq < u64::MAX)
+}
+
 type Parsed<'a> = (&'a [u8], u32, serde_json::Value, Option<[u8; SIGNATURE]>);
 
 fn parse(line: &[u8], seq: u64, previous: u32) -> Option<Parsed<'_>> {
@@ -329,20 +374,75 @@ fn parse(line: &[u8], seq: u64, previous: u32) -> Option<Parsed<'_>> {
         .then_some((body, crc, fields, signature))
 }
 
-trait Sink: Send + 'static {
+trait Sink: Send + Sized + 'static {
     fn append(&mut self, bytes: &[u8]) -> io::Result<()>;
-}
-
-impl Sink for File {
-    fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.write_all(bytes)?;
-        self.sync_data()
+    /// A new empty sink when the operator moved this one away.
+    fn successor(&self) -> Result<Option<Self>, &'static str> {
+        Ok(None)
     }
 }
 
-struct Job {
-    record: Record,
-    done: oneshot::Sender<Option<u64>>,
+/// The open file and the name it was opened by.
+struct Disk {
+    file: File,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    path: PathBuf,
+}
+
+impl Sink for Disk {
+    fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.file.write_all(bytes)?;
+        self.file.sync_data()
+    }
+
+    #[cfg(unix)]
+    fn successor(&self) -> Result<Option<Self>, &'static str> {
+        use std::os::unix::fs::MetadataExt;
+        match std::fs::symlink_metadata(&self.path) {
+            Ok(found) => {
+                let open = self.file.metadata().map_err(|_| PRIVATE)?;
+                if (found.dev(), found.ino()) == (open.dev(), open.ino()) {
+                    return Ok(None);
+                }
+                Err("another file stands in the place of the audit file, move it away")
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let file = create(&self.path)?;
+                let path = self.path.clone();
+                Ok(Some(Self { file, path }))
+            }
+            Err(_) => Err(PRIVATE),
+        }
+    }
+}
+
+/// A new private file whose name is on disk too.
+#[cfg(unix)]
+fn create(path: &Path) -> Result<File, &'static str> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .append(true)
+        .mode(0o600)
+        .create_new(true)
+        .open(path)
+        .map_err(|_| PRIVATE)?;
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    File::open(parent.unwrap_or(Path::new(".")))
+        .and_then(|directory| directory.sync_all())
+        .map_err(|_| PRIVATE)?;
+    Ok(file)
+}
+
+fn unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+enum Job {
+    Record(Record, oneshot::Sender<Option<u64>>),
+    Rotate(oneshot::Sender<Result<bool, &'static str>>),
 }
 
 #[derive(Clone)]
@@ -362,7 +462,7 @@ impl Trail {
         };
         let mut options = std::fs::OpenOptions::new();
         options.append(true).mode(0o600);
-        let (mut file, report) = match std::fs::symlink_metadata(path) {
+        let (file, report) = match std::fs::symlink_metadata(path) {
             Ok(found) => {
                 if !found.is_file() || found.mode() & 0o7777 != 0o600 {
                     return Err(PRIVATE);
@@ -371,15 +471,13 @@ impl Trail {
                 if signer.is_none() && report.signed == Some(true) {
                     return Err(SIGNED);
                 }
+                if report.closed {
+                    return Err(CLOSED);
+                }
                 (options.open(path).map_err(|_| PRIVATE)?, report)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let file = options.create_new(true).open(path).map_err(|_| PRIVATE)?;
-                let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
-                File::open(parent.unwrap_or(Path::new(".")))
-                    .and_then(|directory| directory.sync_all())
-                    .map_err(|_| PRIVATE)?;
-                (file, verify(path, &demand)?)
+                (create(path)?, verify(path, &demand)?)
             }
             Err(_) => return Err(PRIVATE),
         };
@@ -391,7 +489,7 @@ impl Trail {
         let seq = report.last_seq + 1;
         let (line, link) = chained(
             &serde_json::json!({"seq": seq, "event": "start", "version": 1, "torn": report.tail,
-                "unix_ms": SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64}),
+                "unix_ms": unix_ms()}),
             report.link,
             signer.as_ref(),
         );
@@ -401,9 +499,13 @@ impl Trail {
             Vec::new()
         };
         bytes.extend(line);
-        file.append(&bytes)
+        let mut disk = Disk {
+            file,
+            path: std::path::absolute(path).map_err(|_| PRIVATE)?,
+        };
+        disk.append(&bytes)
             .map_err(|_| "audit file could not be written")?;
-        Self::spawn(file, seq, link, signer).map_err(|_| "audit writer could not start")
+        Self::spawn(disk, seq, link, signer).map_err(|_| "audit writer could not start")
     }
 
     #[cfg(not(unix))]
@@ -428,8 +530,22 @@ impl Trail {
             return None;
         }
         let (done, written) = oneshot::channel();
-        self.jobs.send(Job { record, done }).await.ok()?;
+        self.jobs.send(Job::Record(record, done)).await.ok()?;
         written.await.ok().flatten()
+    }
+
+    /// Close the file when it was moved away and continue in a new one under
+    /// the old name. Tells whether that happened.
+    #[allow(dead_code)] // The CLI rotates, tests of one file do not.
+    pub async fn rotate(&self) -> Result<bool, &'static str> {
+        const LOST: &str = "the audit trail could not be written";
+        if self.failed.load(SeqCst) {
+            return Err(LOST);
+        }
+        let (done, rotated) = oneshot::channel();
+        let sent = self.jobs.send(Job::Rotate(done)).await;
+        sent.map_err(|_| LOST)?;
+        rotated.await.map_err(|_| LOST)?
     }
 }
 
@@ -443,30 +559,61 @@ fn write(
     failed: Arc<AtomicBool>,
 ) {
     while let Some(first) = queue.blocking_recv() {
-        let mut jobs = vec![first];
-        while jobs.len() < 256
-            && let Ok(job) = queue.try_recv()
-        {
-            jobs.push(job);
+        let (mut jobs, mut rotate) = (Vec::new(), None);
+        let mut next = Some(first);
+        while let Some(job) = next.take() {
+            match job {
+                Job::Record(record, done) => jobs.push((record, done)),
+                // What came before it belongs to the old file.
+                Job::Rotate(done) => {
+                    rotate = Some(done);
+                    break;
+                }
+            }
+            if jobs.len() < 256 {
+                next = queue.try_recv().ok();
+            }
         }
         let first = seq + 1;
         if !failed.load(SeqCst) {
             let mut bytes = Vec::new();
-            for job in &jobs {
+            for (record, _) in &jobs {
                 seq += 1;
-                let (line, next) = job.record.line(seq, link, signer.as_ref());
+                let (line, next) = record.line(seq, link, signer.as_ref());
                 link = next;
                 bytes.extend(line);
             }
-            if sink.append(&bytes).is_err() {
+            if !jobs.is_empty() && sink.append(&bytes).is_err() {
                 // A partial write may be on disk. Never write behind it.
                 failed.store(true, SeqCst);
             }
         }
         let lost = failed.load(SeqCst);
-        for (at, job) in jobs.into_iter().enumerate() {
-            let _ = job.done.send((!lost).then_some(first + at as u64));
+        for (at, (_, done)) in jobs.into_iter().enumerate() {
+            let _ = done.send((!lost).then_some(first + at as u64));
         }
+        let Some(done) = rotate else {
+            continue;
+        };
+        let _ = done.send(match sink.successor() {
+            _ if lost => Err("the audit trail could not be written"),
+            Err(reason) => Err(reason),
+            Ok(None) => Ok(false),
+            Ok(Some(mut next)) => {
+                let close = serde_json::json!({"seq": seq + 1, "event": "close", "unix_ms": unix_ms()});
+                let (line, last) = chained(&close, link, signer.as_ref());
+                let start = serde_json::json!({"seq": seq + 2, "event": "start", "version": 1, "torn": 0,
+                    "follows": end(seq + 1, &last), "unix_ms": unix_ms()});
+                let (begin, fresh) = chained(&start, FIRST, signer.as_ref());
+                if sink.append(&line).and_then(|()| next.append(&begin)).is_ok() {
+                    (sink, seq, link) = (next, seq + 2, fresh);
+                    Ok(true)
+                } else {
+                    failed.store(true, SeqCst);
+                    Err("the audit trail could not be written")
+                }
+            }
+        });
     }
 }
 
@@ -628,6 +775,57 @@ mod tests {
                 "{}",
                 String::from_utf8_lossy(&damaged)
             );
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_that_was_moved_away_is_closed_and_followed() {
+        for key in [None, Some(3)] {
+            let signer = || key.map(|n| Signer::from_seed(&[n; 32]).unwrap());
+            let demand = Demand::parse(signer().map(|s| s.public()).as_deref(), None).unwrap();
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("audit.log");
+            let old = directory.path().join("old.log");
+            let trail = Trail::open(&path, signer()).unwrap();
+            assert_eq!(trail.record(request("a")).await, Some(2));
+            assert_eq!(trail.rotate().await, Ok(false));
+            std::fs::rename(&path, &old).unwrap();
+            // Still written to the same file, whatever its name is.
+            assert_eq!(trail.record(request("b")).await, Some(3));
+            std::fs::write(&path, "foreign").unwrap();
+            assert!(trail.rotate().await.is_err());
+            assert_eq!(trail.record(request("c")).await, Some(4));
+            std::fs::remove_file(&path).unwrap();
+            assert_eq!(trail.rotate().await, Ok(true));
+            assert_eq!(trail.rotate().await, Ok(false));
+            assert_eq!(trail.record(request("d")).await, Some(7));
+            let before = verify(&old, &demand).unwrap();
+            let after = verify(&path, &demand).unwrap();
+            assert_eq!(
+                (before.records, before.last_seq, before.closed),
+                (5, 5, true)
+            );
+            assert_eq!((after.records, after.last_seq, after.closed), (2, 7, false));
+            assert_eq!(
+                (before.follows.clone(), before.end()),
+                (None, after.follows)
+            );
+            drop(trail);
+            // A restart goes on with the new file and never with the old one.
+            assert_eq!(Trail::open(&old, signer()).err(), Some(CLOSED));
+            let trail = Trail::open(&path, signer()).unwrap();
+            assert_eq!(trail.record(request("e")).await, Some(9));
+            assert_eq!(verify(&path, &demand).unwrap().records, 4);
+            let mut bytes = std::fs::read(&old).unwrap();
+            let last = bytes
+                .split_inclusive(|c| *c == b'\n')
+                .next_back()
+                .unwrap()
+                .to_vec();
+            bytes.extend(last);
+            std::fs::write(&old, bytes).unwrap();
+            assert!(verify(&old, &demand).is_err());
         }
     }
 

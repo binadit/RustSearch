@@ -1397,6 +1397,7 @@ async fn handle(
         route,
         Some("_doc" | "_bulk" | "_update" | "_create" | "_delete_by_query" | "_update_by_query")
     ) && !matches!(method, Method::GET | Method::HEAD);
+    let task = tasks::current();
     let slot = if writing {
         pressure::indexing(&catalog)?
     } else {
@@ -1905,8 +1906,14 @@ async fn handle(
         }
         if let Some(sweep) = sweep {
             if action == "_update_by_query" {
+                let stop = task.as_deref();
                 return Ok(Json(update_by_query(
-                    entry, name, &bytes, sweep, start, cancelled,
+                    entry,
+                    name,
+                    &bytes,
+                    sweep,
+                    start,
+                    (cancelled, stop),
                 )?)
                 .into_response());
             }
@@ -2697,7 +2704,9 @@ fn update_by_query(
     bytes: &[u8],
     sweep: Sweep,
     start: Instant,
-    cancelled: &dyn Fn() -> bool,
+    // The first ends the preparation when the client leaves. Once documents
+    // change only an administrator stops it.
+    (cancelled, stop): (&dyn Fn() -> bool, Option<&tasks::Task>),
 ) -> Result<Value> {
     if entry.stream {
         return Err(invalid("a data stream accepts only new documents"));
@@ -2727,6 +2736,9 @@ fn update_by_query(
         if planned > 0 {
             let (search, _) = query::parse(&json!({"query": asked, "size": planned}), false)?;
             for hit in index.search_checked(&search, cancelled)?.hits {
+                if cancelled() {
+                    return Err(ApiError::internal());
+                }
                 let mut value = index.get(&hit.id)?.ok_or_else(ApiError::internal)?;
                 request.apply(index, &mut value)?;
                 changed.push((hit.id, value));
@@ -2741,6 +2753,7 @@ fn update_by_query(
     let (mut updated, mut batches) = (0, 0);
     let mut rest = changed.into_iter().peekable();
     while rest.peek().is_some() {
+        stop.map_or(Ok(()), tasks::Task::check)?;
         let batch: Vec<BulkItem> = rest
             .by_ref()
             .take(sweep.batch)
