@@ -674,6 +674,7 @@ mod tests {
             retain: 4,
             join: false,
             https: false,
+            witness: None,
             identity: "0123456789abcdef0123456789abcdef".into(),
             tls: None,
         };

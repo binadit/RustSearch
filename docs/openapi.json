@@ -12171,6 +12171,72 @@
             "$ref": "#/components/parameters/AcceptEncoding"
           }
         ]
+      },
+      "put": {
+        "operationId": "putGlobalSettings",
+        "summary": "Set or remove the write block of every index (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Only index.blocks.write can change. The indexes follow one after the other in order of name, so after an error the first ones can have changed. An index made meanwhile is not included.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentEncoding"
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteBlockSetting"
+              },
+              "example": {
+                "index.blocks.write": false
+              }
+            }
+          }
+        }
       }
     },
     "/_settings/{name}": {
@@ -19591,6 +19657,697 @@
           },
           "404": {
             "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cat/allocation": {
+      "get": {
+        "operationId": "catAllocation",
+        "summary": "Count the shards of this server (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use format=json. One row with the number of indexes. Disk use is not reported.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatAllocation"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns."
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cat/allocation/{node_id}": {
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "enum": [
+              "_local",
+              "local",
+              "_all",
+              "RustSearch"
+            ]
+          }
+        }
+      ],
+      "get": {
+        "operationId": "catNodeAllocation",
+        "summary": "Count the shards of this server by name (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Use format=json. Other nodes return 400.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatAllocation"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns."
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cat/segment_replication": {
+      "get": {
+        "operationId": "catSegmentReplication",
+        "summary": "List copies that follow a primary shard (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Always empty, because no index has replica shards. Read GET /_rustsearch/replication for followers and write groups.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatEmpty"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns."
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cat/segment_replication/{index}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Index"
+        }
+      ],
+      "get": {
+        "operationId": "catIndexSegmentReplication",
+        "summary": "List copies of one name that follow a primary shard (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Always empty for a known name.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatEmpty"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns."
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cat/nodeattrs": {
+      "get": {
+        "operationId": "catNodeAttributes",
+        "summary": "List custom attributes of the server (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Always empty, because attributes cannot be set.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatEmpty"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns."
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cat/fielddata": {
+      "get": {
+        "operationId": "catFielddata",
+        "summary": "List the memory held by field data (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Always empty, because sorting and grouping read columns on disk.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatEmpty"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns."
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cat/fielddata/{fields}": {
+      "parameters": [
+        {
+          "name": "fields",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Makes no difference, because there is no such cache."
+        }
+      ],
+      "get": {
+        "operationId": "catNamedFielddata",
+        "summary": "List the memory held by field data of some fields (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Always empty.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatEmpty"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "json"
+            }
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated columns."
+          },
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_remote/info": {
+      "get": {
+        "operationId": "getRemoteInfo",
+        "summary": "List remote clusters of this server (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Always empty. Remote clusters belong to the route file of a shard router.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cluster/stats/nodes/{node_id}": {
+      "parameters": [
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "enum": [
+              "_local",
+              "local",
+              "_all",
+              "RustSearch"
+            ]
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getNamedClusterStats",
+        "summary": "Read totals of this server by name (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. The same answer as GET /_cluster/stats. Other nodes return 400.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cluster/stats/{metric}/nodes/{node_id}": {
+      "parameters": [
+        {
+          "name": "metric",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "const": "indices"
+          }
+        },
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "enum": [
+              "_local",
+              "local",
+              "_all",
+              "RustSearch"
+            ]
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getClusterMetric",
+        "summary": "Read the index totals (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Without the section nodes. Other metrics return 400.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterStatsPart"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AcceptEncoding"
+          }
+        ]
+      }
+    },
+    "/_cluster/stats/{metric}/{index_metric}/nodes/{node_id}": {
+      "parameters": [
+        {
+          "name": "metric",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "const": "indices"
+          }
+        },
+        {
+          "name": "index_metric",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "enum": [
+              "docs",
+              "store"
+            ]
+          }
+        },
+        {
+          "name": "node_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "enum": [
+              "_local",
+              "local",
+              "_all",
+              "RustSearch"
+            ]
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getClusterIndexMetric",
+        "summary": "Read one part of the index totals (main only)",
+        "x-required-grant": "admin",
+        "description": "Admin only. Other metrics return 400.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterStatsPart"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           }
         },
         "parameters": [
@@ -30528,6 +31285,134 @@
                         }
                       }
                     }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "CatAllocation": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Columns shards and node."
+        }
+      },
+      "CatEmpty": {
+        "type": "array",
+        "maxItems": 0,
+        "items": {}
+      },
+      "RemoteInfo": {
+        "type": "object",
+        "maxProperties": 0
+      },
+      "ClusterStatsPart": {
+        "type": "object",
+        "required": [
+          "_nodes",
+          "cluster_name",
+          "timestamp",
+          "status",
+          "indices"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "_nodes": {
+            "type": "object",
+            "required": [
+              "total",
+              "successful",
+              "failed"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "total": {
+                "const": 1
+              },
+              "successful": {
+                "const": 1
+              },
+              "failed": {
+                "const": 0
+              }
+            }
+          },
+          "cluster_name": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Milliseconds since 1970."
+          },
+          "status": {
+            "const": "green"
+          },
+          "indices": {
+            "type": "object",
+            "required": [],
+            "additionalProperties": false,
+            "properties": {
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "shards": {
+                "type": "object",
+                "required": [
+                  "total",
+                  "primaries",
+                  "replication"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "primaries": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "replication": {
+                    "const": 0
+                  }
+                }
+              },
+              "docs": {
+                "type": "object",
+                "required": [
+                  "count",
+                  "deleted"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "deleted": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "store": {
+                "type": "object",
+                "required": [
+                  "size_in_bytes"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "size_in_bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Logical bytes of the searchable segments, not disk use."
                   }
                 }
               }

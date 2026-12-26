@@ -348,7 +348,7 @@ impl Node {
         matches!(self.role, Role::Leader { .. })
     }
 
-    fn last(&self) -> Position {
+    pub fn last(&self) -> Position {
         Position {
             term: self.log.last().map_or(self.base.term, |entry| entry.term),
             index: self.last_index(),

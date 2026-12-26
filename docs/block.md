@@ -17,6 +17,7 @@ All these requests need admin access.
 ## Block
 
 - `PUT /{index}/_block/write` sets the block. `PUT /{index}/_settings` with `index.blocks.write` sets it with `true` and removes it with `false` or `null`. The setting may be nested, start with `blocks` or stand under `settings`. No other setting can change.
+- After 0.2.0-beta.3 `PUT /_settings` with the same body sets or removes the block of every index, one after the other in order of name. After an error the first ones can have changed. An index made meanwhile is not included.
 - Once the reply arrives, no earlier write is still running and no later one is accepted.
 - Every request that creates, changes or deletes documents returns HTTP 403 with type `cluster_block_exception`. A bulk request returns HTTP 200 with that error for each action on the index, and its actions on other indexes go on.
 - Searching, `_refresh`, `_flush`, `_forcemerge`, added mapping fields, aliases and removal of the index still work.

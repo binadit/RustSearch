@@ -54,6 +54,20 @@ After 0.2.0-beta.3 main also answers what tools ask while they wait for a server
 
 An index is listed only after it has been opened, and one that cannot be opened stops the server from starting. So these answers never show work in progress. How an index was recovered, how long that took and how much was read are not recorded and therefore absent. Read [replication](replication.md) for the progress of a follower.
 
+## One node without replicas
+
+After 0.2.0-beta.3 main also answers these. All need admin access and `format=json` for the `_cat` routes.
+
+| Request | Answer |
+| --- | --- |
+| `GET /_cat/allocation`, `GET /_cat/allocation/{node_id}` | One row: `shards`, `node`. Disk columns are absent |
+| `GET /_cat/segment_replication`, `GET /_cat/segment_replication/{index}` | `[]`: no index has replica shards. [Replication](replication.md) reports followers and write groups |
+| `GET /_cat/fielddata`, `GET /_cat/fielddata/{fields}` | `[]`: sorting and grouping read columns on disk |
+| `GET /_cat/nodeattrs` | `[]`: attributes cannot be set |
+| `GET /_remote/info` | `{}`: [other clusters](shards.md#search-other-clusters) belong to a router |
+
+A node is named `_local`, `local`, `_all` or `RustSearch`. Another name returns 400.
+
 ## Evidence
 
 `server/tests/layout.rs` compares the segment table with the segment inventory, checks both tables with names, aliases and selected columns, the health counts and the refusals. `node benchmarks/cat-shards.mjs RUST_PORT [OPENSEARCH_PORT]` checks the same rows after five writes and a deletion. It passed on main and on OpenSearch 3.9.0.

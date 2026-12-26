@@ -76,6 +76,35 @@ for (const port of ports) {
     assert.deepEqual(Object.keys((await call('/_cat/health?format=json&h=st,nt,sh,p,u'))[0]).sort(), ['nt', 'p', 'sh', 'st', 'u']);
     assert.equal((await call('/_cat/health?format=json&ts=false'))[0].epoch, undefined);
 
+    // One node holds every shard. What it never has stays an empty list.
+    for (const path of ['/_cat/allocation?format=json', '/_cat/allocation/_local?format=json', '/_cat/allocation?format=json&h=s,n']) {
+      const [row, ...others] = (await call(path)).filter(row => (row.node ?? row.n) !== 'UNASSIGNED');
+      assert.equal(others.length, 0, path);
+      assert.ok(Number(row.shards ?? row.s) >= 1 && (row.node ?? row.n).length > 0, path);
+    }
+    for (const path of ['/_cat/segment_replication?format=json', `/_cat/segment_replication/${name}?format=json`, '/_cat/fielddata?format=json', '/_cat/fielddata/absent?format=json']) {
+      assert.deepEqual(await call(path), [], path);
+    }
+    assert.deepEqual(await call('/_remote/info'), {});
+    assert.ok(Array.isArray(await call('/_cat/nodeattrs?format=json')));
+
+    // Totals of the whole server, of one part and of one part of that.
+    for (const [path, keys, parts] of [['/_cluster/stats/nodes/_local', ['indices', 'nodes'], ['docs', 'store']],
+      ['/_cluster/stats/indices/nodes/_local', ['indices'], ['docs', 'store']],
+      ['/_cluster/stats/indices/docs/nodes/_local', ['indices'], ['docs']],
+      ['/_cluster/stats/indices/store/nodes/_local', ['indices'], ['store']]]) {
+      const stats = await call(path);
+      assert.deepEqual(Object.keys(stats).filter(key => ['indices', 'nodes'].includes(key)).sort(), keys, path);
+      assert.deepEqual(Object.keys(stats.indices).filter(key => ['docs', 'store'].includes(key)).sort(), parts, path);
+      assert.equal(stats._nodes.total, 1);
+      if (stats.indices.docs) assert.ok(stats.indices.docs.count >= 4);
+    }
+
+    // A block for every index at once.
+    for (const [blocked, status] of [[true, 403], [false, 201]]) {
+      assert.equal((await call('/_settings', 'PUT', {'index.blocks.write': blocked})).acknowledged, true);
+      await call(`/${name}/_doc/late?refresh=true`, 'PUT', {n: 9}, status);
+    }
     for (const path of ['/_cat/shards/absent-' + name + '?format=json', '/_cat/segments/absent-' + name + '?format=json']) {
       await call(path, 'GET', undefined, 404);
     }

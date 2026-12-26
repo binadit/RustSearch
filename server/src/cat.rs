@@ -17,6 +17,10 @@ pub(super) enum Table {
     Repositories,
     Snapshots,
     Recovery,
+    Allocation,
+    Replication,
+    Attributes,
+    Fielddata,
 }
 
 impl Table {
@@ -99,6 +103,30 @@ impl Table {
                 &["shard", "s", "sh"],
                 &["stage", "st"],
                 &["target_node", "tnode"],
+            ],
+            Self::Allocation => &[&["shards", "s"], &["node", "n"]],
+            Self::Replication => &[
+                &["shardId", "s"],
+                &["target_node", "tnode"],
+                &["target_host", "thost"],
+                &["checkpoints_behind", "cpb"],
+                &["bytes_behind", "bb"],
+                &["current_lag", "clag"],
+                &["last_completed_lag", "lcl"],
+                &["rejected_requests", "rr"],
+            ],
+            Self::Attributes => &[
+                &["node", "name"],
+                &["attr", "attr.name"],
+                &["value", "attr.value"],
+            ],
+            Self::Fielddata => &[
+                &["id"],
+                &["host", "h"],
+                &["ip"],
+                &["node", "n"],
+                &["field", "f"],
+                &["size", "s"],
             ],
             Self::Pending => &[
                 &["insertOrder", "o"],

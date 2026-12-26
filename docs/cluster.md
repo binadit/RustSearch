@@ -34,6 +34,7 @@ rustsearch --data data-1 --bind 127.0.0.1:19201 --cluster member-1.json
 - A new group has 1, 3, 5 or 7 members. Every `peer` and `http` address is a distinct loopback address with a fixed port.
 - `--bind` must equal the member's own `http` address.
 - Optional `retain` sets how many applied log entries a member keeps for peers that fall behind. The default is 4096. Allowed values are 1 to 1000000.
+- Optional `witness` names a file outside the data directory that [recognizes an older copy](#recognize-an-older-copy) of that directory.
 - `--cluster` excludes `--translog`, `--failover`, `--publish`, `--follow` and `--restore`. `--auth-file` works as on a standalone server. Give every member the same file.
 
 A new member needs a data directory without indexes. It creates `.consensus` for its term, vote and log, `.cluster-applied` for its position and `.cluster-identity` with a random value. Afterwards the directory opens only with `--cluster`, the same group and the same member ID. Once members change, `.cluster-members` holds the current list.
@@ -76,8 +77,24 @@ This matters when a member loses its disk. Started again on an empty directory i
 
 - Never start a member on an empty directory to get it back under its old ID. Do not rely on the group to refuse it: before a member is seated, nothing tells its first process from a second one.
 - A directory restored from an older copy keeps its identity but lost entries it confirmed, and perhaps a vote. Never restore a member's directory from a copy. The leader that heard those confirmations lists such a member under `rolled_back`, reports it on stderr, sends it no entries and does not count it for new writes. [Replace it](#replace-a-lost-member). If the current directory still exists, starting that one again clears the report.
-- Only that leader can tell. When it is gone or has lost the lead, the restored member looks like one that is merely behind. It then receives what it misses, but its vote may already have helped to elect a leader without the lost entries.
+- Without a [witness](#recognize-an-older-copy) only that leader can tell. When it is gone or has lost the lead, the restored member looks like one that is merely behind. It then receives what it misses, but its vote may already have helped to elect a leader without the lost entries.
 - Deleting `.cluster-identity` makes the member a stranger to its own group.
+
+### Recognize an older copy
+
+After 0.2.0-beta.3 a member can keep a small file apart from its data directory:
+
+```json
+{"witness": "/another/disk/member-1.witness"}
+```
+
+This line goes next to `id` in the cluster file. A relative path starts at the directory of that file. The member writes its term, its vote and the end of its log there before it answers a peer. When it starts on a directory that holds less, it refuses and changes nothing. That also works when the leader that heard its confirmations is gone.
+
+- Give every member its own witness. Put it where a restore of the data directory does not touch it. A copy of the whole disk or virtual machine takes the witness back too, and then nothing is noticed.
+- The first start with this line creates the file. From then on the directory opens only with it: a member without the line, without the file or with the file of another directory does not start. So a lost data directory cannot come back empty under its old ID either.
+- After a refusal start the current directory, if you still have it. Otherwise [replace the member](#replace-a-lost-member). Never delete or edit the witness or `.cluster-witnessed` in the data directory to get a member started.
+- It costs one extra synchronized write of 89 bytes per stored change of the log.
+- The file holds no documents and no secret.
 
 ## What a group accepts
 
@@ -230,7 +247,7 @@ Earlier versions, `0.2.0-beta.2` among them, know only complete states. A leader
 ## Limits
 
 - Members change one at a time and only through a leader with a majority. A group that lost its majority for good cannot be repaired in place. There is no forced change. What a remaining member holds can be [copied into a new group](shards.md#rescue-an-index-from-a-group-without-a-majority), possibly without the last acknowledged writes.
-- A member that returns from an older copy of its directory is [detected only by the leader](#a-member-is-its-directory) that heard it confirm the missing entries.
+- A member that returns from an older copy of its directory is detected by its own [witness file](#recognize-an-older-copy), or else [only by the leader](#a-member-is-its-directory) that heard it confirm the missing entries.
 - A new member is a voter from the moment the change is logged, before it holds any data. Until it caught up, the group tolerates one failure less than its size suggests.
 - State transfer to an empty member copies the whole catalog and needs free disk for it twice on the receiver.
 - All addresses are loopback. Peer traffic is encrypted only with `tls`, and client traffic only with `--tls-cert`.
@@ -240,6 +257,9 @@ Earlier versions, `0.2.0-beta.2` among them, know only complete states. A leader
 - One unresolved entry blocks writes per index, so throughput is one confirmed request at a time per index.
 
 ## Evidence
+
+`node benchmarks/cluster-witness.mjs target/debug/rustsearch` puts a member's directory back from an older copy while the leader is gone and the third member missed the last confirmed write. Without a witness the two elect a leader and that write is lost. With one the member refuses to start, and its current directory brings the write back. Before that, twelve rounds of SIGKILL under writes, four of them on all members at once, must never be mistaken for an old copy. Unit tests cover older terms, votes and logs, an exchanged or missing file and a damaged record.
+
 
 `server/tests/cluster.rs` runs three members in one process: refusal on a non-leader, equal documents and revision tokens on all members, loss and return of the leader, and refusal of unsafe files and foreign directories. With `retain` set to 4, a member that missed some 30 entries, an index removal and an index creation adopts the leader's state, later leads the group, honors a revision read before the transfer and continues the version of a deleted ID.
 
@@ -265,4 +285,4 @@ Deliberate defects in a scratch build: accepting a wrong identity, sending state
 
 `node benchmarks/cluster-transfer.mjs target/debug/rustsearch 450000` loads documents while one member is stopped and measures how long that member takes to adopt them. In one run on 25 December 2026 with a debug build on a shared machine, 450,000 documents of 20 words took 37 seconds without an election. The receiver confirms only after it built its indexes. A sender that stops waiting after 30 seconds does not make the receiver throw away a complete state.
 
-Not tested: separate hosts, real networks, power loss, disk faults, a full disk during a transfer, clock steps, catalogs above 450,000 small documents, groups of five or seven processes, mixed versions, a change of members during a partition between processes and a member restored from a copy of its directory while the group has no leader or a new one.
+Not tested: separate hosts, real networks, power loss, disk faults, a full disk during a transfer, clock steps, catalogs above 450,000 small documents, groups of five or seven processes, mixed versions, a change of members during a partition between processes and a witness file on another disk.

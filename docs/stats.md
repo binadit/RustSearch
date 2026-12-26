@@ -46,6 +46,7 @@ and accept no body.
 | `GET /_nodes/stats` | `docs` and `store` over all indexes, for the one node `local` |
 | `GET /_nodes/_local/stats`, `/_nodes/stats/indices`, `/_nodes/stats/indices/docs` or `store` | The same, or only that part. Combined as `/_nodes/_local/stats/indices/docs` too. Other nodes and metrics return 400 |
 | `GET /_cluster/stats` | The same totals with the number of indexes and shards, the status and the version |
+| `GET /_cluster/stats/nodes/_local`, `/_cluster/stats/indices/nodes/_local`, `/_cluster/stats/indices/docs/nodes/_local` or `store` | The same, without `nodes`, or only that part |
 | `GET` or `POST /_search_shards`, `/{index}/_search_shards` | One started primary shard per physical index, on the node `local` |
 | `POST /_cache/clear`, `/{index}/_cache/clear` | The number of indexes in `_shards` |
 

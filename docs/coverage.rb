@@ -38,6 +38,18 @@ def check_contract(register)
   # Built and locally tested, but never compared with a reference
   # installation. These reference routes stay unverified in the register.
   uncompared = [
+    'GET /_cat/allocation',
+    'GET /_cat/allocation/{node_id}',
+    'GET /_cat/segment_replication',
+    'GET /_cat/segment_replication/{index}',
+    'GET /_cat/nodeattrs',
+    'GET /_cat/fielddata',
+    'GET /_cat/fielddata/{fields}',
+    'GET /_remote/info',
+    'GET /_cluster/stats/nodes/{node_id}',
+    'GET /_cluster/stats/{metric}/nodes/{node_id}',
+    'GET /_cluster/stats/{metric}/{index_metric}/nodes/{node_id}',
+    'PUT /_settings',
     'GET /_tasks',
     'GET /_tasks/{task_id}',
     'POST /_tasks/_cancel',

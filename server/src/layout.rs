@@ -179,6 +179,9 @@ pub(super) async fn server(
         "/_cat/cluster_manager" | "/_cat/master" => (cat::Table::Manager, true),
         "/_cat/plugins" => (cat::Table::Plugins, false),
         "/_cat/pending_tasks" => (cat::Table::Pending, false),
+        "/_cat/nodeattrs" => (cat::Table::Attributes, false),
+        // Sorting and grouping read columns on disk, never a cache in memory.
+        path if path.starts_with("/_cat/fielddata") => (cat::Table::Fielddata, false),
         path => {
             if !options.is_empty() {
                 return Err(invalid("cluster settings and tasks take no options"));
@@ -186,6 +189,7 @@ pub(super) async fn server(
             return match path {
                 // Nothing can be set for the whole server at run time.
                 "/_cluster/settings" => Ok(Json(json!({"persistent":{},"transient":{}}))),
+                "/_remote/info" => Ok(Json(json!({}))),
                 "/_cluster/pending_tasks" => Ok(Json(json!({"tasks":[]}))),
                 _ => Err(ApiError::internal()),
             };

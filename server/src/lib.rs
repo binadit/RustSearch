@@ -1170,7 +1170,10 @@ fn router(catalog: Arc<Catalog>) -> Router {
             put(block::add).layer(DefaultBodyLimit::max(1024)),
         )
         .route("/_resolve/index/{name}", get(resolve::handle))
-        .route("/_settings", get(settings::handle))
+        .route(
+            "/_settings",
+            get(settings::handle).merge(put(block::everywhere).layer(DefaultBodyLimit::max(1024))),
+        )
         .route("/_settings/{name}", get(settings::handle))
         .route("/{index}/_settings/{name}", get(settings::handle))
         .route("/{index}/_setting/{name}", get(settings::handle))
@@ -1192,6 +1195,14 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .route("/_cat/master", get(layout::server))
         .route("/_cat/plugins", get(layout::server))
         .route("/_cat/pending_tasks", get(layout::server))
+        .route("/_cat/nodeattrs", get(layout::server))
+        .route("/_cat/fielddata", get(layout::server))
+        .route("/_cat/fielddata/{fields}", get(layout::server))
+        .route("/_remote/info", get(layout::server))
+        .route("/_cat/allocation", get(inventory::handle))
+        .route("/_cat/allocation/{node_id}", get(inventory::handle))
+        .route("/_cat/segment_replication", get(inventory::handle))
+        .route("/_cat/segment_replication/{index}", get(inventory::handle))
         .route("/_cluster/pending_tasks", get(layout::server))
         .route("/_cluster/settings", get(layout::server))
         .route("/_cat/shards", get(layout::handle))
@@ -1218,6 +1229,15 @@ fn router(catalog: Arc<Catalog>) -> Router {
         .route("/_shard_stores", get(inventory::handle))
         .route("/{index}/_shard_stores", get(inventory::handle))
         .route("/_cluster/stats", get(inventory::handle))
+        .route("/_cluster/stats/nodes/{node_id}", get(inventory::handle))
+        .route(
+            "/_cluster/stats/{metric}/nodes/{node_id}",
+            get(inventory::handle),
+        )
+        .route(
+            "/_cluster/stats/{metric}/{index_metric}/nodes/{node_id}",
+            get(inventory::handle),
+        )
         .route("/{index}/_stats", get(inventory::handle))
         .route(
             "/_search_shards",

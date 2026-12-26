@@ -1,9 +1,11 @@
 //! Stop document writes to one index. The mark is a file beside the index,
 //! so it survives a restart. It is set while holding the write lock: after
 //! the reply no earlier write is still running.
-use super::{ApiError, Catalog, Entry, Result, admission, invalid, parse_json, worker};
+use super::{
+    ApiError, Catalog, Entry, Result, ScopedGrant, admission, invalid, parse_json, worker,
+};
 use axum::{
-    Json,
+    Extension, Json,
     body::Bytes,
     extract::{Path, RawQuery, State},
     http::{HeaderMap, StatusCode},
@@ -171,6 +173,41 @@ pub(super) async fn add(
         "indices": [{"name": name, "blocked": true}]
     }))
     .into_response())
+}
+
+/// `PUT /_settings` with only the write block, for every index in turn. An
+/// index that is made meanwhile is not included.
+pub(super) async fn everywhere(
+    State(catalog): State<Arc<Catalog>>,
+    scoped: Option<Extension<ScopedGrant>>,
+    RawQuery(options): RawQuery,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Json<Value>> {
+    if scoped.is_some() {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "security_exception",
+            "settings of every index require admin".into(),
+        ));
+    }
+    if headers.contains_key("origin") || options.is_some() {
+        return Err(invalid("a settings change takes no options"));
+    }
+    let blocked = wanted(&parse_json(&bytes)?)?;
+    let mut names: Vec<_> = {
+        let indices = catalog.indices.read().map_err(|_| ApiError::internal())?;
+        indices.keys().cloned().collect()
+    };
+    names.sort_unstable();
+    for name in names {
+        match change(catalog.clone(), name, blocked).await {
+            // Deleted since the list was made.
+            Err(ApiError(_, "index_not_found_exception", _)) => {}
+            other => other?,
+        }
+    }
+    Ok(Json(json!({"acknowledged": true})))
 }
 
 /// `PUT /{index}/_settings` with only the write block.

@@ -26,6 +26,9 @@ enum Ask {
     Cluster,
     Recovery,
     RecoveryTable,
+    /// Shards per node, and copies that follow a primary.
+    Allocation,
+    Copies,
     Stores,
 }
 
@@ -51,9 +54,11 @@ pub(super) async fn handle(
     let ask = match uri.path().rsplit('/').next() {
         _ if uri.path().starts_with("/_nodes/") => Ask::Node,
         _ if uri.path().starts_with("/_cat/recovery") => Ask::RecoveryTable,
+        _ if uri.path().starts_with("/_cat/allocation") => Ask::Allocation,
+        _ if uri.path().starts_with("/_cat/segment_replication") => Ask::Copies,
+        _ if uri.path().starts_with("/_cluster/stats") => Ask::Cluster,
         Some("_recovery") => Ask::Recovery,
         Some("_shard_stores") => Ask::Stores,
-        Some("stats") => Ask::Cluster,
         Some("_stats") => Ask::Stats,
         Some("_search_shards") => Ask::Shards,
         Some("clear") => Ask::Caches,
@@ -76,16 +81,22 @@ pub(super) async fn handle(
         Some("store") => Some("store"),
         _ => return Err(invalid("only the index metrics docs and store exist")),
     };
-    let columns = if ask == Ask::RecoveryTable {
-        cat::Table::Recovery.columns(&options)?
-    } else {
-        Vec::new()
+    let part = path.contains_key("metric");
+    let table = match ask {
+        Ask::RecoveryTable => Some(cat::Table::Recovery),
+        Ask::Allocation => Some(cat::Table::Allocation),
+        Ask::Copies => Some(cat::Table::Replication),
+        _ => None,
+    };
+    let columns = match &table {
+        Some(table) => table.columns(&options)?,
+        None => Vec::new(),
     };
     // Which caches to clear makes no difference, because there are none.
     let mut known = vec!["query", "request", "fielddata", "file"];
     // Every shard was recovered before it could be listed.
     let mut active = false;
-    for (name, value) in options.iter().filter(|_| ask != Ask::RecoveryTable) {
+    for (name, value) in options.iter().filter(|_| table.is_none()) {
         match (ask, name.as_str(), value.as_str()) {
             (Ask::Recovery, "active_only", "true") => {
                 active = true;
@@ -118,7 +129,7 @@ pub(super) async fn handle(
                 let entry = entry.read()?;
                 match ask {
                     // Only shards without a usable copy would be listed.
-                    Ask::Caches | Ask::Stores => {}
+                    Ask::Caches | Ask::Stores | Ask::Allocation | Ask::Copies => {}
                     Ask::Recovery if active => {}
                     Ask::Recovery => {
                         let shard = json!({"id":0,"stage":"DONE","primary":true,
@@ -156,7 +167,18 @@ pub(super) async fn handle(
             let node = json!({"total":1,"successful":1,"failed":0});
             Ok(Json(match ask {
                 Ask::Recovery => Value::Object(indices),
-                Ask::RecoveryTable => Value::Array(rows),
+                Ask::RecoveryTable | Ask::Copies => Value::Array(rows),
+                Ask::Allocation => {
+                    let mut row = Map::new();
+                    for &(label, kind) in &columns {
+                        let value = match kind {
+                            "shards" => count.to_string(),
+                            _ => "RustSearch".to_owned(),
+                        };
+                        row.insert(label.to_owned(), value.into());
+                    }
+                    json!([row])
+                }
                 Ask::Stores => json!({ "indices": indices }),
                 Ask::Node => {
                     let mut all = section(sum.0, sum.1, sum.2);
@@ -171,10 +193,16 @@ pub(super) async fn handle(
                     let mut all = section(sum.0, sum.1, sum.2);
                     all["count"] = json!(count);
                     all["shards"] = json!({"total":count,"primaries":count,"replication":0.0});
+                    if let (Some(only), Some(parts)) = (only, all.as_object_mut()) {
+                        parts.retain(|name, _| name == only);
+                    }
                     // As for the health of the cluster: every reader is open.
-                    json!({"_nodes":node,"cluster_name":"rustsearch-local","timestamp":now()?,
-                        "status":"green","indices":all,
-                        "nodes":{"count":{"total":1},"versions":[env!("CARGO_PKG_VERSION")]}})
+                    let mut answer = json!({"_nodes":node,"cluster_name":"rustsearch-local",
+                        "timestamp":now()?,"status":"green","indices":all});
+                    if !part {
+                        answer["nodes"] = json!({"count":{"total":1},"versions":[env!("CARGO_PKG_VERSION")]});
+                    }
+                    answer
                 }
                 Ask::Caches => json!({"_shards":shards}),
                 Ask::Shards => {

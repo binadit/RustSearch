@@ -54,6 +54,7 @@ const RETAIN: u64 = 4096;
 
 mod snapshot;
 mod wire;
+mod witness;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,6 +74,7 @@ struct File {
     retain: Option<u64>,
     join: Option<bool>,
     tls: Option<TlsFiles>,
+    witness: Option<PathBuf>,
 }
 
 /// Paths, relative to the cluster file.
@@ -97,6 +99,8 @@ pub struct Config {
     identity: String,
     tls: Option<wire::Tls>,
     https: bool,
+    // Outside the data directory, so that it does not go back with it.
+    witness: Option<PathBuf>,
 }
 
 /// The voting members and the highest identity ever given out. An identity
@@ -299,6 +303,7 @@ impl Config {
             join: file.join == Some(true),
             identity: String::new(),
             https: false,
+            witness: file.witness.map(|path| base.join(path)),
         })
     }
 
@@ -753,6 +758,7 @@ fn write_cursor(dir: &Path, index: u64, publish: bool) -> io::Result<()> {
 pub(crate) struct Pending {
     node: Node,
     store: Store,
+    witness: Option<witness::Witness>,
     inbox: mpsc::Receiver<Event>,
     listener: std::net::TcpListener,
     config: Config,
@@ -843,6 +849,13 @@ pub(crate) fn prepare(
         .iter()
         .find(|member| member.id == config.id)
         .ok_or("missing own member")?;
+    let witness = witness::Witness::open(
+        config.witness.as_deref(),
+        dir,
+        (config.group, config.id, &config.identity),
+        node.hard(),
+        node.last(),
+    )?;
     let listener = std::net::TcpListener::bind(own.peer)?;
     listener.set_nonblocking(true)?;
     let (events, inbox) = mpsc::sync_channel(4096);
@@ -867,6 +880,7 @@ pub(crate) fn prepare(
         Pending {
             node,
             store,
+            witness,
             inbox,
             listener,
             config,
@@ -884,6 +898,7 @@ pub(crate) fn start(
     let Pending {
         node,
         store,
+        witness,
         inbox,
         listener,
         config,
@@ -903,6 +918,7 @@ pub(crate) fn start(
     let mut member = Runner {
         node,
         store,
+        witness,
         catalog: Arc::downgrade(catalog),
         handle: handle.clone(),
         outbound: BTreeMap::new(),
@@ -1330,6 +1346,7 @@ fn decode(frame: &[u8]) -> Option<Message> {
 struct Runner {
     node: Node,
     store: Store,
+    witness: Option<witness::Witness>,
     catalog: Weak<Catalog>,
     handle: Arc<Handle>,
     // One connection per member this one may have to talk to.
@@ -1456,8 +1473,21 @@ impl Runner {
                 }
                 (Some(_), None) => return self.fail(),
             };
-            if self.store.persist(&self.node, &ready).is_err() {
-                eprintln!("RustSearch cluster member could not persist its log and stopped");
+            let (hard, last) = (self.node.hard(), self.node.last());
+            let witness = &mut self.witness;
+            let saved = witness
+                .as_mut()
+                .map_or(Ok(()), |known| known.before(last))
+                .and_then(|()| self.store.persist(&self.node, &ready))
+                .and_then(|()| {
+                    witness
+                        .as_mut()
+                        .map_or(Ok(()), |known| known.record(hard, last))
+                });
+            if saved.is_err() {
+                eprintln!(
+                    "RustSearch cluster member could not persist its log or witness and stopped"
+                );
                 return self.fail();
             }
             // Release callers whose position was replaced before anything
