@@ -1,6 +1,9 @@
-//! Named backups of whole indexes in a repository on a file system, with the
-//! request forms of OpenSearch. The operator names the one directory below
-//! which repositories may lie. Every request here needs admin.
+//! Named backups of whole indexes in a repository on a file system or in an
+//! S3 bucket, with the request forms of OpenSearch. The operator names the
+//! one directory and the one bucket where repositories may lie. Every
+//! request here needs admin.
+mod remote;
+mod s3;
 mod store;
 use super::{
     ApiError, Catalog, Entry, Failure, Result, ScopedGrant, cat, generate_id, invalid,
@@ -13,7 +16,9 @@ use axum::{
     http::{HeaderMap, Method, StatusCode},
     routing::{get, post, put},
 };
+use remote::Remote;
 use rustsearch_core::verify::verify_segments;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -23,16 +28,68 @@ use std::{
     sync::{Arc, Mutex, OnceLock, RwLock, TryLockError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use store::{Manifest, Repository, Saved};
+use store::{Disk, Manifest, Repository, Saved};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const FILE: &str = ".repositories.json";
 const STAGING: &str = ".backup-";
 const MAX: usize = 16;
+/// Requests that may wait for an S3 store at the same time.
+const LINES: usize = 4;
 
-/// The registered repositories: a name and a directory below the root.
+/// Where the operator allows repositories: below a directory, in the bucket
+/// that a private file names, or both. See docs/snapshots.md.
+#[derive(Default, Clone)]
+pub struct BackupPlaces {
+    pub root: Option<PathBuf>,
+    pub s3: Option<PathBuf>,
+}
+
+/// One registration. A plain text is a directory below the root, as in
+/// files of versions that knew no other kind.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(untagged)]
+enum Location {
+    Disk(String),
+    Bucket(Bucket),
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct Bucket {
+    bucket: String,
+    base_path: String,
+}
+
+impl Location {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Disk(_) => "fs",
+            Self::Bucket(_) => "s3",
+        }
+    }
+    fn name(&self) -> &str {
+        match self {
+            Self::Disk(name) => name,
+            Self::Bucket(place) => &place.base_path,
+        }
+    }
+    fn show(&self) -> Value {
+        let settings = match self {
+            Self::Disk(name) => json!({ "location": name }),
+            Self::Bucket(place) => json!(place),
+        };
+        json!({"type": self.kind(), "settings": settings})
+    }
+}
+
+/// The registered repositories by name.
 pub(super) struct Backups {
     root: OnceLock<PathBuf>,
-    known: RwLock<BTreeMap<String, String>>,
+    s3: OnceLock<PathBuf>,
+    /// A store that does not answer must not hold all workers.
+    lines: Arc<Semaphore>,
+    known: RwLock<BTreeMap<String, Location>>,
     /// Snapshots in the making. Each repository takes one at a time.
     running: Mutex<BTreeMap<String, Running>>,
 }
@@ -69,14 +126,18 @@ impl Drop for Mark<'_> {
 impl Backups {
     pub(super) fn load(dir: &FsPath) -> std::result::Result<Self, Failure> {
         let path = dir.join(FILE);
-        let known: BTreeMap<String, String> = match path.symlink_metadata() {
+        let known: BTreeMap<String, Location> = match path.symlink_metadata() {
             Ok(meta) if meta.is_file() && meta.len() < 64 * 1024 => {
                 serde_json::from_slice(&fs::read(path)?).map_err(|_| "invalid repository list")?
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             _ => return Err("invalid repository list".into()),
         };
-        if known.len() > MAX || !known.iter().all(|(k, v)| valid_name(k) && valid_name(v)) {
+        if known.len() > MAX
+            || !known
+                .iter()
+                .all(|(k, v)| valid_name(k) && valid_name(v.name()))
+        {
             return Err("invalid repository list".into());
         }
         // Links and copies of an operation that was interrupted. No index
@@ -91,13 +152,28 @@ impl Backups {
         }
         Ok(Self {
             root: OnceLock::new(),
+            s3: OnceLock::new(),
+            lines: Arc::new(Semaphore::new(LINES)),
             known: RwLock::new(known),
             running: Mutex::default(),
         })
     }
 
-    /// Name the one directory that may hold repositories, at the start.
-    pub(super) fn allow(&self, dir: &FsPath, root: &FsPath) -> std::result::Result<(), Failure> {
+    /// Name the places that may hold repositories, at the start. The store
+    /// itself is not asked for anything yet.
+    pub(super) fn allow(
+        &self,
+        dir: &FsPath,
+        places: &BackupPlaces,
+    ) -> std::result::Result<(), Failure> {
+        if let Some(file) = &places.s3 {
+            client(file)?;
+            let known = self.s3.set(file.clone());
+            known.map_err(|_| "--backup-s3 is already set")?;
+        }
+        let Some(root) = &places.root else {
+            return Ok(());
+        };
         let (root, data) = (root.canonicalize()?, dir.canonicalize()?);
         if !root.is_dir() || root.starts_with(&data) || data.starts_with(&root) {
             return Err("--backup-root must be a directory apart from --data".into());
@@ -117,22 +193,72 @@ impl Backups {
         })
     }
 
-    fn location(&self, name: &str) -> Result<PathBuf> {
+    /// The keys are read again each time, so they can be replaced while the
+    /// server runs.
+    fn bucket(&self, place: &Bucket) -> Result<s3::Client> {
+        let refused = |reason: &str| {
+            ApiError(
+                StatusCode::BAD_REQUEST,
+                "repository_exception",
+                reason.into(),
+            )
+        };
+        let file = self.s3.get().ok_or_else(|| {
+            refused("start the server with --backup-s3 FILE to use repositories in S3")
+        })?;
+        let client = client(file).map_err(|_| s3::failed("the S3 file cannot be used".into()))?;
+        if client.bucket != place.bucket {
+            return Err(refused("the operator allows another bucket only"));
+        }
+        Ok(client)
+    }
+
+    fn line(&self) -> Result<Option<OwnedSemaphorePermit>> {
+        let line = self.lines.clone().try_acquire_owned();
+        line.map(Some).map_err(|_| {
+            ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                "busy",
+                "too many requests wait for the S3 store".into(),
+            )
+        })
+    }
+
+    /// What a request for this repository needs besides a worker.
+    fn line_to(&self, name: &str) -> Result<Option<OwnedSemaphorePermit>> {
         let known = self.known.read().map_err(|_| ApiError::internal())?;
-        let location = known.get(name).ok_or_else(|| unknown(name))?;
-        Ok(self.root()?.join(location))
+        match known.get(name) {
+            Some(Location::Bucket(_)) => self.line(),
+            _ => Ok(None),
+        }
     }
 
+    /// Holds no lock of the server while it waits for a store.
     fn open(&self, name: &str, change: bool) -> Result<Repository> {
-        Repository::open(&self.location(name)?, change)
+        let known = self.known.read().map_err(|_| ApiError::internal())?;
+        let location = known.get(name).ok_or_else(|| unknown(name))?.clone();
+        drop(known);
+        Ok(match location {
+            Location::Disk(name) => Repository::Disk(Disk::open(&self.root()?.join(name), change)?),
+            Location::Bucket(place) => {
+                let remote = Remote::open(self.bucket(&place)?, &place.base_path, change)?;
+                Repository::Remote(Box::new(remote))
+            }
+        })
     }
 
-    fn register(&self, dir: &FsPath, name: &str, location: Option<String>) -> Result<()> {
+    fn register(&self, dir: &FsPath, name: &str, location: Option<Location>) -> Result<()> {
+        match &location {
+            Some(Location::Disk(name)) => Disk::create(&self.root()?.join(name))?,
+            Some(Location::Bucket(place)) => {
+                Remote::create(self.bucket(place)?, &place.base_path)?;
+            }
+            None => {}
+        }
         let mut known = self.known.write().map_err(|_| ApiError::internal())?;
         let mut next = known.clone();
         match location {
             Some(location) => {
-                Repository::create(&self.root()?.join(&location))?;
                 next.insert(name.to_owned(), location);
                 if next.len() > MAX {
                     return Err(invalid("expected at most 16 repositories"));
@@ -150,6 +276,10 @@ impl Backups {
         sync_directory(dir)?;
         Ok(())
     }
+}
+
+fn client(file: &FsPath) -> std::result::Result<s3::Client, Failure> {
+    s3::Client::load(file, |name| std::env::var(name).ok())
 }
 
 fn unknown(name: &str) -> ApiError {
@@ -212,12 +342,13 @@ fn plain(headers: &HeaderMap, options: &[(String, String)], body: &Bytes) -> Res
 /// same backup would find it.
 async fn run(
     catalog: Arc<Catalog>,
+    line: Option<OwnedSemaphorePermit>,
     work: impl FnOnce(&Catalog) -> Result<Value> + Send + 'static,
 ) -> Result<Json<Value>> {
     let slot = pressure::indexing(&catalog)?;
     tokio::task::spawn_blocking(move || {
         let result = work(&catalog);
-        drop((catalog, slot));
+        drop((catalog, slot, line));
         result.map(Json)
     })
     .await
@@ -234,7 +365,7 @@ fn taken(name: &str) -> ApiError {
 
 /// Whether the repository can take one more snapshot under this name.
 fn admits(repository: &Repository, name: &str) -> Result<()> {
-    if repository.has(name) {
+    if repository.has(name)? {
         return Err(taken(name));
     }
     if repository.names()?.len() >= store::MAX_BACKUPS {
@@ -269,11 +400,11 @@ async fn repositories(
     if name.as_deref().is_some_and(|name| !valid_name(name)) {
         return Err(invalid("expected one repository name"));
     }
-    run(catalog, move |catalog| {
+    run(catalog, None, move |catalog| {
         if method == Method::DELETE {
             let name = name.ok_or_else(ApiError::internal)?;
             // A server that may use repositories may also forget one.
-            if catalog.backups.root.get().is_none() {
+            if catalog.backups.root.get().is_none() && catalog.backups.s3.get().is_none() {
                 catalog.mirror.require_standalone()?;
             }
             catalog.backups.register(&catalog.dir, &name, None)?;
@@ -287,12 +418,7 @@ async fn repositories(
         let found: Map<String, Value> = known
             .iter()
             .filter(|(key, _)| name.as_ref().is_none_or(|name| name == *key))
-            .map(|(key, place)| {
-                (
-                    key.clone(),
-                    json!({"type":"fs","settings":{"location":place}}),
-                )
-            })
+            .map(|(key, place)| (key.clone(), place.show()))
             .collect();
         match name {
             Some(name) if found.is_empty() => Err(unknown(&name)),
@@ -316,17 +442,37 @@ async fn register(
         .ok_or_else(|| invalid("expected one repository name"))?;
     let body = parse_json(&body)?;
     let fields = query::object(&body, &["type", "settings"])?;
-    if fields.get("type") != Some(&json!("fs")) {
-        return Err(invalid("only repositories of type fs are supported"));
-    }
-    let settings = query::object(&body["settings"], &["location"])?;
-    let location = settings
-        .get("location")
-        .and_then(Value::as_str)
-        .filter(|place| valid_name(place))
-        .ok_or_else(|| invalid("location must be the plain name of one directory"))?
-        .to_owned();
-    run(catalog, move |catalog| {
+    let settings = &body["settings"];
+    let plain = |name: &str| settings[name].as_str().filter(|place| valid_name(place));
+    let location = match fields.get("type").and_then(Value::as_str) {
+        Some("fs") => {
+            query::object(settings, &["location"])?;
+            Location::Disk(
+                plain("location")
+                    .ok_or_else(|| invalid("location must be the plain name of one directory"))?
+                    .to_owned(),
+            )
+        }
+        Some("s3") => {
+            query::object(settings, &["bucket", "base_path"])?;
+            let (Some(bucket), Some(base)) = (settings["bucket"].as_str(), plain("base_path"))
+            else {
+                return Err(invalid(
+                    "expected bucket, and base_path as one plain name in it",
+                ));
+            };
+            Location::Bucket(Bucket {
+                bucket: bucket.to_owned(),
+                base_path: base.to_owned(),
+            })
+        }
+        _ => return Err(invalid("only repositories of type fs and s3 are supported")),
+    };
+    let line = match location {
+        Location::Bucket(_) => catalog.backups.line()?,
+        Location::Disk(_) => None,
+    };
+    run(catalog, line, move |catalog| {
         catalog
             .backups
             .register(&catalog.dir, &name, Some(location))?;
@@ -346,7 +492,8 @@ async fn maintain(
     plain(&headers, &options, &body)?;
     let name = path.get("repository").cloned().unwrap_or_default();
     let clean = uri.path().ends_with("/_cleanup");
-    run(catalog, move |catalog| {
+    let line = catalog.backups.line_to(&name)?;
+    run(catalog, line, move |catalog| {
         let repository = catalog.backups.open(&name, true)?;
         // Reads every description, so a damaged one shows up here as well.
         if clean {
@@ -471,7 +618,8 @@ async fn create(
     query::object(&body, &["indices", flags[0], flags[1], flags[2]])?;
     only_false(&body, &flags)?;
     let wanted = selection(&body)?;
-    run(catalog, move |catalog| {
+    let line = catalog.backups.line_to(&repository)?;
+    run(catalog, line, move |catalog| {
         let start = now()?;
         let place = repository;
         let repository = catalog.backups.open(&place, true)?;
@@ -573,7 +721,8 @@ async fn read(
         Some(one(&path, "snapshot")?)
     };
     let only = path.get("index").cloned();
-    run(catalog, move |catalog| {
+    let line = catalog.backups.line_to(&repository)?;
+    run(catalog, line, move |catalog| {
         let opened = catalog.backups.open(&repository, false)?;
         let names = match name {
             Some(name) => vec![name],
@@ -718,14 +867,20 @@ async fn repository_table(
         .known
         .read()
         .map_err(|_| ApiError::internal())?;
-    let row = |name: &String| -> Value {
-        let cell = |kind: &str| if kind == "id" { name.as_str() } else { "fs" };
+    let row = |(name, place): (&String, &Location)| -> Value {
+        let cell = |kind: &str| {
+            if kind == "id" {
+                name.as_str()
+            } else {
+                place.kind()
+            }
+        };
         let row = columns
             .iter()
             .map(|&(label, kind)| (label.to_owned(), cell(kind).into()));
         Value::Object(row.collect())
     };
-    Ok(Json(known.keys().map(row).collect()))
+    Ok(Json(known.iter().map(row).collect()))
 }
 
 async fn snapshot_table(
@@ -739,7 +894,8 @@ async fn snapshot_table(
     admin(&scoped)?;
     plain(&headers, &[], &body)?;
     let columns = cat::Table::Snapshots.columns(&options)?;
-    run(catalog, move |catalog| {
+    let line = catalog.backups.line_to(&repository)?;
+    run(catalog, line, move |catalog| {
         let opened = catalog.backups.open(&repository, false)?;
         let mut found = Vec::new();
         for name in opened.names()? {
@@ -784,7 +940,8 @@ async fn remove(
     plain(&headers, &options, &body)?;
     let repository = path.get("repository").cloned().unwrap_or_default();
     let name = one(&path, "snapshot")?;
-    run(catalog, move |catalog| {
+    let line = catalog.backups.line_to(&repository)?;
+    run(catalog, line, move |catalog| {
         let repository = catalog.backups.open(&repository, true)?;
         repository.remove(&name)?;
         // The snapshot is gone. Files that stay behind cost only space.
@@ -820,7 +977,8 @@ async fn copy(
         return Err(invalid("indices is required"));
     }
     let wanted = selection(&body)?;
-    run(catalog, move |catalog| {
+    let line = catalog.backups.line_to(&repository)?;
+    run(catalog, line, move |catalog| {
         let start = now()?;
         let repository = catalog.backups.open(&repository, true)?;
         let mut manifest = repository.read(&name)?;
@@ -937,7 +1095,8 @@ async fn restore(
     only_false(&body, &flags)?;
     let wanted = selection(&body)?;
     let rename = Rename::parse(&body)?;
-    run(catalog, move |catalog| {
+    let line = catalog.backups.line_to(&repository)?;
+    run(catalog, line, move |catalog| {
         // A group learns of an index only through its log.
         catalog.mirror.require_standalone()?;
         let opened = catalog.backups.open(&repository, false)?;

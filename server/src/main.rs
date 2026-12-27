@@ -29,7 +29,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut verify = None;
     let mut tls_cert = None;
     let mut tls_key = None;
-    let mut backup_root = None;
+    let mut places = rustsearch_server::BackupPlaces::default();
     let mut bind_set = false;
     let mut bind: SocketAddr = "127.0.0.1:9200".parse()?;
     while let Some(arg) = args.next() {
@@ -44,7 +44,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "--cluster" if cluster.is_none() => cluster = Some(PathBuf::from(value()?)),
             "--route" if route.is_none() => route = Some(PathBuf::from(value()?)),
             "--data" if data.is_none() => data = Some(PathBuf::from(value()?)),
-            "--backup-root" if backup_root.is_none() => backup_root = Some(PathBuf::from(value()?)),
+            "--backup-root" if places.root.is_none() => places.root = Some(PathBuf::from(value()?)),
+            "--backup-s3" if places.s3.is_none() => places.s3 = Some(PathBuf::from(value()?)),
             "--bind" => {
                 bind = value()?.parse()?;
                 bind_set = true;
@@ -81,13 +82,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--tls-cert PEM --tls-key PEM] [--auth-file PATH] [--identity-file PATH] [--audit-access] [--audit-file PATH [--audit-key PATH]] [--backup-root DIRECTORY] [--translog | --cluster FILE | --failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE [--expect-publisher ID]]\n       rustsearch --route FILE [--bind 127.0.0.1:9200] [--tls-cert PEM --tls-key PEM]\n       rustsearch --data DIRECTORY --verify-index NAME\n       rustsearch --verify-audit PATH [--audit-public-key HEX [--audit-checkpoint SEQ:SIGNATURE]]\n       rustsearch --create-audit-key PATH"
+                    "Usage: rustsearch --data DIRECTORY [--bind 127.0.0.1:9200] [--tls-cert PEM --tls-key PEM] [--auth-file PATH] [--identity-file PATH] [--audit-access] [--audit-file PATH [--audit-key PATH]] [--backup-root DIRECTORY] [--backup-s3 FILE] [--translog | --cluster FILE | --failover | --publish DIRECTORY | --publish-bound DIRECTORY | --publish-identified DIRECTORY | --follow DIRECTORY [--expect-publisher ID] | --restore FILE [--expect-publisher ID]]\n       rustsearch --route FILE [--bind 127.0.0.1:9200] [--tls-cert PEM --tls-key PEM]\n       rustsearch --data DIRECTORY --verify-index NAME\n       rustsearch --verify-audit PATH [--audit-public-key HEX [--audit-checkpoint SEQ:SIGNATURE]]\n       rustsearch --create-audit-key PATH"
                 );
                 return Ok(());
             }
             _ => return Err("unknown or repeated option, use --help".into()),
         }
     }
+    let backups = places.root.is_some() || places.s3.is_some();
     if let Some(file) = verify_audit {
         let options = [&audit_public, &audit_checkpoint];
         if env::args().len() != 3 + 2 * options.iter().filter(|o| o.is_some()).count() {
@@ -188,7 +190,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             || publish.is_some()
             || follow.is_some()
             || authenticated
-            || backup_root.is_some()
+            || backups
         {
             return Err(
                 "verify-index is an offline operation, use only --data and --verify-index".into(),
@@ -198,10 +200,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         println!("{}", serde_json::to_string(&report)?);
         return Ok(());
     }
-    if backup_root.is_some()
-        && (failover || publish.is_some() || follow.is_some() || restore.is_some())
-    {
-        return Err("--backup-root requires a standalone writer or --cluster".into());
+    if backups && (failover || publish.is_some() || follow.is_some() || restore.is_some()) {
+        return Err(
+            "--backup-root and --backup-s3 require a standalone writer or --cluster".into(),
+        );
     }
     if failover
         && (bind.port() == 0
@@ -270,9 +272,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         #[cfg(unix)]
         None if cluster.is_some() => {
             let file = cluster.ok_or("missing cluster file")?;
-            if let Some(root) = backup_root {
+            if backups {
                 let https = tls.is_some();
-                rustsearch_server::backup_cluster_app(&path, &file, Some(bind), https, &root)?
+                rustsearch_server::backup_cluster_app(&path, &file, Some(bind), https, &places)?
             } else if tls.is_some() {
                 rustsearch_server::https_cluster_app(&path, &file, Some(bind))?
             } else {
@@ -281,10 +283,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
         #[cfg(not(unix))]
         None if cluster.is_some() => return Err("--cluster requires Unix".into()),
-        None if backup_root.is_some() => {
-            let root = backup_root.ok_or("missing backup root")?;
-            rustsearch_server::backup_app(&path, &root, translog)?
-        }
+        None if backups => rustsearch_server::backup_app(&path, &places, translog)?,
         None if translog => rustsearch_server::translog_app(&path)?,
         None => rustsearch_server::replicated_app(&path, publish, follow)?,
     };

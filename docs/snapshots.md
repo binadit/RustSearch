@@ -2,13 +2,13 @@
 
 RustSearch is designed as an alternative to OpenSearch for local full-text search.
 
-On main a standalone server, or the leader of a [write group](#in-a-write-group), can store named snapshots of whole indexes in a directory and restore them, with the request forms of OpenSearch. A later snapshot stores only files that are new. This is separate from the [snapshot feed](replication.md) and the offline [rs2 files](backup-rs2.md), which work on a whole catalog.
+On main a standalone server, or the leader of a [write group](#in-a-write-group), can store named snapshots of whole indexes in a directory, or in an [S3 bucket](snapshots-s3.md), and restore them, with the request forms of OpenSearch. A later snapshot stores only files that are new. This is separate from the [snapshot feed](replication.md) and the offline [rs2 files](backup-rs2.md), which work on a whole catalog.
 
 A snapshot holds every document in clear text. Give its directory the same protection as the data directory. A copy on the same disk does not survive the loss of that disk.
 
 ## Start the server
 
-The operator names one existing directory. Repositories can only lie directly below it.
+The operator names one existing directory. Repositories can only lie directly below it. For a bucket, alone or next to a directory, see [snapshots in S3](snapshots-s3.md).
 
 ```sh
 mkdir -p /path/to/backups
@@ -39,7 +39,7 @@ Compare counts and a few known documents of the restored index before you switch
 | Request | Result |
 | --- | --- |
 | `GET /_snapshot`, `GET /_snapshot/{repository}` | Registered repositories |
-| `PUT` or `POST /_snapshot/{repository}` | Prepares or accepts a directory. One with other files is refused |
+| `PUT` or `POST /_snapshot/{repository}` | Prepares or accepts a directory or a place in the bucket. One with other files is refused |
 | `DELETE /_snapshot/{repository}` | Forgets the registration. All files stay |
 | `POST /_snapshot/{repository}/_verify` | Reads all snapshot descriptions and their checksums |
 | `POST /_snapshot/{repository}/_cleanup` | Deletes files that no snapshot uses, such as those of an interrupted run |
@@ -91,7 +91,7 @@ Versions are kept. Revisions, the versions of deleted documents and the write bl
 - A restore never replaces an index. The name must be free, also of closed indexes, aliases and streams. The limit of 32 open indexes applies.
 - `indices` takes exact names or `*`. `rename_pattern` takes plain text around one `(.+)`, and `rename_replacement` may use `$1`. Options that would change the outcome, such as `partial` or `include_global_state` set to `true`, are refused.
 - The work is finished when the reply arrives. `wait_for_completion` only selects the form of the reply. Another client can follow a running snapshot with `GET /_snapshot/_status`. The routes for running snapshots, one index and rows came after 0.2.0-beta.3.
-- At most 16 repositories, and 256 snapshots in each. Only type `fs`. Remote storage such as S3 is not supported.
+- At most 16 repositories, and 256 snapshots in each. Types `fs` and, after 0.2.0-beta.3, [`s3`](snapshots-s3.md).
 
 The [probe](../benchmarks/snapshots.mjs) runs in `check.sh` and passed on OpenSearch 3.9.0 on 25 December 2026. One difference it allows: equal files of two indexes are stored once here, so the new bytes of a first snapshot can be below its total. The server tests cover a restart, a second server, a changed stored file and a changed description. Power loss and a full disk were not tested.
 

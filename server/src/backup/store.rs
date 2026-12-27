@@ -1,9 +1,14 @@
-//! One backup repository on a file system. Files are stored once under their
-//! SHA-256, so a later backup adds only segments that are new. A backup
-//! exists from the moment its manifest is published, and never before.
-use super::super::{ApiError, Result, generate_id, sync_directory, valid_name};
+//! One backup repository, on a file system or in a bucket. Files are stored
+//! once under their SHA-256, so a later backup adds only segments that are
+//! new. A backup exists from the moment its manifest is published, and never
+//! before.
+use super::{
+    super::{ApiError, Result, generate_id, sync_directory, valid_name},
+    remote::Remote,
+    s3::hex,
+};
 use axum::http::StatusCode;
-use ring::digest::{Context, SHA256};
+use ring::digest::{Context, SHA256, digest};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -13,8 +18,8 @@ use std::{
 };
 
 const FORMAT: u32 = 1;
-const MARKER: &str = "rustsearch-repository.json";
-const MAX_MANIFEST: u64 = 16 * 1024 * 1024;
+pub(super) const MARKER: &str = "rustsearch-repository.json";
+pub(super) const MAX_MANIFEST: usize = 16 * 1024 * 1024;
 pub(super) const MAX_BACKUPS: usize = 256;
 
 #[derive(Serialize, Deserialize)]
@@ -59,11 +64,7 @@ pub(super) struct Manifest {
     pub indices: BTreeMap<String, Saved>,
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn is_hash(text: &str) -> bool {
+pub(super) fn is_hash(text: &str) -> bool {
     text.len() == 64
         && text
             .bytes()
@@ -82,7 +83,7 @@ fn is_file_name(name: &str) -> bool {
         })
 }
 
-fn damaged(what: &str) -> ApiError {
+pub(super) fn damaged(what: &str) -> ApiError {
     ApiError(
         StatusCode::INTERNAL_SERVER_ERROR,
         "repository_exception",
@@ -99,7 +100,7 @@ pub(super) fn missing(name: &str) -> ApiError {
 }
 
 /// Copy a file, hash what passed through, and sync the copy.
-fn transfer(from: &Path, mut to: impl Write) -> Result<(String, u64)> {
+pub(super) fn transfer(from: &Path, mut to: impl Write) -> Result<(String, u64)> {
     let mut file = File::open(from)?;
     let mut context = Context::new(&SHA256);
     let mut buffer = vec![0; 256 * 1024];
@@ -116,13 +117,158 @@ fn transfer(from: &Path, mut to: impl Write) -> Result<(String, u64)> {
     Ok((hex(context.finish().as_ref()), bytes))
 }
 
-pub(super) struct Repository {
+/// The object that makes a place a repository.
+pub(super) fn marker() -> Result<Vec<u8>> {
+    let marker = Marker {
+        format: FORMAT,
+        id: generate_id()?,
+    };
+    serde_json::to_vec(&marker).map_err(|_| ApiError::internal())
+}
+
+pub(super) fn is_marker(body: &[u8]) -> bool {
+    serde_json::from_slice::<Marker>(body)
+        .is_ok_and(|marker| marker.format == FORMAT && marker.id.len() == 32)
+}
+
+/// The snapshot that a file between the descriptions belongs to.
+pub(super) fn manifest_name(file: &str) -> Result<String> {
+    file.strip_suffix(".json")
+        .filter(|name| valid_name(name))
+        .map(str::to_owned)
+        .ok_or_else(|| damaged("an unknown file stands between the snapshots"))
+}
+
+/// A description, and a last line that vouches for the one before it.
+pub(super) fn seal(manifest: &Manifest) -> Result<Vec<u8>> {
+    let mut body = serde_json::to_vec(manifest).map_err(|_| ApiError::internal())?;
+    let sum = hex(digest(&SHA256, &body).as_ref());
+    body.push(b'\n');
+    body.extend_from_slice(sum.as_bytes());
+    body.push(b'\n');
+    if body.len() > MAX_MANIFEST {
+        return Err(super::super::invalid("the snapshot has too many files"));
+    }
+    Ok(body)
+}
+
+pub(super) fn unseal(name: &str, body: &[u8]) -> Result<Manifest> {
+    let text = std::str::from_utf8(body).map_err(|_| damaged("a description is not text"))?;
+    // The last line vouches for the one before it.
+    let (body, sum) = text
+        .strip_suffix('\n')
+        .and_then(|text| text.rsplit_once('\n'))
+        .ok_or_else(|| damaged("a snapshot description is incomplete"))?;
+    let mut context = Context::new(&SHA256);
+    context.update(body.as_bytes());
+    let manifest: Manifest = (hex(context.finish().as_ref()) == sum)
+        .then_some(body)
+        .and_then(|body| serde_json::from_str(body).ok())
+        .ok_or_else(|| damaged("a snapshot description has another content"))?;
+    let sound = manifest.format == FORMAT
+        && manifest.snapshot == name
+        && manifest.indices.iter().all(|(index, saved)| {
+            let names: HashSet<&str> = saved.files.iter().map(|f| f.name.as_str()).collect();
+            valid_name(index)
+                && names.len() == saved.files.len()
+                && names.contains("meta.json")
+                && names.contains(".managed.json")
+                && saved
+                    .files
+                    .iter()
+                    .all(|file| is_file_name(&file.name) && is_hash(&file.sha256))
+        });
+    if !sound {
+        return Err(damaged("a snapshot description is not valid"));
+    }
+    Ok(manifest)
+}
+
+pub(super) enum Repository {
+    Disk(Disk),
+    Remote(Box<Remote>),
+}
+
+impl Repository {
+    /// Store one file unless the repository has its content. Returns its
+    /// entry and the bytes that were added.
+    pub fn store(&self, from: &Path, name: &str) -> Result<(Blob, Option<u64>)> {
+        if !is_file_name(name) {
+            return Err(ApiError::internal());
+        }
+        match self {
+            Self::Disk(disk) => disk.store(from, name),
+            Self::Remote(remote) => remote.store(from, name),
+        }
+    }
+
+    /// Write one stored file to a new path and check its content.
+    pub fn fetch(&self, blob: &Blob, to: &Path) -> Result<()> {
+        match self {
+            Self::Disk(disk) => disk.fetch(blob, to),
+            Self::Remote(remote) => remote.fetch(blob, to),
+        }
+    }
+
+    pub fn names(&self) -> Result<Vec<String>> {
+        match self {
+            Self::Disk(disk) => disk.names(),
+            Self::Remote(remote) => remote.names(),
+        }
+    }
+
+    pub fn has(&self, name: &str) -> Result<bool> {
+        match self {
+            Self::Disk(disk) => Ok(disk.has(name)),
+            Self::Remote(remote) => remote.has(name),
+        }
+    }
+
+    pub fn read(&self, name: &str) -> Result<Manifest> {
+        match self {
+            Self::Disk(disk) => disk.read(name),
+            Self::Remote(remote) => remote.read(name),
+        }
+    }
+
+    /// The commit point of a backup. Every file it names is safe first.
+    pub fn publish(&self, manifest: &Manifest) -> Result<()> {
+        match self {
+            Self::Disk(disk) => disk.publish(manifest),
+            Self::Remote(remote) => remote.publish(manifest),
+        }
+    }
+
+    pub fn remove(&self, name: &str) -> Result<()> {
+        match self {
+            Self::Disk(disk) => disk.remove(name),
+            Self::Remote(remote) => remote.remove(name),
+        }
+    }
+
+    /// Delete the files that no snapshot names. Stops without deleting
+    /// anything when one description cannot be read.
+    pub fn sweep(&self) -> Result<(u64, u64)> {
+        let mut used = HashSet::new();
+        for name in self.names()? {
+            for saved in self.read(&name)?.indices.into_values() {
+                used.extend(saved.files.into_iter().map(|file| file.sha256));
+            }
+        }
+        match self {
+            Self::Disk(disk) => disk.sweep(&used),
+            Self::Remote(remote) => remote.sweep(&used),
+        }
+    }
+}
+
+pub(super) struct Disk {
     root: PathBuf,
     /// Keeps other processes out of the same directory.
     _lock: File,
 }
 
-impl Repository {
+impl Disk {
     /// Prepare an empty directory or accept one that is a repository.
     pub fn create(root: &Path) -> Result<()> {
         match root.symlink_metadata() {
@@ -152,12 +298,8 @@ impl Repository {
                 other => other?,
             }
         }
-        let marker = Marker {
-            format: FORMAT,
-            id: generate_id()?,
-        };
         let mut file = tempfile::NamedTempFile::new_in(root.join("files"))?;
-        serde_json::to_writer(&mut file, &marker).map_err(|_| ApiError::internal())?;
+        file.write_all(&marker()?)?;
         file.as_file().sync_all()?;
         file.persist_noclobber(root.join(MARKER))
             .map_err(|error| error.error)?;
@@ -172,8 +314,7 @@ impl Repository {
         }
         let marker = root.join(MARKER);
         let known = marker.symlink_metadata().is_ok_and(|meta| meta.is_file())
-            && serde_json::from_slice::<Marker>(&fs::read(&marker)?)
-                .is_ok_and(|marker| marker.format == FORMAT && marker.id.len() == 32);
+            && is_marker(&fs::read(&marker)?);
         if !known {
             return Err(damaged("the repository marker cannot be read"));
         }
@@ -205,12 +346,7 @@ impl Repository {
         self.root.join("snapshots").join(format!("{name}.json"))
     }
 
-    /// Store one file unless the repository has its content. Returns its
-    /// entry and the bytes that were added.
     pub fn store(&self, from: &Path, name: &str) -> Result<(Blob, Option<u64>)> {
-        if !is_file_name(name) {
-            return Err(ApiError::internal());
-        }
         let mut file = tempfile::NamedTempFile::new_in(self.root.join("files"))?;
         let (sha256, bytes) = transfer(from, &mut file)?;
         let target = self.blob(&sha256);
@@ -230,7 +366,6 @@ impl Repository {
         Ok((blob, Some(bytes)))
     }
 
-    /// Write one stored file to a new path and check its content.
     pub fn fetch(&self, blob: &Blob, to: &Path) -> Result<()> {
         let from = self.blob(&blob.sha256);
         if !from
@@ -251,12 +386,7 @@ impl Repository {
         let mut names = Vec::new();
         for entry in fs::read_dir(self.root.join("snapshots"))? {
             let name = entry?.file_name();
-            let name = name
-                .to_str()
-                .and_then(|name| name.strip_suffix(".json"))
-                .filter(|name| valid_name(name))
-                .ok_or_else(|| damaged("an unknown file stands between the snapshots"))?;
-            names.push(name.to_owned());
+            names.push(manifest_name(name.to_str().unwrap_or_default())?);
         }
         names.sort_unstable();
         Ok(names)
@@ -269,53 +399,16 @@ impl Repository {
     pub fn read(&self, name: &str) -> Result<Manifest> {
         let path = self.manifest(name);
         match path.symlink_metadata() {
-            Ok(meta) if meta.is_file() && meta.len() <= MAX_MANIFEST => {}
+            Ok(meta) if meta.is_file() && meta.len() <= MAX_MANIFEST as u64 => {}
             Err(error) if error.kind() == ErrorKind::NotFound => return Err(missing(name)),
             _ => return Err(damaged("a snapshot description cannot be read")),
         }
-        let text = fs::read_to_string(path).map_err(|_| damaged("a description is not text"))?;
-        // The last line vouches for the one before it.
-        let (body, sum) = text
-            .strip_suffix('\n')
-            .and_then(|text| text.rsplit_once('\n'))
-            .ok_or_else(|| damaged("a snapshot description is incomplete"))?;
-        let mut context = Context::new(&SHA256);
-        context.update(body.as_bytes());
-        let manifest: Manifest = (hex(context.finish().as_ref()) == sum)
-            .then_some(body)
-            .and_then(|body| serde_json::from_str(body).ok())
-            .ok_or_else(|| damaged("a snapshot description has another content"))?;
-        let sound = manifest.format == FORMAT
-            && manifest.snapshot == name
-            && manifest.indices.iter().all(|(index, saved)| {
-                let names: HashSet<&str> = saved.files.iter().map(|f| f.name.as_str()).collect();
-                valid_name(index)
-                    && names.len() == saved.files.len()
-                    && names.contains("meta.json")
-                    && names.contains(".managed.json")
-                    && saved
-                        .files
-                        .iter()
-                        .all(|file| is_file_name(&file.name) && is_hash(&file.sha256))
-            });
-        if !sound {
-            return Err(damaged("a snapshot description is not valid"));
-        }
-        Ok(manifest)
+        unseal(name, &fs::read(path)?)
     }
 
-    /// The commit point of a backup. Every file it names is synced first.
     pub fn publish(&self, manifest: &Manifest) -> Result<()> {
         sync_directory(&self.root.join("files"))?;
-        let mut body = serde_json::to_vec(manifest).map_err(|_| ApiError::internal())?;
-        let mut context = Context::new(&SHA256);
-        context.update(&body);
-        body.push(b'\n');
-        body.extend_from_slice(hex(context.finish().as_ref()).as_bytes());
-        body.push(b'\n');
-        if body.len() as u64 > MAX_MANIFEST {
-            return Err(super::super::invalid("the snapshot has too many files"));
-        }
+        let body = seal(manifest)?;
         // Not among the snapshots, where every file is a finished one.
         let mut file = tempfile::NamedTempFile::new_in(self.root.join("files"))?;
         file.write_all(&body)?;
@@ -335,15 +428,7 @@ impl Repository {
         Ok(())
     }
 
-    /// Delete the files that no snapshot names. Stops without deleting
-    /// anything when one description cannot be read.
-    pub fn sweep(&self) -> Result<(u64, u64)> {
-        let mut used = HashSet::new();
-        for name in self.names()? {
-            for saved in self.read(&name)?.indices.into_values() {
-                used.extend(saved.files.into_iter().map(|file| file.sha256));
-            }
-        }
+    fn sweep(&self, used: &HashSet<String>) -> Result<(u64, u64)> {
         let (mut files, mut bytes) = (0, 0);
         for entry in fs::read_dir(self.root.join("files"))? {
             let entry = entry?;
@@ -406,12 +491,12 @@ mod tests {
     fn content_is_stored_once_and_swept_when_unused() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("repo");
-        Repository::create(&root).unwrap();
-        Repository::create(&root).unwrap();
-        let repo = Repository::open(&root, true).unwrap();
+        Disk::create(&root).unwrap();
+        Disk::create(&root).unwrap();
+        let repo = Repository::Disk(Disk::open(&root, true).unwrap());
         // A second user of the same directory has to wait.
         assert_eq!(
-            Repository::open(&root, false).err().unwrap().1,
+            Disk::open(&root, false).err().unwrap().1,
             "concurrent_snapshot_execution_exception"
         );
         let source = dir.path().join("source");
@@ -441,24 +526,24 @@ mod tests {
         repo.fetch(&shared.0, &to).unwrap();
         assert_eq!(fs::read(&to).unwrap(), b"shared");
         // A changed file is refused, also at the same length.
-        fs::write(repo.blob(&shared.0.sha256), "Shared").unwrap();
+        fs::write(root.join("files").join(&shared.0.sha256), "Shared").unwrap();
         fs::remove_file(&to).unwrap();
         assert!(repo.fetch(&shared.0, &to).is_err());
         // A changed description too, and then nothing is swept.
-        let path = repo.manifest("two");
+        let path = root.join("snapshots/two.json");
         let text = fs::read_to_string(&path).unwrap();
         fs::write(&path, text.replace("\"docs\":0", "\"docs\":1")).unwrap();
         assert!(repo.read("two").is_err());
         assert!(repo.sweep().is_err());
-        assert!(repo.blob(&managed.sha256).exists());
+        assert!(root.join("files").join(&managed.sha256).exists());
     }
 
     #[test]
     fn only_an_empty_directory_becomes_a_repository() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("notes.txt"), "mine").unwrap();
-        assert!(Repository::create(dir.path()).is_err());
-        assert!(Repository::open(dir.path(), false).is_err());
+        assert!(Disk::create(dir.path()).is_err());
+        assert!(Disk::open(dir.path(), false).is_err());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 

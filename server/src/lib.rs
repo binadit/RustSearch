@@ -2,6 +2,7 @@
 mod aliases;
 mod analyze;
 mod backup;
+pub use backup::BackupPlaces;
 #[cfg(unix)]
 pub mod ballot;
 mod block;
@@ -660,18 +661,18 @@ pub fn translog_app(dir: &FsPath) -> std::result::Result<Router, Failure> {
     Ok(router(load_catalog(dir, None, None, None, true, None)?))
 }
 
-/// Standalone writer that may keep repositories with snapshots below `root`,
+/// Standalone writer that may keep repositories with snapshots in `places`,
 /// with or without a transaction log. See docs/snapshots.md.
 pub fn backup_app(
     dir: &FsPath,
-    root: &FsPath,
+    places: &BackupPlaces,
     translog: bool,
 ) -> std::result::Result<Router, Failure> {
     if translog && cfg!(not(unix)) {
         return Err("the transaction log requires Unix".into());
     }
     let catalog = load_catalog(dir, None, None, None, translog, None)?;
-    catalog.backups.allow(dir, root)?;
+    catalog.backups.allow(dir, places)?;
     Ok(router(catalog))
 }
 
@@ -696,7 +697,7 @@ pub fn https_cluster_app(
     open_member(dir, cluster::Config::load(file)?.over_https(), bind)
 }
 
-/// A member that may keep snapshots of the group's indexes below `root`.
+/// A member that may keep snapshots of the group's indexes in `places`.
 /// Only the leader takes one, and none is restored into a group.
 #[cfg(unix)]
 pub fn backup_cluster_app(
@@ -704,12 +705,12 @@ pub fn backup_cluster_app(
     file: &FsPath,
     bind: Option<std::net::SocketAddr>,
     https: bool,
-    root: &FsPath,
+    places: &BackupPlaces,
 ) -> std::result::Result<Router, Failure> {
     let config = cluster::Config::load(file)?;
     let config = if https { config.over_https() } else { config };
     let catalog = load_catalog(dir, None, None, None, false, Some((config, bind)))?;
-    catalog.backups.allow(dir, root)?;
+    catalog.backups.allow(dir, places)?;
     Ok(router(catalog))
 }
 

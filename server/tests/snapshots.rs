@@ -3,7 +3,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
-use rustsearch_server::{app, backup_app};
+use rustsearch_server::{BackupPlaces, app, backup_app};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use tower::ServiceExt;
@@ -41,6 +41,13 @@ async fn refused(app: &Router, method: &str, path: &str, body: &str, status: u16
 
 const REPO: &str = r#"{"type":"fs","settings":{"location":"daily"}}"#;
 
+fn below(root: &Path) -> BackupPlaces {
+    BackupPlaces {
+        root: Some(root.to_owned()),
+        s3: None,
+    }
+}
+
 struct Place(tempfile::TempDir);
 impl Place {
     fn new() -> Self {
@@ -49,7 +56,7 @@ impl Place {
         Self(dir)
     }
     fn server(&self, data: &str) -> Router {
-        backup_app(&self.0.path().join(data), &self.root(), false).unwrap()
+        backup_app(&self.0.path().join(data), &below(&self.root()), false).unwrap()
     }
     fn root(&self) -> std::path::PathBuf {
         self.0.path().join("backups")
@@ -463,9 +470,9 @@ async fn repositories_need_a_directory_from_the_operator() {
     // Neither below the data nor above it.
     let inside = data.join("backups");
     fs::create_dir(&inside).unwrap();
-    assert!(backup_app(&data, &inside, false).is_err());
-    assert!(backup_app(&data, place.0.path(), false).is_err());
-    assert!(backup_app(&data, &place.0.path().join("none"), false).is_err());
+    assert!(backup_app(&data, &below(&inside), false).is_err());
+    assert!(backup_app(&data, &below(place.0.path()), false).is_err());
+    assert!(backup_app(&data, &below(&place.0.path().join("none")), false).is_err());
     fs::remove_dir(&inside).unwrap();
     let app = app(&data).unwrap();
     refused(
@@ -485,7 +492,7 @@ async fn repositories_need_a_directory_from_the_operator() {
 async fn a_restored_index_gets_its_own_transaction_log() {
     let place = Place::new();
     let data = place.0.path().join("data");
-    let start = || backup_app(&data, &place.root(), true).unwrap();
+    let start = || backup_app(&data, &below(&place.root()), true).unwrap();
     let app = start();
     ok(&app, "PUT", "/items/_doc/1", r#"{"n":1}"#).await;
     ok(&app, "PUT", "/_snapshot/daily", REPO).await;

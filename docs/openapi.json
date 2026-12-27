@@ -17216,7 +17216,7 @@
         "operationId": "putRepository",
         "summary": "Register a repository (main only)",
         "x-required-grant": "admin",
-        "description": "Prepares an empty or absent directory below --backup-root, or accepts an existing repository. A directory with other files is refused. Admin only, on a standalone writer.",
+        "description": "Prepares an empty or absent directory below --backup-root, or an empty base_path in the bucket of --backup-s3, or accepts an existing repository. A place with other files is refused. Admin only, on a standalone writer or a member of a write group. Type s3 came after 0.2.0-beta.3.",
         "responses": {
           "200": {
             "description": "Success",
@@ -17295,7 +17295,7 @@
         "operationId": "postRepository",
         "summary": "Register a repository (main only)",
         "x-required-grant": "admin",
-        "description": "Prepares an empty or absent directory below --backup-root, or accepts an existing repository. A directory with other files is refused. Admin only, on a standalone writer.",
+        "description": "Prepares an empty or absent directory below --backup-root, or an empty base_path in the bucket of --backup-s3, or accepts an existing repository. A place with other files is refused. Admin only, on a standalone writer or a member of a write group. Type s3 came after 0.2.0-beta.3.",
         "responses": {
           "200": {
             "description": "Success",
@@ -30495,31 +30495,68 @@
         }
       },
       "SnapshotRepository": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type",
-          "settings"
-        ],
-        "properties": {
-          "type": {
-            "const": "fs"
-          },
-          "settings": {
+        "oneOf": [
+          {
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "location"
+              "type",
+              "settings"
             ],
             "properties": {
-              "location": {
-                "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
-                "description": "One directory name below --backup-root."
+              "type": {
+                "const": "fs"
+              },
+              "settings": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "location"
+                ],
+                "properties": {
+                  "location": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                    "description": "One directory name below --backup-root."
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "settings"
+            ],
+            "properties": {
+              "type": {
+                "const": "s3"
+              },
+              "settings": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "bucket",
+                  "base_path"
+                ],
+                "properties": {
+                  "bucket": {
+                    "type": "string",
+                    "maxLength": 253,
+                    "description": "The bucket that the file of --backup-s3 names. Another one is refused."
+                  },
+                  "base_path": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_.-]{0,127}$",
+                    "description": "One plain name, below the prefix of that file."
+                  }
+                }
               }
             }
           }
-        }
+        ]
       },
       "SnapshotRepositories": {
         "type": "object",

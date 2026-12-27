@@ -3,7 +3,7 @@ use axum::{
     body::{Body, to_bytes},
     http::Request,
 };
-use rustsearch_server::{ScopedGrant, app, backup_app};
+use rustsearch_server::{BackupPlaces, ScopedGrant, app, backup_app};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tower::ServiceExt;
@@ -285,7 +285,11 @@ async fn unknown_tasks_options_and_grants_are_refused() {
 async fn tables_of_recovery_stores_and_snapshots() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("backups")).unwrap();
-    let api = backup_app(&dir.path().join("data"), &dir.path().join("backups"), false).unwrap();
+    let places = BackupPlaces {
+        root: Some(dir.path().join("backups")),
+        s3: None,
+    };
+    let api = backup_app(&dir.path().join("data"), &places, false).unwrap();
     fill(&api, 3).await;
     call(&api, "PUT", "/items/_alias/live", "").await;
     let get = async |path: &str| call(&api, "GET", path, "").await;

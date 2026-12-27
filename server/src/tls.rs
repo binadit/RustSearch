@@ -44,6 +44,11 @@ pub fn load(cert: &Path, key: &Path) -> Result<TlsAcceptor, Box<dyn Error>> {
 
 /// Connect only to servers with a certificate of this PEM authority.
 pub fn trust(authority: &Path) -> Result<TlsConnector, Box<dyn Error + Send + Sync>> {
+    client(authority).map(TlsConnector::from)
+}
+
+/// The same for a connection outside the asynchronous runtime.
+pub(crate) fn client(authority: &Path) -> Result<Arc<ClientConfig>, Box<dyn Error + Send + Sync>> {
     let mut roots = RootCertStore::empty();
     for cert in CertificateDer::pem_file_iter(authority)
         .map_err(|e| format!("cannot read the TLS authority: {e}"))?
@@ -57,7 +62,7 @@ pub fn trust(authority: &Path) -> Result<TlsConnector, Box<dyn Error + Send + Sy
         .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
         .with_no_client_auth();
-    Ok(TlsConnector::from(Arc::new(config)))
+    Ok(Arc::new(config))
 }
 
 /// A listener for `axum::serve` that yields only completed TLS sessions.
